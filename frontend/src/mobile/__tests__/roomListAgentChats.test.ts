@@ -61,10 +61,11 @@ vi.mock('../../teamStore', () => ({
 
 function makeRoom(overrides: Partial<RoomState> = {}): RoomState {
   const roomId = overrides.room_id ?? 1;
+  const defaultName = overrides.room_name ?? `房间 ${roomId}`;
   return {
     room_id: roomId,
     room_name: `room-${roomId}`,
-    i18n: { display_name: { 'zh-CN': `房间 ${roomId}` } },
+    i18n: { display_name: { 'zh-CN': defaultName } },
     room_type: 'group',
     state: 'IDLE',
     need_scheduling: false,

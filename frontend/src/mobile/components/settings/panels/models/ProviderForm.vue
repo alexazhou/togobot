@@ -115,6 +115,16 @@ function handleSave(): void {
     models: [],
   });
 }
+
+function handleBack(): boolean {
+  if (subView.value !== 'main') {
+    subView.value = 'main';
+    return true;
+  }
+  return false;
+}
+
+defineExpose({ handleBack });
 </script>
 
 <template>

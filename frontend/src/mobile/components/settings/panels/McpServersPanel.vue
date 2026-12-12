@@ -146,41 +146,6 @@ function reasonOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : String(error);
 }
 
-/** 与后端 `mask_config_value` 同口径。 */
-function maskValue(value: string): string {
-  if (!value) {
-    return '***';
-  }
-  const token = value.split(/[\s:]/, 1)[0] || '';
-  const prefix = token.slice(0, 8);
-  if (value.length <= prefix.length) {
-    return '***';
-  }
-  return `${prefix}***`;
-}
-
-function maskedCredentials(entry: McpServerEntry): string {
-  const creds = entry.config;
-  if (!creds || Object.keys(creds).length === 0) {
-    return '—';
-  }
-  const masked: Record<string, Record<string, string>> = {};
-  for (const [layer, values] of Object.entries(creds)) {
-    masked[layer] = Object.fromEntries(
-      Object.entries(values ?? {}).map(([key, value]) => [key, maskValue(String(value))]),
-    );
-  }
-  return JSON.stringify(masked);
-}
-
-function fullCredentials(entry: McpServerEntry): string {
-  const creds = entry.config;
-  if (!creds || Object.keys(creds).length === 0) {
-    return '—';
-  }
-  return JSON.stringify(creds, null, 2);
-}
-
 /** kind/protocol 不裸显（Operator 要求）：一律给说明标签。 */
 function kindLabel(entry: McpServerEntry): string {
   const kindText = entry.kind === 'mcp'
@@ -579,35 +544,5 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 18px;
-}
-
-.mx-inline-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 8px;
-}
-
-.mx-inline-row .mx-input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.mx-pre {
-  margin: 0;
-  font-family: inherit;
-  font-size: 0.74rem;
-  white-space: pre-wrap;
-  word-break: break-all;
-  color: var(--text-secondary);
-}
-
-.mx-check-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  font-size: 0.82rem;
-  color: var(--text-secondary);
 }
 </style>

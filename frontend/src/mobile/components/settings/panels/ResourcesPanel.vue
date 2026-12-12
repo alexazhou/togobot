@@ -540,6 +540,24 @@ onBeforeUnmount(() => {
 
 const picker = ref<'team' | 'mime' | 'creator' | null>(null);
 
+function handleBack(): boolean {
+  if (previewTarget.value) {
+    closePreview();
+    return true;
+  }
+  if (picker.value) {
+    picker.value = null;
+    return true;
+  }
+  if (uploadOpen.value && !uploadBusy.value) {
+    uploadOpen.value = false;
+    return true;
+  }
+  return false;
+}
+
+defineExpose({ handleBack });
+
 const selectedTeamName = computed(() => {
   const found = teams.value.find((team) => String(team.id) === teamSelectValue.value);
   return found?.name || t('settings.teams.noTeams');

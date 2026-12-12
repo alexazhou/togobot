@@ -40,10 +40,14 @@ const canUpload = computed(() => Boolean(
   && !blockingIssue.value,
 ));
 
-function issueMessage(issue: { code: 'empty' | 'too-large'; detail: string }): string {
+function issueMessage(issue: { code: 'empty' | 'too-large'; fileName: string; detail: string }): string {
   return issue.code === 'empty'
-    ? t('settings.resources.uploadEmptyFile', { name: issue.detail })
-    : t('settings.resources.uploadTooLarge', { name: issue.detail, max: maxSizeLabel });
+    ? t('settings.resources.uploadEmptyFile', { name: issue.fileName })
+    : t('settings.resources.uploadTooLarge', {
+      name: issue.fileName,
+      detail: issue.detail,
+      max: maxSizeLabel,
+    });
 }
 
 function resetState(): void {
@@ -97,6 +101,8 @@ async function startUpload(): Promise<void> {
   }
 
   const multiple = files.value.length > 1;
+  failures.value = [];
+  successCount.value = 0;
   const emptyIssues = issues.value.filter((issue) => issue.code === 'empty');
   for (const issue of emptyIssues) {
     failures.value.push({ fileName: issue.fileName, message: issueMessage(issue) });

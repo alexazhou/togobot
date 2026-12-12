@@ -6,6 +6,7 @@ import { useResizeObserver } from '../../composables/useResizeObserver';
 import { isPinnedRoom } from '../../realtime/roomOrdering';
 import type { AgentInfo, RoomState } from '../../types';
 import { displayName, formatRoomListTime, i18nText } from '../../utils';
+import { cleanRoomPreview } from '../../utils/roomDisplay';
 import RoomAvatarCollage from '../ui/RoomAvatarCollage.vue';
 
 const props = defineProps<{
@@ -190,12 +191,14 @@ function showMemberCount(room: RoomState): boolean {
 }
 
 function roomPreviewText(room: RoomState): string {
-  const preview = room.preview ?? '';
-  if (!privateRoomAgent(room)) {
-    return preview;
+  if (!room.preview) {
+    return '';
   }
-  const colonIndex = preview.indexOf(': ');
-  return colonIndex > 0 ? preview.slice(colonIndex + 2) : preview;
+  return cleanRoomPreview(
+    room.preview,
+    { empty: '', symbolOnly: '' },
+    { keepSender: !privateRoomAgent(room) },
+  );
 }
 
 function handlePrivateAvatarClick(agent: AgentInfo): void {

@@ -3,9 +3,9 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getAgentAvatarUrl } from '../../avatar';
 import RoomAvatarCollage from '../../components/ui/RoomAvatarCollage.vue';
-import { displayName, i18nText, formatRoomListTime } from '../../utils';
+import { displayName, formatRoomListTime } from '../../utils';
 import { ROOM_TAG, type AgentInfo, type RoomState } from '../../types';
-import { cleanRoomPreview } from '../utils/roomPreviewSanitizer';
+import { cleanRoomPreview, roomDisplayName } from '../../utils/roomDisplay';
 
 /**
  * 手机端列表行（#492 标准 1/3）：通栏行 + 1px 分割线，不要独立卡片。
@@ -98,7 +98,7 @@ const statusLabel = computed(() => {
   return statusDot.value === 'failed' ? t('mobile.agentFailed') : '';
 });
 
-const title = computed(() => i18nText(props.room.i18n, 'room_name', props.room.room_name));
+const title = computed(() => roomDisplayName(props.room));
 
 const pinned = computed(() => props.room.pin_order !== null && props.room.pin_order !== undefined);
 

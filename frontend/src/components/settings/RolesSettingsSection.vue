@@ -32,16 +32,6 @@ function isSystemType(type: string | null | undefined): boolean {
   return equalsIgnoreCase(type, 'system');
 }
 
-function buildSoulPreview(soul: string | undefined): string {
-  const normalized = String(soul ?? '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!normalized) {
-    return t('settings.roles.noSoul');
-  }
-  return normalized.length > 72 ? `${normalized.slice(0, 72)}...` : normalized;
-}
-
 async function loadRoleSettings(): Promise<void> {
   isLoading.value = true;
   statusText.value = '';

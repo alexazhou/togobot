@@ -19,6 +19,12 @@ import { getSkills } from '../../../../api';
 import MobileBackButton from '../../MobileBackButton.vue';
 import type { SkillInfo } from '../../../../types';
 
+withDefaults(defineProps<{
+  showInlineBack?: boolean;
+}>(), {
+  showInlineBack: true,
+});
+
 const emit = defineEmits<{
   subpageTitle: [title: string];
 }>();
@@ -93,7 +99,7 @@ onMounted(() => {
 <template>
   <!-- ── 详情视图（面板内的第二层，返回回到列表）── -->
   <template v-if="selected">
-    <MobileBackButton class="mx-subback" :size="18" @click="closeDetail">
+    <MobileBackButton v-if="showInlineBack" class="mx-subback" :size="18" @click="closeDetail">
       {{ t('settings.skills.title') }}
     </MobileBackButton>
 

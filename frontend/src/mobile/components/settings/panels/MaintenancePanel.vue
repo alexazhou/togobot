@@ -122,10 +122,19 @@ async function exportTeam(): Promise<void> {
   }
 }
 
-function onTeamChange(event: Event): void {
-  const value = (event.target as HTMLSelectElement).value;
-  selectedTeamId.value = value ? Number(value) : null;
+function handleBack(): boolean {
+  if (teamPickerOpen.value) {
+    teamPickerOpen.value = false;
+    return true;
+  }
+  if (backupConfirming.value) {
+    backupConfirming.value = false;
+    return true;
+  }
+  return false;
 }
+
+defineExpose({ handleBack });
 </script>
 
 <template>
@@ -203,13 +212,5 @@ function onTeamChange(event: Event): void {
 
 .mx-maint-pick-row {
   padding-right: 14px;
-}
-
-.mx-confirm-text {
-  margin: 0 0 2px;
-  color: var(--text-secondary);
-  font-size: 0.84rem;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
 }
 </style>

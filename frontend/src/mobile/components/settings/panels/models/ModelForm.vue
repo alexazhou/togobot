@@ -198,6 +198,16 @@ function handleSave(): void {
       : t('settings.models.extraParamsInvalid');
   }
 }
+
+function handleBack(): boolean {
+  if (subView.value !== 'main') {
+    subView.value = 'main';
+    return true;
+  }
+  return false;
+}
+
+defineExpose({ handleBack });
 </script>
 
 <template>

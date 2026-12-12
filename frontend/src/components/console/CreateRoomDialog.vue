@@ -217,7 +217,7 @@ watch(
     overlay-background="rgba(6, 10, 16, 0.52)"
     overlay-blur="blur(8px)"
     @close="() => requestClose()"
-  > requestClose()">
+  >
     <section class="create-room-dialog panel">
       <div class="create-room-head">
         <p class="create-room-eyebrow">Create Room</p>

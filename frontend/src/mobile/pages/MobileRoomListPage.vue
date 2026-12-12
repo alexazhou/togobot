@@ -14,7 +14,8 @@ import { useLocalStorageState } from '../../composables/useLocalStorageState';
 import { useTeamAgents, useTeamRooms } from '../../realtime/selectors';
 import { loadTeamRooms } from '../../realtime/runtimeActions';
 import { sortRoomsForSidebar } from '../../realtime/roomOrdering';
-import { displayName, i18nText } from '../../utils';
+import { displayName } from '../../utils';
+import { matchesRoomQuery } from '../../utils/roomDisplay';
 import { teams } from '../../teamStore';
 import type { RoomState } from '../../types';
 
@@ -86,9 +87,7 @@ const visibleRooms = computed<RoomState[]>(() => {
   if (!needle) {
     return agentChatFilteredRooms.value;
   }
-  return agentChatFilteredRooms.value.filter((room) => (
-    i18nText(room.i18n, 'room_name', room.room_name).toLowerCase().includes(needle)
-  ));
+  return agentChatFilteredRooms.value.filter((room) => matchesRoomQuery(room, needle));
 });
 
 const searching = computed(() => normalizedQuery.value.length > 0);

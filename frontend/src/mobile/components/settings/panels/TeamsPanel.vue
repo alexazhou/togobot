@@ -132,7 +132,6 @@ async function loadList(): Promise<void> {
   try {
     await loadTeams();
     await loadTeamSummaries();
-    listFailed.value = teams.value.length === 0 && listFailed.value;
   } catch (error) {
     console.error('[mobile][settings] load teams failed', error);
     listFailed.value = true;
@@ -267,14 +266,10 @@ async function confirmClearTeam(): Promise<void> {
         activities: result.deleted.activities,
       }));
     } else {
-      await clearAgentData(pending.agentId);
-      emit('notify', t('settings.page.clearDataSuccess', {
+      const result = await clearAgentData(pending.agentId);
+      emit('notify', t('member.clearDataSuccess', {
         name: pending.agentName,
-        rooms: 0,
-        tasks: 0,
-        histories: 0,
-        messages: 0,
-        activities: 0,
+        histories: result?.deleted?.histories ?? 0,
       }));
     }
   } catch (error) {

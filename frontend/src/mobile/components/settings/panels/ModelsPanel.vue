@@ -422,10 +422,33 @@ watch(view, async () => {
   }
 });
 
+const providerFormRef = ref<{ handleBack?: () => boolean } | null>(null);
+const modelFormRef = ref<{ handleBack?: () => boolean } | null>(null);
+
+const testResultDetailText = computed(() => {
+  const detail = testResult.value?.detail;
+  if (!detail) {
+    return '';
+  }
+  if (typeof detail === 'string') {
+    return detail;
+  }
+  if (typeof detail === 'object' && 'duration_ms' in detail && typeof detail.duration_ms === 'number') {
+    return `${detail.duration_ms}ms`;
+  }
+  return '';
+});
+
 function handleBack(): boolean {
   const current = view.value;
   if (current.kind === 'root') {
     return false;
+  }
+  if (current.kind === 'providerForm' && providerFormRef.value?.handleBack?.()) {
+    return true;
+  }
+  if (current.kind === 'modelForm' && modelFormRef.value?.handleBack?.()) {
+    return true;
   }
   if (current.kind === 'providerTest' || current.kind === 'providerTypePicker' || current.kind === 'modelForm') {
     const idx = current.kind === 'modelForm' ? current.providerIndex : current.index;
@@ -510,6 +533,7 @@ onMounted(() => {
           :title="view.index === null ? t('settings.models.newProviderTitle') : t('settings.models.detailFallback')"
         >
           <ProviderForm
+            ref="providerFormRef"
             :presets="presets"
             :initial="view.index === null ? null : providers[view.index] ?? null"
             @save="saveProvider"
@@ -521,6 +545,7 @@ onMounted(() => {
       <!-- ═══ 新建 / 编辑模型 ═══ -->
       <template v-else-if="view.kind === 'modelForm'">
         <ModelForm
+          ref="modelFormRef"
           :initial="view.modelIndex === null ? null : providers[view.providerIndex]?.models[view.modelIndex] ?? null"
           @save="saveModel"
           @cancel="backToProvider(view.providerIndex)"
@@ -633,7 +658,7 @@ onMounted(() => {
                   {{ testResult.status === 'ok' ? t('settings.models.testOk') : t('settings.models.testFailed') }}
                   — {{ testResult.message }}
                 </span>
-                <p v-if="testResult.detail" class="mx-panel-line__note">{{ testResult.detail }}</p>
+                <p v-if="testResultDetailText" class="mx-panel-line__note">{{ testResultDetailText }}</p>
               </div>
             </div>
           </SettingsSection>

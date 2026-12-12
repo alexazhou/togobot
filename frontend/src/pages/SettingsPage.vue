@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import '../theme/legacy-aliases.css';
-import { computed, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
-import { getAgents } from '../api';
 import { showQuickInit, totalMessageCount, appVersion, hasUpdate, latestVersion } from '../appUiState';
 import ModelsSettingsSection from '../components/settings/ModelsSettingsSection.vue';
 import RolesSettingsSection from '../components/settings/RolesSettingsSection.vue';
@@ -20,7 +19,7 @@ import TeamsSettingsSection from '../components/settings/TeamsSettingsSection.vu
 import { useSettingsNavItems } from '../components/settings/settingsNavItems';
 import { useSettingsRouting } from '../composables/useSettingsRouting';
 import { openExternal } from '../utils/platform';
-import type { AgentInfo, TeamDetail } from '../types';
+import type { TeamDetail } from '../types';
 
 const route = useRoute();
 const router = useRouter();
@@ -29,7 +28,6 @@ const { t } = useI18n();
 totalMessageCount.value = 0;
 
 const teamId = computed(() => Number(route.params.teamId));
-const agents = ref<AgentInfo[]>([]);
 /**
  * 团队详情对象：**仅供面包屑显示团队名**（`useSettingsRouting` 需要它）。
  * 加载/草稿/保存/删除/清空等动作全部在 `TeamsSettingsSection` 内闭合，页面不持有这些逻辑。
@@ -89,16 +87,6 @@ function updateSettingsScrollbarHover(event: PointerEvent): void {
 function clearSettingsScrollbarHover(): void {
   settingsScrollbarHovered.value = false;
 }
-
-onMounted(() => {
-  getAgents()
-    .then((result) => {
-      agents.value = result;
-    })
-    .catch((error) => {
-      console.error(error);
-    });
-});
 </script>
 
 <template>

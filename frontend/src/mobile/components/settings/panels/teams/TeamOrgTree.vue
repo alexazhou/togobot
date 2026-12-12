@@ -521,29 +521,69 @@ defineExpose({ handleBack });
 
     <SettingsSection :title="t('teamTree.deptMembers')">
       <p v-if="!currentDeptMembers.length" class="mx-empty">{{ t('teamTree.noDeptMembers') }}</p>
-      <button
-        v-for="member in currentDeptMembers"
-        :key="member.id"
-        type="button"
-        class="mx-menu-row mx-org-row"
-        :data-test="isReadonly ? `view-agent-${member.id}` : `edit-agent-${member.id}`"
-        @click="
-          isReadonly
-            ? openMemberViewerByNode(member.agentId ?? null, member.id, member.name)
-            : openMemberEditor(member.id)
-        "
-      >
-        <span class="mx-menu-row__main">
-          <span class="mx-menu-row__label">
-            {{ member.name }}
-            <span v-if="member.employeeNumber" class="mx-org-meta">#{{ member.employeeNumber }}</span>
+      <template v-else-if="isReadonly">
+        <button
+          v-for="member in currentDeptMembers"
+          :key="member.id"
+          type="button"
+          class="mx-menu-row mx-org-row"
+          :data-test="`view-agent-${member.id}`"
+          @click="openMemberViewerByNode(member.agentId ?? null, member.id, member.name)"
+        >
+          <span class="mx-menu-row__main">
+            <span class="mx-menu-row__label">
+              {{ member.name }}
+              <span v-if="member.employeeNumber" class="mx-org-meta">#{{ member.employeeNumber }}</span>
+            </span>
+            <span v-if="member.subtitle" class="mx-menu-row__sub">{{ member.subtitle }}</span>
           </span>
-          <span v-if="member.subtitle" class="mx-menu-row__sub">{{ member.subtitle }}</span>
-        </span>
-        <span class="mx-menu-row__right">
-          <span class="mx-menu-row__chevron" aria-hidden="true">›</span>
-        </span>
-      </button>
+          <span class="mx-menu-row__right">
+            <span class="mx-menu-row__chevron" aria-hidden="true">›</span>
+          </span>
+        </button>
+      </template>
+      <template v-else>
+        <div
+          v-for="member in currentDeptMembers"
+          :key="member.id"
+          class="mx-org-node"
+          :data-test="`org-node-${member.id}`"
+        >
+          <div class="mx-menu-row__main">
+            <span class="mx-menu-row__label">
+              {{ member.name }}
+              <span v-if="member.employeeNumber" class="mx-org-meta">#{{ member.employeeNumber }}</span>
+            </span>
+            <span v-if="member.subtitle" class="mx-menu-row__sub">{{ member.subtitle }}</span>
+          </div>
+          <div class="mx-org-inline-actions">
+            <button
+              type="button"
+              class="mx-inline-link"
+              :data-test="`edit-agent-${member.id}`"
+              @click="openMemberEditor(member.id)"
+            >
+              {{ t('common.edit') }}
+            </button>
+            <button
+              type="button"
+              class="mx-inline-link"
+              :data-test="`add-sub-${member.id}`"
+              @click="addSubordinate(member.id)"
+            >
+              {{ t('teamTree.addSubordinate') }}
+            </button>
+            <button
+              type="button"
+              class="mx-inline-link mx-inline-link--danger"
+              :data-test="`remove-member-${member.id}`"
+              @click="toggleTeamMember(member.id)"
+            >
+              {{ t('teamTree.removeMember') }}
+            </button>
+          </div>
+        </div>
+      </template>
     </SettingsSection>
 
     <SettingsSection

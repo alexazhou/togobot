@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { RouterView, useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import GlobalToastOverlay from '../components/layout/GlobalToastOverlay.vue';
 import MobileTabBar from './components/MobileTabBar.vue';
 import MobileLoginPage from './pages/MobileLoginPage.vue';
 import { useMobileRuntime } from './composables/useMobileRuntime';
@@ -58,6 +59,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="mx-app">
+    <GlobalToastOverlay />
+
     <!-- 判定身份中：只显示加载态，避免首帧先闪一下登录页再跳走 -->
     <div v-if="checking" class="mx-boot" role="status">{{ t('common.loading') }}</div>
 

@@ -25,7 +25,8 @@ import {
   useChatImageAttachments,
 } from '../../composables/useChatImageAttachments';
 import { getAgentAvatarUrl } from '../../avatar';
-import { displayName, i18nText } from '../../utils';
+import { displayName } from '../../utils';
+import { roomDisplayName } from '../../utils/roomDisplay';
 
 /**
  * 手机端对话页（#501）。
@@ -54,7 +55,7 @@ const history = useRoomMessageHistory(() => props.roomId);
 const room = computed(() => rooms.value.find((item) => item.room_id === props.roomId) ?? null);
 
 const roomTitle = computed(() => (
-  room.value ? i18nText(room.value.i18n, 'room_name', room.value.room_name) : ''
+  room.value ? roomDisplayName(room.value) : ''
 ));
 
 const roomMembers = computed(() => {

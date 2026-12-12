@@ -110,6 +110,7 @@ const extremes = computed(() => pickExtremeDay(trendItems.value));
 
 const hasAnyData = computed(() => dimensionItems.value.length > 0);
 const scannedRows = computed(() => dimensionData.value?.rows_scanned ?? 0);
+const skippedRows = computed(() => dimensionData.value?.skipped?.rows ?? 0);
 
 const isEmpty = computed(() => (
   !isLoading.value && !errorMessage.value && !rangeError.value && !hasAnyData.value
@@ -285,6 +286,9 @@ const valleyLabel = computed(() => {
 });
 
 function itemLabel(item: TokenUsageItem): string {
+  if (typeof item.label === 'string' && item.label.trim()) {
+    return item.label;
+  }
   if (typeof item.key === 'string' && item.key) {
     return item.key;
   }
@@ -402,7 +406,7 @@ function barWidth(item: TokenUsageItem): string {
         <p class="mx-empty">{{ t('settings.tokenUsage.empty.title') }}</p>
         <p class="mx-empty mx-empty--sub">
           {{ emptyReason === 'noRows-but-skipped'
-            ? t('settings.tokenUsage.empty.skipped', { rows: formatExactCount(scannedRows, currentLocale), skipped: formatExactCount(scannedRows, currentLocale) })
+            ? t('settings.tokenUsage.empty.skipped', { rows: formatExactCount(scannedRows, currentLocale), skipped: formatExactCount(skippedRows, currentLocale) })
             : t('settings.tokenUsage.empty.noRows') }}
         </p>
         <p class="mx-empty mx-empty--sub">{{ t('settings.tokenUsage.empty.hint') }}</p>
@@ -438,12 +442,18 @@ function barWidth(item: TokenUsageItem): string {
     <section v-if="!isLoading && !errorMessage && trendItems.length" class="mx-card mx-card--chart">
       <h4 class="mx-card__title">{{ t('settings.tokenUsage.chart.title') }}</h4>
       <div class="mx-chart-wrap">
-        <TokenUsageTrendChart :items="trendItems" :max-axis-labels="5" />
+        <TokenUsageTrendChart
+          :items="trendItems"
+          :highlight-key="extremes.peak ? String(extremes.peak.key) : null"
+          :max-axis-labels="5"
+        />
       </div>
       <p class="mx-card__meta">
         {{ t('settings.tokenUsage.chart.peak', { label: peakLabel, value: formatExactCount(extremes.peak?.total_tokens ?? 0, currentLocale) }) }}
-        ·
-        {{ t('settings.tokenUsage.chart.valley', { label: valleyLabel, value: formatExactCount(extremes.valley?.total_tokens ?? 0, currentLocale) }) }}
+        <template v-if="extremes.valley">
+          ·
+          {{ t('settings.tokenUsage.chart.valley', { label: valleyLabel, value: formatExactCount(extremes.valley.total_tokens, currentLocale) }) }}
+        </template>
       </p>
     </section>
 

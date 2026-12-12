@@ -139,6 +139,8 @@ const mcpPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 const rolesPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 const skillsPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 const teamsPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
+const resourcesPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
+const maintenancePanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 
 const effectivePanelTitle = computed(() => subPanelTitle.value || panelTitle.value);
 
@@ -169,6 +171,12 @@ function handleTopBack(): void {
     return;
   }
   if (panel.value === 'teams' && teamsPanelRef.value?.handleBack?.()) {
+    return;
+  }
+  if (panel.value === 'resources' && resourcesPanelRef.value?.handleBack?.()) {
+    return;
+  }
+  if (panel.value === 'maintenance' && maintenancePanelRef.value?.handleBack?.()) {
     return;
   }
   closePanel();
@@ -589,15 +597,15 @@ onMounted(async () => {
       </template>
 
       <template v-else-if="panel === 'skills'">
-        <SkillsPanel ref="skillsPanelRef" @subpage-title="subPanelTitle = $event" />
+        <SkillsPanel ref="skillsPanelRef" :show-inline-back="false" @subpage-title="subPanelTitle = $event" />
       </template>
 
       <template v-else-if="panel === 'resources'">
-        <ResourcesPanel @notify="showNotice" />
+        <ResourcesPanel ref="resourcesPanelRef" @notify="showNotice" />
       </template>
 
       <template v-else-if="panel === 'maintenance'">
-        <MaintenancePanel @notify="showNotice" />
+        <MaintenancePanel ref="maintenancePanelRef" @notify="showNotice" />
       </template>
 
       <template v-else-if="panel === 'account'">
