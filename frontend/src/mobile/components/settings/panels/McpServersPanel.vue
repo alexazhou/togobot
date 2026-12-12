@@ -26,6 +26,7 @@ import {
   setMcpServerEnabled,
   type McpServerEntry,
 } from '../../../../api';
+import MobileInlineConfirm from '../MobileInlineConfirm.vue';
 import SettingsSection from '../SettingsSection.vue';
 import SettingsToggle from '../SettingsToggle.vue';
 
@@ -463,13 +464,14 @@ onMounted(() => {
       <!-- 编辑态底部独立危险操作区 -->
       <SettingsSection v-if="view.kind === 'form' && view.entry !== null">
         <div class="mx-panel-block">
-          <template v-if="pendingDeleteName === form.name">
-            <p class="mx-panel-note">{{ t('settings.mcpServers.mcpServersDeleteConfirm', { name: form.name }) }}</p>
-            <button type="button" class="mx-cell-action mx-cell-action--danger" data-test="delete-confirm" @click="confirmDelete()">
-              {{ t('common.confirm') }}
-            </button>
-            <button type="button" class="mx-cell-action" @click="pendingDeleteName = null">{{ t('common.cancel') }}</button>
-          </template>
+          <MobileInlineConfirm
+            v-if="pendingDeleteName === form.name"
+            tone="danger"
+            confirm-data-test="delete-confirm"
+            :message="t('settings.mcpServers.mcpServersDeleteConfirm', { name: form.name })"
+            @confirm="confirmDelete()"
+            @cancel="pendingDeleteName = null"
+          />
           <button
             v-else
             type="button"

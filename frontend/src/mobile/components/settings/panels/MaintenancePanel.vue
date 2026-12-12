@@ -21,6 +21,7 @@ import { teams } from '../../../../teamStore';
 import type { TeamSummary } from '../../../../types';
 import { displayName } from '../../../../utils';
 import { saveTextFile } from '../../../../utils/platform';
+import MobileInlineConfirm from '../MobileInlineConfirm.vue';
 import SettingsCheckPicker from '../SettingsCheckPicker.vue';
 import SettingsSection from '../SettingsSection.vue';
 
@@ -152,16 +153,14 @@ defineExpose({ handleBack });
             {{ backingUp ? t('settings.maintenance.backingUp') : t('settings.maintenance.backupButton') }}
           </button>
         </template>
-        <template v-else>
-          <!-- 内联二次确认：把「确认了什么」写在按钮上方，不靠记忆 -->
-          <p class="mx-panel-note">{{ t('settings.maintenance.backupConfirmMsg') }}</p>
-          <button type="button" class="mx-cell-action mx-cell-action--primary" :disabled="backingUp" @click="confirmBackup">
-            {{ backingUp ? t('settings.maintenance.backingUp') : t('settings.maintenance.backupConfirmBtn') }}
-          </button>
-          <button type="button" class="mx-cell-action" :disabled="backingUp" @click="backupConfirming = false">
-            {{ t('common.cancel') }}
-          </button>
-        </template>
+        <MobileInlineConfirm
+          v-else
+          :message="t('settings.maintenance.backupConfirmMsg')"
+          :confirm-label="backingUp ? t('settings.maintenance.backingUp') : t('settings.maintenance.backupConfirmBtn')"
+          :busy="backingUp"
+          @confirm="confirmBackup"
+          @cancel="backupConfirming = false"
+        />
       </div>
     </SettingsSection>
 

@@ -6,6 +6,7 @@ import type { MessageInfo, RoomMemberProfile } from '../../types';
 import { bubbleSide, displayName, formatTime } from '../../utils';
 import MarkdownContent from '../ui/MarkdownContent.vue';
 import ChatImageGrid from './ChatImageGrid.vue';
+import ChatWorkingIndicator from './ChatWorkingIndicator.vue';
 import ImageLightbox from './ImageLightbox.vue';
 import { createResizeObserver, useResizeObserver } from '../../composables/useResizeObserver';
 import PendingMessageDock from './pending/PendingMessageDock.vue';
@@ -492,31 +493,16 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <div
+    <ChatWorkingIndicator
       v-if="workingAgent"
-      class="working-indicator working-indicator--clickable"
-      :class="{
-        'working-indicator--dock-bottom': shouldDockWorkingIndicator,
-        'working-indicator--above-queue': isWorkingAboveQueue,
-      }"
-      role="button"
-      tabindex="0"
-      @click="emit('clickWorkingAgent', workingAgent.id)"
-      @keydown.enter="emit('clickWorkingAgent', workingAgent.id)"
-    >
-      <img
-        class="working-indicator-avatar"
-        :src="getAgentAvatarUrl(workingAgent.name)"
-        :alt="`${displayName(workingAgent)} avatar`"
-      />
-      <span class="working-indicator-text">{{ t('chat.processing', { name: displayName(workingAgent) }) }}</span>
-      <span class="working-indicator-dots">
-        <span class="dot"></span>
-        <span class="dot"></span>
-        <span class="dot"></span>
-      </span>
-      <i class="fa-solid fa-chevron-right working-indicator-icon"></i>
-    </div>
+      variant="stream"
+      :agent-id="workingAgent.id"
+      :name="displayName(workingAgent)"
+      :avatar-url="getAgentAvatarUrl(workingAgent.name)"
+      :dock-bottom="shouldDockWorkingIndicator"
+      :above-queue="isWorkingAboveQueue"
+      @click="emit('clickWorkingAgent', $event)"
+    />
 
     <PendingMessageDock
       v-if="pendingItems.length"
@@ -751,103 +737,5 @@ onBeforeUnmount(() => {
   max-width: 100%;
   font-size: 0.72rem;
   line-height: 1.45;
-}
-
-:global(html.bp-compact) .working-indicator {
-  padding: 10px 8px;
-  font-size: 0.76rem;
-}
-
-.working-indicator {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  color: var(--text-secondary);
-  font-size: 0.78rem;
-  animation: fade-in 0.25s ease-out;
-}
-
-.working-indicator--dock-bottom {
-  margin-top: auto;
-}
-
-/* 紧挨着待读队列上方时，这一行和队列卡是同一个「底部状态簇」，不是两条互不相干的
-   消息。默认间距由两段拼成：列表 14px 的 flex gap + 队列卡自身 8px 上内边距 = 22px，
-   读起来像断了两截。这里吃掉 12px，留 10px 让它们成一个整体。 */
-.working-indicator--above-queue {
-  margin-bottom: -12px;
-}
-
-.working-indicator--clickable {
-  cursor: pointer;
-  border-radius: 8px;
-  transition: background 0.15s ease;
-}
-
-.working-indicator--clickable:hover {
-  background: color-mix(in srgb, var(--border-default) 20%, transparent);
-}
-
-.working-indicator-avatar {
-  width: 24px;
-  height: 24px;
-  box-sizing: border-box;
-  border-radius: 6px;
-  object-fit: contain;
-  flex-shrink: 0;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--border-strong) 30%, transparent);
-  background: color-mix(in srgb, var(--surface-elevated) 84%, var(--border-default) 16%);
-}
-
-.working-indicator-text {
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
-.working-indicator-dots {
-  display: inline-flex;
-  gap: 3px;
-  align-items: center;
-}
-
-.working-indicator-dots .dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--text-secondary);
-  animation: dot-pulse 1.4s infinite ease-in-out;
-}
-
-.working-indicator-dots .dot:nth-child(2) {
-  animation-delay: 0.2s;
-}
-
-.working-indicator-dots .dot:nth-child(3) {
-  animation-delay: 0.4s;
-}
-
-.working-indicator-icon {
-  margin-left: 6px;
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  opacity: 0.75;
-  transition: opacity 0.15s ease, color 0.15s ease, transform 0.15s ease;
-}
-
-.working-indicator--clickable:hover .working-indicator-icon {
-  opacity: 1;
-  color: var(--text-primary);
-  transform: translateX(2px);
-}
-
-@keyframes dot-pulse {
-  0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
-  40% { opacity: 1; transform: scale(1); }
-}
-
-@keyframes fade-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 </style>

@@ -89,7 +89,7 @@ describe('MobileMessageList 图片（#528）', () => {
     expect(cells).toHaveLength(3);
 
     await cells[0].trigger('click');
-    const preview = wrapper.find('[data-testid="mobile-image-preview"]');
+    const preview = wrapper.find('[data-testid="chat-image-lightbox"]');
     expect(preview.exists()).toBe(true);
     expect(preview.find('.mx-image-preview__counter').text()).toBe('1 / 3');
 

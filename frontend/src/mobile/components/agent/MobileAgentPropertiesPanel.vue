@@ -12,14 +12,14 @@ import {
 import {
   avatarIndexFromRef,
   avatarUrlByIndex,
-  buildBuiltinAvatarRef,
   getAgentAvatarUrl,
-  listAvatarUrls,
   normalizeAvatarRef,
 } from '../../../avatar';
 import type { AgentDetail, AvailableModelOption, ModelSlotOption } from '../../../types';
 import { buildModelPickerOptions } from '../../../utils/modelPickerOptions';
+import MobileAvatarPicker from '../settings/MobileAvatarPicker.vue';
 import SettingsCheckPicker, { type CheckPickerOption } from '../settings/SettingsCheckPicker.vue';
+import SettingsMultiCheckPicker from '../settings/SettingsMultiCheckPicker.vue';
 import SettingsSection from '../settings/SettingsSection.vue';
 import { agentCardTabLabelKey } from './agentCardView';
 
@@ -50,8 +50,6 @@ const subview = ref<PropsSubview>(null);
 const saving = ref(false);
 const saveError = ref('');
 const saveSuccess = ref('');
-
-const avatarOptions = listAvatarUrls();
 
 function syncFromAgent(agent: AgentDetail | null): void {
   saveError.value = '';
@@ -292,88 +290,36 @@ async function handleSave(): Promise<void> {
     />
 
     <!-- 二级子页：工具多选 -->
-    <div v-else-if="subview === 'tools'" class="mx-stack">
-      <SettingsSection :title="t('agent.allowTools')">
-        <button
-          v-for="tool in availableTools"
-          :key="tool.name"
-          type="button"
-          class="mx-menu-row mx-pick-row"
-          @click="toggleTool(tool.name)"
-        >
-          <span class="mx-menu-row__main">
-            <span class="mx-menu-row__label">{{ tool.name }}</span>
-            <span v-if="tool.category" class="mx-menu-row__sub">{{ tool.category }}</span>
-          </span>
-          <span class="mx-menu-row__right">
-            <span v-if="selectedTools.includes(tool.name)" class="mx-check-mark">✓</span>
-          </span>
-        </button>
-        <p v-if="availableTools.length === 0" class="mx-hint">{{ t('common.none') }}</p>
-        <button type="button" class="mx-cell-action mx-cell-action--primary" @click="subview = null">
-          {{ t('common.confirm') }}
-        </button>
-      </SettingsSection>
-    </div>
+    <SettingsMultiCheckPicker
+      v-else-if="subview === 'tools'"
+      :title="t('agent.allowTools')"
+      :options="availableTools.map((tool) => ({ value: tool.name, label: tool.name, sub: tool.category }))"
+      :model-value="selectedTools"
+      @toggle="toggleTool"
+      @confirm="subview = null"
+    />
 
     <!-- 二级子页：技能多选 -->
-    <div v-else-if="subview === 'skills'" class="mx-stack">
-      <SettingsSection :title="t('agent.skills')">
-        <button
-          v-for="skill in availableSkills"
-          :key="skill.name"
-          type="button"
-          class="mx-menu-row mx-pick-row"
-          @click="toggleSkill(skill.name)"
-        >
-          <span class="mx-menu-row__main">
-            <span class="mx-menu-row__label">{{ skill.name }}</span>
-            <span class="mx-menu-row__sub">
-              {{ skill.is_builtin ? t('agent.builtinSkill') : t('agent.userSkill') }}
-            </span>
-          </span>
-          <span class="mx-menu-row__right">
-            <span v-if="selectedSkills.includes(skill.name)" class="mx-check-mark">✓</span>
-          </span>
-        </button>
-        <p v-if="availableSkills.length === 0" class="mx-hint">{{ t('common.none') }}</p>
-        <button type="button" class="mx-cell-action mx-cell-action--primary" @click="subview = null">
-          {{ t('common.confirm') }}
-        </button>
-      </SettingsSection>
-    </div>
+    <SettingsMultiCheckPicker
+      v-else-if="subview === 'skills'"
+      :title="t('agent.skills')"
+      :options="availableSkills.map((skill) => ({
+        value: skill.name,
+        label: skill.name,
+        sub: skill.is_builtin ? t('agent.builtinSkill') : t('agent.userSkill'),
+      }))"
+      :model-value="selectedSkills"
+      @toggle="toggleSkill"
+      @confirm="subview = null"
+    />
 
     <!-- 二级子页：头像选择 -->
-    <div v-else-if="subview === 'avatar'" class="mx-stack">
-      <SettingsSection :title="t('agent.avatarSectionTitle')">
-        <button
-          type="button"
-          class="mx-menu-row mx-pick-row"
-          @click="selectedAvatar = null; saveSuccess = ''; subview = null"
-        >
-          <span class="mx-menu-row__main">
-            <span class="mx-menu-row__label">{{ t('common.auto') }}</span>
-          </span>
-          <span class="mx-menu-row__right">
-            <span v-if="selectedAvatar === null" class="mx-check-mark">✓</span>
-          </span>
-        </button>
-        <div class="mx-avatar-grid">
-          <button
-            v-for="item in avatarOptions"
-            :key="item.index"
-            type="button"
-            class="mx-avatar-grid__item"
-            :class="{ 'mx-avatar-grid__item--active': avatarIndexFromRef(selectedAvatar) === item.index }"
-            :aria-label="String(item.index)"
-            @click="selectedAvatar = buildBuiltinAvatarRef(item.index); saveSuccess = ''; subview = null"
-          >
-            <img :src="item.url" :alt="String(item.index)" width="44" height="44" loading="lazy" />
-          </button>
-        </div>
-        <button type="button" class="mx-cell-action" @click="subview = null">{{ t('common.cancel') }}</button>
-      </SettingsSection>
-    </div>
+    <MobileAvatarPicker
+      v-else-if="subview === 'avatar'"
+      :model-value="selectedAvatar"
+      @select="selectedAvatar = $event; saveSuccess = ''; subview = null"
+      @cancel="subview = null"
+    />
 
     <!-- 主视图 -->
     <template v-else>
@@ -501,33 +447,6 @@ async function handleSave(): Promise<void> {
 }
 
 .mx-props__avatar {
-  border-radius: 8px;
-  object-fit: cover;
-}
-
-.mx-avatar-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
-  gap: 8px;
-  padding: 12px 14px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.mx-avatar-grid__item {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px;
-  border: 2px solid transparent;
-  border-radius: 12px;
-  background: var(--surface-panel-muted);
-}
-
-.mx-avatar-grid__item--active {
-  border-color: var(--accent);
-}
-
-.mx-avatar-grid__item img {
   border-radius: 8px;
   object-fit: cover;
 }

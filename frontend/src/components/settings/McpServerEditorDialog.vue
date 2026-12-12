@@ -6,7 +6,7 @@ import CustomSelect from '../ui/CustomSelect.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 import FormField from '../ui/FormField.vue';
 import InfoTooltip from '../ui/InfoTooltip.vue';
-import McpCredentialSection from './McpCredentialSection.vue';
+import KeyValueMapEditorModal from './KeyValueMapEditorModal.vue';
 
 export interface McpServerFormPayload {
   name: string;
@@ -189,9 +189,16 @@ defineExpose({ openCreate, openEdit, close: closeDialog });
       </FormField>
     </div>
 
-    <McpCredentialSection
-      :layer="credentialLayer"
+    <KeyValueMapEditorModal
       :entries="credentialLayer === 'env' ? env : headers"
+      :title="credentialLayer === 'env' ? t('settings.mcpServers.mcpServersEnvTitle') : t('settings.mcpServers.mcpServersCredentials')"
+      :eyebrow="t('settings.mcpServers.mcpServersCredentialsEyebrow')"
+      :empty-text="t('settings.mcpServers.mcpServersCredentialsEmpty')"
+      :key-label="credentialLayer === 'env' ? t('settings.mcpServers.mcpServersEnvKeyLabel') : t('settings.mcpServers.mcpServersHeaderKeyLabel')"
+      :value-label="t('settings.mcpServers.mcpServersValueLabel')"
+      :add-label="t('settings.mcpServers.mcpServersCredentialsAdd')"
+      mask-strategy="prefix-token"
+      :z-index="90"
       @save="credentialLayer === 'env' ? (env = $event) : (headers = $event)"
     />
 

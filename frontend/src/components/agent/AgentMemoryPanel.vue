@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getAgentMemories } from '../../api';
-import { subscribeRealtimeEvents } from '../../realtime/wsClient';
+import {
+  MEMORY_STAR_SUMMARY_LIMIT,
+  MEMORY_STAR_TOTAL_LIMIT as STAR_TOTAL_LIMIT,
+  useAgentMemories,
+} from '../../composables/useAgentMemories';
 import { formatBackendDateTime } from '../../utils';
 import type { AgentMemory } from '../../types';
 import ErrorBanner from '../ui/ErrorBanner.vue';
@@ -29,38 +32,32 @@ const { t } = useI18n();
 
 type MemoryFilter = 'active' | 'archived' | 'all';
 
-const memories = ref<AgentMemory[]>([]);
-const loading = ref(false);
-const errorMessage = ref('');
 const filter = ref<MemoryFilter>('active');
 /** 展开正文的记忆 id 集合（卡片内原地展开，不弹二级窗口）。 */
 const expandedIds = ref<Set<number>>(new Set());
-let requestToken = 0;
 
-const STAR_TOTAL_LIMIT = 12;
-const STAR_SUMMARY_LIMIT = 6;
-
-/**
- * 前端也按「活跃」过滤统计，而不是简单数 `star_level !== 'none'`：
- * 归档记忆虽然后端已经强制剥离星标，但历史数据或异常路径下仍可能残留星标值，
- * 这里按业务口径（归档不占额度）再兜一层，避免统计数字与后端配额判断打架。
- */
-const starredStats = computed(() => {
-  const active = memories.value.filter((memory) => memory.status === 'active');
-  const summary = active.filter((memory) => memory.star_level === 'summary').length;
-  const title = active.filter((memory) => memory.star_level === 'title').length;
-  return { total: summary + title, summary };
+const {
+  memories,
+  loading,
+  errorMessage,
+  starredStats,
+  activeCount,
+  archivedCount,
+} = useAgentMemories({
+  agentId: () => props.agentId,
+  enabled: () => props.open,
+  onError: () => t('agent.memoryLoadFailed'),
+  onReset: () => {
+    expandedIds.value = new Set();
+  },
 });
 
 const starUsageLabel = computed(() => t('agent.memoryStarUsage', {
   total: starredStats.value.total,
   totalLimit: STAR_TOTAL_LIMIT,
   summary: starredStats.value.summary,
-  summaryLimit: STAR_SUMMARY_LIMIT,
+  summaryLimit: MEMORY_STAR_SUMMARY_LIMIT,
 }));
-
-const activeCount = computed(() => memories.value.filter((memory) => memory.status === 'active').length);
-const archivedCount = computed(() => memories.value.filter((memory) => memory.status === 'archived').length);
 
 const visibleMemories = computed(() => {
   if (filter.value === 'archived') {
@@ -78,88 +75,12 @@ const memoryCountLabel = computed(() => t('agent.memoryCount', { count: visibleM
 const emptyLabel = computed(() => t('agent.noMemories'));
 
 watch(
-  () => [visibleMemories.value.length] as const,
-  () => {
-    emit('count-change', visibleMemories.value.length);
+  () => [props.open, props.agentId, visibleMemories.value.length] as const,
+  ([open, agentId, len]) => {
+    emit('count-change', !open || agentId === null ? 0 : len);
   },
   { immediate: true },
 );
-
-async function loadMemories(): Promise<void> {
-  if (!props.open || props.agentId === null) {
-    memories.value = [];
-    errorMessage.value = '';
-    loading.value = false;
-    expandedIds.value = new Set();
-    emit('count-change', 0);
-    return;
-  }
-
-  const token = ++requestToken;
-  loading.value = true;
-  errorMessage.value = '';
-
-  try {
-    // 一次拉全量（含归档）在前端筛：切 tab 不重发请求，也不会出现切换瞬间的空窗。
-    const next = await getAgentMemories(props.agentId, true);
-    if (token !== requestToken) {
-      return;
-    }
-    memories.value = next;
-  } catch (error) {
-    if (token !== requestToken) {
-      return;
-    }
-    errorMessage.value = t('agent.memoryLoadFailed');
-    console.error(error);
-  } finally {
-    if (token === requestToken) {
-      loading.value = false;
-    }
-  }
-}
-
-watch(
-  () => [props.open, props.agentId] as const,
-  () => {
-    // `agentId` 变化时清空展开状态：id 是对应旧 Agent 的，留着会误展开新 Agent 的同 id 记忆。
-    expandedIds.value = new Set();
-    loadMemories().catch(console.error);
-  },
-  { immediate: true },
-);
-
-/**
- * 跟随 WS 推送重拉：Agent 在对话里调 memory_create / memory_update 后，
- * 后端只推一条「某某的记忆变了」，列表数据仍需自己再取一次。
- *
- * 面板是 `v-show` 不销毁、弹窗开着时上面的 watch 不会触发，所以必须在这里
- * 单独订阅——否则用户会看到旧列表，只能关掉弹窗重开才刷新（原本的缺陷）。
- * 只认本面板对应的 agent，别的 Agent 变更不打扰这次请求。
- */
-let unsubscribeMemoryEvents: (() => void) | null = null;
-watch(
-  () => [props.open, props.agentId] as const,
-  ([open, agentId]) => {
-    unsubscribeMemoryEvents?.();
-    unsubscribeMemoryEvents = null;
-    if (!open || agentId === null) {
-      return;
-    }
-    unsubscribeMemoryEvents = subscribeRealtimeEvents((event) => {
-      if (event.type !== 'agent_memory_changed' || event.agentId !== agentId) {
-        return;
-      }
-      loadMemories().catch(console.error);
-    });
-  },
-  { immediate: true },
-);
-
-onBeforeUnmount(() => {
-  unsubscribeMemoryEvents?.();
-  unsubscribeMemoryEvents = null;
-});
 
 function toggleExpanded(id: number): void {
   const next = new Set(expandedIds.value);

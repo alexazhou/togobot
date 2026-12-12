@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n';
 import type { LlmModelConfig, LlmContextConfig } from '../../types';
 import ContextConfigSection from './ContextConfigSection.vue';
 import ExtraParamsConfigSection from './ExtraParamsConfigSection.vue';
-import HeadersConfigSection from './HeadersConfigSection.vue';
+import KeyValueMapEditorModal from './KeyValueMapEditorModal.vue';
+import CollapsibleCard from '../ui/CollapsibleCard.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 import FormField from '../ui/FormField.vue';
 
@@ -236,23 +237,28 @@ defineExpose({ openCreate, openEdit });
           </div>
         </FormField>
 
-        <section class="advanced-card">
-          <button type="button" class="advanced-toggle" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
-            <div>
-              <p class="advanced-eyebrow">Advanced</p>
-              <strong>{{ t('settings.models.advanced') }}</strong>
-            </div>
-            <span class="advanced-toggle__state">{{ advancedOpen ? t('common.collapse') : t('common.expand') }}</span>
-          </button>
-
-          <div v-if="advancedOpen" class="advanced-grid">
+        <CollapsibleCard
+          v-model:open="advancedOpen"
+          eyebrow="Advanced"
+          :title="t('settings.models.advanced')"
+        >
+          <div class="advanced-grid">
             <ContextConfigSection
               :config="contextConfigForComponent"
               @save="handleContextConfigSave"
             />
 
-            <HeadersConfigSection
-              :headers="form.extra_headers"
+            <KeyValueMapEditorModal
+              :entries="form.extra_headers"
+              :title="t('settings.headersConfig.title')"
+              :eyebrow="t('settings.headersConfig.eyebrow')"
+              :empty-text="t('settings.headersConfig.empty')"
+              :key-label="t('settings.headersConfig.keyLabel')"
+              :value-label="t('settings.headersConfig.valueLabel')"
+              :key-placeholder="t('settings.headersConfig.keyPlaceholder')"
+              :value-placeholder="t('settings.headersConfig.valuePlaceholder')"
+              :add-label="t('settings.headersConfig.add')"
+              mask-strategy="sensitive-headers"
               @save="handleHeadersConfigSave"
             />
 
@@ -263,7 +269,7 @@ defineExpose({ openCreate, openEdit });
               @save="handleExtraParamsSave"
             />
           </div>
-        </section>
+        </CollapsibleCard>
 
         <template #footer-trailing>
       <button type="button" class="secondary-button" @click="closeDialog">{{ t('common.cancel') }}</button>
@@ -273,7 +279,6 @@ defineExpose({ openCreate, openEdit });
 </template>
 
 <style scoped>
-.advanced-eyebrow { margin: 0; color: var(--accent); text-transform: uppercase; letter-spacing: 0.14em; font-size: 0.68rem; }
 .input-types { display: flex; flex-wrap: wrap; gap: 16px; }
 .input-type-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; color: var(--muted); font-size: 0.88rem; cursor: pointer; user-select: none; transition: color 0.2s; }
 .input-type-chip:hover:not(.disabled) { color: var(--text-strong); }
@@ -281,9 +286,5 @@ defineExpose({ openCreate, openEdit });
 .input-type-chip.disabled { opacity: 0.5; cursor: not-allowed; }
 .input-type-chip input { accent-color: var(--accent); width: 16px; height: 16px; cursor: pointer; margin: 0; }
 .input-type-chip.disabled input { cursor: not-allowed; }
-.advanced-card { border: 1px solid var(--panel-border); border-radius: 12px; padding: 12px; }
-.advanced-toggle { display: flex; width: 100%; justify-content: space-between; align-items: center; background: transparent; border: none; padding: 0; cursor: pointer; text-align: left; }
-.advanced-toggle strong { color: var(--text-strong); font-size: 0.9rem; }
-.advanced-toggle__state { color: var(--muted); font-size: 0.8rem; }
-.advanced-grid { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--panel-border); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.advanced-grid { padding-top: 12px; border-top: 1px solid var(--panel-border); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 </style>

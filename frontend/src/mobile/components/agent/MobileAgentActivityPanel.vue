@@ -1,13 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { escalateMessageToImmediate, getAgentActivitiesPage, superviseAgent } from '../../../api';
+import { superviseAgent } from '../../../api';
 import AgentActivityItem from '../../../components/agent/AgentActivityItem.vue';
 import PendingMessageDock from '../../../components/chat/pending/PendingMessageDock.vue';
-import { useAgentPendingMessages } from '../../../composables/useAgentPendingMessages';
-import { useStickToBottom } from '../../../composables/useStickToBottom';
-import { useAgentActivities } from '../../../realtime/selectors';
-import type { AgentActivity } from '../../../types';
+import { useAgentActivityFeed } from '../../../composables/useAgentActivityFeed';
 import MobileChatComposer from '../chat/MobileChatComposer.vue';
 import {
   describeRejectedImages,
@@ -15,7 +12,6 @@ import {
   useChatImageAttachments,
 } from '../../../composables/useChatImageAttachments';
 import SettingsSection from '../settings/SettingsSection.vue';
-import { hasMoreActivities } from './agentCardView';
 
 /**
  * 手机端「运行活动」面板（#514）。
@@ -39,13 +35,6 @@ const PAGE_SIZE = 20;
 
 const listRef = ref<HTMLElement | null>(null);
 const contentRef = ref<HTMLElement | null>(null);
-const activities = ref<AgentActivity[]>([]);
-const realtimeActivities = useAgentActivities(() => props.agentId);
-const loading = ref(false);
-const loadingMore = ref(false);
-const failed = ref(false);
-const hasMore = ref(false);
-let lastScrollTop = 0;
 
 const superviseDraft = ref('');
 const supervising = ref(false);
@@ -69,119 +58,26 @@ function handleRetryImage(localId: string): void {
   void superviseImages.retryUpload(currentTeamId, localId);
 }
 
-const stickToBottom = useStickToBottom();
-
-const pendingState = useAgentPendingMessages({
+const {
+  visibleActivities,
+  loading,
+  loadingOlder: loadingMore,
+  failed,
+  pendingItems,
+  escalatingPendingIds,
+  notifyControlRoom,
+  reload: load,
+  handleScroll,
+  handlePendingEscalate,
+  scrollToBottom,
+} = useAgentActivityFeed({
   agentId: () => props.agentId,
   teamId: () => props.teamId ?? null,
-  open: () => true,
+  pageSize: PAGE_SIZE,
+  listRef,
+  contentRef,
+  onError: () => t('agent.loadFailed'),
 });
-const pendingItems = pendingState.pendingItems;
-const escalatingPendingIds = ref<number[]>([]);
-
-watch(
-  () => pendingItems.value.length,
-  () => {
-    stickToBottom.notifyContentChanged();
-  },
-  { flush: 'post' },
-);
-
-/** 合并 HTTP 快照与 WS 实时推送，后写入的实时数据覆盖同 id 旧快照；按 id 升序排列（与 PC 一致）。 */
-const visibleActivities = computed(() => {
-  const merged = new Map<number, AgentActivity>();
-  for (const activity of activities.value) {
-    merged.set(activity.id, activity);
-  }
-  for (const activity of realtimeActivities.value) {
-    merged.set(activity.id, activity);
-  }
-  return [...merged.values()]
-    .filter((activity) => activity.activity_type !== 'agent_state')
-    .sort((left, right) => left.id - right.id);
-});
-
-const canLoadMore = computed(() => hasMoreActivities(hasMore.value, activities.value.length));
-
-async function load(): Promise<void> {
-  loading.value = true;
-  failed.value = false;
-  activities.value = [];
-  hasMore.value = false;
-  lastScrollTop = 0;
-  try {
-    const page = await getAgentActivitiesPage(props.agentId, { limit: PAGE_SIZE });
-    activities.value = [...page.activities].sort((left, right) => left.id - right.id);
-    hasMore.value = page.hasMore;
-    await nextTick();
-    stickToBottom.scrollToLatest();
-  } catch (error) {
-    failed.value = true;
-    console.error('[mobile][agent-card] activities load failed', error);
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function loadMore(): Promise<void> {
-  const oldest = activities.value[0];
-  const listEl = listRef.value;
-  if (!oldest || loadingMore.value || !canLoadMore.value) {
-    return;
-  }
-  const prevHeight = listEl?.scrollHeight ?? 0;
-  const prevScrollTop = listEl?.scrollTop ?? 0;
-  loadingMore.value = true;
-  try {
-    const page = await getAgentActivitiesPage(props.agentId, {
-      limit: PAGE_SIZE,
-      beforeId: oldest.id,
-    });
-    const seen = new Set(activities.value.map((item) => item.id));
-    const older = page.activities.filter((item) => !seen.has(item.id));
-    if (older.length > 0) {
-      activities.value = [...older, ...activities.value].sort((left, right) => left.id - right.id);
-      await nextTick();
-      if (listEl && listRef.value === listEl) {
-        listEl.scrollTop = listEl.scrollHeight - prevHeight + prevScrollTop;
-        lastScrollTop = listEl.scrollTop;
-      }
-    }
-    hasMore.value = page.hasMore;
-  } catch (error) {
-    console.error('[mobile][agent-card] activities load more failed', error);
-  } finally {
-    loadingMore.value = false;
-  }
-}
-
-function handleScroll(): void {
-  const listEl = listRef.value;
-  if (!listEl) {
-    return;
-  }
-  const currentScrollTop = listEl.scrollTop;
-  const scrollingUp = currentScrollTop < lastScrollTop;
-  lastScrollTop = currentScrollTop;
-  if (scrollingUp && currentScrollTop <= 24) {
-    void loadMore();
-  }
-}
-
-async function handlePendingEscalate(dbId: number): Promise<void> {
-  const roomId = pendingState.controlRoomId.value;
-  if (roomId === null || escalatingPendingIds.value.includes(dbId)) {
-    return;
-  }
-  escalatingPendingIds.value = [...escalatingPendingIds.value, dbId];
-  try {
-    await escalateMessageToImmediate(roomId, dbId);
-  } catch (error) {
-    console.error(error);
-  } finally {
-    escalatingPendingIds.value = escalatingPendingIds.value.filter((id) => id !== dbId);
-  }
-}
 
 async function sendSupervise(): Promise<void> {
   const text = superviseDraft.value.trim();
@@ -204,10 +100,9 @@ async function sendSupervise(): Promise<void> {
     superviseDraft.value = '';
     superviseImages.clear();
     if (result && typeof result.room_id === 'number') {
-      pendingState.notifyControlRoom(result.room_id);
+      notifyControlRoom(result.room_id);
     }
-    await nextTick();
-    stickToBottom.scrollToLatest();
+    await scrollToBottom();
   } catch (error) {
     superviseError.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -215,21 +110,10 @@ async function sendSupervise(): Promise<void> {
   }
 }
 
-watch(
-  () => [listRef.value, contentRef.value] as const,
-  ([listEl, contentEl]) => {
-    stickToBottom.bind(listEl ?? null, contentEl ?? null);
-  },
-  { flush: 'post', immediate: true },
-);
-
 onBeforeUnmount(() => {
   // 预览用的 blob: 地址必须显式释放（#528 §4.1）。
   superviseImages.dispose();
 });
-
-onMounted(load);
-watch(() => props.agentId, () => void load());
 </script>
 
 <template>

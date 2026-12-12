@@ -7,8 +7,9 @@ import { seedAgentContextUsage } from '../../realtime/runtimeStore';
 import { useAgentContextUsage, useAgentStatus } from '../../realtime/selectors';
 import { displayName } from '../../utils';
 import type { AgentDetail } from '../../types';
+import AgentContainerPanel from '../../components/agent/AgentContainerPanel.vue';
+import AgentContextCapacityMeter from '../../components/agent/AgentContextCapacityMeter.vue';
 import MobileAgentActivityPanel from '../components/agent/MobileAgentActivityPanel.vue';
-import MobileAgentContainerPanel from '../components/agent/MobileAgentContainerPanel.vue';
 import MobileAgentMemoryPanel from '../components/agent/MobileAgentMemoryPanel.vue';
 import MobileAgentPropertiesPanel from '../components/agent/MobileAgentPropertiesPanel.vue';
 import MobileAgentTaskPanel from '../components/agent/MobileAgentTaskPanel.vue';
@@ -56,37 +57,6 @@ const subpageActive = computed(() => memoryDetailOpen.value || Boolean(propsDeta
 
 const runtimeStatus = useAgentStatus(() => props.agentId);
 const contextUsage = useAgentContextUsage(() => props.agentId);
-
-const contextVisible = computed(() => props.agentId > 0 && contextUsage.value !== null);
-
-const contextWidthPercent = computed(() => {
-  if (!contextUsage.value) {
-    return 0;
-  }
-  return Math.min(100, Math.max(0, contextUsage.value.ratio * 100));
-});
-
-const contextTriggerPercent = computed(() => {
-  if (!contextUsage.value || contextUsage.value.limit_tokens <= 0) {
-    return null;
-  }
-  const percent = (contextUsage.value.compact_trigger_tokens / contextUsage.value.limit_tokens) * 100;
-  return Math.min(100, Math.max(0, percent));
-});
-
-const contextTier = computed<'normal' | 'warn' | 'danger'>(() => {
-  const usage = contextUsage.value;
-  if (!usage) {
-    return 'normal';
-  }
-  if (usage.used_tokens >= usage.compact_trigger_tokens) {
-    return 'danger';
-  }
-  if (usage.limit_tokens > 0 && usage.used_tokens >= usage.limit_tokens * 0.7) {
-    return 'warn';
-  }
-  return 'normal';
-});
 
 const displayAgentName = computed(() => (agent.value ? displayName(agent.value) : ''));
 const avatarUrl = computed(() => (agent.value?.name ? getAgentAvatarUrl(agent.value.name) : ''));
@@ -189,24 +159,13 @@ watch(
             </span>
           </span>
         </div>
-        <div
-          v-if="!subpageActive && contextVisible"
-          class="mx-agent-card__context-row"
-        >
-          <span class="mx-agent-card__context-label">{{ t('agent.contextUsage') }}</span>
-          <div
-            class="mx-agent-card__context-track"
-            :data-tier="contextTier"
-            aria-hidden="true"
-          >
-            <div class="mx-agent-card__context-fill" :style="{ width: `${contextWidthPercent}%` }" />
-            <div
-              v-if="contextTriggerPercent !== null"
-              class="mx-agent-card__context-trigger"
-              :style="{ left: `${contextTriggerPercent}%` }"
-            />
-          </div>
-        </div>
+        <AgentContextCapacityMeter
+          v-if="!subpageActive"
+          variant="compact-readonly"
+          :agent-id="agentId"
+          :usage="contextUsage"
+          :status="currentStatus"
+        />
       </div>
     </header>
 
@@ -249,7 +208,7 @@ watch(
           />
         </div>
         <div v-if="visitedTabs.includes('container')" v-show="activeTab === 'container'" role="tabpanel">
-          <MobileAgentContainerPanel :agent="agent" />
+          <AgentContainerPanel variant="cards" :agent="agent" />
         </div>
       </template>
     </div>
@@ -320,58 +279,6 @@ watch(
   color: var(--text-tertiary);
   font-size: 0.76rem;
   white-space: nowrap;
-}
-
-.mx-agent-card__context-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.mx-agent-card__context-label {
-  flex: 0 0 auto;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: var(--surface-chip);
-  font-size: 0.66rem;
-  line-height: 1.1;
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-
-.mx-agent-card__context-track {
-  position: relative;
-  flex: 0 1 96px;
-  min-width: 0;
-  height: 4px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: color-mix(in srgb, var(--text-secondary) 20%, transparent);
-  --meter-color: var(--accent, #6b8afd);
-}
-
-.mx-agent-card__context-track[data-tier='warn'] {
-  --meter-color: #f59e0b;
-}
-
-.mx-agent-card__context-track[data-tier='danger'] {
-  --meter-color: #ef4444;
-}
-
-.mx-agent-card__context-fill {
-  height: 100%;
-  background: var(--meter-color);
-  transition: width 300ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.mx-agent-card__context-trigger {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1.5px;
-  transform: translateX(-50%);
-  background: color-mix(in srgb, var(--text-secondary) 55%, transparent);
 }
 
 .mx-agent-tabs {

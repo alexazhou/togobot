@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import ChatMessageItem from './ChatMessageItem.vue';
-import MobileImagePreview from './MobileImagePreview.vue';
+import ImageLightbox from '../../../components/chat/ImageLightbox.vue';
 import { buildMessageRows, messageKey } from './messageRows';
 import { resolveSenderAvatarName } from './senderAvatarName';
 import type { MessageInfo } from '../../../types';
@@ -216,7 +216,7 @@ defineExpose({ scrollToBottom, isNearBottom });
       />
     </div>
 
-    <MobileImagePreview
+    <ImageLightbox
       v-if="previewOpen"
       :images="previewImages"
       :start-index="previewIndex"

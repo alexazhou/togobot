@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
-import MobileImagePreview from '../components/chat/MobileImagePreview.vue';
+import ImageLightbox from '../../components/chat/ImageLightbox.vue';
 import i18n from '../../i18n';
 
 /**
@@ -17,7 +17,7 @@ const images = [
 ];
 
 function mountPreview(startIndex = 0) {
-  return mount(MobileImagePreview, {
+  return mount(ImageLightbox, {
     props: { images, startIndex },
     global: { plugins: [i18n] },
   });
@@ -34,7 +34,7 @@ function styleBlockOf(file: string): string {
   return matched ? matched[1].replace(/\/\*[\s\S]*?\*\//g, '') : '';
 }
 
-const previewStyle = styleBlockOf('src/mobile/components/chat/MobileImagePreview.vue');
+const previewStyle = styleBlockOf('src/components/chat/ImageLightbox.vue');
 
 beforeEach(() => {
   document.body.innerHTML = '';
@@ -106,7 +106,7 @@ describe('mobile/components/chat/MobileImagePreview（#528）', () => {
   });
 
   it('单图时不渲染圆点', () => {
-    const wrapper = mount(MobileImagePreview, {
+    const wrapper = mount(ImageLightbox, {
       props: { images: [images[0]], startIndex: 0 },
       global: { plugins: [i18n] },
     });
@@ -121,13 +121,13 @@ describe('mobile/components/chat/MobileImagePreview（#528）', () => {
   });
 
   it('静态口径：横屏安全区左右留白、圆点 44×44 命中区', () => {
-    const root = previewStyle.match(/\.mx-image-preview\s*\{([^}]*)\}/)?.[1] ?? '';
+    const root = previewStyle.match(/\.chat-image-lightbox\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(root).toMatch(/var\(--mx-safe-left/);
     expect(root).toMatch(/var\(--mx-safe-right/);
     expect(root).toMatch(/env\(safe-area-inset-top/);
     expect(root).toMatch(/env\(safe-area-inset-bottom/);
 
-    const dot = previewStyle.match(/\.mx-image-preview__dot::after\s*\{([^}]*)\}/)?.[1] ?? '';
+    const dot = previewStyle.match(/\.chat-image-lightbox__dot::after\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(dot).toMatch(/width:\s*44px/);
     expect(dot).toMatch(/height:\s*44px/);
   });

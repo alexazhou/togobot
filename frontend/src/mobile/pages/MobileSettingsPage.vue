@@ -30,7 +30,7 @@ import SettingsRow from '../components/settings/SettingsRow.vue';
 import SettingsTeamCard from '../components/settings/SettingsTeamCard.vue';
 import SettingsThemeShortcut from '../components/settings/SettingsThemeShortcut.vue';
 import MobileBackButton from '../components/MobileBackButton.vue';
-import SettingsOptionGroup, { type SettingsOption } from '../components/settings/SettingsOptionGroup.vue';
+import SettingsCheckPicker, { type SettingsOption } from '../components/settings/SettingsCheckPicker.vue';
 import SettingsTeamList from '../components/settings/SettingsTeamList.vue';
 import SettingsAccountCard from '../components/settings/SettingsAccountCard.vue';
 import SettingsToast from '../components/settings/SettingsToast.vue';
@@ -513,7 +513,13 @@ onMounted(async () => {
       <!-- ── 二级层内容 ── -->
       <template v-if="panel === 'theme'">
         <SettingsSection :hint="t('settings.theme.hint')">
-          <SettingsOptionGroup :model-value="themeMode" :options="themeOptions" @select="chooseTheme" />
+          <SettingsCheckPicker
+            :model-value="themeMode"
+            :options="themeOptions"
+            :show-cancel="false"
+            prevent-reselect
+            @select="chooseTheme"
+          />
         </SettingsSection>
 
         <!-- #512：PC `appearance` 分区的两组预设（浅色 / 深色），写后端，跨端同源 -->
@@ -544,10 +550,12 @@ onMounted(async () => {
 
       <template v-else-if="panel === 'language'">
         <SettingsSection :hint="t('settings.language.hint')">
-          <SettingsOptionGroup
+          <SettingsCheckPicker
             :model-value="String(locale)"
             :options="languageOptions"
             :disabled="languageBusy"
+            :show-cancel="false"
+            prevent-reselect
             @select="chooseLanguage"
           />
         </SettingsSection>

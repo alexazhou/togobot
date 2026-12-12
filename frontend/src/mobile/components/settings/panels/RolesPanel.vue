@@ -25,6 +25,7 @@ import {
 } from '../../../../api';
 import type { RoleTemplateDetail, RoleTemplateSummary } from '../../../../types';
 import { displayName } from '../../../../utils';
+import MobileInlineConfirm from '../MobileInlineConfirm.vue';
 import SettingsSection from '../SettingsSection.vue';
 
 const emit = defineEmits<{
@@ -298,44 +299,24 @@ onMounted(() => {
             {{ t('common.back') }}
           </button>
 
-          <!-- 内联确认：把「确认的是什么」写在按钮上方 -->
-          <div v-if="confirming" class="mx-confirm" data-test="role-confirm">
-            <p class="mx-panel-note">
-              <template v-if="confirming === 'save'">{{ t('settings.roles.saveConfirmMsg') }}</template>
-              <template v-else-if="confirming === 'delete'">{{ t('settings.roles.deleteConfirmMsg', { name: currentDetail?.name || '' }) }}</template>
-              <template v-else>{{ t('settings.roles.cancelConfirmMsg') }}</template>
-            </p>
-            <button
-              v-if="confirming === 'save'"
-              type="button"
-              class="mx-cell-action mx-cell-action--primary"
-              data-test="role-confirm-ok"
-              @click="doSave()"
-            >
-              {{ t('common.save') }}
-            </button>
-            <button
-              v-else-if="confirming === 'delete'"
-              type="button"
-              class="mx-cell-action mx-cell-action--danger"
-              data-test="role-confirm-ok"
-              @click="doDelete()"
-            >
-              {{ t('settings.roles.deleteConfirmBtn') }}
-            </button>
-            <button
-              v-else
-              type="button"
-              class="mx-cell-action mx-cell-action--danger"
-              data-test="role-confirm-ok"
-              @click="discardAndBack()"
-            >
-              {{ t('common.confirm') }}
-            </button>
-            <button type="button" class="mx-cell-action" @click="confirming = null">
-              {{ t('common.cancel') }}
-            </button>
-          </div>
+          <MobileInlineConfirm
+            v-if="confirming"
+            data-test="role-confirm"
+            confirm-data-test="role-confirm-ok"
+            :tone="confirming === 'save' ? 'primary' : 'danger'"
+            :message="confirming === 'save'
+              ? t('settings.roles.saveConfirmMsg')
+              : confirming === 'delete'
+                ? t('settings.roles.deleteConfirmMsg', { name: currentDetail?.name || '' })
+                : t('settings.roles.cancelConfirmMsg')"
+            :confirm-label="confirming === 'save'
+              ? t('common.save')
+              : confirming === 'delete'
+                ? t('settings.roles.deleteConfirmBtn')
+                : t('common.confirm')"
+            @confirm="confirming === 'save' ? doSave() : confirming === 'delete' ? doDelete() : discardAndBack()"
+            @cancel="confirming = null"
+          />
         </div>
       </SettingsSection>
     </template>

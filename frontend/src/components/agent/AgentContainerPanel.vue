@@ -1,31 +1,33 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { AgentDetail } from '../../types';
+import type { AgentDetail, ContainerRuntimeInfo } from '../../types';
 
-const props = defineProps<{
-  initialAgent: AgentDetail | null;
-}>();
+const props = withDefaults(defineProps<{
+  initialAgent?: AgentDetail | null;
+  agent?: AgentDetail | null;
+  variant?: 'table' | 'cards';
+}>(), {
+  initialAgent: null,
+  agent: null,
+  variant: 'table',
+});
 
 const { t } = useI18n();
 
-/**
- * 当前所处的执行环境（宿主 / 容器）。
- *
- * 单独成 Tab 后这份数据仍取自 Agent 详情接口的快照；实时变化走
- * `agent_container` 事件推进 runtimeStore，再由列表徽标反映，此处不重复订阅。
- */
+const targetAgent = computed(() => props.agent ?? props.initialAgent ?? null);
+
 const execEnvLabel = computed(() => (
-  props.initialAgent?.exec_env === 'container' ? t('agent.execEnv.container') : t('agent.execEnv.host')
+  targetAgent.value?.exec_env === 'container' ? t('agent.execEnv.container') : t('agent.execEnv.host')
 ));
 
-const currentContainerId = computed(() => props.initialAgent?.current_container_id ?? null);
+const currentContainerId = computed(() => targetAgent.value?.current_container_id ?? null);
 
-const containers = computed(() => props.initialAgent?.containers ?? []);
+const containers = computed<ContainerRuntimeInfo[]>(() => targetAgent.value?.containers ?? []);
 
 /** 徽标数字优先用接口的 container_count；缺失时退回列表长度，避免显示 0 而实际有行。 */
 const containerCount = computed(() => {
-  const fromApi = props.initialAgent?.container_count;
+  const fromApi = targetAgent.value?.container_count;
   if (typeof fromApi === 'number') {
     return fromApi;
   }
@@ -34,7 +36,57 @@ const containerCount = computed(() => {
 </script>
 
 <template>
-  <div class="agent-container-panel">
+  <div v-if="variant === 'cards'" class="mx-agent-panel">
+    <p v-if="!targetAgent" class="mx-hint">{{ t('agent.loadingInfo') }}</p>
+
+    <template v-else>
+      <section class="mx-set-section">
+        <h3 class="mx-set-section__title">{{ t('agent.execEnv.label') }}</h3>
+        <div class="mx-set-section__card">
+          <div class="mx-kv-row">
+            <span class="mx-kv-row__label">{{ t('agent.execEnv.label') }}</span>
+            <span class="mx-kv-row__value mx-env__value">{{ execEnvLabel }}</span>
+          </div>
+          <div v-if="currentContainerId" class="mx-kv-row">
+            <span class="mx-kv-row__label">{{ t('agent.execEnv.currentContainer') }}</span>
+            <span class="mx-kv-row__value mx-env__value--mono">{{ currentContainerId }}</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="mx-set-section">
+        <h3 class="mx-set-section__title">
+          {{ containerCount > 0 ? `${t('agent.containers.label')} · ${containerCount}` : t('agent.containers.label') }}
+        </h3>
+        <div class="mx-set-section__card">
+          <p v-if="containers.length === 0" class="mx-empty">{{ t('agent.containers.empty') }}</p>
+
+          <ul v-else class="mx-container-list">
+            <li v-for="item in containers" :key="item.record_id" class="mx-container">
+              <div class="mx-kv-row">
+                <span class="mx-kv-row__label mx-container__name">{{ item.container_name }}</span>
+                <span v-if="item.is_entered" class="mx-kv-row__value mx-container__entered">{{ t('agent.containers.entered') }}</span>
+              </div>
+              <div class="mx-kv-row">
+                <span class="mx-kv-row__label">{{ t('agent.containers.containerId') }}</span>
+                <span class="mx-kv-row__value mx-container__mono">{{ item.container_id || t('agent.containers.pending') }}</span>
+              </div>
+              <div class="mx-kv-row">
+                <span class="mx-kv-row__label">{{ t('agent.containers.image') }}</span>
+                <span class="mx-kv-row__value mx-container__mono">{{ item.image }}</span>
+              </div>
+              <div class="mx-kv-row">
+                <span class="mx-kv-row__label">{{ t('agent.containers.state') }}</span>
+                <span class="mx-kv-row__value mx-container__mono">{{ item.state }}</span>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </section>
+    </template>
+  </div>
+
+  <div v-else class="agent-container-panel">
     <div class="form-section">
       <h3 class="section-title">
         {{ t('agent.execEnv.sectionTitle') }}
@@ -74,7 +126,6 @@ const containerCount = computed(() => {
               {{ item.container_id || t('agent.containers.pending') }}
             </td>
             <td class="mono">{{ item.image }}</td>
-            <!-- Docker 原始状态直接展示，不做翻译（文档 §8 明确不加 containerState.* 词条）。 -->
             <td class="mono">{{ item.state }}</td>
           </tr>
         </tbody>
@@ -121,7 +172,6 @@ const containerCount = computed(() => {
   flex-shrink: 0;
 }
 
-/* ─── 当前环境 / 容器表 ───────────────────────────────────────────── */
 .env-value {
   font-size: 13px;
   color: var(--text-primary);
@@ -186,5 +236,58 @@ const containerCount = computed(() => {
   color: color-mix(in srgb, var(--state-success) 84%, var(--text-primary) 16%);
   font-size: 0.66rem;
   white-space: nowrap;
+}
+
+.mx-set-section {
+  margin-top: 14px;
+}
+
+.mx-set-section:first-child {
+  margin-top: 0;
+}
+
+.mx-set-section__title {
+  margin: 0 0 6px;
+  padding: 0 14px;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.mx-set-section__card {
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: var(--surface-panel);
+  overflow: hidden;
+}
+
+.mx-env__value--mono,
+.mx-container__mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.84rem;
+}
+
+.mx-container-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mx-container {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mx-container:first-child {
+  border-top: 0;
+}
+
+.mx-container__name {
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.mx-container__entered {
+  color: var(--state-success);
+  font-weight: 500;
 }
 </style>

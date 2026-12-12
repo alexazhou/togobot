@@ -3,7 +3,9 @@ import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getProviderPresets, testLlmProvider, quickInit } from '../../api';
 import CustomSelect from '../ui/CustomSelect.vue';
+import CollapsibleCard from '../ui/CollapsibleCard.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
+import PasswordInput from '../ui/PasswordInput.vue';
 import ExtraParamsConfigSection from '../settings/ExtraParamsConfigSection.vue';
 import type { LlmTestResult, LlmProviderConfig, LlmServiceType } from '../../types';
 
@@ -57,7 +59,6 @@ const apiKey = ref('');
 const model = ref('');
 const extraParamsText = ref('');
 const serviceType = ref<LlmServiceType>('openai');
-const apiKeyVisible = ref(false);
 const advancedOpen = ref(false);
 const isTesting = ref(false);
 const isSaving = ref(false);
@@ -245,23 +246,14 @@ async function handleSave(): Promise<void> {
 
         <label class="form-label">
           <span class="label-text">{{ t('quickInit.apiKey') }}</span>
-          <div class="input-with-toggle">
-            <input
-              v-model="apiKey"
-              :type="apiKeyVisible ? 'text' : 'password'"
-              class="form-input"
-              placeholder="sk-..."
-              :disabled="isSaving"
-            />
-            <button
-              type="button"
-              class="toggle-visibility"
-              :title="apiKeyVisible ? t('quickInit.apiKeyHide') : t('quickInit.apiKeyShow')"
-              @click="apiKeyVisible = !apiKeyVisible"
-            >
-              {{ apiKeyVisible ? '🙈' : '👁' }}
-            </button>
-          </div>
+          <PasswordInput
+            v-model="apiKey"
+            input-class="form-input"
+            placeholder="sk-..."
+            :disabled="isSaving"
+            :show-title="t('quickInit.apiKeyShow')"
+            :hide-title="t('quickInit.apiKeyHide')"
+          />
         </label>
 
         <label class="form-label">
@@ -301,26 +293,14 @@ async function handleSave(): Promise<void> {
         </label>
       </div>
 
-      <section class="advanced-card">
-        <button
-          type="button"
-          class="advanced-toggle"
-          :aria-expanded="advancedOpen"
-          @click="advancedOpen = !advancedOpen"
-        >
-          <strong>{{ t('settings.models.advanced') }}</strong>
-          <span class="advanced-toggle__state">{{ advancedOpen ? t('common.collapse') : t('common.expand') }}</span>
-        </button>
-
-        <div v-if="advancedOpen" class="advanced-body">
-          <ExtraParamsConfigSection
-            :model-name="model"
-            :protocol="resolvedType"
-            :params-text="extraParamsText"
-            @save="extraParamsText = $event"
-          />
-        </div>
-      </section>
+      <CollapsibleCard v-model:open="advancedOpen" :title="t('settings.models.advanced')">
+        <ExtraParamsConfigSection
+          :model-name="model"
+          :protocol="resolvedType"
+          :params-text="extraParamsText"
+          @save="extraParamsText = $event"
+        />
+      </CollapsibleCard>
 
       <!-- test connection -->
       <div class="quick-init-test">
@@ -417,42 +397,6 @@ async function handleSave(): Promise<void> {
   gap: 14px;
 }
 
-.advanced-card {
-  border: 1px solid color-mix(in srgb, var(--interactive-focus-border) 18%, var(--border-default) 82%);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface-panel-muted) 82%, var(--surface-panel) 18%);
-  overflow: hidden;
-}
-
-.advanced-toggle {
-  width: 100%;
-  min-height: 38px;
-  padding: 8px 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border: none;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.advanced-toggle strong {
-  color: var(--text-primary);
-  font-size: 0.86rem;
-}
-
-.advanced-toggle__state {
-  color: var(--text-secondary);
-  font-size: 0.8rem;
-}
-
-.advanced-body {
-  padding: 0 14px 14px;
-}
-
 .form-label {
   display: grid;
   gap: 4px;
@@ -512,33 +456,6 @@ async function handleSave(): Promise<void> {
 .form-hint {
   font-size: 0.72rem;
   color: var(--text-tertiary);
-}
-
-.input-with-toggle {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.input-with-toggle .form-input {
-  padding-right: 40px;
-}
-
-.toggle-visibility {
-  position: absolute;
-  right: 6px;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  font-size: 0.88rem;
-  padding: 4px;
-  line-height: 1;
-  opacity: 0.7;
-  transition: opacity 0.18s ease;
-}
-
-.toggle-visibility:hover {
-  opacity: 1;
 }
 
 .quick-init-test {

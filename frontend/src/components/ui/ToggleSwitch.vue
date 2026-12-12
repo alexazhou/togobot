@@ -3,13 +3,17 @@ const props = withDefaults(defineProps<{
   checked: boolean;
   label?: string;
   disabled?: boolean;
-  variant?: 'pill' | 'inline';
+  variant?: 'pill' | 'inline' | 'chip';
   size?: 'sm' | 'md';
+  ariaLabel?: string;
+  title?: string;
 }>(), {
   label: '',
   disabled: false,
   variant: 'pill',
   size: 'md',
+  ariaLabel: undefined,
+  title: undefined,
 });
 
 const emit = defineEmits<{
@@ -37,6 +41,8 @@ function handleClick(): void {
     :disabled="disabled"
     role="switch"
     :aria-checked="checked"
+    :aria-label="ariaLabel || undefined"
+    :title="title || undefined"
     @click="handleClick"
   >
     <span v-if="label" class="ui-toggle__label">{{ label }}</span>
@@ -140,6 +146,54 @@ function handleClick(): void {
 
 .ui-toggle--pill.is-checked {
   color: var(--good);
+}
+
+.ui-toggle--chip {
+  flex: 0 0 auto;
+  --toggle-gap: 6px;
+  --toggle-height: 28px;
+  --toggle-label-size: 0.72rem;
+  --toggle-label-weight: 500;
+  --toggle-track-width: 30px;
+  --toggle-track-height: 16px;
+  --toggle-thumb-size: 12px;
+  --toggle-thumb-offset: 14px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--room-card-border);
+  border-radius: 8px;
+  background: var(--surface-pill);
+  color: var(--text-primary);
+}
+
+.ui-toggle--chip:hover:not(:disabled) {
+  border-color: var(--interactive-focus-border);
+  background: color-mix(in srgb, var(--interactive-selected) 40%, var(--surface-panel) 60%);
+}
+
+.ui-toggle--chip:focus-visible {
+  border-color: var(--interactive-focus-border);
+  box-shadow: 0 0 0 2px var(--interactive-focus-ring);
+}
+
+.ui-toggle--chip.is-checked {
+  color: var(--state-success);
+}
+
+.ui-toggle--chip .ui-toggle__track {
+  background: color-mix(in srgb, var(--state-danger) 16%, var(--room-card-border) 84%);
+}
+
+.ui-toggle--chip.is-checked .ui-toggle__track {
+  background: color-mix(in srgb, var(--state-success) 24%, var(--room-card-border) 76%);
+}
+
+.ui-toggle--chip .ui-toggle__thumb {
+  background: color-mix(in srgb, var(--surface-panel) 88%, white 12%);
+}
+
+.ui-toggle--chip.is-checked .ui-toggle__thumb {
+  background: color-mix(in srgb, var(--surface-panel) 72%, white 28%);
 }
 
 .ui-toggle--inline {

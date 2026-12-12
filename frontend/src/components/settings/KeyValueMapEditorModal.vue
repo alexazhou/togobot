@@ -3,49 +3,54 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import ModalDialog from '../ui/ModalDialog.vue';
 
-interface HeaderRow {
+export type KeyValueMaskStrategy = 'sensitive-headers' | 'prefix-token' | 'none';
+
+interface KeyValueRow {
   id: number;
   key: string;
   value: string;
 }
 
-const props = defineProps<{
-  headers: Record<string, string> | null;
-}>();
+const props = withDefaults(defineProps<{
+  entries: Record<string, string> | null;
+  title: string;
+  eyebrow: string;
+  emptyText: string;
+  keyLabel: string;
+  valueLabel: string;
+  keyPlaceholder?: string;
+  valuePlaceholder?: string;
+  addLabel: string;
+  maskStrategy?: KeyValueMaskStrategy;
+  zIndex?: number;
+}>(), {
+  keyPlaceholder: undefined,
+  valuePlaceholder: undefined,
+  maskStrategy: 'sensitive-headers',
+  zIndex: undefined,
+});
 
 const emit = defineEmits<{
-  save: [headers: Record<string, string>];
+  save: [entries: Record<string, string>];
 }>();
 
 const { t } = useI18n();
 
 const visible = ref(false);
 const nextRowId = ref(1);
-const rows = ref<HeaderRow[]>([]);
+const rows = ref<KeyValueRow[]>([]);
 
-const headerEntries = computed(() => Object.entries(props.headers ?? {})
+const entryItems = computed(() => Object.entries(props.entries ?? {})
   .filter(([key, value]) => key.trim() && value.trim()));
 
-function cloneHeaders(headers: Record<string, string> | null | undefined): Record<string, string> {
-  return { ...(headers ?? {}) };
-}
-
-function createRow(key = '', value = ''): HeaderRow {
-  const row = {
-    id: nextRowId.value,
-    key,
-    value,
-  };
+function createRow(key = '', value = ''): KeyValueRow {
+  const row = { id: nextRowId.value, key, value };
   nextRowId.value += 1;
   return row;
 }
 
 function openDialog(): void {
-  const entries = Object.entries(cloneHeaders(props.headers))
-    .filter(([key, value]) => key.trim() && value.trim());
-  rows.value = entries.length > 0
-    ? entries.map(([key, value]) => createRow(key, value))
-    : [];
+  rows.value = entryItems.value.map(([key, value]) => createRow(key, value));
   visible.value = true;
 }
 
@@ -66,15 +71,15 @@ function clearRows(): void {
 }
 
 function handleSave(): void {
-  const headers: Record<string, string> = {};
+  const next: Record<string, string> = {};
   for (const row of rows.value) {
     const key = row.key.trim();
     const value = row.value.trim();
     if (key && value) {
-      headers[key] = value;
+      next[key] = value;
     }
   }
-  emit('save', headers);
+  emit('save', next);
   closeDialog();
 }
 
@@ -87,88 +92,103 @@ function isSensitiveHeader(key: string): boolean {
     || lowerKey.includes('secret');
 }
 
-function formatHeaderValue(key: string, value: string): string {
-  if (isSensitiveHeader(key)) {
+function maskPrefixToken(value: string): string {
+  if (!value) {
+    return '***';
+  }
+  const token = value.split(/[\s:]/, 1)[0] || '';
+  const prefix = token.slice(0, 8);
+  if (value.length <= prefix.length) {
+    return '***';
+  }
+  return `${prefix}***`;
+}
+
+function formatDisplayValue(key: string, value: string): string {
+  if (props.maskStrategy === 'prefix-token') {
+    return maskPrefixToken(value);
+  }
+  if (props.maskStrategy === 'sensitive-headers' && isSensitiveHeader(key)) {
     return '••••••';
   }
-  if (value.length <= 28) {
-    return value;
-  }
-  return `${value.slice(0, 25)}...`;
+  return value.length <= 28 ? value : `${value.slice(0, 25)}...`;
 }
 </script>
 
 <template>
-  <section class="headers-config-section">
-    <div class="headers-config-header">
-      <h4>{{ t('settings.headersConfig.title') }}</h4>
+  <section class="kv-map-section">
+    <div class="kv-map-head">
+      <h4>{{ title }}</h4>
       <button type="button" class="ghost-button" @click="openDialog">
         {{ t('common.edit') }}
       </button>
     </div>
 
-    <div class="headers-config-tags">
-      <span v-if="headerEntries.length === 0" class="header-tag header-tag--empty">
-        {{ t('settings.headersConfig.empty') }}
+    <div class="kv-map-tags">
+      <span v-if="entryItems.length === 0" class="kv-tag kv-tag--empty">
+        {{ emptyText }}
       </span>
       <template v-else>
         <span
-          v-for="[key, value] in headerEntries"
+          v-for="[key, value] in entryItems"
           :key="key"
-          class="header-tag"
+          class="kv-tag"
         >
-          <span class="header-tag-label">{{ key }}</span>
-          <span class="header-tag-value">{{ formatHeaderValue(key, value) }}</span>
+          <span class="kv-tag-label">{{ key }}</span>
+          <span class="kv-tag-value">{{ formatDisplayValue(key, value) }}</span>
         </span>
       </template>
     </div>
 
     <ModalDialog
       :open="visible"
-      :title="t('settings.headersConfig.title')"
-      :eyebrow="t('settings.headersConfig.eyebrow')"
+      :title="title"
+      :eyebrow="eyebrow"
       :width="620"
+      :z-index="zIndex"
       @close="closeDialog"
     >
-      <div class="headers-editor">
-            <div v-if="rows.length > 0" class="headers-editor-head">
-              <span>{{ t('settings.headersConfig.keyLabel') }}</span>
-              <span>{{ t('settings.headersConfig.valueLabel') }}</span>
-              <span></span>
-            </div>
+      <div class="kv-map-editor">
+        <div v-if="rows.length > 0" class="kv-map-editor-head">
+          <span>{{ keyLabel }}</span>
+          <span>{{ valueLabel }}</span>
+          <span></span>
+        </div>
 
-            <div v-else class="headers-editor-empty">
-              {{ t('settings.headersConfig.empty') }}
-            </div>
+        <div v-else class="kv-map-editor-empty">
+          {{ emptyText }}
+        </div>
 
-            <div
-              v-for="row in rows"
-              :key="row.id"
-              class="headers-editor-row"
-            >
-              <input
-                v-model="row.key"
-                type="text"
-                class="gu-input"
-                :placeholder="t('settings.headersConfig.keyPlaceholder')"
-              />
-              <input
-                v-model="row.value"
-                type="text"
-                class="gu-input"
-                :placeholder="t('settings.headersConfig.valuePlaceholder')"
-              />
-              <button type="button" class="ghost-button row-remove" @click="removeRow(row.id)">
-                {{ t('common.remove') }}
-              </button>
-            </div>
+        <div
+          v-for="row in rows"
+          :key="row.id"
+          class="kv-map-editor-row"
+        >
+          <input
+            v-model="row.key"
+            type="text"
+            class="gu-input"
+            :placeholder="keyPlaceholder ?? keyLabel"
+            spellcheck="false"
+          />
+          <input
+            v-model="row.value"
+            type="text"
+            class="gu-input"
+            :placeholder="valuePlaceholder ?? valueLabel"
+            spellcheck="false"
+          />
+          <button type="button" class="ghost-button row-remove" @click="removeRow(row.id)">
+            {{ t('common.remove') }}
+          </button>
+        </div>
 
-            <button type="button" class="secondary-button add-header-button" @click="addRow">
-              {{ t('settings.headersConfig.add') }}
-            </button>
-          </div>
+        <button type="button" class="secondary-button add-row-button" @click="addRow">
+          {{ addLabel }}
+        </button>
+      </div>
 
-          <template #footer-leading>
+      <template #footer-leading>
         <button type="button" class="ghost-button" @click="clearRows">
           {{ t('common.reset') }}
         </button>
@@ -182,11 +202,11 @@ function formatHeaderValue(key: string, value: string): string {
 </template>
 
 <style scoped>
-.headers-config-section {
+.kv-map-section {
   padding: 0;
 }
 
-.headers-config-header {
+.kv-map-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -194,7 +214,7 @@ function formatHeaderValue(key: string, value: string): string {
   margin-bottom: 12px;
 }
 
-.headers-config-header h4 {
+.kv-map-head h4 {
   margin: 0;
   color: var(--muted);
   font-size: 0.76rem;
@@ -202,13 +222,13 @@ function formatHeaderValue(key: string, value: string): string {
   line-height: 1.35;
 }
 
-.headers-config-tags {
+.kv-map-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
 }
 
-.header-tag {
+.kv-tag {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -221,11 +241,11 @@ function formatHeaderValue(key: string, value: string): string {
   font-size: 0.84rem;
 }
 
-.header-tag--empty {
+.kv-tag--empty {
   color: var(--muted);
 }
 
-.header-tag-label {
+.kv-tag-label {
   min-width: 0;
   color: var(--muted);
   overflow: hidden;
@@ -233,7 +253,7 @@ function formatHeaderValue(key: string, value: string): string {
   white-space: nowrap;
 }
 
-.header-tag-value {
+.kv-tag-value {
   min-width: 0;
   color: var(--text-strong);
   font-weight: 600;
@@ -242,25 +262,25 @@ function formatHeaderValue(key: string, value: string): string {
   white-space: nowrap;
 }
 
-.headers-editor {
+.kv-map-editor {
   display: grid;
   gap: 10px;
 }
 
-.headers-editor-head,
-.headers-editor-row {
+.kv-map-editor-head,
+.kv-map-editor-row {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr) auto;
   gap: 8px;
   align-items: center;
 }
 
-.headers-editor-head {
+.kv-map-editor-head {
   color: var(--muted);
   font-size: 0.76rem;
 }
 
-.headers-editor-empty {
+.kv-map-editor-empty {
   min-height: 44px;
   display: grid;
   place-items: center;
@@ -276,17 +296,17 @@ function formatHeaderValue(key: string, value: string): string {
   white-space: nowrap;
 }
 
-.add-header-button {
+.add-row-button {
   width: 100%;
   border-style: dashed;
 }
 
 @media (max-width: 640px) {
-  .headers-editor-head {
+  .kv-map-editor-head {
     display: none;
   }
 
-  .headers-editor-row {
+  .kv-map-editor-row {
     grid-template-columns: 1fr;
     padding: 10px;
     border: 1px solid var(--panel-border);

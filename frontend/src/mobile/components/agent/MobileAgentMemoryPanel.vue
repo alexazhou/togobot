@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getAgentMemories } from '../../../api';
-import { formatBackendDateTime } from '../../../utils';
+import { formatMemoryUpdatedTime, useAgentMemories } from '../../../composables/useAgentMemories';
 import type { AgentMemory } from '../../../types';
 import MarkdownContent from '../../../components/ui/MarkdownContent.vue';
 import SettingsSection from '../settings/SettingsSection.vue';
@@ -25,10 +24,19 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const memories = ref<AgentMemory[]>([]);
-const loading = ref(false);
-const failed = ref(false);
 const selectedMemory = ref<AgentMemory | null>(null);
+
+const {
+  memories,
+  loading,
+  failed,
+  reload: load,
+} = useAgentMemories({
+  agentId: () => props.agentId,
+  onReset: () => {
+    selectedMemory.value = null;
+  },
+});
 
 watch(selectedMemory, (val) => {
   emit('detailChange', Boolean(val));
@@ -44,32 +52,12 @@ function handleBack(): boolean {
 
 defineExpose({ handleBack });
 
-function updatedTimeOf(memory: AgentMemory): string {
-  return formatBackendDateTime(memory.updated_at) || formatBackendDateTime(memory.created_at);
-}
+const updatedTimeOf = formatMemoryUpdatedTime;
 
 function updatedLabel(memory: AgentMemory): string {
   const time = updatedTimeOf(memory);
   return time ? t('agent.memoryUpdatedAt', { time }) : '';
 }
-
-async function load(): Promise<void> {
-  loading.value = true;
-  failed.value = false;
-  memories.value = [];
-  selectedMemory.value = null;
-  try {
-    memories.value = await getAgentMemories(props.agentId, true);
-  } catch (error) {
-    failed.value = true;
-    console.error('[mobile][agent-card] memories load failed', error);
-  } finally {
-    loading.value = false;
-  }
-}
-
-onMounted(load);
-watch(() => props.agentId, () => void load());
 </script>
 
 <template>
