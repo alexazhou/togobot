@@ -61,14 +61,6 @@ const superviseCanSend = computed(() => superviseImages.canSend(superviseDraft.v
 
 const superviseImageNotice = computed(() => describeRejectedImages(superviseImages.rejected.value, t));
 
-function handleAddImages(files: File[]): void {
-  superviseImages.addFiles(files);
-}
-
-function handleRemoveImage(localId: string): void {
-  superviseImages.remove(localId);
-}
-
 function handleRetryImage(localId: string): void {
   const currentTeamId = props.teamId ?? null;
   if (currentTeamId === null) {
@@ -290,8 +282,8 @@ watch(() => props.agentId, () => void load());
       :placeholder="t('agent.supervise.mobilePlaceholder')"
       :send-label="t('agent.supervise.send')"
       @submit="sendSupervise"
-      @add-images="handleAddImages"
-      @remove-image="handleRemoveImage"
+      @add-images="superviseImages.addFiles"
+      @remove-image="superviseImages.remove"
       @retry-image="handleRetryImage"
     />
   </div>

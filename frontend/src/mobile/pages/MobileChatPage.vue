@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import MobileChatComposer from '../components/chat/MobileChatComposer.vue';
 import MobileBackButton from '../components/MobileBackButton.vue';
+import MobileBottomSheet from '../components/MobileBottomSheet.vue';
 import MobileMessageList from '../components/chat/MobileMessageList.vue';
 import { useKeyboardViewport } from '../composables/useKeyboardViewport';
 import { useMobileBack } from '../composables/useMobileBack';
@@ -399,27 +400,25 @@ watch(
       @retry-image="handleRetryImage"
     />
 
-    <div v-if="membersDrawerOpen" class="mx-chat-drawer-overlay" @click.self="membersDrawerOpen = false">
-      <div class="mx-chat-drawer" role="dialog" aria-modal="true">
-        <div class="mx-chat-drawer__header">
-          <h2 class="mx-chat-drawer__title">{{ roomTitle }} · {{ t('room.membersCount', { count: memberCount }) }}</h2>
-          <button type="button" class="mx-chat-drawer__close" @click="membersDrawerOpen = false">{{ t('common.close') }}</button>
-        </div>
-        <ul class="mx-chat-drawer__list">
-          <li v-for="member in roomMembers" :key="member.id">
-            <button
-              type="button"
-              class="mx-chat-drawer__item"
-              @click="membersDrawerOpen = false; openAgentCard(member.id)"
-            >
-              <img class="mx-chat-drawer__avatar" :src="member.avatarUrl" :alt="member.name" width="36" height="36" />
-              <span class="mx-chat-drawer__name">{{ member.name }}</span>
-              <span class="mx-chat-drawer__chevron" aria-hidden="true">›</span>
-            </button>
-          </li>
-        </ul>
-      </div>
-    </div>
+    <MobileBottomSheet
+      v-if="membersDrawerOpen"
+      :title="`${roomTitle} · ${t('room.membersCount', { count: memberCount })}`"
+      @close="membersDrawerOpen = false"
+    >
+      <ul class="mx-chat-drawer__list">
+        <li v-for="member in roomMembers" :key="member.id">
+          <button
+            type="button"
+            class="mx-chat-drawer__item"
+            @click="membersDrawerOpen = false; openAgentCard(member.id)"
+          >
+            <img class="mx-chat-drawer__avatar" :src="member.avatarUrl" :alt="member.name" width="36" height="36" />
+            <span class="mx-chat-drawer__name">{{ member.name }}</span>
+            <span class="mx-chat-drawer__chevron" aria-hidden="true">›</span>
+          </button>
+        </li>
+      </ul>
+    </MobileBottomSheet>
   </section>
 </template>
 
@@ -545,62 +544,10 @@ watch(
   background: var(--surface-panel-muted);
 }
 
-.mx-chat-drawer-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  /* 横屏左右安全区：同 ResourcesPanel 的预览层——蒙版铺满、面板内缩。 */
-  padding-left: var(--mx-safe-left);
-  padding-right: var(--mx-safe-right);
-  background: rgba(5, 10, 18, 0.65);
-  backdrop-filter: blur(4px);
-}
-
-.mx-chat-drawer {
-  display: flex;
-  flex-direction: column;
-  max-height: 70vh;
-  background: var(--surface-panel);
-  border-top: 1px solid var(--border-subtle);
-  border-radius: 18px 18px 0 0;
-  padding-bottom: max(12px, var(--mx-safe-bottom, 0px));
-  overflow: hidden;
-}
-
-.mx-chat-drawer__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.mx-chat-drawer__title {
-  margin: 0;
-  font-size: 0.96rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.mx-chat-drawer__close {
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  padding: 6px 12px;
-  background: var(--surface-panel-muted);
-  color: var(--text-primary);
-  font-size: 0.82rem;
-  cursor: pointer;
-}
-
 .mx-chat-drawer__list {
   list-style: none;
   margin: 0;
-  padding: 8px 12px;
-  overflow-y: auto;
+  padding: 0;
 }
 
 .mx-chat-drawer__item {

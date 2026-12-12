@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanRoomPreview, splitRoomPreview } from '../utils/roomPreview';
+import { cleanRoomPreview, splitRoomPreview } from '../utils/roomPreviewSanitizer';
 
 /**
  * #492 标准 2「摘要 Markdown 清洗」的判据。

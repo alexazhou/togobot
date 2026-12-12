@@ -210,9 +210,8 @@ describe('#522 ②横屏左右安全区', () => {
     // 固定层不在 .mx-app 这个盒子里（fixed 相对视口），必须各自处理：
     // 覆盖层本身（背景/蒙版要铺满，内容靠 padding 内缩）或它内部那块全宽面板。
     const overlays: Array<[string, string]> = [
-      ['components/MobileNewRoomSheet.vue', '.mx-sheet__panel'],
+      ['components/MobileBottomSheet.vue', '.mx-sheet__panel'],
       ['components/settings/panels/ResourcesPanel.vue', '.mx-preview-overlay'],
-      ['pages/MobileChatPage.vue', '.mx-chat-drawer-overlay'],
     ];
     for (const [relative, selector] of overlays) {
       const file = join(MOBILE_DIR, relative);

@@ -5,7 +5,7 @@ import { getAgentAvatarUrl } from '../../avatar';
 import RoomAvatarCollage from '../../components/ui/RoomAvatarCollage.vue';
 import { displayName, i18nText, formatRoomListTime } from '../../utils';
 import { ROOM_TAG, type AgentInfo, type RoomState } from '../../types';
-import { cleanRoomPreview } from '../utils/roomPreview';
+import { cleanRoomPreview } from '../utils/roomPreviewSanitizer';
 
 /**
  * 手机端列表行（#492 标准 1/3）：通栏行 + 1px 分割线，不要独立卡片。

@@ -2,9 +2,9 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { createTeamRoom } from '../../api';
-import { useMobileSheet } from '../composables/useMobileSheet';
 import { displayName } from '../../utils';
 import type { AgentInfo } from '../../types';
+import MobileBottomSheet from './MobileBottomSheet.vue';
 
 /**
  * 手机端「新建对话」底部弹层（#492 标准 3 的顶栏第 3 项）。
@@ -27,14 +27,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-
-const panelRef = ref<HTMLElement | null>(null);
-
-/**
- * iOS sheet 范式（#523）：下滑关闭 / Escape / 焦点陷阱 / 关闭后焦点归还。
- * 三个原有关闭路径（关闭按钮、scrim、建完自动关）都不受影响。
- */
-const { dragOffset, dragging } = useMobileSheet(panelRef, { onClose: () => emit('close') });
 
 const name = ref('');
 const selectedIds = ref<number[]>([]);
@@ -75,27 +67,8 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <div class="mx-sheet" role="dialog" aria-modal="true" :aria-label="t('createRoom.title')">
-    <button type="button" class="mx-sheet__scrim" :aria-label="t('common.close')" @click="emit('close')"></button>
-
-    <div
-      ref="panelRef"
-      class="mx-sheet__panel"
-      tabindex="-1"
-      :class="{ 'mx-sheet__panel--dragging': dragging }"
-      :style="dragOffset ? { transform: `translateY(${dragOffset}px)` } : undefined"
-    >
-      <div class="mx-sheet__grabber" aria-hidden="true"></div>
-      <header class="mx-sheet__head">
-        <h2 class="mx-sheet__title">{{ t('createRoom.title') }}</h2>
-        <button type="button" class="mx-sheet__close" :aria-label="t('common.close')" @click="emit('close')">
-          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-            <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-          </svg>
-        </button>
-      </header>
-
-      <label class="mx-sheet__field">
+  <MobileBottomSheet :title="t('createRoom.title')" @close="emit('close')">
+    <label class="mx-sheet__field">
         <span class="mx-sheet__label">{{ t('createRoom.nameLabel') }}</span>
         <input
           v-model="name"
@@ -133,94 +106,13 @@ async function submit(): Promise<void> {
 
       <p v-if="errorMessage" class="mx-sheet__error" role="alert">{{ errorMessage }}</p>
 
-      <button type="button" class="mx-sheet__submit" :disabled="!canSubmit" @click="submit">
-        {{ submitting ? t('common.saving') : t('common.create') }}
-      </button>
-    </div>
-  </div>
+    <button type="button" class="mx-sheet__submit" :disabled="!canSubmit" @click="submit">
+      {{ submitting ? t('common.saving') : t('common.create') }}
+    </button>
+  </MobileBottomSheet>
 </template>
 
 <style scoped>
-.mx-sheet {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-}
-
-.mx-sheet__scrim {
-  position: absolute;
-  inset: 0;
-  border: 0;
-  background: rgba(4, 10, 18, 0.52);
-  -webkit-tap-highlight-color: transparent;
-}
-
-.mx-sheet__panel {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  max-height: 82vh;
-  padding: 16px 16px calc(16px + var(--mx-safe-bottom));
-  /* 横屏左右安全区：加在**面板**上而不是 .mx-sheet 容器上——scrim 是 inset:0 的独立子元素，
-     给容器加 padding 会让那层暗色蒙版也一起内缩，刘海侧就会露出页面底色。
-     无刘海设备上两个变量为 0px，等于原来的 16px。 */
-  padding-left: calc(16px + var(--mx-safe-left));
-  padding-right: calc(16px + var(--mx-safe-right));
-  border-radius: 20px 20px 0 0;
-  background: var(--surface-elevated);
-  box-shadow: var(--shadow-panel);
-  overflow-y: auto;
-  /* #523：滚到底后不要把滚动链传给背后的页面（弹层打开时底层不得跟着滚）。 */
-  overscroll-behavior: contain;
-}
-
-/* 跟手时不能有过渡，松手才回弹——否则面板会在手指下「粘住」。 */
-.mx-sheet__panel--dragging {
-  transition: none;
-}
-
-/* iOS sheet 的拖拽条：纯视觉提示（aria-hidden），告诉用户「这块可以往下拉」。 */
-.mx-sheet__grabber {
-  flex: 0 0 auto;
-  align-self: center;
-  width: 36px;
-  height: 5px;
-  margin: -8px 0 6px;
-  border-radius: 999px;
-  background: var(--border-default);
-}
-
-.mx-sheet__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.mx-sheet__title {
-  flex: 1 1 auto;
-  margin: 0;
-  color: var(--text-primary);
-  font-size: 1.06rem;
-  font-weight: 700;
-}
-
-.mx-sheet__close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--text-secondary);
-  -webkit-tap-highlight-color: transparent;
-}
-
 .mx-sheet__field {
   display: flex;
   flex-direction: column;

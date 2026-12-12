@@ -42,7 +42,7 @@ function styleBlockOf(file: string): string {
 const SOURCES: Record<string, string> = {
   'mobile.css': readFileSync('src/mobile/styles/mobile.css', 'utf8'),
   'MobileTopBar.vue': styleBlockOf('src/mobile/components/MobileTopBar.vue'),
-  'MobileNewRoomSheet.vue': styleBlockOf('src/mobile/components/MobileNewRoomSheet.vue'),
+  'MobileBottomSheet.vue': styleBlockOf('src/mobile/components/MobileBottomSheet.vue'),
   'MobileThemeButton.vue': styleBlockOf('src/mobile/components/MobileThemeButton.vue'),
   'MobileTabBar.vue': styleBlockOf('src/mobile/components/MobileTabBar.vue'),
   'MobileChatPage.vue': styleBlockOf('src/mobile/pages/MobileChatPage.vue'),
@@ -122,7 +122,7 @@ describe('滚动与动效口径（#523 P2）', () => {
 
   it('需要锁定的容器各自 contain：列表滚动体 / 弹层面板', () => {
     expect(declarationsOf('.mx-page__body', ['mobile.css'])).toContain('overscroll-behavior-y: contain');
-    expect(declarationsOf('.mx-sheet__panel', ['MobileNewRoomSheet.vue'])).toContain('overscroll-behavior: contain');
+    expect(declarationsOf('.mx-sheet__panel', ['MobileBottomSheet.vue'])).toContain('overscroll-behavior: contain');
   });
 
   it('prefers-reduced-motion 覆盖手机端整棵树，而不是只降级 2 处', () => {
