@@ -5,7 +5,6 @@ import { useRouter } from 'vue-router';
 import MobileChatComposer from '../components/chat/MobileChatComposer.vue';
 import MobileBackButton from '../components/MobileBackButton.vue';
 import MobileMessageList from '../components/chat/MobileMessageList.vue';
-import { describeRejectedImages } from '../components/chat/imageNotice';
 import { useKeyboardViewport } from '../composables/useKeyboardViewport';
 import { useMobileBack } from '../composables/useMobileBack';
 import { useMobileRuntime } from '../composables/useMobileRuntime';
@@ -20,7 +19,8 @@ import { loadOlderRoomMessagesState, loadRoomMessagesState } from '../../realtim
 import { setActiveRealtimeContext } from '../../realtime/runtimeStore';
 import { postRoomMessage } from '../../api';
 import {
-  MAX_CHAT_IMAGE_SIZE_MB,
+  describeRejectedImages,
+  uploadImagesForSend,
   useChatImageAttachments,
 } from '../../composables/useChatImageAttachments';
 import { getAgentAvatarUrl } from '../../avatar';
@@ -153,11 +153,7 @@ const imageAttachments = useChatImageAttachments();
 const canSendMessage = computed(() => imageAttachments.canSend(draft.value));
 
 /** 图片被拒/上传失败的可读提示（产品 §3.2.2：选择/粘贴当下即提示）。 */
-const imageNotice = computed(() => describeRejectedImages(
-  imageAttachments.rejected.value,
-  t,
-  MAX_CHAT_IMAGE_SIZE_MB,
-));
+const imageNotice = computed(() => describeRejectedImages(imageAttachments.rejected.value, t));
 
 function handleRetryImage(localId: string): void {
   const currentTeamId = teamId.value;
@@ -221,23 +217,14 @@ async function handleSubmit(): Promise<void> {
   try {
     // 上传在发送时机统一做（设计 §1）：已成功的项有 `uploadedResource` 缓存，
     // 失败后重试只补传没成功的那几张。
-    let resourceIds: number[] = [];
-    if (hasImages) {
-      const currentTeamId = teamId.value;
-      if (currentTeamId === null) {
-        sendError.value = t('chat.imageUploadFailed');
-        return;
-      }
-      const uploaded = await imageAttachments.uploadAll(currentTeamId);
-      if (uploaded.failed.length > 0) {
-        // 上传失败：**草稿与已选图片都留着**，用户直接再按发送就是重试。
-        sendError.value = t('chat.imageUploadFailed');
-        return;
-      }
-      resourceIds = uploaded.resourceIds;
+    const uploadResult = await uploadImagesForSend(imageAttachments, teamId.value, t);
+    if (!uploadResult.ok) {
+      // 上传失败：**草稿与已选图片都留着**，用户直接再按发送就是重试。
+      sendError.value = uploadResult.errorMessage;
+      return;
     }
 
-    await postRoomMessage(props.roomId, content, false, resourceIds);
+    await postRoomMessage(props.roomId, content, false, uploadResult.resourceIds);
     draft.value = '';
     imageAttachments.clear();
     await nextTick();

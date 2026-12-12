@@ -4,9 +4,9 @@ import { useI18n } from 'vue-i18n';
 import { escalateMessageToImmediate, postRoomMessage } from '../../api';
 import { useConsoleMessageScroll } from '../../composables/useConsoleMessageScroll';
 import {
-  MAX_CHAT_IMAGE_SIZE_MB,
+  describeRejectedImages,
+  uploadImagesForSend,
   useChatImageAttachments,
-  type RejectedImage,
 } from '../../composables/useChatImageAttachments';
 import { displayName, findDepartmentPath, findDepartmentPathByDept } from '../../utils';
 import ChatPanel from '../chat/ChatPanel.vue';
@@ -209,36 +209,11 @@ const canSendMessage = computed(() => (
   canOperatorCompose.value && imageAttachments.canSend(draft.value)
 ));
 
-/** 把「被拒原因」翻成一句可读提示（产品 §3.2.2：选择/粘贴当下即提示）。 */
-function describeRejected(rejected: RejectedImage[]): string {
-  if (rejected.length === 0) {
-    return '';
-  }
-  const first = rejected[0];
-  const more = rejected.length > 1 ? `（+${rejected.length - 1}）` : '';
-  switch (first.reason) {
-    case 'unsupported-type':
-      return `${t('chat.imageRejectedUnsupported', { name: first.fileName })}${more}`;
-    case 'empty':
-      return `${t('chat.imageRejectedEmpty', { name: first.fileName })}${more}`;
-    case 'too-large':
-      return `${t('chat.imageRejectedTooLarge', {
-        name: first.fileName,
-        limit: `${MAX_CHAT_IMAGE_SIZE_MB} MB`,
-        detail: first.detail,
-      })}${more}`;
-    case 'too-many':
-      return t('chat.imageRejectedTooMany', { count: Number(first.detail) || 4 });
-    default:
-      return '';
-  }
-}
-
 const imageNotice = computed(() => {
   if (imageDropUnsupportedNotice.value) {
     return imageDropUnsupportedNotice.value;
   }
-  return describeRejected(imageAttachments.rejected.value);
+  return describeRejectedImages(imageAttachments.rejected.value, t);
 });
 
 function handleAddImages(files: File[]): void {
@@ -277,23 +252,15 @@ async function handleSubmit(): Promise<void> {
   emit('updateError', '');
   imageDropUnsupportedNotice.value = '';
 
-  let resourceIds: number[] = [];
-  if (hasImages) {
-    if (teamId === null || teamId === undefined) {
-      emit('updateError', t('chat.sendFailed'));
-      return;
-    }
-    // 先上传（已成功的项有缓存，重试不会重传），失败则**保留草稿与已选图片**。
-    const result = await imageAttachments.uploadAll(teamId);
-    if (result.failed.length > 0) {
-      emit('updateError', t('chat.imageUploadFailed'));
-      return;
-    }
-    resourceIds = result.resourceIds;
+  // 先上传（已成功的项有缓存，重试不会重传），失败则**保留草稿与已选图片**。
+  const uploadResult = await uploadImagesForSend(imageAttachments, teamId, t);
+  if (!uploadResult.ok) {
+    emit('updateError', uploadResult.errorMessage);
+    return;
   }
 
   try {
-    await postRoomMessage(room.room_id, content, false, resourceIds);
+    await postRoomMessage(room.room_id, content, false, uploadResult.resourceIds);
     draft.value = '';
     imageAttachments.clear();
   } catch (error) {

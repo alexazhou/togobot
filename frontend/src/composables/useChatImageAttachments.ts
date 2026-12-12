@@ -291,3 +291,59 @@ export function useChatImageAttachments(
     canSend,
   };
 }
+
+export type ChatImageTranslateFn = (key: string, params?: Record<string, unknown>) => string;
+
+/** 把「图片被拒原因」翻成一句可读提示（产品 §3.2.2，PC 与手机端共用）。 */
+export function describeRejectedImages(
+  rejected: RejectedImage[],
+  t: ChatImageTranslateFn,
+  maxSizeMb: number = MAX_CHAT_IMAGE_SIZE_MB,
+): string {
+  if (rejected.length === 0) {
+    return '';
+  }
+  const first = rejected[0];
+  const more = rejected.length > 1 ? `（+${rejected.length - 1}）` : '';
+  switch (first.reason) {
+    case 'unsupported-type':
+      return `${t('chat.imageRejectedUnsupported', { name: first.fileName })}${more}`;
+    case 'empty':
+      return `${t('chat.imageRejectedEmpty', { name: first.fileName })}${more}`;
+    case 'too-large':
+      return `${t('chat.imageRejectedTooLarge', {
+        name: first.fileName,
+        limit: `${maxSizeMb} MB`,
+        detail: first.detail,
+      })}${more}`;
+    case 'too-many':
+      return t('chat.imageRejectedTooMany', { count: Number(first.detail) || MAX_CHAT_IMAGE_COUNT });
+    default:
+      return '';
+  }
+}
+
+export type UploadImagesForSendResult =
+  | { ok: true; resourceIds: number[] }
+  | { ok: false; errorMessage: string };
+
+/**
+ * 发送前统一上传待发图片（有图才上传；失败保留草稿与图片以便重试）。
+ */
+export async function uploadImagesForSend(
+  attachments: Pick<UseChatImageAttachmentsResult, 'hasItems' | 'uploadAll'>,
+  teamId: number | null | undefined,
+  t: ChatImageTranslateFn,
+): Promise<UploadImagesForSendResult> {
+  if (!attachments.hasItems.value) {
+    return { ok: true, resourceIds: [] };
+  }
+  if (teamId === null || teamId === undefined) {
+    return { ok: false, errorMessage: t('chat.imageUploadFailed') };
+  }
+  const uploaded = await attachments.uploadAll(teamId);
+  if (uploaded.failed.length > 0) {
+    return { ok: false, errorMessage: t('chat.imageUploadFailed') };
+  }
+  return { ok: true, resourceIds: uploaded.resourceIds };
+}

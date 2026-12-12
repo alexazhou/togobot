@@ -9,9 +9,9 @@ import { useStickToBottom } from '../../../composables/useStickToBottom';
 import { useAgentActivities } from '../../../realtime/selectors';
 import type { AgentActivity } from '../../../types';
 import MobileChatComposer from '../chat/MobileChatComposer.vue';
-import { describeRejectedImages } from '../chat/imageNotice';
 import {
-  MAX_CHAT_IMAGE_SIZE_MB,
+  describeRejectedImages,
+  uploadImagesForSend,
   useChatImageAttachments,
 } from '../../../composables/useChatImageAttachments';
 import SettingsSection from '../settings/SettingsSection.vue';
@@ -59,11 +59,7 @@ const superviseImages = useChatImageAttachments();
 
 const superviseCanSend = computed(() => superviseImages.canSend(superviseDraft.value));
 
-const superviseImageNotice = computed(() => describeRejectedImages(
-  superviseImages.rejected.value,
-  t,
-  MAX_CHAT_IMAGE_SIZE_MB,
-));
+const superviseImageNotice = computed(() => describeRejectedImages(superviseImages.rejected.value, t));
 
 function handleAddImages(files: File[]): void {
   superviseImages.addFiles(files);
@@ -204,26 +200,15 @@ async function sendSupervise(): Promise<void> {
   supervising.value = true;
   superviseError.value = '';
 
-  // 与房间对话页同一口径：发送时机统一上传，失败保留草稿与已选图片（可重试，不重传已成功项）。
-  let resourceIds: number[] = [];
-  if (hasImages) {
-    const currentTeamId = props.teamId ?? null;
-    if (currentTeamId === null) {
-      superviseError.value = t('chat.imageUploadFailed');
-      supervising.value = false;
-      return;
-    }
-    const uploaded = await superviseImages.uploadAll(currentTeamId);
-    if (uploaded.failed.length > 0) {
-      superviseError.value = t('chat.imageUploadFailed');
-      supervising.value = false;
-      return;
-    }
-    resourceIds = uploaded.resourceIds;
-  }
-
   try {
-    const result = await superviseAgent(props.agentId, text, true, resourceIds);
+    // 与房间对话页同一口径：发送时机统一上传，失败保留草稿与已选图片（可重试，不重传已成功项）。
+    const uploadResult = await uploadImagesForSend(superviseImages, props.teamId ?? null, t);
+    if (!uploadResult.ok) {
+      superviseError.value = uploadResult.errorMessage;
+      return;
+    }
+
+    const result = await superviseAgent(props.agentId, text, true, uploadResult.resourceIds);
     superviseDraft.value = '';
     superviseImages.clear();
     if (result && typeof result.room_id === 'number') {

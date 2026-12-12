@@ -16,9 +16,9 @@ import AgentPropertiesPanel from './AgentPropertiesPanel.vue';
 import AgentContainerPanel from './AgentContainerPanel.vue';
 import ChatImagePreviewStrip from '../chat/ChatImagePreviewStrip.vue';
 import {
-  MAX_CHAT_IMAGE_SIZE_MB,
+  describeRejectedImages,
+  uploadImagesForSend,
   useChatImageAttachments,
-  type RejectedImage,
 } from '../../composables/useChatImageAttachments';
 import { pickClipboardImages, pickImageFiles } from '../../utils/imageInput';
 import type { AgentDetail, AgentStatus } from '../../types';
@@ -231,31 +231,7 @@ const superviseFileInputRef = ref<HTMLInputElement | null>(null);
 
 const superviseTeamId = computed(() => agent.value?.team_id ?? null);
 
-function describeRejectedImage(rejected: RejectedImage[]): string {
-  if (rejected.length === 0) {
-    return '';
-  }
-  const first = rejected[0];
-  const more = rejected.length > 1 ? `（+${rejected.length - 1}）` : '';
-  switch (first.reason) {
-    case 'unsupported-type':
-      return `${t('chat.imageRejectedUnsupported', { name: first.fileName })}${more}`;
-    case 'empty':
-      return `${t('chat.imageRejectedEmpty', { name: first.fileName })}${more}`;
-    case 'too-large':
-      return `${t('chat.imageRejectedTooLarge', {
-        name: first.fileName,
-        limit: `${MAX_CHAT_IMAGE_SIZE_MB} MB`,
-        detail: first.detail,
-      })}${more}`;
-    case 'too-many':
-      return t('chat.imageRejectedTooMany', { count: Number(first.detail) || 4 });
-    default:
-      return '';
-  }
-}
-
-const superviseImageNotice = computed(() => describeRejectedImage(superviseImages.rejected.value));
+const superviseImageNotice = computed(() => describeRejectedImages(superviseImages.rejected.value, t));
 
 const canSendSupervise = computed(() => (
   !supervising.value
@@ -322,32 +298,22 @@ async function sendSupervise(): Promise<void> {
   if (!props.agentId || !canSendSupervise.value) {
     return;
   }
-  const hasImages = superviseImages.items.value.length > 0;
-  const teamId = superviseTeamId.value;
-  if (hasImages && teamId === null) {
-    superviseError.value = t('chat.imageUploadFailed');
-    return;
-  }
 
   supervising.value = true;
   superviseError.value = '';
   try {
-    let resourceIds: number[] = [];
-    if (hasImages && teamId !== null) {
-      // 上传失败：保留草稿与已选图片，已成功项有缓存，重试不重传。
-      const uploaded = await superviseImages.uploadAll(teamId);
-      if (uploaded.failed.length > 0) {
-        superviseError.value = t('chat.imageUploadFailed');
-        return;
-      }
-      resourceIds = uploaded.resourceIds;
+    // 上传失败：保留草稿与已选图片，已成功项有缓存，重试不重传。
+    const uploadResult = await uploadImagesForSend(superviseImages, superviseTeamId.value, t);
+    if (!uploadResult.ok) {
+      superviseError.value = uploadResult.errorMessage;
+      return;
     }
 
     const result = await superviseAgent(
       props.agentId,
       superviseContent.value.trim(),
       true,
-      resourceIds,
+      uploadResult.resourceIds,
     );
     superviseContent.value = '';
     superviseImages.clear();
