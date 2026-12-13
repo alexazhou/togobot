@@ -13,9 +13,12 @@
  *
  * 只读：本屏没有任何写操作（PC 也没有），所以不做「保存」按钮，也不假装能编辑。
  */
-import { computed, onMounted, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getSkills } from '../../../../api';
+import {
+  truncateSkillDescription,
+  useSkillsCatalog,
+} from '../../../../composables/settings/useSkillsCatalog';
 import MobileBackButton from '../../MobileBackButton.vue';
 import type { SkillInfo } from '../../../../types';
 
@@ -31,33 +34,12 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const skills = ref<SkillInfo[]>([]);
-const isLoading = ref(false);
-const loadError = ref('');
+const { skills, isLoading, loadError, hasSkills, loadSkills: load } = useSkillsCatalog();
 
 /** 详情视图选中的技能；为空时显示列表。 */
 const selected = ref<SkillInfo | null>(null);
 type DetailTab = 'desc' | 'files';
 const detailTab = ref<DetailTab>('desc');
-
-const hasSkills = computed(() => skills.value.length > 0);
-
-function reasonOf(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : String(error);
-}
-
-async function load(): Promise<void> {
-  isLoading.value = true;
-  loadError.value = '';
-  try {
-    skills.value = await getSkills();
-  } catch (error) {
-    console.error('[mobile][settings] load skills failed', error);
-    loadError.value = reasonOf(error);
-  } finally {
-    isLoading.value = false;
-  }
-}
 
 function openDetail(skill: SkillInfo): void {
   selected.value = skill;
@@ -85,15 +67,8 @@ defineExpose({ handleBack });
 
 /** PC 是 `desc.length > 60 ? slice(0,60) + '...'`，手机端一行更短，取 40。 */
 function shortDesc(desc: string): string {
-  if (!desc) {
-    return t('common.none');
-  }
-  return desc.length > 40 ? `${desc.slice(0, 40)}…` : desc;
+  return truncateSkillDescription(desc, 40, t('common.none'), '…');
 }
-
-onMounted(() => {
-  void load();
-});
 </script>
 
 <template>

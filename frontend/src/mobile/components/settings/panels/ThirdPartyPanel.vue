@@ -20,16 +20,11 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
-  getThirdPartyServicesConfig,
-  saveThirdPartyServicesConfig,
-  testDeepSeekSearchService,
-  testXiaomiMimoSearchService,
-} from '../../../../api';
-import type {
-  ThirdPartySearchResult,
-  ThirdPartySearchService,
-  ThirdPartyServicesConfigPayload,
-} from '../../../../types';
+  buildDefaultThirdPartyTestQuery as defaultTestQuery,
+  THIRD_PARTY_SERVICE_NAMES as SERVICE_NAMES,
+  useThirdPartyServicesAdmin,
+} from '../../../../composables/settings/useThirdPartyServicesAdmin';
+import type { ThirdPartySearchService } from '../../../../types';
 import SettingsSection from '../SettingsSection.vue';
 import SettingsToggle from '../SettingsToggle.vue';
 
@@ -40,20 +35,23 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-type ServiceForm = { enabled: boolean; api_key: string };
-
-const SERVICE_NAMES: ThirdPartySearchService[] = ['deepseek', 'xiaomi_mimo'];
-
-const isLoading = ref(false);
-const isSaving = ref(false);
-const loadError = ref('');
-const snapshot = ref('');
-
-const defaultSearchService = ref<ThirdPartySearchService>('deepseek');
-const serviceForms = ref<Record<ThirdPartySearchService, ServiceForm>>({
-  deepseek: { enabled: false, api_key: '' },
-  xiaomi_mimo: { enabled: false, api_key: '' },
-});
+const {
+  isLoading,
+  isSaving,
+  errorMessage: loadError,
+  defaultSearchService,
+  serviceForms,
+  isDirty,
+  isTesting,
+  testResult,
+  serviceLabel,
+  serviceSubtitle,
+  apiKeyPlaceholder,
+  loadConfig: load,
+  resetChanges,
+  saveConfig: persistConfig,
+  testSearchService,
+} = useThirdPartyServicesAdmin(t);
 
 const view = ref<{ kind: 'list' } | { kind: 'defaultPicker' } | { kind: 'detail'; service: ThirdPartySearchService }>({ kind: 'list' });
 const showApiKey = ref(false);
@@ -85,88 +83,18 @@ defineExpose({ handleBack });
 /** 启用开关的内联二次确认（同一时刻只有一个）。 */
 const pendingToggle = ref<{ service: ThirdPartySearchService; next: boolean } | null>(null);
 const saveConfirming = ref(false);
-
 const testQuery = ref('');
-const isTesting = ref(false);
-const testResult = ref<ThirdPartySearchResult | null>(null);
-
-function serviceLabel(service: ThirdPartySearchService): string {
-  return service === 'deepseek' ? t('settings.thirdParty.deepseekTitle') : t('settings.thirdParty.mimoTitle');
-}
-
-function serviceSubtitle(service: ThirdPartySearchService): string {
-  return service === 'deepseek' ? t('settings.thirdParty.deepseekSubtitle') : t('settings.thirdParty.mimoSubtitle');
-}
-
-function apiKeyPlaceholder(service: ThirdPartySearchService): string {
-  return service === 'deepseek'
-    ? t('settings.thirdParty.deepseekApiKeyPlaceholder')
-    : t('settings.thirdParty.mimoApiKeyPlaceholder');
-}
-
-function toPayload(): ThirdPartyServicesConfigPayload {
-  return {
-    third_party_services: {
-      default_service: { search: defaultSearchService.value },
-      deepseek: { ...serviceForms.value.deepseek },
-      xiaomi_mimo: { ...serviceForms.value.xiaomi_mimo },
-    },
-  };
-}
-
-const isDirty = computed(() => JSON.stringify(toPayload()) !== snapshot.value);
 
 function reasonOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : String(error);
 }
 
-async function load(): Promise<void> {
-  isLoading.value = true;
-  loadError.value = '';
-  try {
-    const config = await getThirdPartyServicesConfig();
-    const services = config.third_party_services;
-    defaultSearchService.value = services.default_service.search;
-    serviceForms.value = {
-      deepseek: { enabled: Boolean(services.deepseek.enabled), api_key: services.deepseek.api_key || '' },
-      xiaomi_mimo: { enabled: Boolean(services.xiaomi_mimo.enabled), api_key: services.xiaomi_mimo.api_key || '' },
-    };
-    snapshot.value = JSON.stringify(toPayload());
-  } catch (error) {
-    console.error('[mobile][settings] load third party services failed', error);
-    loadError.value = t('settings.thirdParty.loadFailed');
-  } finally {
-    isLoading.value = false;
-  }
-}
-
-function resetChanges(): void {
-  if (!snapshot.value) {
-    return;
-  }
-  const snapshotPayload = JSON.parse(snapshot.value) as ThirdPartyServicesConfigPayload;
-  const services = snapshotPayload.third_party_services;
-  defaultSearchService.value = services.default_service.search;
-  serviceForms.value = {
-    deepseek: { ...services.deepseek },
-    xiaomi_mimo: { ...services.xiaomi_mimo },
-  };
-}
-
 async function saveConfig(): Promise<void> {
-  if (isSaving.value) {
-    return;
-  }
-  isSaving.value = true;
-  try {
-    await saveThirdPartyServicesConfig(toPayload());
-    snapshot.value = JSON.stringify(toPayload());
+  const result = await persistConfig();
+  if (result.ok) {
     emit('notify', t('settings.thirdParty.saveSuccess'));
-  } catch (error) {
-    console.error('[mobile][settings] save third party services failed', error);
-    emit('notify', t('settings.feedback.actionFailed', { reason: reasonOf(error) }), 'error');
-  } finally {
-    isSaving.value = false;
+  } else {
+    emit('notify', t('settings.feedback.actionFailed', { reason: reasonOf(result.error) }), 'error');
   }
 }
 
@@ -186,13 +114,6 @@ function backToList(): void {
   view.value = { kind: 'list' };
   pendingToggle.value = null;
   testResult.value = null;
-}
-
-/** PC 的默认 Query 是「今天 YYYY-MM-DD 天气怎么样」，照抄。 */
-function defaultTestQuery(): string {
-  const now = new Date();
-  const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  return `今天 ${dateStr} 天气怎么样`;
 }
 
 /**
@@ -224,25 +145,7 @@ async function runTest(): Promise<void> {
   if (view.value.kind !== 'detail') {
     return;
   }
-  const query = testQuery.value.trim();
-  if (!query || isTesting.value) {
-    return;
-  }
-  const service = view.value.service;
-  const form = serviceForms.value[service];
-  isTesting.value = true;
-  testResult.value = null;
-  try {
-    const payload = { enabled: form.enabled, api_key: form.api_key, query };
-    testResult.value = service === 'deepseek'
-      ? await testDeepSeekSearchService(payload)
-      : await testXiaomiMimoSearchService(payload);
-  } catch (error) {
-    console.error('[mobile][settings] test third party service failed', error);
-    testResult.value = { success: false, service, error_message: reasonOf(error) };
-  } finally {
-    isTesting.value = false;
-  }
+  await testSearchService(view.value.service, testQuery.value);
 }
 
 /** 手机端浏览器里新标签页打开来源链接（与 AdvancedPanel 一致）。 */

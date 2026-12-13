@@ -18,292 +18,61 @@
  * 2. 自定义区间非法（不完整/起止颠倒）时**不发请求**，并把上一次结果清空，
  *    不让旧数据冒充当前条件的结果。
  */
-import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
-  getTokenUsage,
-  type TokenUsageItem,
-  type TokenUsageQuery,
-  type TokenUsageResponse,
-} from '../../../../api/stats';
-import {
-  buildDateRange,
-  checkTotalsConsistency,
-  fillMissingDays,
-  formatExactCount,
-  formatTokenCount,
-  pickExtremeDay,
-  shortDayLabel,
-  validateCustomRange,
-  type DateRange,
-  type TokenUsageRangePreset,
-} from '../../../../utils/tokenUsage/format';
+  TOKEN_USAGE_DIMENSIONS as DIMENSIONS,
+  TOKEN_USAGE_RANGE_PRESETS as RANGE_PRESETS,
+  type TokenUsageDimension as Dimension,
+  useTokenUsageStats,
+} from '../../../../composables/settings/useTokenUsageStats';
+import { formatExactCount, formatTokenCount } from '../../../../utils/tokenUsage/format';
 import TokenUsageTrendChart from '../../../../components/settings/tokenUsage/TokenUsageTrendChart.vue';
 
 const { t, locale } = useI18n();
 
-type Dimension = 'day' | 'team' | 'agent' | 'model';
-
-const RANGE_PRESETS: TokenUsageRangePreset[] = ['today', 'last7', 'last30', 'custom'];
-const DIMENSIONS: Dimension[] = ['day', 'team', 'agent', 'model'];
-
-const ZERO_BUCKET = {
-  prompt_tokens: 0,
-  completion_tokens: 0,
-  total_tokens: 0,
-  count: 0,
-  legacy_count: 0,
-};
-
-const currentLocale = computed(() => (locale.value === 'en' ? 'en' : 'zh-CN'));
-
-const preset = ref<TokenUsageRangePreset>('last7');
-const customFrom = ref(buildDateRange('last30').from);
-const customTo = ref(buildDateRange('today').to);
-const dimension = ref<Dimension>('day');
-const filterTeamId = ref<number | null>(null);
-const filterAgentId = ref<number | null>(null);
-
-const dimensionData = ref<TokenUsageResponse | null>(null);
-const trendData = ref<TokenUsageResponse | null>(null);
-const isLoading = ref(false);
-const errorMessage = ref('');
-
-const activeRange = computed<DateRange>(() => {
-  if (preset.value === 'custom') {
-    return { from: customFrom.value, to: customTo.value };
-  }
-  return buildDateRange(preset.value);
+const {
+  currentLocale,
+  preset,
+  customFrom,
+  customTo,
+  dimension,
+  filterTeamId,
+  filterAgentId,
+  isLoading,
+  errorMessage,
+  rangeError,
+  rangeErrorText,
+  dimensionItems,
+  total,
+  trendItems,
+  consistency,
+  extremes,
+  hasAnyData,
+  scannedRows,
+  skippedRows,
+  isEmpty,
+  emptyReason,
+  activeRangeText,
+  filterChips,
+  skippedSummary,
+  peakLabel,
+  valleyLabel,
+  load,
+  selectPreset,
+  selectDimension: baseSelectDimension,
+  canDrill,
+  drillLabel,
+  drill,
+  clearFilters,
+  itemLabel,
+  rankBarWidth: barWidth,
+} = useTokenUsageStats({
+  t: (key, params) => t(key, params ?? {}),
+  locale,
 });
-
-const rangeError = computed<'invalid' | 'reversed' | null>(() => {
-  if (preset.value !== 'custom') {
-    return null;
-  }
-  return validateCustomRange(customFrom.value, customTo.value);
-});
-
-const rangeErrorText = computed(() => {
-  if (rangeError.value === 'invalid') {
-    return t('settings.tokenUsage.range.invalid');
-  }
-  if (rangeError.value === 'reversed') {
-    return t('settings.tokenUsage.range.reversed');
-  }
-  return '';
-});
-
-const dimensionItems = computed<TokenUsageItem[]>(() => dimensionData.value?.items ?? []);
-const total = computed(() => dimensionData.value?.total ?? ZERO_BUCKET);
-
-const trendItems = computed<TokenUsageItem[]>(() => {
-  const source = dimension.value === 'day' ? dimensionData.value : trendData.value;
-  const items = source?.items ?? [];
-  if (!items.length) {
-    return [];
-  }
-  return fillMissingDays(items, source?.from ?? activeRange.value.from, source?.to ?? activeRange.value.to);
-});
-
-const consistency = computed(() => checkTotalsConsistency(total.value, dimensionItems.value));
-const extremes = computed(() => pickExtremeDay(trendItems.value));
-
-const hasAnyData = computed(() => dimensionItems.value.length > 0);
-const scannedRows = computed(() => dimensionData.value?.rows_scanned ?? 0);
-const skippedRows = computed(() => dimensionData.value?.skipped?.rows ?? 0);
-
-const isEmpty = computed(() => (
-  !isLoading.value && !errorMessage.value && !rangeError.value && !hasAnyData.value
-));
-
-const emptyReason = computed<'noRows' | 'noRows-but-skipped'>(() => (
-  scannedRows.value > 0 ? 'noRows-but-skipped' : 'noRows'
-));
-
-const maxRankValue = computed(() => (
-  dimensionItems.value.reduce((acc, item) => Math.max(acc, item.total_tokens), 0)
-));
-
-const activeRangeText = computed(() => t('settings.tokenUsage.range.captured', {
-  from: dimensionData.value?.from ?? activeRange.value.from,
-  to: dimensionData.value?.to ?? activeRange.value.to,
-}));
-
-const filterChips = computed(() => {
-  const chips: Array<{ key: 'team' | 'agent'; label: string }> = [];
-  if (filterTeamId.value !== null) {
-    chips.push({ key: 'team', label: t('settings.tokenUsage.filter.teamChip', { id: filterTeamId.value }) });
-  }
-  if (filterAgentId.value !== null) {
-    chips.push({ key: 'agent', label: t('settings.tokenUsage.filter.agentChip', { id: filterAgentId.value }) });
-  }
-  return chips;
-});
-
-const skippedSummary = computed(() => {
-  const data = dimensionData.value;
-  const skipped = data?.skipped;
-  if (!skipped || skipped.rows === 0) {
-    return '';
-  }
-  // `rows_scanned` 缺失时按契约不变式 `rows_scanned == count + skipped.rows` 兜底，
-  // 不回落到 `skipped.rows`（那会把「扫描 N 条」写成一个比计入数还小的数）。
-  const scanned = data?.rows_scanned ?? (total.value.count + skipped.rows);
-  return t('settings.tokenUsage.note.skippedRows', {
-    rows: formatExactCount(scanned, currentLocale.value),
-    nullRows: formatExactCount(skipped.null_usage, currentLocale.value),
-    invalidRows: formatExactCount(skipped.invalid_usage, currentLocale.value),
-    partialRows: formatExactCount(skipped.no_token_fields, currentLocale.value),
-  });
-});
-
-const BROWSER_LEVEL_ERROR = /failed to fetch|load failed|networkerror|network error/i;
-
-function describeError(error: unknown): string {
-  if (error instanceof Error && error.message && !BROWSER_LEVEL_ERROR.test(error.message)) {
-    return error.message;
-  }
-  return t('settings.tokenUsage.error.fallback');
-}
-
-/** 竞态保护：切维度/区间很快时，只认最后一次请求的结果。 */
-let requestToken = 0;
-
-async function load(): Promise<void> {
-  if (rangeError.value) {
-    dimensionData.value = null;
-    trendData.value = null;
-    errorMessage.value = '';
-    isLoading.value = false;
-    return;
-  }
-
-  const token = ++requestToken;
-  isLoading.value = true;
-  errorMessage.value = '';
-
-  const baseQuery: TokenUsageQuery = {
-    groupBy: dimension.value,
-    from: activeRange.value.from,
-    to: activeRange.value.to,
-    teamId: filterTeamId.value,
-    agentId: filterAgentId.value,
-  };
-
-  try {
-    const primary = await getTokenUsage(baseQuery);
-    // 排行维度下趋势图必须跟着过滤条件走，所以再取一次 `day`（PC 同逻辑）
-    const trend = dimension.value === 'day'
-      ? null
-      : await getTokenUsage({ ...baseQuery, groupBy: 'day' });
-
-    if (token !== requestToken) {
-      return;
-    }
-    dimensionData.value = primary;
-    trendData.value = trend;
-  } catch (error) {
-    if (token !== requestToken) {
-      return;
-    }
-    dimensionData.value = null;
-    trendData.value = null;
-    errorMessage.value = describeError(error);
-  } finally {
-    if (token === requestToken) {
-      isLoading.value = false;
-    }
-  }
-}
-
-watch([preset, customFrom, customTo, dimension, filterTeamId, filterAgentId], () => {
-  void load();
-}, { immediate: true });
-
-function selectPreset(next: TokenUsageRangePreset): void {
-  if (preset.value === next) {
-    return;
-  }
-  preset.value = next;
-}
 
 function selectDimension(next: Dimension): void {
-  if (dimension.value === next) {
-    return;
-  }
-  dimension.value = next;
-  // 换维度时清掉下钻条件：从「按团队」下钻到 agent 后再切到「按模型」，
-  // 留着 teamId 会把模型排行也限制在那个团队里，用户会以为数据少了。
-  filterTeamId.value = null;
-  filterAgentId.value = null;
-}
-
-function canDrill(item: TokenUsageItem): boolean {
-  if (dimension.value === 'team') {
-    return typeof item.key === 'number';
-  }
-  if (dimension.value === 'agent') {
-    return typeof item.key === 'number' && item.key >= 0;
-  }
-  return false;
-}
-
-function drillLabel(): string {
-  return dimension.value === 'team'
-    ? t('settings.tokenUsage.rank.drillTeam')
-    : t('settings.tokenUsage.rank.drillAgent');
-}
-
-function drill(item: TokenUsageItem): void {
-  if (!canDrill(item)) {
-    return;
-  }
-  const id = item.key as number;
-  if (dimension.value === 'team') {
-    filterTeamId.value = id;
-    // 下钻到该团队的 Agent 分布（PC 同行为）
-    dimension.value = 'agent';
-  } else {
-    filterAgentId.value = id;
-    dimension.value = 'model';
-  }
-}
-
-function clearFilters(): void {
-  filterTeamId.value = null;
-  filterAgentId.value = null;
-}
-
-/** 峰/谷的横轴标签：日期键取「MM-DD」，其它维度退回原始键。 */
-const peakLabel = computed(() => {
-  const key = extremes.value.peak?.key;
-  return typeof key === 'string' ? shortDayLabel(key) : '-';
-});
-
-const valleyLabel = computed(() => {
-  const key = extremes.value.valley?.key;
-  return typeof key === 'string' ? shortDayLabel(key) : '-';
-});
-
-function itemLabel(item: TokenUsageItem): string {
-  if (typeof item.label === 'string' && item.label.trim()) {
-    return item.label;
-  }
-  if (typeof item.key === 'string' && item.key) {
-    return item.key;
-  }
-  if (typeof item.key === 'number') {
-    return `#${item.key}`;
-  }
-  return t('common.none');
-}
-
-function barWidth(item: TokenUsageItem): string {
-  if (maxRankValue.value <= 0) {
-    return '0%';
-  }
-  const pct = Math.round((item.total_tokens / maxRankValue.value) * 100);
-  return `${Math.max(pct, 1)}%`;
+  baseSelectDimension(next, { resetFilters: true });
 }
 </script>
 

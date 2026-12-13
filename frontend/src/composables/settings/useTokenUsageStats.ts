@@ -1,0 +1,342 @@
+import { computed, ref, watch, type Ref } from 'vue';
+import {
+  getTokenUsage,
+  type TokenUsageItem,
+  type TokenUsageQuery,
+  type TokenUsageResponse,
+} from '../../api/stats';
+import {
+  buildDateRange,
+  checkTotalsConsistency,
+  fillMissingDays,
+  formatExactCount,
+  formatTokenCount,
+  pickExtremeDay,
+  shortDayLabel,
+  validateCustomRange,
+  type DateRange,
+  type TokenUsageRangePreset,
+} from '../../utils/tokenUsage/format';
+
+export type TokenUsageDimension = 'day' | 'team' | 'agent' | 'model';
+
+export const TOKEN_USAGE_RANGE_PRESETS: TokenUsageRangePreset[] = ['today', 'last7', 'last30', 'custom'];
+export const TOKEN_USAGE_DIMENSIONS: TokenUsageDimension[] = ['day', 'team', 'agent', 'model'];
+
+const ZERO_BUCKET = {
+  prompt_tokens: 0,
+  completion_tokens: 0,
+  total_tokens: 0,
+  count: 0,
+  legacy_count: 0,
+};
+
+const BROWSER_LEVEL_ERROR = /failed to fetch|load failed|networkerror|network error/i;
+
+/**
+ * 跨端共享 Token 用量统计状态、时间窗口校验、补零趋势、下钻与一致性检查
+ * （PC `TokenUsageSettingsSection` 与手机 `TokenUsagePanel` 共用）。
+ */
+export function useTokenUsageStats(options: {
+  t: (key: string, params?: Record<string, unknown>) => string;
+  locale: Ref<string>;
+}) {
+  const { t } = options;
+
+  const currentLocale = computed(() => (options.locale.value === 'en' ? 'en' : 'zh-CN'));
+
+  const preset = ref<TokenUsageRangePreset>('last7');
+  const customFrom = ref(buildDateRange('last30').from);
+  const customTo = ref(buildDateRange('today').to);
+  const dimension = ref<TokenUsageDimension>('day');
+  const filterTeamId = ref<number | null>(null);
+  const filterAgentId = ref<number | null>(null);
+
+  const dimensionData = ref<TokenUsageResponse | null>(null);
+  const trendData = ref<TokenUsageResponse | null>(null);
+  const isLoading = ref(false);
+  const errorMessage = ref('');
+
+  const activeRange = computed<DateRange>(() => {
+    if (preset.value === 'custom') {
+      return { from: customFrom.value, to: customTo.value };
+    }
+    return buildDateRange(preset.value);
+  });
+
+  const rangeError = computed<'invalid' | 'reversed' | null>(() => {
+    if (preset.value !== 'custom') {
+      return null;
+    }
+    return validateCustomRange(customFrom.value, customTo.value);
+  });
+
+  const rangeErrorText = computed(() => {
+    if (rangeError.value === 'invalid') {
+      return t('settings.tokenUsage.range.invalid');
+    }
+    if (rangeError.value === 'reversed') {
+      return t('settings.tokenUsage.range.reversed');
+    }
+    return '';
+  });
+
+  const dimensionItems = computed<TokenUsageItem[]>(() => dimensionData.value?.items ?? []);
+  const total = computed(() => dimensionData.value?.total ?? ZERO_BUCKET);
+
+  const trendItems = computed<TokenUsageItem[]>(() => {
+    const source = dimension.value === 'day' ? dimensionData.value : trendData.value;
+    const items = source?.items ?? [];
+    if (!items.length) {
+      return [];
+    }
+    return fillMissingDays(items, source?.from ?? activeRange.value.from, source?.to ?? activeRange.value.to);
+  });
+
+  const consistency = computed(() => checkTotalsConsistency(total.value, dimensionItems.value));
+  const extremes = computed(() => pickExtremeDay(trendItems.value));
+
+  const hasAnyData = computed(() => dimensionItems.value.length > 0);
+  const scannedRows = computed(() => dimensionData.value?.rows_scanned ?? 0);
+  const skippedRows = computed(() => dimensionData.value?.skipped?.rows ?? 0);
+
+  const isEmpty = computed(() => (
+    !isLoading.value && !errorMessage.value && !rangeError.value && !hasAnyData.value
+  ));
+
+  const emptyReason = computed<'noRows' | 'noRows-but-skipped'>(() => (
+    scannedRows.value > 0 ? 'noRows-but-skipped' : 'noRows'
+  ));
+
+  const maxRankValue = computed(() => (
+    dimensionItems.value.reduce((acc, item) => Math.max(acc, item.total_tokens), 0)
+  ));
+
+  const activeRangeText = computed(() => t('settings.tokenUsage.range.captured', {
+    from: dimensionData.value?.from ?? activeRange.value.from,
+    to: dimensionData.value?.to ?? activeRange.value.to,
+  }));
+
+  const filterChips = computed(() => {
+    const chips: Array<{ key: 'team' | 'agent'; label: string }> = [];
+    if (filterTeamId.value !== null) {
+      chips.push({ key: 'team', label: t('settings.tokenUsage.filter.teamChip', { id: filterTeamId.value }) });
+    }
+    if (filterAgentId.value !== null) {
+      chips.push({ key: 'agent', label: t('settings.tokenUsage.filter.agentChip', { id: filterAgentId.value }) });
+    }
+    return chips;
+  });
+
+  const skippedSummary = computed(() => {
+    const data = dimensionData.value;
+    const skipped = data?.skipped;
+    if (!skipped || skipped.rows === 0) {
+      return '';
+    }
+    const scanned = data?.rows_scanned ?? (total.value.count + skipped.rows);
+    return t('settings.tokenUsage.note.skippedRows', {
+      rows: formatExactCount(scanned, currentLocale.value),
+      nullRows: formatExactCount(skipped.null_usage, currentLocale.value),
+      invalidRows: formatExactCount(skipped.invalid_usage, currentLocale.value),
+      partialRows: formatExactCount(skipped.no_token_fields, currentLocale.value),
+    });
+  });
+
+  const peakLabel = computed(() => {
+    const key = extremes.value.peak?.key;
+    return typeof key === 'string' ? shortDayLabel(key) : '-';
+  });
+
+  const valleyLabel = computed(() => {
+    const key = extremes.value.valley?.key;
+    return typeof key === 'string' ? shortDayLabel(key) : '-';
+  });
+
+  function describeError(error: unknown): string {
+    if (error instanceof Error && error.message && !BROWSER_LEVEL_ERROR.test(error.message)) {
+      return error.message;
+    }
+    return t('settings.tokenUsage.error.fallback');
+  }
+
+  let requestToken = 0;
+
+  async function load(): Promise<void> {
+    if (rangeError.value) {
+      dimensionData.value = null;
+      trendData.value = null;
+      errorMessage.value = '';
+      isLoading.value = false;
+      return;
+    }
+
+    const token = ++requestToken;
+    isLoading.value = true;
+    errorMessage.value = '';
+
+    const baseQuery: TokenUsageQuery = {
+      groupBy: dimension.value,
+      from: activeRange.value.from,
+      to: activeRange.value.to,
+      teamId: filterTeamId.value,
+      agentId: filterAgentId.value,
+    };
+
+    try {
+      const primary = await getTokenUsage(baseQuery);
+      const trend = dimension.value === 'day'
+        ? null
+        : await getTokenUsage({ ...baseQuery, groupBy: 'day' });
+
+      if (token !== requestToken) {
+        return;
+      }
+      dimensionData.value = primary;
+      trendData.value = trend;
+    } catch (error) {
+      if (token !== requestToken) {
+        return;
+      }
+      dimensionData.value = null;
+      trendData.value = null;
+      errorMessage.value = describeError(error);
+    } finally {
+      if (token === requestToken) {
+        isLoading.value = false;
+      }
+    }
+  }
+
+  watch([preset, customFrom, customTo, dimension, filterTeamId, filterAgentId], () => {
+    void load();
+  }, { immediate: true });
+
+  function selectPreset(next: TokenUsageRangePreset): void {
+    if (preset.value === next) {
+      return;
+    }
+    preset.value = next;
+  }
+
+  function selectDimension(next: TokenUsageDimension, optionsArg?: { resetFilters?: boolean }): void {
+    if (dimension.value === next) {
+      return;
+    }
+    dimension.value = next;
+    if (optionsArg?.resetFilters) {
+      filterTeamId.value = null;
+      filterAgentId.value = null;
+    }
+  }
+
+  function canDrill(item: TokenUsageItem): boolean {
+    if (dimension.value === 'team') {
+      return typeof item.key === 'number';
+    }
+    if (dimension.value === 'agent') {
+      return typeof item.key === 'number' && item.key >= 0;
+    }
+    return false;
+  }
+
+  function drillLabel(): string {
+    return dimension.value === 'team'
+      ? t('settings.tokenUsage.rank.drillTeam')
+      : t('settings.tokenUsage.rank.drillAgent');
+  }
+
+  function drill(item: TokenUsageItem): void {
+    if (!canDrill(item)) {
+      return;
+    }
+    const key = Number(item.key);
+    if (dimension.value === 'team') {
+      filterTeamId.value = key;
+      dimension.value = 'agent';
+      return;
+    }
+    if (dimension.value === 'agent') {
+      filterAgentId.value = key;
+      dimension.value = 'model';
+    }
+  }
+
+  function clearFilters(): void {
+    filterTeamId.value = null;
+    filterAgentId.value = null;
+  }
+
+  function itemLabel(item: TokenUsageItem): string {
+    if (typeof item.label === 'string' && item.label.trim()) {
+      return item.label;
+    }
+    if (typeof item.key === 'string' && item.key) {
+      return item.key;
+    }
+    if (typeof item.key === 'number') {
+      return `#${item.key}`;
+    }
+    return t('common.none');
+  }
+
+  function rankBarWidth(item: TokenUsageItem): string {
+    if (maxRankValue.value <= 0) {
+      return '0%';
+    }
+    const ratio = item.total_tokens / maxRankValue.value;
+    return `${Math.max(item.total_tokens > 0 ? 1 : 0, ratio * 100)}%`;
+  }
+
+  function exact(value: number): string {
+    return formatExactCount(value, currentLocale.value);
+  }
+
+  function compact(value: number): string {
+    return formatTokenCount(value, currentLocale.value);
+  }
+
+  return {
+    currentLocale,
+    preset,
+    customFrom,
+    customTo,
+    dimension,
+    filterTeamId,
+    filterAgentId,
+    dimensionData,
+    trendData,
+    isLoading,
+    errorMessage,
+    activeRange,
+    rangeError,
+    rangeErrorText,
+    dimensionItems,
+    total,
+    trendItems,
+    consistency,
+    extremes,
+    hasAnyData,
+    scannedRows,
+    skippedRows,
+    isEmpty,
+    emptyReason,
+    maxRankValue,
+    activeRangeText,
+    filterChips,
+    skippedSummary,
+    peakLabel,
+    valleyLabel,
+    load,
+    selectPreset,
+    selectDimension,
+    canDrill,
+    drillLabel,
+    drill,
+    clearFilters,
+    itemLabel,
+    rankBarWidth,
+    exact,
+    compact,
+  };
+}

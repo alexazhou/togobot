@@ -20,10 +20,13 @@ import {
   createRoleTemplate,
   deleteRoleTemplate,
   getRoleTemplateDetail,
-  getRoleTemplates,
   updateRoleTemplate,
 } from '../../../../api';
-import type { RoleTemplateDetail, RoleTemplateSummary } from '../../../../types';
+import {
+  isSystemRoleTemplateType as isSystemType,
+  useRoleTemplatesAdmin,
+} from '../../../../composables/settings/useRoleTemplatesAdmin';
+import type { RoleTemplateDetail } from '../../../../types';
 import { displayName } from '../../../../utils';
 import MobileInlineConfirm from '../MobileInlineConfirm.vue';
 import SettingsSection from '../SettingsSection.vue';
@@ -35,9 +38,12 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const templates = ref<RoleTemplateSummary[]>([]);
-const isLoading = ref(false);
-const loadError = ref('');
+const {
+  templates,
+  isLoading,
+  errorMessage: loadError,
+  loadTemplates,
+} = useRoleTemplatesAdmin(() => t('settings.roles.loadFailed'));
 
 type View = { kind: 'list' } | { kind: 'editor'; templateId: number | null };
 const view = ref<View>({ kind: 'list' });
@@ -75,14 +81,6 @@ function handleBack(): boolean {
 
 defineExpose({ handleBack });
 
-function equalsIgnoreCase(value: string | null | undefined, expected: string): boolean {
-  return String(value ?? '').trim().toLowerCase() === expected.toLowerCase();
-}
-
-function isSystemType(type: string | null | undefined): boolean {
-  return equalsIgnoreCase(type, 'system');
-}
-
 const isCreating = computed(() => view.value.kind === 'editor' && view.value.templateId === null);
 const isSystemTemplate = computed(() => isSystemType(currentDetail.value?.type));
 const isNameReadonly = computed(() => !isCreating.value && isSystemTemplate.value);
@@ -116,19 +114,6 @@ const canSave = computed(() => {
 
 function reasonOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : String(error);
-}
-
-async function loadTemplates(): Promise<void> {
-  isLoading.value = true;
-  loadError.value = '';
-  try {
-    templates.value = await getRoleTemplates();
-  } catch (error) {
-    console.error('[mobile][settings] load role templates failed', error);
-    loadError.value = t('settings.roles.loadFailed');
-  } finally {
-    isLoading.value = false;
-  }
 }
 
 function openCreate(): void {

@@ -12,20 +12,12 @@
  * 数据来源只有 #480 的 `GET /stats/token-usage.json`；本页不写任何本地缓存，
  * 因为「合计 == 分项之和」这条不变式只有在同一批响应里才成立。
  */
-import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getTokenUsage, type TokenUsageItem, type TokenUsageQuery, type TokenUsageResponse } from '../../../api/stats';
 import {
-  buildDateRange,
-  checkTotalsConsistency,
-  fillMissingDays,
-  formatExactCount,
-  formatTokenCount,
-  pickExtremeDay,
-  validateCustomRange,
-  type DateRange,
-  type TokenUsageRangePreset,
-} from '../../../utils/tokenUsage/format';
+  TOKEN_USAGE_DIMENSIONS as DIMENSIONS,
+  TOKEN_USAGE_RANGE_PRESETS as RANGE_PRESETS,
+  useTokenUsageStats,
+} from '../../../composables/settings/useTokenUsageStats';
 import SettingsBreadcrumb from '../SettingsBreadcrumb.vue';
 import TokenUsageTrendChart from './TokenUsageTrendChart.vue';
 import type { SettingsBreadcrumbItem } from '../types';
@@ -40,260 +32,44 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 
-type Dimension = 'day' | 'team' | 'agent' | 'model';
-
-const RANGE_PRESETS: TokenUsageRangePreset[] = ['today', 'last7', 'last30', 'custom'];
-const DIMENSIONS: Dimension[] = ['day', 'team', 'agent', 'model'];
-
-const ZERO_BUCKET = {
-  prompt_tokens: 0,
-  completion_tokens: 0,
-  total_tokens: 0,
-  count: 0,
-  legacy_count: 0,
-};
-
-const currentLocale = computed(() => (locale.value === 'en' ? 'en' : 'zh-CN'));
-
-const preset = ref<TokenUsageRangePreset>('last7');
-const customFrom = ref(buildDateRange('last30').from);
-const customTo = ref(buildDateRange('today').to);
-const dimension = ref<Dimension>('day');
-const filterTeamId = ref<number | null>(null);
-const filterAgentId = ref<number | null>(null);
-
-const dimensionData = ref<TokenUsageResponse | null>(null);
-const trendData = ref<TokenUsageResponse | null>(null);
-const isLoading = ref(false);
-const errorMessage = ref('');
-
-/** 当前生效的窗口。自定义模式直接用输入值，非法时由 `rangeError` 拦住不发请求。 */
-const activeRange = computed<DateRange>(() => {
-  if (preset.value === 'custom') {
-    return { from: customFrom.value, to: customTo.value };
-  }
-  return buildDateRange(preset.value);
+const {
+  currentLocale,
+  preset,
+  customFrom,
+  customTo,
+  dimension,
+  filterTeamId,
+  filterAgentId,
+  isLoading,
+  errorMessage,
+  rangeError,
+  rangeErrorText,
+  dimensionItems,
+  total,
+  trendItems,
+  consistency,
+  extremes,
+  hasAnyData,
+  scannedRows,
+  skippedRows,
+  isEmpty,
+  emptyReason,
+  activeRangeText,
+  filterChips,
+  skippedSummary,
+  load,
+  selectPreset,
+  canDrill,
+  drillLabel,
+  drill,
+  clearFilters,
+  rankBarWidth,
+  exact,
+  compact,
+} = useTokenUsageStats({
+  t: (key, params) => t(key, params ?? {}),
+  locale,
 });
-
-const rangeError = computed<'invalid' | 'reversed' | null>(() => {
-  if (preset.value !== 'custom') {
-    return null;
-  }
-  return validateCustomRange(customFrom.value, customTo.value);
-});
-
-const rangeErrorText = computed(() => {
-  if (rangeError.value === 'invalid') {
-    return t('settings.tokenUsage.range.invalid');
-  }
-  if (rangeError.value === 'reversed') {
-    return t('settings.tokenUsage.range.reversed');
-  }
-  return '';
-});
-
-const dimensionItems = computed<TokenUsageItem[]>(() => dimensionData.value?.items ?? []);
-const total = computed(() => dimensionData.value?.total ?? ZERO_BUCKET);
-/**
- * 趋势图的数据。按天时必须补零成连续日历轴（后端只返回有行的日期），
- * 否则「中间没调用的一天」会被画成相邻两根柱子，峰谷读数跟着失真。
- */
-const trendItems = computed<TokenUsageItem[]>(() => {
-  const source = dimension.value === 'day' ? dimensionData.value : trendData.value;
-  const items = source?.items ?? [];
-  if (!items.length) {
-    return [];
-  }
-  return fillMissingDays(items, source?.from ?? activeRange.value.from, source?.to ?? activeRange.value.to);
-});
-
-/** 顶部合计 vs 分项之和：不一致就亮红（架构变更时能立刻发现，不会安静地显示错数）。 */
-const consistency = computed(() => checkTotalsConsistency(total.value, dimensionItems.value));
-
-const extremes = computed(() => pickExtremeDay(trendItems.value));
-
-const hasAnyData = computed(() => dimensionItems.value.length > 0);
-const scannedRows = computed(() => dimensionData.value?.rows_scanned ?? 0);
-const skippedRows = computed(() => dimensionData.value?.skipped.rows ?? 0);
-
-const isEmpty = computed(() => (
-  !isLoading.value && !errorMessage.value && !rangeError.value && !hasAnyData.value
-));
-
-/** 空态分两种：真的没有记录，还是有记录但都没有可用的 usage（`skipped` 三分类）。 */
-const emptyReason = computed<'noRows' | 'noRows-but-skipped'>(() => (
-  scannedRows.value > 0 ? 'noRows-but-skipped' : 'noRows'
-));
-
-const maxRankValue = computed(() => (
-  dimensionItems.value.reduce((acc, item) => Math.max(acc, item.total_tokens), 0)
-));
-
-const activeRangeText = computed(() => t('settings.tokenUsage.range.captured', {
-  from: dimensionData.value?.from ?? activeRange.value.from,
-  to: dimensionData.value?.to ?? activeRange.value.to,
-}));
-
-const filterChips = computed(() => {
-  const chips: Array<{ key: 'team' | 'agent'; label: string }> = [];
-  if (filterTeamId.value !== null) {
-    chips.push({ key: 'team', label: t('settings.tokenUsage.filter.teamChip', { id: filterTeamId.value }) });
-  }
-  if (filterAgentId.value !== null) {
-    chips.push({ key: 'agent', label: t('settings.tokenUsage.filter.agentChip', { id: filterAgentId.value }) });
-  }
-  return chips;
-});
-
-const skippedSummary = computed(() => {
-  const data = dimensionData.value;
-  const skipped = data?.skipped;
-  if (!skipped || skipped.rows === 0) {
-    return '';
-  }
-  // 文案是「扫描 {rows} 条记录，其中 …」⇒ 这里必须是**区间内扫描的总行数**（rows_scanned），
-  // 不能喂 skipped.rows：那会让「扫描 50 条，其中 50 条跳过、75 条计入」自相矛盾（50 < 75）。
-  // rows_scanned 缺失时按契约不变式 `rows_scanned == count + skipped.rows` 兜底，
-  // 而不是回落到 skipped.rows（那等于把 bug 藏起来）。
-  const scanned = data?.rows_scanned ?? (total.value.count + skipped.rows);
-  return t('settings.tokenUsage.note.skippedRows', {
-    rows: formatExactCount(scanned, currentLocale.value),
-    nullRows: formatExactCount(skipped.null_usage, currentLocale.value),
-    invalidRows: formatExactCount(skipped.invalid_usage, currentLocale.value),
-    partialRows: formatExactCount(skipped.no_token_fields, currentLocale.value),
-  });
-});
-
-/**
- * 错误文案：后端给的中文 `error_desc` 直接用；但**浏览器层面的失败**（断网、被拦截）
- * 抛出来的是 `Failed to fetch` / `Load failed` 这类英文串，对中文界面用户毫无信息量，
- * 这种情况换成一句能动手的提示（配合旁边的「重试」按钮）。
- */
-const BROWSER_LEVEL_ERROR = /failed to fetch|load failed|networkerror|network error/i;
-
-function describeError(error: unknown): string {
-  if (error instanceof Error && error.message && !BROWSER_LEVEL_ERROR.test(error.message)) {
-    return error.message;
-  }
-  return t('settings.tokenUsage.error.fallback');
-}
-
-let requestToken = 0;
-
-async function load(): Promise<void> {
-  if (rangeError.value) {
-    // 自定义窗口非法：不发请求，也不要把上一次的结果留在屏幕上冒充当前条件。
-    dimensionData.value = null;
-    trendData.value = null;
-    errorMessage.value = '';
-    isLoading.value = false;
-    return;
-  }
-
-  const token = ++requestToken;
-  isLoading.value = true;
-  errorMessage.value = '';
-
-  const baseQuery: TokenUsageQuery = {
-    groupBy: dimension.value,
-    from: activeRange.value.from,
-    to: activeRange.value.to,
-    teamId: filterTeamId.value,
-    agentId: filterAgentId.value,
-  };
-
-  try {
-    const primary = await getTokenUsage(baseQuery);
-    // 排行维度下趋势图必须跟着过滤条件走，所以再取一次 `day`；两个请求共用同一窗口与过滤条件。
-    const trend = dimension.value === 'day'
-      ? null
-      : await getTokenUsage({ ...baseQuery, groupBy: 'day' });
-
-    if (token !== requestToken) {
-      return;
-    }
-    dimensionData.value = primary;
-    trendData.value = trend;
-  } catch (error) {
-    if (token !== requestToken) {
-      return;
-    }
-    dimensionData.value = null;
-    trendData.value = null;
-    errorMessage.value = describeError(error);
-  } finally {
-    if (token === requestToken) {
-      isLoading.value = false;
-    }
-  }
-}
-
-watch([preset, customFrom, customTo, dimension, filterTeamId, filterAgentId], () => {
-  void load();
-}, { immediate: true });
-
-function selectPreset(next: TokenUsageRangePreset): void {
-  if (preset.value === next) {
-    return;
-  }
-  preset.value = next;
-}
-
-function canDrill(item: TokenUsageItem): boolean {
-  if (dimension.value === 'team') {
-    // `key === null` 是「未知团队（成员已删除）」，没有可下钻的目标 id。
-    return typeof item.key === 'number';
-  }
-  if (dimension.value === 'agent') {
-    return typeof item.key === 'number' && item.key >= 0;
-  }
-  return false;
-}
-
-function drillLabel(): string {
-  if (dimension.value === 'team') {
-    return t('settings.tokenUsage.rank.drillTeam');
-  }
-  return t('settings.tokenUsage.rank.drillAgent');
-}
-
-function drill(item: TokenUsageItem): void {
-  if (!canDrill(item)) {
-    return;
-  }
-  const key = Number(item.key);
-  if (dimension.value === 'team') {
-    filterTeamId.value = key;
-    // 下钻一层：团队 → 该团队的 agent 排行；趋势图同步跟着 team_id 变。
-    dimension.value = 'agent';
-    return;
-  }
-  if (dimension.value === 'agent') {
-    filterAgentId.value = key;
-    dimension.value = 'model';
-  }
-}
-
-function clearFilters(): void {
-  filterTeamId.value = null;
-  filterAgentId.value = null;
-}
-
-function rankBarWidth(item: TokenUsageItem): string {
-  if (maxRankValue.value <= 0) {
-    return '0%';
-  }
-  const ratio = item.total_tokens / maxRankValue.value;
-  return `${Math.max(item.total_tokens > 0 ? 1 : 0, ratio * 100)}%`;
-}
-
-function exact(value: number): string {
-  return formatExactCount(value, currentLocale.value);
-}
-
-function compact(value: number): string {
-  return formatTokenCount(value, currentLocale.value);
-}
 </script>
 
 <template>

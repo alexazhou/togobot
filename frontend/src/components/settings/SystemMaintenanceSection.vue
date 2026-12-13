@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { backupDatabase, getTeamPresetExport } from '../../api';
 import { showGlobalSuccessToast } from '../../appUiState';
+import { useSystemMaintenance } from '../../composables/settings/useSystemMaintenance';
 import { teams } from '../../teamStore';
-import { saveTextFile } from '../../utils/platform';
 import ConfirmDialog from '../ui/ConfirmDialog.vue';
 import SettingsBreadcrumb from './SettingsBreadcrumb.vue';
 import TeamPresetExportDialog from './TeamPresetExportDialog.vue';
@@ -24,11 +23,16 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
+const {
+  isBackingUp,
+  isExporting: isExportingTeamPreset,
+  selectedExportTeamId,
+  runBackupDatabase,
+  runExportTeamPreset,
+} = useSystemMaintenance();
+
 const backupConfirmOpen = ref(false);
-const isBackingUp = ref(false);
 const teamPresetExportDialogOpen = ref(false);
-const isExportingTeamPreset = ref(false);
-const selectedExportTeamId = ref<number | null>(null);
 
 function requestBackupDatabase(): void {
   backupConfirmOpen.value = true;
@@ -44,14 +48,9 @@ async function handleBackupDatabase(): Promise<void> {
   }
 
   backupConfirmOpen.value = false;
-  isBackingUp.value = true;
-  try {
-    const result = await backupDatabase();
-    showGlobalSuccessToast(t('settings.maintenance.backupSuccess', { file: result.backup_file_name }));
-  } catch (error) {
-    console.error(error);
-  } finally {
-    isBackingUp.value = false;
+  const result = await runBackupDatabase();
+  if (result.ok) {
+    showGlobalSuccessToast(t('settings.maintenance.backupSuccess', { file: result.fileName }));
   }
 }
 
@@ -66,62 +65,13 @@ function closeTeamPresetExportDialog(): void {
   teamPresetExportDialogOpen.value = false;
 }
 
-function buildTeamPresetFileName(teamName: string): string {
-  const baseName = teamName.trim().replace(/[\\/:*?"<>|]/g, '_') || 'team_preset';
-  return `${baseName}.json`;
-}
-
-async function saveJsonFile(fileName: string, payload: unknown): Promise<boolean> {
-  const content = `${JSON.stringify(payload, null, 2)}\n`;
-  try {
-    const saved = await saveTextFile(fileName, content);
-    return saved !== null;
-  } catch (error) {
-    console.error(error);
-    return false;
-  }
-}
-
 async function handleExportTeamPreset(): Promise<void> {
-  const targetTeamId = selectedExportTeamId.value;
-  if (isExportingTeamPreset.value || targetTeamId === null) {
-    return;
-  }
-
-  const targetTeam = teams.value.find((team) => team.id === targetTeamId);
-  if (!targetTeam) {
-    return;
-  }
-
-  isExportingTeamPreset.value = true;
-  try {
-    teamPresetExportDialogOpen.value = false;
-    const teamPreset = await getTeamPresetExport(targetTeamId);
-    const fileName = buildTeamPresetFileName(teamPreset.name || targetTeam.name);
-    if (!(await saveJsonFile(fileName, teamPreset))) {
-      return;
-    }
-    showGlobalSuccessToast(t('settings.maintenance.exportSuccess', { file: fileName }));
-  } catch (error) {
-    console.error(error);
-  } finally {
-    isExportingTeamPreset.value = false;
+  teamPresetExportDialogOpen.value = false;
+  const result = await runExportTeamPreset();
+  if (result.ok) {
+    showGlobalSuccessToast(t('settings.maintenance.exportSuccess', { file: result.fileName }));
   }
 }
-
-watch(
-  () => teams.value.map((team) => team.id),
-  (teamIds) => {
-    if (!teamIds.length) {
-      selectedExportTeamId.value = null;
-      return;
-    }
-    if (selectedExportTeamId.value === null || !teamIds.includes(selectedExportTeamId.value)) {
-      selectedExportTeamId.value = teamIds[0] ?? null;
-    }
-  },
-  { immediate: true },
-);
 </script>
 
 <template>

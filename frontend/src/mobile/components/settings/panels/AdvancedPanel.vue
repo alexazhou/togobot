@@ -13,11 +13,11 @@
  * 2. PC 是「一行里左边信息、右边按钮 + 开关」；手机端宽度不够横排，改成
  *    「信息行 + 开关行 + 按钮」，按钮撑满一行（触摸目标够大）。
  */
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { checkUpdate, getSystemStatus, updateSystemConfig } from '../../../../api';
+import { getSystemStatus } from '../../../../api';
 import { appVersion, autoCheckUpdate, hasUpdate, latestVersion, releaseUrl } from '../../../../appUiState';
-import type { UpdateCheckResult } from '../../../../api';
+import { useUpdateSettings } from '../../../../composables/settings/useUpdateSettings';
 import SettingsSection from '../SettingsSection.vue';
 import SettingsRow from '../SettingsRow.vue';
 import SettingsToggle from '../SettingsToggle.vue';
@@ -28,10 +28,13 @@ const emit = defineEmits<{
   notify: [message: string, tone?: 'info' | 'success' | 'error'];
 }>();
 
-const toggling = ref(false);
-const checking = ref(false);
-/** 本次会话内手动检查过才有值 —— 没检查过就不该显示「已是最新」。 */
-const lastCheck = ref<UpdateCheckResult | null>(null);
+const {
+  toggling,
+  checking,
+  lastCheckResult: lastCheck,
+  setAutoCheckUpdate,
+  manualCheckUpdate,
+} = useUpdateSettings();
 
 const versionText = computed(() => (appVersion.value ? `v${appVersion.value}` : t('common.notSet')));
 
@@ -43,44 +46,24 @@ const checkResultText = computed(() => {
 });
 
 async function toggleAutoCheck(next: boolean): Promise<void> {
-  if (toggling.value) {
-    return;
-  }
-  toggling.value = true;
-  try {
-    const result = await updateSystemConfig({ auto_check_update: next });
-    autoCheckUpdate.value = result.auto_check_update;
+  const result = await setAutoCheckUpdate(next);
+  if (result.ok) {
     emit('notify', t('settings.feedback.saved'));
-  } catch (error) {
-    // 失败时不改本地值：界面保持后端真实状态，避免「显示成功、刷新回退」的假成功。
-    console.error('[mobile][settings] update auto_check_update failed', error);
-    const reason = error instanceof Error && error.message ? error.message : String(error);
+  } else {
+    const reason = result.error instanceof Error && result.error.message ? result.error.message : String(result.error);
     emit('notify', t('settings.feedback.saveFailed', { reason }), 'error');
-  } finally {
-    toggling.value = false;
   }
 }
 
 async function checkNow(): Promise<void> {
-  if (checking.value) {
-    return;
-  }
-  checking.value = true;
-  try {
-    const result = await checkUpdate(true);
-    lastCheck.value = result;
-    hasUpdate.value = result.has_update;
-    latestVersion.value = result.latest_version;
-    releaseUrl.value = result.release_url;
-    emit('notify', result.has_update
-      ? t('settings.advanced.updateAvailable', { version: result.latest_version })
+  const outcome = await manualCheckUpdate();
+  if (outcome.ok) {
+    emit('notify', outcome.result.has_update
+      ? t('settings.advanced.updateAvailable', { version: outcome.result.latest_version })
       : t('settings.advanced.upToDate'));
-  } catch (error) {
-    console.error('[mobile][settings] check update failed', error);
-    const reason = error instanceof Error && error.message ? error.message : String(error);
+  } else {
+    const reason = outcome.error instanceof Error && outcome.error.message ? outcome.error.message : String(outcome.error);
     emit('notify', t('settings.feedback.refreshFailed', { reason }), 'error');
-  } finally {
-    checking.value = false;
   }
 }
 

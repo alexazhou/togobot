@@ -14,13 +14,12 @@
  *    手机浏览器没有这能力。`saveTextFile()` 本身已有非 Tauri 分支（Blob + `<a download>`），
  *    所以这里直接调它，不另写下载逻辑 —— iOS Safari 会提示「下载」或「在新标签打开」。
  */
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { backupDatabase, getTeamPresetExport } from '../../../../api';
+import { useSystemMaintenance } from '../../../../composables/settings/useSystemMaintenance';
 import { teams } from '../../../../teamStore';
 import type { TeamSummary } from '../../../../types';
 import { displayName } from '../../../../utils';
-import { saveTextFile } from '../../../../utils/platform';
 import MobileInlineConfirm from '../MobileInlineConfirm.vue';
 import SettingsCheckPicker from '../SettingsCheckPicker.vue';
 import SettingsSection from '../SettingsSection.vue';
@@ -31,9 +30,17 @@ const emit = defineEmits<{
   notify: [message: string, tone?: 'info' | 'success' | 'error'];
 }>();
 
+const {
+  isBackingUp: backingUp,
+  isExporting: exporting,
+  selectedExportTeamId: selectedTeamId,
+  canExport,
+  runBackupDatabase,
+  runExportTeamPreset,
+} = useSystemMaintenance();
+
 // ── 备份 ──
 const backupConfirming = ref(false);
-const backingUp = ref(false);
 
 function askBackup(): void {
   backupConfirming.value = true;
@@ -43,40 +50,15 @@ async function confirmBackup(): Promise<void> {
   if (backingUp.value) {
     return;
   }
-  backingUp.value = true;
-  try {
-    const result = await backupDatabase();
+  const result = await runBackupDatabase();
+  if (result.ok) {
     backupConfirming.value = false;
-    emit('notify', t('settings.maintenance.backupSuccess', { file: result.backup_file_name }));
-  } catch (error) {
-    console.error('[mobile][settings] backup database failed', error);
-    const reason = error instanceof Error && error.message ? error.message : String(error);
+    emit('notify', t('settings.maintenance.backupSuccess', { file: result.fileName }));
+  } else {
+    const reason = result.error instanceof Error && result.error.message ? result.error.message : String(result.error);
     emit('notify', t('settings.feedback.actionFailed', { reason }), 'error');
-  } finally {
-    backingUp.value = false;
   }
 }
-
-// ── 导出团队结构 ──
-const selectedTeamId = ref<number | null>(null);
-const exporting = ref(false);
-
-/** 团队列表可能还没拉到（或为空），按钮据此禁用，不做「点了没反应」。 */
-const canExport = computed(() => selectedTeamId.value !== null && !exporting.value);
-
-watch(
-  () => teams.value.map((team) => team.id),
-  (teamIds) => {
-    if (!teamIds.length) {
-      selectedTeamId.value = null;
-      return;
-    }
-    if (selectedTeamId.value === null || !teamIds.includes(selectedTeamId.value)) {
-      selectedTeamId.value = teamIds[0] ?? null;
-    }
-  },
-  { immediate: true },
-);
 
 function teamLabel(team: TeamSummary): string {
   return displayName(team) || String(team.id);
@@ -89,38 +71,20 @@ const selectedTeamLabel = computed(() => {
   return found ? teamLabel(found) : t('settings.maintenance.exportTeamPlaceholder');
 });
 
-/** 文件名清洗与 PC 完全一致（`SystemMaintenanceSection.buildTeamPresetFileName`）。 */
-function buildFileName(teamName: string): string {
-  const base = teamName.trim().replace(/[\\/:*?"<>|]/g, '_') || 'team_preset';
-  return `${base}.json`;
-}
-
 async function exportTeam(): Promise<void> {
-  const targetTeamId = selectedTeamId.value;
-  if (targetTeamId === null || exporting.value) {
+  const result = await runExportTeamPreset();
+  if (result.ok) {
+    emit('notify', t('settings.maintenance.exportSuccess', { file: result.fileName }));
     return;
   }
-  const targetTeam = teams.value.find((team) => team.id === targetTeamId) ?? null;
-  if (!targetTeam) {
-    return;
-  }
-  exporting.value = true;
-  try {
-    const preset = await getTeamPresetExport(targetTeamId);
-    const fileName = buildFileName(preset.name || targetTeam.name || '');
-    const saved = await saveTextFile(fileName, `${JSON.stringify(preset, null, 2)}\n`);
-    if (!saved) {
-      emit('notify', t('settings.feedback.actionFailed', { reason: fileName }), 'error');
-      return;
+  if (result.cancelled) {
+    if (result.fileName) {
+      emit('notify', t('settings.feedback.actionFailed', { reason: result.fileName }), 'error');
     }
-    emit('notify', t('settings.maintenance.exportSuccess', { file: fileName }));
-  } catch (error) {
-    console.error('[mobile][settings] export team preset failed', error);
-    const reason = error instanceof Error && error.message ? error.message : String(error);
-    emit('notify', t('settings.feedback.actionFailed', { reason }), 'error');
-  } finally {
-    exporting.value = false;
+    return;
   }
+  const reason = result.error instanceof Error && result.error.message ? result.error.message : String(result.error);
+  emit('notify', t('settings.feedback.actionFailed', { reason }), 'error');
 }
 
 function handleBack(): boolean {

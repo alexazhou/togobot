@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getSkills } from '../../api';
+import {
+  truncateSkillDescription,
+  useSkillsCatalog,
+} from '../../composables/settings/useSkillsCatalog';
 import type { SkillInfo } from '../../types';
 import SettingsBreadcrumb from './SettingsBreadcrumb.vue';
 import SkillDetailDialog from './SkillDetailDialog.vue';
@@ -18,15 +21,13 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const skills = ref<SkillInfo[]>([]);
-const isLoading = ref(false);
+const { skills, isLoading } = useSkillsCatalog();
 
 const dialogOpen = ref(false);
 const selectedSkill = ref<SkillInfo | null>(null);
 
 function truncateDesc(desc: string): string {
-  if (!desc) return t('common.none');
-  return desc.length > 60 ? desc.slice(0, 60) + '...' : desc;
+  return truncateSkillDescription(desc, 60, t('common.none'), '...');
 }
 
 function openDialog(skill: SkillInfo): void {
@@ -38,22 +39,6 @@ function closeDialog(): void {
   dialogOpen.value = false;
   selectedSkill.value = null;
 }
-
-async function loadSkills(): Promise<void> {
-  isLoading.value = true;
-  try {
-    const data = await getSkills();
-    skills.value = data;
-  } catch (error) {
-    console.error(error);
-  } finally {
-    isLoading.value = false;
-  }
-}
-
-onMounted(() => {
-  void loadSkills();
-});
 </script>
 
 <template>

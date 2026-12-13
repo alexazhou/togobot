@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { checkUpdate, updateSystemConfig } from '../../api';
 import { autoCheckUpdate, hasUpdate, latestVersion, releaseUrl, appVersion } from '../../appUiState';
+import { useUpdateSettings } from '../../composables/settings/useUpdateSettings';
 import ToggleSwitch from '../ui/ToggleSwitch.vue';
 import SettingsBreadcrumb from './SettingsBreadcrumb.vue';
 import { openExternal } from '../../utils/platform';
 import type { SettingsBreadcrumbItem } from './types';
-import type { UpdateCheckResult } from '../../api';
 
 defineProps<{
   breadcrumbItems: SettingsBreadcrumbItem[];
@@ -18,37 +16,20 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const checking = ref(false);
-const lastCheckResult = ref<UpdateCheckResult | null>(null);
-const toggling = ref(false);
+const {
+  checking,
+  lastCheckResult,
+  toggling,
+  setAutoCheckUpdate,
+  manualCheckUpdate,
+} = useUpdateSettings();
 
 async function handleToggleAutoCheck(): Promise<void> {
-  if (toggling.value) return;
-  toggling.value = true;
-  try {
-    const result = await updateSystemConfig({ auto_check_update: !autoCheckUpdate.value });
-    autoCheckUpdate.value = result.auto_check_update;
-  } catch (error) {
-    console.error('Failed to update auto_check_update:', error);
-  } finally {
-    toggling.value = false;
-  }
+  await setAutoCheckUpdate(!autoCheckUpdate.value);
 }
 
 async function handleManualCheck(): Promise<void> {
-  if (checking.value) return;
-  checking.value = true;
-  try {
-    const result = await checkUpdate(true);
-    lastCheckResult.value = result;
-    hasUpdate.value = result.has_update;
-    latestVersion.value = result.latest_version;
-    releaseUrl.value = result.release_url;
-  } catch (error) {
-    console.error('Failed to check for updates:', error);
-  } finally {
-    checking.value = false;
-  }
+  await manualCheckUpdate();
 }
 </script>
 

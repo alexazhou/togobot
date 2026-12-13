@@ -28,12 +28,15 @@ import { useI18n } from 'vue-i18n';
 import {
   deleteResource,
   fetchResourceContent,
-  getAgentsByTeamId,
-  listResources,
   uploadResource,
   type ResourceItem,
 } from '../../../../api';
-import type { AgentInfo } from '../../../../types';
+import {
+  formatResourceTimestamp as formatTimestamp,
+  RESOURCE_MIME_FILTER_DEFS,
+  resourceFileNameOf as fileNameOf,
+  useResourcesList,
+} from '../../../../composables/settings/useResourcesList';
 import { loadTeams, preferredTeamId, setPreferredTeamId, teams as teamStoreTeams } from '../../../../teamStore';
 import {
   formatBytes,
@@ -56,36 +59,41 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-/** 与 PC 同值（`ResourcesSettingsSection.PAGE_SIZE`）：一页 50 条，够手机滚很久。 */
-const PAGE_SIZE = 50;
 /** 文本预览上限，与 PC `ResourcePreviewModal.MAX_TEXT_PREVIEW_BYTES` 同值。 */
 const MAX_TEXT_PREVIEW_BYTES = 512 * 1024;
 
-const MIME_FILTERS = computed(() => [
-  { value: '', label: t('settings.resources.mimeAll') },
-  { value: 'image/', label: t('settings.resources.mimeImage') },
-  { value: 'text/', label: t('settings.resources.mimeText') },
-  { value: 'application/pdf', label: t('settings.resources.mimePdf') },
-]);
+const MIME_FILTERS = computed(() =>
+  RESOURCE_MIME_FILTER_DEFS.map((option) => ({
+    value: option.value,
+    label: t(option.labelKey),
+  })),
+);
 
 const maxSizeLabel = `${MAX_RESOURCE_SIZE_MB} MB`;
 
 const teams = teamStoreTeams;
-const selectedTeamId = ref<number | null>(null);
-const agents = ref<AgentInfo[]>([]);
-
-const items = ref<ResourceItem[]>([]);
-const total = ref<number | null>(null);
-const hasMore = ref(false);
-const isLoading = ref(false);
-const listError = ref('');
+const {
+  selectedTeamId,
+  agents,
+  items,
+  hasMore,
+  isLoading,
+  errorMessage: listError,
+  prefixFilter,
+  mimeFilter,
+  creatorFilter,
+  keywordFilter,
+  hasFilters,
+  totalLabel,
+  creatorLabel,
+  loadAgents,
+  loadResources,
+  clearFilters,
+} = useResourcesList({
+  t: (key, params) => t(key, params ?? {}),
+});
 
 const filtersOpen = ref(false);
-const prefixFilter = ref('');
-const mimeFilter = ref('');
-const creatorFilter = ref('');
-const keywordFilter = ref('');
-
 const pendingDeleteId = ref<number | null>(null);
 
 // ── 上传（多文件，逐条结果，与 PC `ResourceUploadDialog` 同语义）──
@@ -110,16 +118,6 @@ const previewObjectUrl = ref('');
 const previewLoading = ref(false);
 const previewError = ref('');
 const previewFailedFetch = ref(false);
-
-const agentNamesById = computed(() => {
-  const map = new Map<number, string>();
-  for (const agent of agents.value) {
-    if (typeof agent.id === 'number') {
-      map.set(agent.id, agent.name);
-    }
-  }
-  return map;
-});
 
 const teamSelectValue = computed(() => (selectedTeamId.value === null ? '' : String(selectedTeamId.value)));
 
@@ -149,16 +147,6 @@ const creatorPickerOptions = computed<CheckPickerOption[]>(() => [
   })),
 ]);
 
-const hasFilters = computed(
-  () => Boolean(prefixFilter.value || mimeFilter.value || creatorFilter.value || keywordFilter.value),
-);
-
-const totalLabel = computed(() => (
-  total.value === null
-    ? t('settings.resources.loadedCount', { count: items.value.length })
-    : t('settings.resources.totalCount', { count: total.value })
-));
-
 const uploadIssues = computed(() => validateSelectedFiles(uploadFiles.value));
 const uploadBlockingIssue = computed(
   () => uploadIssues.value.find((issue) => issue.code === 'too-large') ?? null,
@@ -183,25 +171,6 @@ const previewSourceOnly = computed(() => {
   return isSourceOnlyKind(previewContentType.value || resource.mime_type, resource.resource_path);
 });
 
-function fileNameOf(resourcePath: string): string {
-  return resourcePath.split('/').pop() || resourcePath;
-}
-
-function formatTimestamp(value: string): string {
-  if (!value) {
-    return '-';
-  }
-  // 与 PC 同一口径：后端给 ISO 串，展示到秒即可，不做时区换算（`replace('T',' ')` + 截 19 位）。
-  return value.replace('T', ' ').slice(0, 19);
-}
-
-function creatorLabel(creatorId: number): string {
-  if (creatorId === -1) {
-    return t('settings.resources.creatorOperator');
-  }
-  return agentNamesById.value.get(creatorId) ?? t('settings.resources.creatorUnknown', { id: creatorId });
-}
-
 /**
  * 预校验问题的文案。
  *
@@ -224,53 +193,6 @@ function reasonOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : '';
 }
 
-async function loadAgents(teamId: number): Promise<void> {
-  try {
-    agents.value = await getAgentsByTeamId(teamId);
-  } catch (error) {
-    // 来源列只是展示优化：拉不到成员列表时降级成「成员 #ID」，不影响资源功能（PC 同）。
-    console.error('[mobile][settings] load agents for resources failed', error);
-    agents.value = [];
-  }
-}
-
-async function loadResources(options: { append?: boolean } = {}): Promise<void> {
-  const teamId = selectedTeamId.value;
-  if (teamId === null) {
-    items.value = [];
-    total.value = null;
-    hasMore.value = false;
-    return;
-  }
-
-  const append = options.append === true;
-  isLoading.value = true;
-  listError.value = '';
-  try {
-    const result = await listResources(teamId, {
-      prefix: prefixFilter.value.trim() || undefined,
-      mimeType: mimeFilter.value || undefined,
-      creatorId: creatorFilter.value === '' ? null : Number(creatorFilter.value),
-      keyword: keywordFilter.value.trim() || undefined,
-      limit: PAGE_SIZE,
-      offset: append ? items.value.length : 0,
-    });
-    items.value = append ? [...items.value, ...result.items] : result.items;
-    total.value = result.total;
-    hasMore.value = result.hasMore;
-  } catch (error) {
-    console.error('[mobile][settings] load resources failed', error);
-    if (!append) {
-      items.value = [];
-      total.value = null;
-      hasMore.value = false;
-    }
-    listError.value = reasonOf(error) || t('settings.resources.loadFailed');
-  } finally {
-    isLoading.value = false;
-  }
-}
-
 async function selectTeam(value: string): Promise<void> {
   const next = value === '' ? null : Number(value);
   if (next === selectedTeamId.value) {
@@ -284,14 +206,6 @@ async function selectTeam(value: string): Promise<void> {
     await loadAgents(next);
   }
   await loadResources();
-}
-
-function clearFilters(): void {
-  prefixFilter.value = '';
-  mimeFilter.value = '';
-  creatorFilter.value = '';
-  keywordFilter.value = '';
-  void loadResources();
 }
 
 // ── 预览 ──
