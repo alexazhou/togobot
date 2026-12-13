@@ -152,3 +152,46 @@ export async function getTeamTaskFolderCounts(teamId: number): Promise<TaskFolde
   );
   return normalizeFolderTaskCounts(data.folders ?? data.counts);
 }
+
+/**
+ * counts 接口的可选总量字段。
+ *
+ * 冻结清单 §6 要求「全部任务」「未归类」两个系统视图徽标也走服务端口径，但
+ * `TaskFolderTaskCounts` 只覆盖到目录维度 ⇒ 这里额外读**顶层的** `all` / `unfiled`：
+ * - 后端给了（数字）→ 用服务端口径，`null` 表示「这个字段没给」；
+ * - 没给 → 调用方回落到 `countActiveTasksByFolder(tasks, folders)` 的客户端估算，
+ *   **并在界面标注降级**（客户端只统计已加载的任务，受 `tasks.json` 的 limit 影响）。
+ *
+ * 不用 `?? 0` 兜底：0 是「确实没有活跃任务」，与「这个数字不知道」是两件事。
+ */
+function optionalCount(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+}
+
+export interface TaskFolderCountsBundle {
+  /** 每个目录的子树计数（服务端全量口径）。 */
+  counts: TaskFolderTaskCounts[];
+  /** 全部任务的活跃数（服务端）；后端未提供时为 null。 */
+  all: number | null;
+  /** 未归类任务的活跃数（服务端）；后端未提供时为 null。 */
+  unfiled: number | null;
+}
+
+/** counts 接口的完整读取：目录维度 + 两个系统视图的可选总量。 */
+export async function getTeamTaskFolderCountsBundle(teamId: number): Promise<TaskFolderCountsBundle> {
+  const data = await requestJson<{
+    folders?: unknown;
+    counts?: unknown;
+    all?: unknown;
+    unfiled?: unknown;
+  }>(`/teams/${teamId}/task_folders/counts.json`);
+  return {
+    counts: normalizeFolderTaskCounts(data.folders ?? data.counts),
+    all: optionalCount(data.all),
+    unfiled: optionalCount(data.unfiled),
+  };
+}

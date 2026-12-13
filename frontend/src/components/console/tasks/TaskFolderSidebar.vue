@@ -38,6 +38,13 @@ const props = defineProps<{
    * 容器拿得到就传，拿不到就留空，徽标显示 `—` 并在 title 上标注降级，不显示 0。
    */
   systemCounts?: { all: number | null; unfiled: number | null } | null;
+  /**
+   * 系统视图数字是否为**客户端估算**（服务端 counts 未返回 all/unfiled 时的兜底）。
+   *
+   * 冻结清单 §6 允许回落 `countActiveTasksByFolder`，但要求「在界面标注降级」：
+   * 客户端只统计已加载的任务（受 `tasks.json` limit 影响），与服务端全量口径不等价。
+   */
+  systemCountsDegraded?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -85,6 +92,7 @@ const labels = computed(() => ({
   deleteConfirmOk: label('taskFolder.deleteConfirmOk', '确认删除'),
   moveToRoot: label('taskFolder.moveToRoot', '根级'),
   countUnavailable: label('taskFolder.countUnavailable', '数字暂不可用'),
+  countEstimated: label('taskFolder.countEstimated', '按已加载任务估算（服务端未提供总数）'),
 }));
 
 const nodeLabels = computed<FolderNodeLabels>(() => ({
@@ -117,6 +125,17 @@ const depthById = computed(() => {
 
 const allCount = computed<number | null>(() => props.systemCounts?.all ?? null);
 const unfiledCount = computed<number | null>(() => props.systemCounts?.unfiled ?? null);
+
+/**
+ * 系统视图徽标的 title：未知 → 「暂不可用」；客户端估算 → 标注降级；服务端口径 → 不额外提示。
+ * 数字为 0 且不是估算时也保持无 title（0 是已知值，不需要解释）。
+ */
+function systemBadgeTitle(value: number | null): string | undefined {
+  if (value === null) {
+    return labels.value.countUnavailable;
+  }
+  return props.systemCountsDegraded ? labels.value.countEstimated : undefined;
+}
 
 // ---------- 展开 / 折叠（本组件内部维护，不持久化） ----------
 const expandedIds = ref<Set<number>>(new Set());
@@ -236,7 +255,11 @@ function submitEdit(): void {
   if (state.kind === 'create') {
     const parentDepth = state.parentId === null ? -1 : (depthById.value.get(state.parentId) ?? -1);
     if (parentDepth + 1 >= MAX_FOLDER_DEPTH) {
-      editingError.value = label('taskFolder.errorDepthExceeded', `目录最多 ${MAX_FOLDER_DEPTH} 层`);
+      editingError.value = label(
+        'taskFolder.errorDepthExceeded',
+        `目录最多 ${MAX_FOLDER_DEPTH} 层`,
+        { count: MAX_FOLDER_DEPTH },
+      );
       return;
     }
     if (hasSiblingName(name, state.parentId, null)) {
@@ -484,7 +507,7 @@ defineExpose({ expandedIds });
           <span
             class="system-item__badge"
             :class="{ 'is-zero': allCount === 0, 'is-unknown': allCount === null }"
-            :title="allCount === null ? labels.countUnavailable : undefined"
+            :title="systemBadgeTitle(allCount)"
             data-testid="scope-all-badge"
           >{{ allCount === null ? '—' : allCount }}</span>
         </button>
@@ -505,7 +528,7 @@ defineExpose({ expandedIds });
           <span
             class="system-item__badge"
             :class="{ 'is-zero': unfiledCount === 0, 'is-unknown': unfiledCount === null }"
-            :title="unfiledCount === null ? labels.countUnavailable : undefined"
+            :title="systemBadgeTitle(unfiledCount)"
             data-testid="scope-unfiled-badge"
           >{{ unfiledCount === null ? '—' : unfiledCount }}</span>
         </button>

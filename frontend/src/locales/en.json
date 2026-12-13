@@ -1452,10 +1452,49 @@
     },
     "detail": {
       "folderLabel": "Folder"
-    }
+    },
+    "viewTitle": "Task board",
+    "folderDrawer": "Folders",
+    "foldersLoadFailed": "Failed to load task folders."
   },
   "taskFolder": {
     "allTasks": "All tasks",
-    "unfiled": "Unfiled"
+    "unfiled": "Unfiled",
+    "title": "Folders",
+    "newFolder": "New folder",
+    "newSubfolder": "New subfolder",
+    "rename": "Rename",
+    "moveTo": "Move to…",
+    "delete": "Delete",
+    "create": "Create",
+    "cancel": "Cancel",
+    "toggle": "Expand or collapse",
+    "namePlaceholder": "Folder name",
+    "emptyFolders": "No custom folders yet. Use the + button to create one.",
+    "deleteConfirmTitle": "Delete folder",
+    "deleteConfirmOk": "Delete",
+    "deleteConfirmBody": "Deleting \"{name}\" will permanently delete {folders} subfolder(s) and {tasks} task(s). This cannot be undone.",
+    "deleteConfirmBodyUnknown": "Deleting \"{name}\" will permanently delete all of its subfolders and tasks (exact counts unavailable). This cannot be undone.",
+    "moveToRoot": "Root level",
+    "countUnavailable": "Count unavailable",
+    "countEstimated": "Estimated from loaded tasks (server total unavailable)",
+    "errorNameEmpty": "Folder name cannot be empty",
+    "errorDepthExceeded": "Folders can be nested at most {count} levels",
+    "errorNameConflict": "A folder with this name already exists at the same level",
+    "errorFolderNotFound": "Folder no longer exists, please refresh",
+    "errors": {
+      "createFailed": "Failed to create folder, please try again",
+      "renameFailed": "Failed to rename folder, please try again",
+      "moveFailed": "Failed to move folder, please try again",
+      "deleteFailed": "Failed to delete folder, please try again",
+      "moveTaskFailed": "Failed to move task, please try again",
+      "nameConflict": "A folder with this name already exists at the same level",
+      "nameEmpty": "Folder name cannot be empty",
+      "depthExceeded": "Folder nesting limit exceeded (max 4 levels)",
+      "cycle": "A folder cannot be moved into itself or its subfolders",
+      "folderNotFound": "Folder no longer exists; list refreshed",
+      "taskNotFound": "Task no longer exists; list refreshed",
+      "forbidden": "You do not have permission to modify this folder"
+    }
   }
 }
