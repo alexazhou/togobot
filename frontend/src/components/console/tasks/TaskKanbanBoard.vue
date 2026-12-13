@@ -52,11 +52,31 @@ const { t } = useI18n();
 <style scoped>
 .task-kanban-board {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   /* 横向滚动只发生在这里：列自身不收缩，空间不够就出滚动条 */
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior: contain;
+}
+
+.task-kanban-board::-webkit-scrollbar {
+  height: 7px;
+}
+
+.task-kanban-board::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+  border-radius: 999px;
+}
+
+.task-kanban-board::-webkit-scrollbar-thumb {
+  min-width: 48px;
+  border-radius: 999px;
+  background: var(--scrollbar-thumb);
+}
+
+.task-kanban-board::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
 }
 
 .task-kanban-board__track {
