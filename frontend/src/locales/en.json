@@ -1413,5 +1413,49 @@
     "releaseToRefresh": "Release to refresh",
     "refreshing": "Refreshing...",
     "refreshed": "Refreshed"
+  },
+  "taskBoard": {
+    "column": {
+      "todo": "To do",
+      "inProgress": "In progress",
+      "review": "In review",
+      "done": "Done",
+      "cancelled": "Cancelled"
+    },
+    "emptyColumn": {
+      "todo": "No to-do tasks",
+      "inProgress": "Nothing in progress",
+      "review": "Nothing in review",
+      "done": "Nothing done yet",
+      "cancelled": "Nothing cancelled"
+    },
+    "priority": {
+      "HIGH": "High",
+      "NORMAL": "Normal",
+      "LOW": "Low"
+    },
+    "priorityFilterAll": "All priorities",
+    "priorityFilterLabel": "Filter by priority",
+    "memberFilterAll": "All members",
+    "memberFilterLabel": "Filter by member",
+    "showCancelled": "Show cancelled",
+    "searchPlaceholder": "Search title or #id",
+    "summary": "{total} total · {active} open",
+    "loadMore": "Load more ({count} left)",
+    "crumbsLabel": "Folder path",
+    "card": {
+      "assignee": "Owner: {name}",
+      "current": "Now: {name}",
+      "reviewer": "Reviewer: {name}",
+      "parentTask": "Parent #{id}",
+      "childProgress": "Subtasks {done}/{total}"
+    },
+    "detail": {
+      "folderLabel": "Folder"
+    }
+  },
+  "taskFolder": {
+    "allTasks": "All tasks",
+    "unfiled": "Unfiled"
   }
 }

@@ -1,0 +1,305 @@
+import { describe, expect, it } from 'vitest';
+import { mount } from '@vue/test-utils';
+import i18n from '../../../../i18n';
+import type { AgentInfo, AgentTask, TaskFolder } from '../../../../types';
+import { TASK_BOARD_CANCELLED_COLUMN, TASK_BOARD_COLUMNS } from '../../../../utils/taskBoard';
+import TaskKanbanBoard from '../TaskKanbanBoard.vue';
+import TaskKanbanCard from '../TaskKanbanCard.vue';
+import TaskKanbanColumn from '../TaskKanbanColumn.vue';
+import TaskKanbanToolbar from '../TaskKanbanToolbar.vue';
+
+const COLUMN_BY_KEY = {
+  todo: TASK_BOARD_COLUMNS[0],
+  inProgress: TASK_BOARD_COLUMNS[1],
+  review: TASK_BOARD_COLUMNS[2],
+  done: TASK_BOARD_COLUMNS[3],
+  cancelled: TASK_BOARD_CANCELLED_COLUMN,
+} as const;
+
+function createTask(overrides: Partial<AgentTask> & Pick<AgentTask, 'id'>): AgentTask {
+  return {
+    id: overrides.id,
+    team_id: 1,
+    title: overrides.title ?? `任务 ${overrides.id}`,
+    description: '',
+    assignee_id: overrides.assignee_id ?? 7,
+    creator_id: 1,
+    reviewer_id: overrides.reviewer_id ?? null,
+    status: overrides.status ?? 'TODO',
+    priority: overrides.priority ?? 'NORMAL',
+    parent_id: overrides.parent_id ?? null,
+    folder_id: overrides.folder_id ?? null,
+    depends_on: [],
+    room_id: null,
+    current_owner_id: overrides.current_owner_id ?? null,
+    created_at: overrides.created_at ?? null,
+    updated_at: overrides.updated_at ?? null,
+  };
+}
+
+/** 容器统一做的 id → 显示名映射（组件本身不碰 store）。 */
+const AGENT_LABELS: Record<number, string> = { 7: '小美', 9: '阿张' };
+
+function mountCard(task: AgentTask, options: {
+  childProgress?: { total: number; done: number; cancelled: number } | null;
+  emphasizeReviewer?: boolean;
+} = {}) {
+  return mount(TaskKanbanCard, {
+    props: {
+      task,
+      agentLabels: AGENT_LABELS,
+      childProgress: options.childProgress ?? null,
+      emphasizeReviewer: options.emphasizeReviewer ?? false,
+    },
+    global: { plugins: [i18n] },
+  });
+}
+
+describe('TaskKanbanCard（#558 T7 卡片）', () => {
+  it('渲染标题、#编号、处理人显示名、优先级短标签与细分状态徽标', () => {
+    const wrapper = mountCard(createTask({
+      id: 560, title: '任务视图改造', priority: 'HIGH', status: 'IN_PROGRESS',
+    }));
+    const text = wrapper.text();
+    expect(text).toContain('任务视图改造');
+    expect(text).toContain('#560');
+    expect(text).toContain('处理人：小美');
+    expect(text).toContain('高');
+    expect(text).toContain('进行中');
+  });
+
+  it('当前持棒人与处理人不同时额外显示「当前：X」；相同时不重复显示', () => {
+    const withOwner = mountCard(createTask({ id: 1, assignee_id: 7, current_owner_id: 9 }));
+    expect(withOwner.text()).toContain('当前：阿张');
+
+    const sameOwner = mountCard(createTask({ id: 2, assignee_id: 7, current_owner_id: 7 }));
+    expect(sameOwner.text()).not.toContain('当前：');
+  });
+
+  it('验收人：有值就显示；检查中列（emphasizeReviewer）才高亮', () => {
+    const plain = mountCard(createTask({ id: 1, status: 'IN_PROGRESS', reviewer_id: 9 }));
+    expect(plain.text()).toContain('验收：阿张');
+    expect(plain.find('.task-kanban-card__reviewer').classes()).not.toContain('is-emphasized');
+
+    const review = mountCard(
+      createTask({ id: 2, status: 'WAIT_REVIEW', reviewer_id: 9 }),
+      { emphasizeReviewer: true },
+    );
+    expect(review.find('.task-kanban-card__reviewer').classes()).toContain('is-emphasized');
+  });
+
+  it('主任务有子任务进度时显示「子任务 done/total」', () => {
+    const wrapper = mountCard(createTask({ id: 10 }), {
+      childProgress: { total: 3, done: 2, cancelled: 0 },
+    });
+    expect(wrapper.find('[data-testid="card-child-progress"]').text()).toBe('子任务 2/3');
+  });
+
+  it('子任务显示「父 #id」角标；主任务不显示', () => {
+    const child = mountCard(createTask({ id: 11, parent_id: 120 }));
+    expect(child.find('[data-testid="card-parent-ref"]').text()).toBe('父 #120');
+
+    const root = mountCard(createTask({ id: 12 }));
+    expect(root.find('[data-testid="card-parent-ref"]').exists()).toBe(false);
+  });
+
+  it('已取消加删除线类；已完成显示勾选', () => {
+    const cancelled = mountCard(createTask({ id: 1, status: 'CANCELLED' }));
+    expect(cancelled.find('.task-kanban-card').classes()).toContain('is-cancelled');
+
+    const done = mountCard(createTask({ id: 2, status: 'DONE' }));
+    expect(done.find('.task-kanban-card').classes()).toContain('is-done');
+    expect(done.find('.task-kanban-card__check').exists()).toBe(true);
+  });
+
+  it('点击 / 回车都 emit open，载荷是整条任务', async () => {
+    const task = createTask({ id: 77 });
+    const wrapper = mountCard(task);
+    await wrapper.find('article').trigger('click');
+    await wrapper.find('article').trigger('keydown.enter');
+    expect(wrapper.emitted('open')).toEqual([[task], [task]]);
+  });
+
+  it('拖拽把任务 id 写进 dataTransfer 的 text/plain，并声明 move', async () => {
+    const wrapper = mountCard(createTask({ id: 88 }));
+    const store: Record<string, string> = {};
+    const dataTransfer = {
+      setData: (type: string, value: string) => { store[type] = value; },
+      effectAllowed: '',
+    };
+    await wrapper.find('article').trigger('dragstart', { dataTransfer });
+    expect(store['text/plain']).toBe('88');
+    expect(dataTransfer.effectAllowed).toBe('move');
+  });
+});
+
+function mountColumn(tasks: AgentTask[], columnKey: keyof typeof COLUMN_BY_KEY = 'done') {
+  return mount(TaskKanbanColumn, {
+    props: {
+      column: COLUMN_BY_KEY[columnKey],
+      tasks,
+      agentLabels: AGENT_LABELS,
+      childProgress: new Map(),
+    },
+    global: { plugins: [i18n] },
+  });
+}
+
+describe('TaskKanbanColumn（#558 T7 列）', () => {
+  it('列头显示列名与真实总数', () => {
+    const tasks = Array.from({ length: 5 }, (_, index) => createTask({ id: index + 1, status: 'DONE' }));
+    const wrapper = mountColumn(tasks, 'done');
+    expect(wrapper.find('.task-kanban-column__title').text()).toBe('已完成');
+    expect(wrapper.find('[data-testid="column-count"]').text()).toBe('5');
+  });
+
+  it('终态列默认渲染 30 条 + 「加载更多」提示剩余数；点一次补齐', async () => {
+    const tasks = Array.from({ length: 35 }, (_, index) => createTask({ id: index + 1, status: 'DONE' }));
+    const wrapper = mountColumn(tasks, 'done');
+    expect(wrapper.findAll('[data-task-id]')).toHaveLength(30);
+    // 列头数字是**总数**，不是本批渲染数
+    expect(wrapper.find('[data-testid="column-count"]').text()).toBe('35');
+
+    const more = wrapper.find('[data-testid="column-load-more"]');
+    expect(more.text()).toContain('5');
+    await more.trigger('click');
+    expect(wrapper.findAll('[data-task-id]')).toHaveLength(35);
+    expect(wrapper.find('[data-testid="column-load-more"]').exists()).toBe(false);
+  });
+
+  it('非终态列不做分批，也没有加载更多按钮', () => {
+    const tasks = Array.from({ length: 35 }, (_, index) => createTask({ id: index + 1, status: 'TODO' }));
+    const wrapper = mountColumn(tasks, 'todo');
+    expect(wrapper.findAll('[data-task-id]')).toHaveLength(35);
+    expect(wrapper.find('[data-testid="column-load-more"]').exists()).toBe(false);
+  });
+
+  it('空列保留结构并显示对应空态文案', () => {
+    const wrapper = mountColumn([], 'review');
+    expect(wrapper.find('[data-column="review"]').exists()).toBe(true);
+    expect(wrapper.find('.task-kanban-column__empty').text()).toBe('暂无检查中任务');
+  });
+
+  it('列内点卡片把 open 往上传', async () => {
+    const wrapper = mountColumn([createTask({ id: 5, status: 'DONE' })], 'done');
+    await wrapper.find('[data-task-id="5"]').trigger('click');
+    expect(wrapper.emitted('open')?.[0]).toEqual([expect.objectContaining({ id: 5 })]);
+  });
+});
+
+describe('TaskKanbanBoard（#558 T7 看板）', () => {
+  const four = [
+    { column: COLUMN_BY_KEY.todo, tasks: [createTask({ id: 1 })] },
+    { column: COLUMN_BY_KEY.inProgress, tasks: [] },
+    { column: COLUMN_BY_KEY.review, tasks: [] },
+    { column: COLUMN_BY_KEY.done, tasks: [] },
+  ];
+
+  it('按传入顺序渲染 4 列', () => {
+    const wrapper = mount(TaskKanbanBoard, {
+      props: { columns: four, agentLabels: AGENT_LABELS, childProgress: new Map() },
+      global: { plugins: [i18n] },
+    });
+    expect(wrapper.findAll('.task-kanban-column').map((el) => el.attributes('data-column'))).toEqual([
+      'todo', 'inProgress', 'review', 'done',
+    ]);
+  });
+
+  it('开启「显示已取消」后第 5 列出现在最右侧', () => {
+    const five = [...four, { column: COLUMN_BY_KEY.cancelled, tasks: [] }];
+    const wrapper = mount(TaskKanbanBoard, {
+      props: { columns: five, agentLabels: AGENT_LABELS, childProgress: new Map() },
+      global: { plugins: [i18n] },
+    });
+    const columns = wrapper.findAll('.task-kanban-column');
+    expect(columns).toHaveLength(5);
+    expect(columns[4]?.attributes('data-column')).toBe('cancelled');
+  });
+
+  it('列保底宽度通过 style 下发（窄屏横向滚动而不是压窄列）', () => {
+    const wrapper = mount(TaskKanbanBoard, {
+      props: { columns: four, agentLabels: AGENT_LABELS, childProgress: new Map(), columnMinWidth: 268 },
+      global: { plugins: [i18n] },
+    });
+    expect(wrapper.find('.task-kanban-column').attributes('style')).toContain('268px');
+  });
+});
+
+function createFolder(id: number, name: string, parentId: number | null = null): TaskFolder {
+  return { id, team_id: 1, name, parent_id: parentId, created_at: null, updated_at: null };
+}
+
+const AGENTS: AgentInfo[] = [
+  { id: 7, name: 'xiao_mei', i18n: {}, status: 'idle' } as unknown as AgentInfo,
+  { id: 9, name: 'a_zhang', i18n: {}, status: 'idle' } as unknown as AgentInfo,
+];
+
+function mountToolbar(overrides: Record<string, unknown> = {}) {
+  return mount(TaskKanbanToolbar, {
+    props: {
+      breadcrumb: [createFolder(1, 'v0.8 迭代'), createFolder(2, '前端优化', 1)],
+      scope: 2,
+      summary: { total: 55, active: 7 },
+      filters: {},
+      agents: AGENTS,
+      showCancelled: false,
+      ...overrides,
+    },
+    global: { plugins: [i18n] },
+  });
+}
+
+describe('TaskKanbanToolbar（#558 T7 工具栏）', () => {
+  it('面包屑渲染根 + 各级目录，汇总显示总数与未完成数', () => {
+    const wrapper = mountToolbar();
+    const text = wrapper.text();
+    expect(text).toContain('全部任务');
+    expect(text).toContain('v0.8 迭代');
+    expect(text).toContain('前端优化');
+    expect(text).toContain('55');
+    expect(text).toContain('7');
+  });
+
+  it('点面包屑 emit select-folder：根 → null，某级 → 该目录 id', async () => {
+    const wrapper = mountToolbar();
+    await wrapper.find('[data-testid="task-kanban-crumb-all"]').trigger('click');
+    await wrapper.find('[data-testid="task-kanban-crumb-1"]').trigger('click');
+    expect(wrapper.emitted('select-folder')).toEqual([[null], [1]]);
+  });
+
+  it('系统视图（全部任务 / 未归类）不渲染面包屑层级，只显示范围名', () => {
+    const all = mountToolbar({ breadcrumb: [], scope: 'all' });
+    expect(all.find('[data-testid="task-kanban-crumb-all"]').exists()).toBe(false);
+    expect(all.find('.task-kanban-toolbar__crumb.is-current').text()).toBe('全部任务');
+
+    const unfiled = mountToolbar({ breadcrumb: [], scope: 'unfiled' });
+    expect(unfiled.find('.task-kanban-toolbar__crumb.is-current').text()).toBe('未归类');
+  });
+
+  it('搜索框输入 emit update:filters，并保留其它筛选条件', async () => {
+    const wrapper = mountToolbar({ filters: { memberId: 9, priority: 'HIGH' } });
+    await wrapper.find('[data-testid="task-kanban-search"]').setValue('登录');
+    expect(wrapper.emitted('update:filters')?.[0]).toEqual([
+      { keyword: '登录', memberId: 9, priority: 'HIGH' },
+    ]);
+  });
+
+  it('成员筛选：选具体成员 → memberId；选「全部成员」→ null', async () => {
+    const wrapper = mountToolbar();
+    await wrapper.find('[data-testid="task-kanban-member-filter"]').setValue('9');
+    await wrapper.find('[data-testid="task-kanban-member-filter"]').setValue('');
+    expect(wrapper.emitted('update:filters')).toEqual([[{ memberId: 9 }], [{ memberId: null }]]);
+  });
+
+  it('优先级筛选 emit 对应值', async () => {
+    const wrapper = mountToolbar();
+    await wrapper.find('[data-testid="task-kanban-priority-filter"]').setValue('LOW');
+    expect(wrapper.emitted('update:filters')?.[0]).toEqual([{ priority: 'LOW' }]);
+  });
+
+  it('「显示已取消」开关 emit update:showCancelled', async () => {
+    const wrapper = mountToolbar();
+    await wrapper.find('[data-testid="task-kanban-show-cancelled"]').setValue(true);
+    expect(wrapper.emitted('update:showCancelled')?.[0]).toEqual([true]);
+  });
+});

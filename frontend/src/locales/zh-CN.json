@@ -1413,5 +1413,49 @@
     "releaseToRefresh": "松开刷新",
     "refreshing": "正在刷新…",
     "refreshed": "已刷新"
+  },
+  "taskBoard": {
+    "column": {
+      "todo": "待开始",
+      "inProgress": "进行中",
+      "review": "检查中",
+      "done": "已完成",
+      "cancelled": "已取消"
+    },
+    "emptyColumn": {
+      "todo": "暂无待开始任务",
+      "inProgress": "暂无进行中任务",
+      "review": "暂无检查中任务",
+      "done": "暂无已完成任务",
+      "cancelled": "暂无已取消任务"
+    },
+    "priority": {
+      "HIGH": "高",
+      "NORMAL": "普通",
+      "LOW": "低"
+    },
+    "priorityFilterAll": "全部优先级",
+    "priorityFilterLabel": "优先级筛选",
+    "memberFilterAll": "全部成员",
+    "memberFilterLabel": "成员筛选",
+    "showCancelled": "显示已取消",
+    "searchPlaceholder": "搜索标题或 #编号",
+    "summary": "共 {total} 个 · 未完成 {active} 个",
+    "loadMore": "加载更多（还有 {count} 条）",
+    "crumbsLabel": "目录路径",
+    "card": {
+      "assignee": "处理人：{name}",
+      "current": "当前：{name}",
+      "reviewer": "验收：{name}",
+      "parentTask": "父 #{id}",
+      "childProgress": "子任务 {done}/{total}"
+    },
+    "detail": {
+      "folderLabel": "所属目录"
+    }
+  },
+  "taskFolder": {
+    "allTasks": "全部任务",
+    "unfiled": "未归类"
   }
 }

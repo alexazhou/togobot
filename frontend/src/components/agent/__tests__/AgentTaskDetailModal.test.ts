@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import AgentTaskDetailModal from '../AgentTaskDetailModal.vue';
 import i18n from '../../../i18n';
-import type { AgentTask, AgentTaskDependencySummary, AgentTaskEvent } from '../../../types';
+import type { AgentTask, AgentTaskDependencySummary, AgentTaskEvent, TaskFolder } from '../../../types';
 
 const { getTaskDetailMock, getTaskEventsPageMock } = vi.hoisted(() => ({
   getTaskDetailMock: vi.fn(),
@@ -49,7 +49,7 @@ function dependency(overrides: Partial<AgentTaskDependencySummary> = {}): AgentT
   };
 }
 
-async function mountModal(task: AgentTask, events: AgentTaskEvent[] = []) {
+async function mountModal(task: AgentTask, events: AgentTaskEvent[] = [], folders?: TaskFolder[]) {
   getTaskDetailMock.mockResolvedValue(task);
   getTaskEventsPageMock.mockResolvedValue({ events, total: events.length });
 
@@ -62,6 +62,8 @@ async function mountModal(task: AgentTask, events: AgentTaskEvent[] = []) {
       reviewerLabel: '验收人',
       roomLabel: '房间',
       actorLabel: () => 'actor',
+      // #558：只有传了目录列表才渲染「所属目录」选择器（向后兼容其它入口）
+      ...(folders ? { folders } : {}),
     },
     global: { plugins: [i18n], stubs: { teleport: true } },
   });
@@ -512,5 +514,57 @@ describe('AgentTaskDetailModal 待验收 / 验收中两态（#466）', () => {
     expect(reviewingNodes[0].attributes('data-state')).toBe('approved');
     expect(reviewingNodes[1].attributes('data-state')).toBe('active');
     expect(reviewingNodes[1].attributes('title')).toContain('验收中');
+  });
+});
+
+/**
+ * #558：详情弹窗里的「所属目录」选择器。
+ *
+ * 只覆盖三件承重的事：不传目录不出现（向后兼容）、传了按树展示当前目录、
+ * 改选只 emit 不自己发请求（请求归容器）。
+ */
+describe('AgentTaskDetailModal 所属目录（#558）', () => {
+  const folders: TaskFolder[] = [
+    { id: 1, team_id: 1, name: 'v0.8 迭代', parent_id: null, created_at: null, updated_at: null },
+    { id: 2, team_id: 1, name: '前端优化', parent_id: 1, created_at: null, updated_at: null },
+    { id: 3, team_id: 1, name: '后端重构', parent_id: 1, created_at: null, updated_at: null },
+  ];
+
+  beforeEach(() => {
+    getTaskDetailMock.mockReset();
+    getTaskEventsPageMock.mockReset();
+  });
+
+  it('不传 folders 时不渲染选择器（Agent 侧栏等旧入口行为不变）', async () => {
+    const wrapper = await mountModal(baseTask());
+    expect(wrapper.find('[data-testid="task-detail-folder-select"]').exists()).toBe(false);
+  });
+
+  it('传 folders 时渲染选择器：含「未归类」+ 按层级展开的目录，并标出当前目录', async () => {
+    const wrapper = await mountModal(baseTask({ folder_id: 2 }), [], folders);
+    const select = wrapper.find('[data-testid="task-detail-folder-select"]');
+    expect(select.exists()).toBe(true);
+    // 注意：Vue Test Utils 的 `.text()` 会 trim，而层级缩进用的正是全角空格（U+3000 属于空白），
+    // 所以这里读 `textContent` 原值来验证缩进 —— 否则「缩进丢了」这条会被 trim 掩盖成绿。
+    const optionTexts = select.findAll('option').map((option) => option.element.textContent ?? '');
+    expect(optionTexts[0]).toBe('未归类');
+    expect(optionTexts.slice(1)).toEqual(['v0.8 迭代', '\u3000前端优化', '\u3000后端重构']);
+    expect((select.element as HTMLSelectElement).value).toBe('2');
+    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('前端优化');
+  });
+
+  it('选「未归类」emit null；选具体目录 emit 目录 id（弹窗自身不发请求）', async () => {
+    const wrapper = await mountModal(baseTask({ folder_id: 2 }), [], folders);
+    const select = wrapper.find('[data-testid="task-detail-folder-select"]');
+    await select.setValue('3');
+    await select.setValue('');
+    expect(wrapper.emitted('change-folder')).toEqual([[3], [null]]);
+  });
+
+  it('任务在「未归类」时下拉值为空，当前目录显示「未归类」', async () => {
+    const wrapper = await mountModal(baseTask({ folder_id: null }), [], folders);
+    const select = wrapper.find('[data-testid="task-detail-folder-select"]');
+    expect((select.element as HTMLSelectElement).value).toBe('');
+    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('未归类');
   });
 });
