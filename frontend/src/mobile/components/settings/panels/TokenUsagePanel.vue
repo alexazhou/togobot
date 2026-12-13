@@ -215,6 +215,7 @@ function selectDimension(next: Dimension): void {
           :items="trendItems"
           :highlight-key="extremes.peak ? String(extremes.peak.key) : null"
           :max-axis-labels="5"
+          contain-tip
         />
       </div>
       <p class="mx-card__meta">
@@ -244,6 +245,7 @@ function selectDimension(next: Dimension): void {
 }
 
 .mx-card--chart {
+  overflow: visible;
   padding-bottom: 8px;
 }
 

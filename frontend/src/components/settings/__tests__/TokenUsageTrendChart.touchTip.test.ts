@@ -30,7 +30,7 @@ const PLOT_RECT = { left: 0, right: 311, top: 100, bottom: 300, width: 311, heig
 // 中间那列的读数：宽 170 高 90，居中后右边到 370（超出 311）；顶在 60（高于绘图区上边 100）
 const TIP_RECT = { left: 200, right: 370, top: 60, bottom: 150, width: 170, height: 90, x: 200, y: 60, toJSON: () => ({}) };
 
-function mountChart() {
+function mountChart(extraProps: { containTip?: boolean } = {}) {
   const i18n = createI18n({
     legacy: false,
     locale: 'zh-CN',
@@ -38,7 +38,7 @@ function mountChart() {
     messages: { 'zh-CN': zhCN, en },
   });
   return mount(TokenUsageTrendChart, {
-    props: { items: ITEMS, maxAxisLabels: 5 },
+    props: { items: ITEMS, maxAxisLabels: 5, ...extraProps },
     global: { plugins: [i18n] },
   });
 }
@@ -193,5 +193,29 @@ describe('#544 趋势图读数（触屏）', () => {
 
     expect(removeSpy.mock.calls.some(([type]) => type === 'pointerdown')).toBe(true);
     removeSpy.mockRestore();
+  });
+
+  it('containTip=true 时鼠标 hover（pointerenter）也夹取读数位移且不激活 is-active', async () => {
+    const wrapper = mountChart({ containTip: true });
+    const cols = wrapper.findAll('.token-chart__col');
+
+    dispatchPointer(cols[1]!.element, 'pointerenter', 'mouse');
+    await wrapper.vm.$nextTick();
+
+    expect(cols[1]!.classes()).not.toContain('is-active');
+    const style = wrapper.findAll('.token-chart__tip')[1]!.attributes('style') ?? '';
+    expect(style).toMatch(/--tip-dx:\s*-61px/);
+    expect(style).toMatch(/--tip-dy:\s*44px/);
+  });
+
+  it('默认 containTip=false 时鼠标 pointerenter 不改写读数位移（保持 PC 原样）', async () => {
+    const wrapper = mountChart();
+    const cols = wrapper.findAll('.token-chart__col');
+
+    dispatchPointer(cols[1]!.element, 'pointerenter', 'mouse');
+    await wrapper.vm.$nextTick();
+
+    const style = wrapper.findAll('.token-chart__tip')[1]!.attributes('style') ?? '';
+    expect(style).toBe('');
   });
 });

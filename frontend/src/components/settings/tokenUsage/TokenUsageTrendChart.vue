@@ -24,8 +24,10 @@ const props = withDefaults(
     maxAxisLabels?: number;
     /** 已被选中的日期（下钻/高亮用），不影响柱子高度。 */
     highlightKey?: string | null;
+    /** 是否在鼠标 hover 时也将提示框收进绘图区（手机端卡片空间有限，避免被裁切）。 */
+    containTip?: boolean;
   }>(),
-  { maxAxisLabels: 8, highlightKey: null },
+  { maxAxisLabels: 8, highlightKey: null, containTip: false },
 );
 
 const { t, locale } = useI18n();
@@ -144,6 +146,21 @@ function onColPointerUp(event: Event, index: number): void {
   placeTip(colEl);
 }
 
+function onColPointerEnter(event: Event): void {
+  if (!props.containTip) {
+    return;
+  }
+  const pointerType = (event as PointerEvent).pointerType;
+  if (pointerType !== 'mouse') {
+    return;
+  }
+  const colEl = event.currentTarget as HTMLElement | null;
+  if (!colEl) {
+    return;
+  }
+  placeTip(colEl);
+}
+
 /** 点图表以外的任何地方都收起（触屏上常用的「点空白处关掉气泡」）。 */
 function onDocumentPointerDown(event: Event): void {
   const target = event.target as Node | null;
@@ -197,6 +214,7 @@ onBeforeUnmount(() => {
               'is-active': activeIndex === index,
             }"
             tabindex="0"
+            @pointerenter="onColPointerEnter"
             @pointerup="onColPointerUp($event, index)"
           >
             <span class="token-chart__bar" :style="{ height: barHeight(item) }">
