@@ -221,6 +221,10 @@ export function useResourcePreview(options: UseResourcePreviewOptions) {
     } catch (error) {
       const reason = failureReason(error, failureKeys.download);
       errorMessage.value = reason;
+      // 下载走的也是同一条鉴权取流通道，失败同样置 `failedFetch`：
+      // 这样两端的内容区在「下载失败」时呈现一致（PC 原本就靠 `errorMessage` 显示原因，
+      // 手机端模板以 `previewError && previewFailedFetch` 决定是否用错误块替换内容）。
+      failedFetch.value = true;
       notifyFailure('download', reason);
     }
   }

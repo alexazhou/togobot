@@ -100,6 +100,35 @@ describe('useResourcePreview（跨端预览控制器）', () => {
     expect(notifyFailure).toHaveBeenCalledWith('preview-fetch', '502 bad gateway', expect.anything());
   });
 
+  it('下载失败：记原因并把 failedFetch 置真（手机端据此显示内容区错误，与 PC 同口径）', async () => {
+    const createObjectURL = vi.fn(() => 'blob:mock-dl');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL });
+    const fetchContent = vi.fn()
+      .mockResolvedValueOnce({
+        blob: new Blob(['hello'], { type: 'text/plain' }),
+        contentType: 'text/plain',
+        fileName: 'a.txt',
+      })
+      .mockRejectedValueOnce(new Error('502 bad gateway'));
+    const notifyFailure = vi.fn();
+    const preview = useResourcePreview({
+      t: (key) => key,
+      fetchContent: fetchContent as never,
+      notifyFailure,
+    });
+
+    await preview.open(resourceOf(), 1);
+    expect(preview.failedFetch.value).toBe(false);
+
+    await preview.download();
+
+    expect(preview.errorMessage.value).toBe('502 bad gateway');
+    expect(preview.failedFetch.value).toBe(true);
+    expect(notifyFailure).toHaveBeenCalledWith('download', '502 bad gateway', expect.anything());
+    vi.unstubAllGlobals();
+  });
+
   it('去重打开（PC #448 语义）：同一次尝试里同阶段同原因只提示一次', async () => {
     const fetchContent = vi.fn(async () => ({
       blob: new Blob(['png'], { type: 'image/png' }),

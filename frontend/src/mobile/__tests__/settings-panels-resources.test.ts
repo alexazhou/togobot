@@ -485,6 +485,28 @@ describe('#512 设置面板 · 资源管理（预览）', () => {
     expect(wrapper.find('[data-test="preview-truncated"]').text()).toBe(zhCN.settings.resources.textTruncated);
   });
 
+  it('下载失败：内容区给出原因（与 PC 同口径，不再只有 toast）', async () => {
+    listResources.mockResolvedValue(listResult([resource({ id: 11, resource_path: '/a.txt', mime_type: 'text/plain' })]));
+    fetchResourceContent
+      .mockResolvedValueOnce({
+        blob: new Blob(['hello'], { type: 'text/plain' }),
+        contentType: 'text/plain',
+        fileName: 'a.txt',
+      })
+      .mockRejectedValueOnce(new Error('502 bad gateway'));
+
+    const wrapper = mountPanel();
+    await flushPromises();
+    await wrapper.find('[data-test="preview-11"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-test="preview-text"]').text()).toContain('hello');
+
+    await wrapper.find('[data-test="preview-download"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="preview-error"]').text()).toContain('502 bad gateway');
+  });
+
   it('内容取流失败：给可读原因（不静默）', async () => {
     listResources.mockResolvedValue(listResult([resource({ id: 10, resource_path: '/a.txt', mime_type: 'text/plain' })]));
     fetchResourceContent.mockRejectedValue(new Error('403 forbidden'));
