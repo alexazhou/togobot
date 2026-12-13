@@ -47,6 +47,7 @@ DATA_DIR: str
 LOGS_DIR: str
 WORKSPACE_ROOT: str
 RESOURCES_ROOT: str
+RUN_DIR: str
 CONFIG_DIR: str
 PRESET_DIR: str
 
@@ -68,6 +69,13 @@ WORKSPACE_ROOT = os.path.join(STORAGE_ROOT, "workspace")
 # 这条既有语义会被打破（打包/开发/Docker 三套环境都靠它隔离），单独可配只会制造
 # 「库在 A、文件在 B」的半残状态。需要换位置就换 STORAGE_ROOT。
 RESOURCES_ROOT = os.path.join(STORAGE_ROOT, "resources")
+# 运行实例的运行时文件（单实例 pid 等，#560）。
+# **跟着 STORAGE_ROOT 走**，而不是跟着代码目录走：STORAGE_ROOT 决定"这个实例用哪套数据/配置"，
+# 而 pid 锁保护的是**实例**，不是"这份代码"。放在代码目录会退化成"同一份代码只能有一个实例"，
+# 于是「主仓跑着 8180 时在仓库里起的测试后端」会被误拒（#560 要修的两个后果之一）。
+# #560：以点开头的隐藏目录，避免在 data/ logs/ workspace/ resources/ 中间露出一个 run/ 目录。
+# 需求来源：任务 #560 事件 #3500（Operator 2026-12-14 01:08 → PM 追加）。
+RUN_DIR = os.path.join(STORAGE_ROOT, ".run")
 BUILTIN_SKILLS_DIR = os.path.join(ASSETS_DIR, "skills")
 USER_SKILLS_DIR = os.path.join(STORAGE_ROOT, "skills")
 CONFIG_DIR = STORAGE_ROOT

@@ -6,7 +6,7 @@ import os
 import signal
 import sys
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, NoReturn
 
 # litellm 在 import 时会同步请求远程价格表（超时 5s）；这里改用包内自带副本。
 # 必须放在导入 util/service（会间接 import litellm）之前。
@@ -41,8 +41,6 @@ def _setup_logger() -> None:
     logUtil.init_backend_logger()
 
 
-_RUN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../run")
-_PID_FILE = os.path.join(_RUN_DIR, "backend.pid")
 _shutdown_event: asyncio.Event | None = None
 _main_loop: asyncio.AbstractEventLoop | None = None
 
@@ -108,36 +106,104 @@ def _run_database_migrations(
         callbacks.on_migration_end()
 
 
+def _pid_file_path() -> str:
+    """单实例 pid 文件：`<STORAGE_ROOT>/.run/backend.pid`（#560，点开头隐藏目录）。
+
+    **跟着 `STORAGE_ROOT` 走**，不跟代码目录走。理由：pid 是**运行实例**的锁，而 `STORAGE_ROOT`
+    才定义"这是哪一个实例"（数据目录 / 配置 / workspace 都由它派生）。放在代码目录下的两个
+    实测后果：① 同一份代码的"不同数据目录 + 不同端口"两个合法实例互斥；② 主仓 8180 在跑时，
+    在主仓目录里起的测试后端会被误拒（`test_migrate_guard_readability` 因假红 2 条）。
+    """
+    return os.path.join(appPaths.RUN_DIR, "backend.pid")
+
+
+def _skip_pid_handling(ignore_pid: bool = False) -> bool:
+    """是否整体跳过 pid 处理（既有语义，本单不改）：CLI `--ignore-pid` / 桌面模式 / 测试环境。"""
+    return bool(ignore_pid or appPaths.IS_DESKTOP_MODE or os.environ.get("TEAMAGENT_ENV") == "test")
+
+
+def _abort_no_pid_lock(what: str, exc: BaseException) -> NoReturn:
+    """pid 锁建不起来就**拒绝启动**（fail-closed），不抛裸 traceback。
+
+    口径来源：任务 #560 事件 #3500 第 3 条 —— 「不许静默跑成双实例」，PM 01:31 裁决 fail-closed。
+    两条受损方对比：停用锁 = 同一 STORAGE_ROOT 上两个实例写同一份库（数据损坏风险落在所有
+    使用者）；拒绝启动 = 一次目录权限操作，且报错直接告诉人怎么改。后者代价更小，故不留第三形态。
+    """
+    message = (
+        f"[TOGO] ERROR 无法{what}（{exc}）\n"
+        "        pid 锁建不起来就无法保证同一 STORAGE_ROOT 只有一个实例，"
+        "本次启动退出（退出码 1）。\n"
+        f"        补救：确认 {appPaths.RUN_DIR} 可写（chmod / chown，或把 STORAGE_ROOT 指到可写路径）；\n"
+        "        只读 / 冻结数据场景可显式加 --ignore-pid 跳过单实例检查（逃生口）。"
+    )
+    # 只往 stderr 打一次、不额外 logging.error：根 logger 挂了 console StreamHandler
+    # （util/logUtil.py），两处都写会让用户在终端看到同一段话两遍。
+    print(message, file=sys.stderr)
+    sys.exit(1)
+
+
+def _ensure_run_dir() -> bool:
+    """确保 `<STORAGE_ROOT>/.run` 存在且**可写**；不可写则拒绝启动（fail-closed）。
+
+    只做两件事：`os.makedirs(..., exist_ok=True)` 建目录，再探一次可写（`makedirs` 对已存在的
+    目录即使不可写也会成功，所以必须显式探权限，否则「不可写」会被漏到写 pid 那一步才发现）。
+    """
+    try:
+        os.makedirs(appPaths.RUN_DIR, exist_ok=True)
+        if not os.access(appPaths.RUN_DIR, os.W_OK | os.X_OK):
+            raise PermissionError(f"目录不可写：{appPaths.RUN_DIR}")
+    except OSError as exc:
+        _abort_no_pid_lock(f"创建/写入单实例 pid 目录 {appPaths.RUN_DIR}", exc)
+        return False  # 不可达（_abort_no_pid_lock 内 sys.exit），保留以满足返回类型
+    return True
+
+
 def _check_single_instance(ignore_pid: bool = False) -> None:
-    if ignore_pid or appPaths.IS_DESKTOP_MODE or os.environ.get("TEAMAGENT_ENV") == "test":
+    if _skip_pid_handling(ignore_pid):
         return
-    os.makedirs(_RUN_DIR, exist_ok=True)
+    _ensure_run_dir()  # 失败即 _abort_no_pid_lock 退出（fail-closed），不留「锁停用」中间态
     # 读取已有 PID，检查进程是否存活
     try:
-        with open(_PID_FILE) as f:
-            pid = int(f.read().strip())
+        with open(_pid_file_path()) as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return  # 没有 pid 文件 = 没有实例在跑
+    except OSError as exc:
+        # 文件存在但读不了（PermissionError / 被占成目录 …）：**无法确认**是否已有实例，
+        # 按 fail-closed 拒绝启动。绝不把「读不了」当成「没有实例」——那会让两个实例写同一份库。
+        _abort_no_pid_lock(f"读取 pid 文件 {_pid_file_path()}", exc)
+        return  # 不可达
+    try:
+        pid = int(raw.strip())
+    except ValueError:
+        return  # 内容非法（历史遗留 / 手写脏值）：既有行为视为可启动，本单不改
+    try:
         os.kill(pid, 0)  # 进程存活则抛 OSError
-        print(f"后端已在运行（PID {pid}），拒绝启动第二个实例。", file=sys.stderr)
-        sys.exit(1)
-    except (FileNotFoundError, ValueError, ProcessLookupError):
-        pass  # 文件不存在、内容非法、进程不存在，均视为可启动
+    except (ProcessLookupError, PermissionError):
+        return  # 进程不存在 / 无权探测（pid 属于别的用户）→ 视为没有实例在跑
+    print(f"后端已在运行（PID {pid}），拒绝启动第二个实例。", file=sys.stderr)
+    sys.exit(1)
 
 
 def _write_pid(ignore_pid: bool = False) -> None:
-    if ignore_pid or appPaths.IS_DESKTOP_MODE or os.environ.get("TEAMAGENT_ENV") == "test":
+    if _skip_pid_handling(ignore_pid):
         return
-    os.makedirs(_RUN_DIR, exist_ok=True)
-    with open(_PID_FILE, "w") as f:
-        f.write(str(os.getpid()))
+    _ensure_run_dir()
+    try:
+        with open(_pid_file_path(), "w") as f:
+            f.write(str(os.getpid()))
+    except OSError as exc:
+        _abort_no_pid_lock(f"写入 pid 文件 {_pid_file_path()}", exc)
 
 
 def _remove_pid() -> None:
     # 测试环境与桌面模式均不处理 PID 文件（桌面单实例由 Tauri 保证，且 Resources 目录只读）
-    if appPaths.IS_DESKTOP_MODE or os.environ.get("TEAMAGENT_ENV") == "test":
+    if _skip_pid_handling():
         return
     try:
-        os.remove(_PID_FILE)
-    except FileNotFoundError:
+        os.remove(_pid_file_path())
+    except (FileNotFoundError, OSError):
+        # 目录已被移除 / 文件本就不在：退出清理不应成为失败原因
         pass
 
 
