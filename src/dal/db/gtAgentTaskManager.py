@@ -300,6 +300,31 @@ async def get_task_ids_by_folder_ids(team_id: int, folder_ids: list[int]) -> lis
     return [int(row.id) for row in rows]
 
 
+async def count_tasks_by_folder(team_id: int) -> list[tuple[int | None, TaskStatus, int]]:
+    """按（目录, 状态）分组统计该团队的任务数（#557 目录计数用）。
+
+    一次分组查询把「每个目录各状态多少条」全取回来，由 service 侧做子树聚合 —— 这样
+    **不受 `list_tasks` 的 `limit` / `include_closed` 影响**，也不需要把任务主体拉进内存。
+
+    返回 `[(folder_id | None, status, count)]`；`folder_id` 为 `None` 的是「未归类」。
+    """
+    rows = await (
+        GtAgentTask
+        .select(
+            GtAgentTask.folder_id,
+            GtAgentTask.status,
+            peewee.fn.COUNT(GtAgentTask.id).alias("cnt"),
+        )
+        .where(GtAgentTask.team_id == team_id)
+        .group_by(GtAgentTask.folder_id, GtAgentTask.status)
+        .aio_execute()
+    )
+    return [
+        (None if row.folder_id is None else int(row.folder_id), row.status, int(row.cnt))
+        for row in rows
+    ]
+
+
 async def delete_tasks_by_ids(task_ids: list[int]) -> int:
     """按 ID 批量删除任务（#557；级联编排在 service 层的事务里）。"""
     if not task_ids:

@@ -552,3 +552,119 @@ async def test_create_task_with_missing_folder_is_rejected(tree, create_task_gua
 
     assert result["success"] is False
     assert "不存在" in result["message"]
+
+
+# ---------------------------------------------------------------------------
+# 六、目录计数（只读契约增量：GET /teams/<id>/task_folders/counts.json）
+#
+# 判据都不看实现：只调 `count_by_folder` 比对数字。三条硬约束各钉一条：
+# 只读（不发 WS）、全量口径（不受 limit / include_closed 影响）、team 隔离。
+# ---------------------------------------------------------------------------
+
+async def _root_folder_ids(team_id: int) -> set[int]:
+    """根级目录 ID 集合（子树聚合**不能直接相加**：A 已经含了 A1/A1a 的数）。"""
+    folders = await taskFolderService.list_folders(team_id)
+    return {f["id"] for f in folders["folders"] if f["parent_id"] is None}
+
+
+@pytest.mark.asyncio
+async def test_count_by_folder_aggregates_subtree(tree):
+    """每个目录的数是**子树聚合**（该目录 + 全部后代），未归类单独给一格。"""
+    result = await taskFolderService.count_by_folder(TEAM_ID)
+    by_id = {row["folder_id"]: row for row in result["folders"]}
+
+    assert set(by_id) == {tree.A, tree.A1, tree.A1a, tree.B}, "空目录也要出现（值为 0），不能漏项"
+    assert result["count"] == 4
+    assert by_id[tree.A]["task_count"] == 3      # tA + tA1 + tA1a（后两条在子目录里）
+    assert by_id[tree.A1]["task_count"] == 2     # tA1 + tA1a
+    assert by_id[tree.A1a]["task_count"] == 1
+    assert by_id[tree.B]["task_count"] == 1
+    assert result["unfiled_task_count"] == 2     # tNone + tChild
+    # 守恒：**根级目录**的子树数 + 未归类 = 本团队全部任务（6 条），一条都不能在统计里消失。
+    # 注意不能把所有目录的 `task_count` 直接相加 —— 子树聚合里 A 已经含了 A1 / A1a 的数。
+    roots = await _root_folder_ids(TEAM_ID)
+    assert (
+        sum(row["task_count"] for row in result["folders"] if row["folder_id"] in roots)
+        + result["unfiled_task_count"]
+        == 6
+    )
+
+
+@pytest.mark.asyncio
+async def test_count_by_folder_separates_terminal_from_active(tree):
+    """`task_count` 含终态（删除确认用）、`active_count` 排除终态（徽标用），两者都要子树聚合。"""
+    await _task(title="已完结", folder_id=tree.A1a, status=TaskStatus.DONE)
+    await _task(title="已取消", folder_id=tree.B, status=TaskStatus.CANCELLED)
+
+    result = await taskFolderService.count_by_folder(TEAM_ID)
+    by_id = {row["folder_id"]: row for row in result["folders"]}
+
+    assert by_id[tree.A]["task_count"] == 4, "A 子树含 A1a 里那条 DONE"
+    assert by_id[tree.A]["active_count"] == 3, "终态不进 active_count"
+    assert by_id[tree.A1a]["task_count"] == 2
+    assert by_id[tree.A1a]["active_count"] == 1
+    assert by_id[tree.B]["task_count"] == 2
+    assert by_id[tree.B]["active_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_count_by_folder_is_not_affected_by_list_limit(tree):
+    """**全量口径**：`list_tasks` 只取 1 条时，计数仍然是全量 —— 这正是加这个接口的理由。"""
+    await _task(title="已完结", folder_id=tree.A, status=TaskStatus.DONE)
+
+    page = await gtAgentTaskManager.list_tasks(TEAM_ID, limit=1)
+    assert len(page) == 1, "前置条件：分页接口确实只回 1 条（否则本判据测不到东西）"
+
+    result = await taskFolderService.count_by_folder(TEAM_ID)
+    by_id = {row["folder_id"]: row for row in result["folders"]}
+    assert by_id[tree.A]["task_count"] == 4, "A 子树全量 4 条（tA + tA1 + tA1a + DONE），不受 limit=1 影响"
+
+
+@pytest.mark.asyncio
+async def test_count_by_folder_counts_dirty_folder_id_as_unfiled(tree):
+    """`folder_id` 指向不存在目录（脏数据）的任务按「未归类」算，不许在任何格子里消失。"""
+    await _task(title="孤儿", folder_id=999999)
+
+    result = await taskFolderService.count_by_folder(TEAM_ID)
+
+    assert result["unfiled_task_count"] == 3, "tNone + tChild + 孤儿"
+    roots = await _root_folder_ids(TEAM_ID)
+    assert (
+        sum(row["task_count"] for row in result["folders"] if row["folder_id"] in roots)
+        + result["unfiled_task_count"]
+        == 7
+    )
+
+
+@pytest.mark.asyncio
+async def test_count_by_folder_is_team_isolated(tree):
+    """别的团队的目录与其任务一律不出现在本团队的计数里。"""
+    result = await taskFolderService.count_by_folder(OTHER_TEAM_ID)
+
+    assert [row["folder_id"] for row in result["folders"]] == [tree.A_other]
+    assert result["folders"][0]["task_count"] == 1
+    assert result["unfiled_task_count"] == 0
+    assert all(row["folder_id"] != tree.A_other for row in
+               (await taskFolderService.count_by_folder(TEAM_ID))["folders"])
+
+
+@pytest.mark.asyncio
+async def test_count_by_folder_publishes_no_events(tree):
+    """**只读**：不写状态、不产生任何 WS 事件（小马哥的硬约束①）。"""
+    with patch("service.messageBus.publish") as publish:
+        await taskFolderService.count_by_folder(TEAM_ID)
+
+    assert publish.call_count == 0, "计数接口不得发任何事件（含 task_folder_changed / task_changed）"
+
+
+@pytest.mark.asyncio
+async def test_count_by_folder_without_folders_returns_empty_list(env):
+    """一条目录都没有时：`folders: []` 且未归类也为 0（不报错、不返回 None）。"""
+    result = await taskFolderService.count_by_folder(TEAM_ID)
+
+    assert result == {
+        "folders": [],
+        "count": 0,
+        "unfiled_task_count": 0,
+        "unfiled_active_count": 0,
+    }

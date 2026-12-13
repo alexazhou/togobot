@@ -49,14 +49,26 @@ class TestTaskFolderController(ServiceTestCase):
             detail = await resp.json()
         return team_id, detail["agents"][0]["id"]
 
-    def _seed_task(self, *, team_id: int, agent_id: int, title: str) -> int:
-        """直接写一行任务（含当前持棒人），返回 task_id。"""
+    def _seed_task(
+        self,
+        *,
+        team_id: int,
+        agent_id: int,
+        title: str,
+        folder_id: int | None = None,
+        status: str = "IN_PROGRESS",
+    ) -> int:
+        """直接写一行任务（含当前持棒人），返回 task_id。
+
+        `folder_id` / `status` 是 #557 计数接口要用的：未归类（NULL）、终态（DONE/CANCELLED）
+        与进行中必须能分开观察。
+        """
         with sqlite3.connect(self._get_test_db_path()) as conn:
             cursor = conn.execute(
                 "INSERT INTO agent_tasks (team_id, title, description, assignee_id, creator_id,"
-                " status, priority, depends_on, current_owner_id)"
-                " VALUES (?, ?, '', ?, ?, 'IN_PROGRESS', 'NORMAL', '[]', ?)",
-                (team_id, title, agent_id, agent_id, agent_id),
+                " status, priority, depends_on, current_owner_id, folder_id)"
+                " VALUES (?, ?, '', ?, ?, ?, 'NORMAL', '[]', ?, ?)",
+                (team_id, title, agent_id, agent_id, status, agent_id, folder_id),
             )
             return int(cursor.lastrowid)
 
@@ -101,6 +113,63 @@ class TestTaskFolderController(ServiceTestCase):
         assert row["name"] == "接口测试-列表"
         assert row["parent_id"] is None
         assert isinstance(row["created_at"], str), "时间必须是字符串（前端不解析对象）"
+
+    async def test_counts_returns_subtree_numbers_including_terminal(self):
+        """`GET .../task_folders/counts.json`：字段名与数字口径（前端徽标 + 删除确认直接消费）。
+
+        - `task_count` 子树聚合且**含** DONE/CANCELLED（删除确认框要的「会一起删多少条」）；
+        - `active_count` 排除终态（目录徽标）；
+        - 未归类单独给数，且**不受 `tasks.json` 分页影响**（这里任务数远小于 limit，
+          分页口径另由服务层用例 `test_count_by_folder_is_not_affected_by_list_limit` 钉住）。
+        """
+        async with aiohttp.ClientSession() as client:
+            team_id, agent_id = await self._team_and_agent(client)
+            parent = await self._create_folder(client, team_id, "计数-父")
+            child = await self._create_folder(
+                client, team_id, "计数-子", parent["folder"]["id"]
+            )
+            parent_id = parent["folder"]["id"]
+            child_id = child["folder"]["id"]
+
+            self._seed_task(
+                team_id=team_id, agent_id=agent_id, title="计数-父-1", folder_id=parent_id
+            )
+            self._seed_task(
+                team_id=team_id, agent_id=agent_id, title="计数-子-1", folder_id=child_id
+            )
+            self._seed_task(
+                team_id=team_id, agent_id=agent_id, title="计数-子-已完成",
+                folder_id=child_id, status="DONE",
+            )
+            self._seed_task(team_id=team_id, agent_id=agent_id, title="计数-未归类")
+
+            async with client.get(
+                f"{self.backend_base_url}/teams/{team_id}/task_folders/counts.json"
+            ) as resp:
+                assert resp.status == 200, await resp.text()
+                data = await resp.json()
+
+        assert isinstance(data["folders"], list)
+        assert data["count"] == len(data["folders"])
+        by_id = {row["folder_id"]: row for row in data["folders"]}
+        assert set(by_id[parent_id]) >= {"folder_id", "task_count", "active_count"}
+        assert by_id[parent_id]["task_count"] == 3, "父含子：父1 + 子1 + 子已完成"
+        assert by_id[parent_id]["active_count"] == 2, "已完成不进 active_count"
+        assert by_id[child_id]["task_count"] == 2
+        assert by_id[child_id]["active_count"] == 1
+        assert isinstance(data["unfiled_task_count"], int)
+        assert data["unfiled_task_count"] >= 1, "至少含我刚才写的那条未归类任务"
+        assert "unfiled_active_count" in data
+
+    async def test_counts_unknown_team_returns_team_not_found(self):
+        async with aiohttp.ClientSession() as client:
+            async with client.get(
+                f"{self.backend_base_url}/teams/999999/task_folders/counts.json"
+            ) as resp:
+                assert resp.status == 400
+                body = await resp.json()
+
+        assert body["error_code"] == "team_not_found"
 
     async def test_create_with_parent_returns_parent_id(self):
         async with aiohttp.ClientSession() as client:

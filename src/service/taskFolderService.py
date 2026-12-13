@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
+from constants import TaskStatus
 from exception import TogoException
 
 from dal.db import (
@@ -313,6 +314,73 @@ async def modify_folder(
     )
     _publish_folder_changed(team_id, "updated", folder=folder)
     return {"success": True, "folder": _folder_payload(folder)}
+
+
+# ---------------------------------------------------------------------------
+# 目录计数（只读；契约增量，小马哥 2026-12-13 22:19 批）
+# ---------------------------------------------------------------------------
+
+#: 终态集合：这两个状态不计入 `active_count`（徽标只关心还要不要干活）。
+TERMINAL_TASK_STATUSES: frozenset = frozenset({TaskStatus.DONE, TaskStatus.CANCELLED})
+
+
+async def count_by_folder(team_id: int) -> dict:
+    """每个目录的**子树**任务数（该目录 + 全部后代）。
+
+    **只读**：不写任何状态、不产生 WS 事件（小马哥的硬约束①）。
+
+    **服务端全量口径**（硬约束②，加这个接口就是为了它）：走一次 `GROUP BY (folder_id, status)`
+    分组统计，与 `list_tasks` 的 `limit` / `include_closed` **无关** —— 前端不需要拉全量任务
+    也能拿到准数。
+
+    三个数分开给，是因为它们的用途不同、**不保证相等**：
+
+    - `task_count`：**含** `DONE` / `CANCELLED`。删除确认框要的是「删这个目录会一起删掉多少条」，
+      终态任务同样会被级联删除，所以必须含。
+    - `active_count`：**排除**终态。目录徽标（step1 §3.2）只显示还要处理的任务数。
+    - `unfiled_*`：`folder_id IS NULL` 的任务。**指向不存在目录的脏数据也按未归类算**
+      （`folder_id` 落在一个不在本团队目录树里的值），否则那批任务会在任何统计里都消失。
+
+    **team 隔离**（硬约束③）：分组查询带 `team_id`，目录树也只取本团队 —— 跨团队目录
+    既不会出现在 `folders` 里，其下任务也不会被算进任何一格。
+    """
+    folders = await gtTaskFolderManager.list_folders_by_team(team_id)
+    tree = {int(folder.id): folder for folder in folders}
+    rows = await gtAgentTaskManager.count_tasks_by_folder(team_id)
+
+    # 先按「直接归属」累加，再做子树聚合 —— 两步分开，避免同一批任务被重复计入。
+    direct_total: dict[int, int] = {folder_id: 0 for folder_id in tree}
+    direct_active: dict[int, int] = {folder_id: 0 for folder_id in tree}
+    unfiled_total = 0
+    unfiled_active = 0
+    for folder_id, status, count in rows:
+        active = status not in TERMINAL_TASK_STATUSES
+        if folder_id is not None and folder_id in tree:
+            direct_total[folder_id] += count
+            if active:
+                direct_active[folder_id] += count
+        else:
+            unfiled_total += count
+            if active:
+                unfiled_active += count
+
+    payload = []
+    for folder_id in sorted(tree):
+        subtree = _subtree_ids(folder_id, tree)
+        payload.append(
+            {
+                "folder_id": folder_id,
+                "task_count": sum(direct_total.get(i, 0) for i in subtree),
+                "active_count": sum(direct_active.get(i, 0) for i in subtree),
+            }
+        )
+
+    return {
+        "folders": payload,
+        "count": len(payload),
+        "unfiled_task_count": unfiled_total,
+        "unfiled_active_count": unfiled_active,
+    }
 
 
 # ---------------------------------------------------------------------------

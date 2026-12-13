@@ -52,6 +52,22 @@ class TaskFolderListHandler(BaseHandler):
         self.return_json(await taskFolderService.list_folders(team_id))
 
 
+class TaskFolderCountsHandler(BaseHandler):
+    """GET /teams/<team_id>/task_folders/counts.json - 各目录子树任务数（只读）
+
+    **为什么不是「前端自己数」**：`tasks.json` 默认 `limit=500`、上限 1000 且默认
+    `include_closed=false`，任务破千后前端自数必然偏小；删除确认框的数字必须准。
+
+    只读接口：不写库、不发 WS 事件。字段：`folders[{folder_id, task_count, active_count}]`
+    （`task_count` 含终态、`active_count` 排除终态，都是子树聚合）+ `unfiled_*` 两个数。
+    """
+
+    async def get(self, team_id_str: str) -> None:
+        team_id = int(team_id_str)
+        await _require_team(team_id)
+        self.return_json(await taskFolderService.count_by_folder(team_id))
+
+
 class TaskFolderCreateHandler(BaseHandler):
     """POST /teams/<team_id>/task_folders/create.json - 新建目录"""
 
