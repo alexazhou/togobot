@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue';
+import { computed, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import MobileNewRoomSheet from '../components/MobileNewRoomSheet.vue';
@@ -16,8 +16,8 @@ import {
   filterOnboardAgents,
   useShowAgentChatsPreference,
 } from '../../composables/useRoomListFilter';
-import { useTeamAgents, useTeamRooms } from '../../realtime/selectors';
-import { loadTeamRooms } from '../../realtime/runtimeActions';
+import { useTeamAgentsWithDepartmentPath, useTeamRooms } from '../../realtime/selectors';
+import { loadDeptTree, loadTeamRooms } from '../../realtime/runtimeActions';
 import { displayName } from '../../utils';
 import { teams } from '../../teamStore';
 import type { RoomState } from '../../types';
@@ -36,7 +36,31 @@ useKeyboardViewport(pageRef);
 const { teamId, ready, error, switchTeam } = useMobileRuntime();
 
 const rooms = useTeamRooms(teamId);
-const agents = useTeamAgents(teamId);
+/**
+ * #553：**必须用富化版**（`useTeamAgentsWithDepartmentPath`）而不是 `useTeamAgents` ——
+ * 角色星标依赖 `isMainBot` / `isDepartmentLeader`，这两个字段只由这个 selector 用组织树算出来，
+ * 后端 `/api/agents` 不返回。PC 侧 `ConsoleRoomListPanel` 用的就是同一个 selector，
+ * 两端角色判定因此同源；换回 `useTeamAgents` 会让星标静默消失（不是报错）。
+ */
+const agents = useTeamAgentsWithDepartmentPath(teamId);
+
+/**
+ * 移动端运行时 bootstrap 只拉 agents/rooms，不拉组织树（PC 是 `ConsolePage` 自己 `loadDeptTree`），
+ * 所以这里补一次。失败只打日志、不阻塞列表：拿不到组织树时星标不出现 ——
+ * 宁可少一个标记，也不猜角色（安全侧）。
+ */
+watch(
+  teamId,
+  (id) => {
+    if (id === null) {
+      return;
+    }
+    void loadDeptTree(id).catch((caught) => {
+      console.warn('[mobile][roomList] loadDeptTree failed', caught);
+    });
+  },
+  { immediate: true },
+);
 
 const {
   showAgentChats,
