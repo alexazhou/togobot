@@ -303,6 +303,10 @@ function avatarUrl(agent: AgentInfo): string {
         <span v-if="isGroup" class="mx-row__group-badge">
           {{ isDeptRoom ? t('room.deptGroup') : t('mobile.groupBadge') }}
         </span>
+        <!-- #554：行尾呼吸位。宽度不足时（超长房间名 + 星标）`.mx-row__time` 的
+             `margin-left: auto` 会被压到 0，星标与时间戳贴死；这个占位吃掉剩余空间、
+             但最多只能缩到 5px，保证行尾永远留出与旧 `gap: 5px` 等量的间距。 -->
+        <span class="mx-row__time-gap" aria-hidden="true"></span>
         <span class="mx-row__time">{{ timeText }}</span>
       </span>
       <span class="mx-row__sub">
@@ -463,9 +467,10 @@ function avatarUrl(agent: AgentInfo): string {
  * `gap` 归零，**每个相邻元素各自声明 `margin-left`**，不再出现「gap 定基准 + 负 margin 回收」
  * 那种两套规则混搭（PC 旧实现是 `gap: 5px` 配 `.room-pin-cluster { margin-left: -6px }`）。
  *
- * 取值说明：本行所有非末位元素统一 5px（= 旧 `gap: 5px` 的实测间距，**视觉零变化**），
- * 末位的 `.mx-row__time` 保持 `margin-left: auto` 右顶（它是行尾对齐，不是「相邻元素间距」，
- * 若也写成固定左间距，时间戳就不在右侧同一列了）。
+ * 取值说明：本行所有非末位元素统一 5px（= 旧 `gap: 5px` 的实测间距，**视觉零变化**）。
+ * 末位的 `.mx-row__time` 是行尾右顶元素，不参与「相邻元素间距」——#553 原本靠它的
+ * `margin-left: auto` 吸右，但超长名字下 auto 会被压到 0（#554 的缺陷）；
+ * 现在吸右交给 `.mx-row__time-gap` 这个弹性占位（最小 5px），见该规则处的说明。
  * PC 那边是 4px / 5px / 2px 三个值，是因为 PC 的图钉外面还套着 16px 的方形热区盒子，
  * 本端的图钉是裸图标（13px），套同一个盒子再去减内空白只会又回到「靠负 margin 抵账」。
  * 目标要的是「规则一致、可解释」，不是「像素与 PC 相同」。 */
@@ -582,9 +587,28 @@ function avatarUrl(agent: AgentInfo): string {
   line-height: 1.5;
 }
 
+/* #554：行尾呼吸位（弹性占位）。
+ *
+ * 出问题的场景：超长房间名 + 角色星标同时出现时，名字一直占到 `min-width: 0` 允许的最小宽度，
+ * `.mx-row__time` 的 `margin-left: auto` 没有剩余空间可吸 ⇒ 被压到 0，星标右缘与时间戳左缘
+ * 盒距 0.00px（改前是 `gap: 5px` 给的 5.00px，墨迹 7.50px → 2.50px，验收判「视觉拥挤」）。
+ *
+ * 解法：把「吸右」从时间戳的 auto margin 换成一个弹性占位元素 ——
+ * - 空间充足：`flex: 1 1 auto` 吸收全部剩余，时间戳仍顶到行右（`timeRight` 不变）；
+ * - 空间不足：它收缩到 `min-width: 5px` 为止，于是行尾永远保留 5px（= 旧 gap 值，不引入新口径）；
+ * - 用占位而不是 `:has()`：`:has(+ .mx-row__time)` 只能命中「星标紧邻时间」这一种搭配，
+ *   「图钉紧邻时间」「群角标紧邻时间」「名字紧邻时间」都得各写一条；占位对所有行尾元素一视同仁，
+ *   且不依赖 `:has` 的浏览器支持。 */
+.mx-row__time-gap {
+  flex: 1 1 auto;
+  min-width: 5px;
+}
+
+/* #554：时间戳不再靠 auto margin 吸右 —— 吸右交给上面的占位元素，
+ * 这样 `margin-left` 就不会在空间不足时被压成 0。 */
 .mx-row__time {
   flex: 0 0 auto;
-  margin-left: auto;
+  margin-left: 0;
   color: var(--text-tertiary);
   font-size: 0.75rem; /* 12px */
   white-space: nowrap;
