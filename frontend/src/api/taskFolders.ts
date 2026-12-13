@@ -154,14 +154,17 @@ export async function getTeamTaskFolderCounts(teamId: number): Promise<TaskFolde
 }
 
 /**
- * counts 接口的可选总量字段。
+ * counts 接口里的「未归类」总量字段（2026-12-13 22:41 与阿张定稿的**真实字段名**）。
  *
- * 冻结清单 §6 要求「全部任务」「未归类」两个系统视图徽标也走服务端口径，但
- * `TaskFolderTaskCounts` 只覆盖到目录维度 ⇒ 这里额外读**顶层的** `all` / `unfiled`：
- * - 后端给了（数字）→ 用服务端口径，`null` 表示「这个字段没给」；
- * - 没给 → 调用方回落到 `countActiveTasksByFolder(tasks, folders)` 的客户端估算，
- *   **并在界面标注降级**（客户端只统计已加载的任务，受 `tasks.json` 的 limit 影响）。
+ * 后端实际返回：
+ * ```
+ * { folders: [{folder_id, task_count, active_count}], count,
+ *   unfiled_task_count, unfiled_active_count }
+ * ```
+ * - `unfiled_active_count`：`folder_id IS NULL` 的活跃任务数（徽标口径）；
+ * - `unfiled_task_count`：同上但含终态（预留，删除/汇总核对用）。
  *
+ * 兼容读取早期草案的 `all` / `unfiled` 两个键（形态未定时的占位），但**以真字段名为主**。
  * 不用 `?? 0` 兜底：0 是「确实没有活跃任务」，与「这个数字不知道」是两件事。
  */
 function optionalCount(value: unknown): number | null {
@@ -175,23 +178,32 @@ function optionalCount(value: unknown): number | null {
 export interface TaskFolderCountsBundle {
   /** 每个目录的子树计数（服务端全量口径）。 */
   counts: TaskFolderTaskCounts[];
-  /** 全部任务的活跃数（服务端）；后端未提供时为 null。 */
-  all: number | null;
   /** 未归类任务的活跃数（服务端）；后端未提供时为 null。 */
-  unfiled: number | null;
+  unfiledActive: number | null;
+  /** 未归类任务总数（含终态，服务端）；后端未提供时为 null。 */
+  unfiledTotal: number | null;
 }
 
-/** counts 接口的完整读取：目录维度 + 两个系统视图的可选总量。 */
+/**
+ * counts 接口的完整读取。
+ *
+ * 注意：后端**不返回**「全部任务的活跃数」这一项 —— 它只给目录子树聚合 + 未归类两个数。
+ * 「全部任务」的口径由调用方用「未归类活跃数 + 根目录子树活跃数之和」算出：因为
+ * `active_count` 是子树聚合，只把**根目录**的项相加不会重复计数，这仍然是**服务端口径**，
+ * 不是客户端按已加载任务估算（后者只在 counts 整个不可用时才用，并要标注降级）。
+ */
 export async function getTeamTaskFolderCountsBundle(teamId: number): Promise<TaskFolderCountsBundle> {
   const data = await requestJson<{
     folders?: unknown;
     counts?: unknown;
-    all?: unknown;
+    unfiled_active_count?: unknown;
+    unfiled_task_count?: unknown;
     unfiled?: unknown;
+    all?: unknown;
   }>(`/teams/${teamId}/task_folders/counts.json`);
   return {
     counts: normalizeFolderTaskCounts(data.folders ?? data.counts),
-    all: optionalCount(data.all),
-    unfiled: optionalCount(data.unfiled),
+    unfiledActive: optionalCount(data.unfiled_active_count) ?? optionalCount(data.unfiled) ?? optionalCount(data.all),
+    unfiledTotal: optionalCount(data.unfiled_task_count),
   };
 }

@@ -148,8 +148,8 @@ beforeEach(() => {
   mockedGetFolders.mockResolvedValue(folders());
   mockedCounts.mockResolvedValue({
     counts: [countRow(1, 4, 3), countRow(2, 2, 1), countRow(3, 0, 0), countRow(4, 1, 1)],
-    all: 3,
-    unfiled: 1,
+    unfiledActive: 1,
+    unfiledTotal: 1,
   });
   mockedCreate.mockResolvedValue(folder(9, '新目录', null));
   mockedModify.mockResolvedValue(folder(2, '前端组', 1));
@@ -187,29 +187,39 @@ describe('ConsoleTaskBoardView · 首屏与口径', () => {
     expect(mockedCounts).not.toHaveBeenCalled();
   });
 
-  it('目录徽标用服务端 counts（与列头不同源），系统视图徽标用服务端 all/unfiled', async () => {
+  it('目录徽标用服务端 counts（与列头不同源）；「全部任务」= 未归类活跃 + 根目录子树活跃（服务端口径算术）', async () => {
     const wrapper = await mountView();
 
     // 服务端说目录 2 子树有 1 个活跃任务；列头是已加载卡片数（2 条，含已取消 → 不显示）
     expect(wrapper.find('[data-testid="folder-badge-2"]').text()).toBe('1');
-    expect(wrapper.find('[data-testid="scope-all-badge"]').text()).toBe('3');
+    // 根目录只有 1（2/3/4 都是它的后代）⇒ 3 + 未归类 1 = 4，**不是**把 3/2/1 全加起来（会重复计数）
+    expect(wrapper.find('[data-testid="scope-all-badge"]').text()).toBe('4');
     expect(wrapper.find('[data-testid="scope-unfiled-badge"]').text()).toBe('1');
     // 服务端口径 ⇒ 不标注降级
     expect(wrapper.find('[data-testid="scope-all-badge"]').attributes('title')).toBeUndefined();
   });
 
-  it('服务端没给 all/unfiled 时回落到已加载任务估算，并在 title 标注降级', async () => {
+  it('根目录缺 counts 条目不拿"少算的和"充数：退回客户端估算并标注降级', async () => {
     mockedCounts.mockResolvedValue({
-      counts: [countRow(1, 4, 3)],
-      all: null,
-      unfiled: null,
+      counts: [countRow(2, 2, 1)],
+      unfiledActive: 1,
+      unfiledTotal: 1,
     });
     const wrapper = await mountView();
+    const badge = wrapper.find('[data-testid="scope-all-badge"]');
+    // 已加载 4 条里活跃 3 条（104 是 CANCELLED）
+    expect(badge.text()).toBe('3');
+    expect(badge.attributes('title')).toContain('估算');
+  });
 
-    // 已加载 4 条里活跃 3 条（104 是 CANCELLED），未归类 1 条
+  it('counts 接口整个不可用（unfiledActive 为 null）时回落到已加载任务估算并标注降级', async () => {
+    mockedCounts.mockResolvedValue({ counts: [], unfiledActive: null, unfiledTotal: null });
+    const wrapper = await mountView();
+
     const badge = wrapper.find('[data-testid="scope-all-badge"]');
     expect(badge.text()).toBe('3');
     expect(badge.attributes('title')).toContain('估算');
+    expect(wrapper.find('[data-testid="folder-badge-2"]').text()).toBe('—');
   });
 });
 

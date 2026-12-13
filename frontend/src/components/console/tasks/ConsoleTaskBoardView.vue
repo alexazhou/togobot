@@ -71,10 +71,8 @@ const showCancelled = ref(false);
 const selectedTaskId = ref<number | null>(null);
 
 const counts = ref<TaskFolderTaskCounts[]>([]);
-/** counts 接口返回的系统视图总量（后端未提供则为 null）。 */
-const serverSystemCounts = ref<{ all: number | null; unfiled: number | null }>({ all: null, unfiled: null });
-/** 系统视图总数的「来源」：server = 服务端全量；fallback = 客户端已加载任务估算（界面标注降级）。 */
-const systemCountsSource = ref<'server' | 'fallback' | 'unknown'>('unknown');
+/** counts 接口返回的「未归类」活跃数（后端未提供则为 null）。 */
+const serverUnfiledActive = ref<number | null>(null);
 
 const loading = ref(false);
 const foldersLoading = ref(false);
@@ -117,25 +115,67 @@ const breadcrumb = computed<TaskFolder[]>(() => (
  * 口径优先级：服务端 counts 顶层字段 → 客户端 `countActiveTasksByFolder` 估算
  * （仅当任务已加载完，否则给 null 显示「—」，绝不拿「还没加载」冒充 0）。
  */
-const systemCounts = computed<{ all: number | null; unfiled: number | null }>(() => {
-  if (serverSystemCounts.value.all !== null || serverSystemCounts.value.unfiled !== null) {
-    return serverSystemCounts.value;
+/** 系统视图的两个徽标数 + 这个数是不是客户端估算（同一次计算里给出，避免「值和标注」两处口径漂移）。 */
+const systemViewCounts = computed<{
+  all: number | null;
+  unfiled: number | null;
+  degraded: boolean;
+}>(() => {
+  const fromServer = serverUnfiledActive.value === null ? null : serverSystemViewCounts();
+  if (fromServer) {
+    return { ...fromServer, degraded: false };
   }
   if (!hasLoaded.value) {
-    return { all: null, unfiled: null };
+    return { all: null, unfiled: null, degraded: false };
   }
   const fallback = countActiveTasksByFolder(tasks.value, folders.value);
-  return { all: fallback.all, unfiled: fallback.unfiled };
+  return { all: fallback.all, unfiled: fallback.unfiled, degraded: true };
 });
+
+const systemCounts = computed<{ all: number | null; unfiled: number | null }>(() => ({
+  all: systemViewCounts.value.all,
+  unfiled: systemViewCounts.value.unfiled,
+}));
+
+/**
+ * 服务端口径的系统视图计数；拿不全就返回 null（交给客户端估算 + 降级标注）。
+ *
+ * 「全部任务」后端没有直接字段，但可以**无损**算出来：`active_count` 是子树聚合，
+ * 只把**根目录**（`parent_id` 为 null，或父目录不在列表里的孤儿）的项相加不会重复计数，
+ * 再加上 `unfiled_active_count` 就是全量活跃数。任一根目录缺 counts 条目 ⇒ 说明数字不全，
+ * 直接返回 null（宁可显示 `—`，也不给一个少算的和）。
+ */
+function serverSystemViewCounts(): { all: number; unfiled: number } | null {
+  const unfiled = serverUnfiledActive.value;
+  if (unfiled === null) {
+    return null;
+  }
+  const byFolder = new Map(counts.value.map((entry) => [entry.folder_id, entry.active_count]));
+  const known = new Set(folders.value.map((folder) => folder.id));
+  let inFolders = 0;
+  for (const folder of folders.value) {
+    const isRoot = folder.parent_id === null || !known.has(folder.parent_id);
+    if (!isRoot) {
+      continue;
+    }
+    const active = byFolder.get(folder.id);
+    if (typeof active !== 'number') {
+      return null;
+    }
+    inFolders += active;
+  }
+  return { all: unfiled + inFolders, unfiled };
+}
 
 /**
  * 数字是不是「客户端估算」。
  *
- * 判据是**来源**而不是「值看起来对不对」：只有 `counts.json` 的顶层 all/unfiled 真的给到了
- * （`systemCountsSource === 'server'`）才算服务端口径；请求失败（`unknown`）与后端没给字段
- * （`fallback`）都只能拿已加载任务自算，必须标注，否则就是拿估算冒充全量。
+ * 判据是**来源**而不是「值看起来对不对」：只有 counts 服务端数据真的够算出这两个数
+ * （未归类活跃数给了 **且** 每个根目录都有 counts 条目）才算服务端口径；其余情况
+ * （接口失败、字段缺失、根目录条目不全）都只能拿已加载任务自算，必须标注，
+ * 否则就是拿估算冒充全量。
  */
-const systemCountsDegraded = computed(() => systemCountsSource.value !== 'server');
+const systemCountsDegraded = computed(() => systemViewCounts.value.degraded);
 
 const selectedTask = computed<AgentTask | null>(() => (
   selectedTaskId.value === null
@@ -216,12 +256,13 @@ async function refreshCounts(): Promise<void> {
   try {
     const bundle = await getTeamTaskFolderCountsBundle(props.teamId);
     counts.value = bundle.counts;
-    serverSystemCounts.value = { all: bundle.all, unfiled: bundle.unfiled };
-    systemCountsSource.value = bundle.all === null && bundle.unfiled === null ? 'fallback' : 'server';
+    serverUnfiledActive.value = bundle.unfiledActive;
   } catch (error) {
-    // counts 只是徽标与删除确认的数字来源：失败时不要把整个看板打成错误态，
-    // 但必须让「不知道」可见 —— 保留旧值并把来源降级为 unknown（侧边栏显示「—」）。
-    systemCountsSource.value = 'unknown';
+    // counts 只是徽标与删除确认的数字来源：失败时不要把整个看板打成错误态。
+    // 「不知道」必须可见 ⇒ 清掉服务端值，让 systemViewCounts 走客户端估算并标注降级、
+    // 目录徽标显示「—」；保留上一次的旧数字会让界面拿过期数据冒充最新。
+    serverUnfiledActive.value = null;
+    counts.value = [];
     console.error(error);
   }
 }
