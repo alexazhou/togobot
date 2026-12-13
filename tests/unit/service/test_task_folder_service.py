@@ -668,3 +668,26 @@ async def test_count_by_folder_without_folders_returns_empty_list(env):
         "unfiled_task_count": 0,
         "unfiled_active_count": 0,
     }
+
+
+@pytest.mark.asyncio
+async def test_count_by_folder_counts_beyond_tasks_page_limit(tree):
+    """>500 条时计数仍是**全量**：这正是加这个接口的理由（团队 2 现实是 531 条 / DONE 491）。
+
+    判据用真分页对照：`taskService.list_tasks(limit=500)` 只回 500 条（前端拿到的是这一页），
+    而 counts 接口对同一批数据仍报全量 —— 两者必须能同时成立，否则「删除确认框数字偏小」
+    这个危险方向就没被堵住。
+    """
+    bulk = 501
+    for index in range(bulk):
+        await _task(title=f"批量-{index:03d}", folder_id=tree.B, status=TaskStatus.DONE)
+
+    page = await taskService.list_tasks(TEAM_ID, limit=500)
+    assert len(page["tasks"]) == 500, "前置条件：分页接口在 limit=500 下确实只回 500 条"
+    # 团队 1 原有 6 条（树 fixture）+ 501 条批量 = 507；分页只回 500
+    assert page["total"] == 6 + bulk, "前置条件：库里确实是 507 条（分页只回其中 500）"
+
+    result = await taskFolderService.count_by_folder(TEAM_ID)
+    by_id = {row["folder_id"]: row for row in result["folders"]}
+    assert by_id[tree.B]["task_count"] == 1 + bulk, "B 目录必须报 502（全量），不能跟分页一起被截到 500"
+    assert by_id[tree.B]["active_count"] == 1, "501 条都是 DONE ⇒ 只有 tB 算活跃"
