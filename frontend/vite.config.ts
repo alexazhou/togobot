@@ -55,8 +55,119 @@ function createApiProxy(target: string): ProxyOptions {
   };
 }
 
+const MOBILE_UA_REGEX = /iPhone|iPod|Android.*Mobile|Windows Phone|Mobile Safari|BlackBerry|IEMobile|Opera Mini/i;
+const HARMONY_PLATFORM_REGEX = /HarmonyOS|OpenHarmony|ArkWeb/i;
+const HARMONY_MOBILE_TOKEN_REGEX = /Mobile|Phone/i;
+
+function parseCookieValue(cookieHeader: string | undefined, name: string): string | undefined {
+  if (!cookieHeader) return undefined;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return undefined;
+}
+
+function resolveDevDeviceTarget(
+  userAgent: string,
+  chMobile: string | undefined,
+  cookieView: string | undefined,
+): 'pc' | 'mobile' {
+  const cookie = (cookieView ?? '').trim().toLowerCase();
+  if (cookie === 'pc' || cookie === 'mobile') {
+    return cookie;
+  }
+  const hint = (chMobile ?? '').trim();
+  if (hint === '?1') return 'mobile';
+  if (hint === '?0') return 'pc';
+  if (
+    MOBILE_UA_REGEX.test(userAgent) ||
+    (HARMONY_PLATFORM_REGEX.test(userAgent) && HARMONY_MOBILE_TOKEN_REGEX.test(userAgent))
+  ) {
+    return 'mobile';
+  }
+  return 'pc';
+}
+
+/**
+ * 开发态对齐后端 `src/route.py` 的 `?view=mobile|pc|auto` 与 `/` 设备分流：
+ * 让 `npm run dev`（8181 端口）下点击「切换到手机版 / 电脑版」或手机 UA 直访 `/`
+ * 也能正确落到 `mobile.html` / `index.html`。
+ */
+function deviceRoutingDevPlugin() {
+  return {
+    name: 'device-routing-dev',
+    configureServer(server: {
+      middlewares: {
+        use: (
+          fn: (
+            req: { method?: string; url?: string; headers: Record<string, string | string[] | undefined> },
+            res: {
+              statusCode: number;
+              setHeader: (name: string, value: string) => void;
+              end: () => void;
+            },
+            next: () => void,
+          ) => void,
+        ) => void;
+      };
+    }) {
+      server.middlewares.use((req, res, next) => {
+        if ((req.method !== 'GET' && req.method !== 'HEAD') || !req.url) {
+          next();
+          return;
+        }
+        const parsed = new URL(req.url, 'http://localhost');
+        if (parsed.pathname !== '/') {
+          next();
+          return;
+        }
+
+        const rawView = parsed.searchParams.get('view')?.trim().toLowerCase();
+        if (rawView === 'pc' || rawView === 'mobile' || rawView === 'auto') {
+          if (rawView === 'auto') {
+            res.setHeader(
+              'Set-Cookie',
+              'tg_view=; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; SameSite=Lax',
+            );
+          } else {
+            res.setHeader('Set-Cookie', `tg_view=${rawView}; Path=/; Max-Age=31536000; SameSite=Lax`);
+          }
+          parsed.searchParams.delete('view');
+          const nextSearch = parsed.searchParams.toString();
+          res.statusCode = 302;
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Location', nextSearch ? `/?${nextSearch}` : '/');
+          res.end();
+          return;
+        }
+
+        const cookieHeader = Array.isArray(req.headers.cookie)
+          ? req.headers.cookie.join('; ')
+          : req.headers.cookie;
+        const chMobile = Array.isArray(req.headers['sec-ch-ua-mobile'])
+          ? req.headers['sec-ch-ua-mobile'][0]
+          : req.headers['sec-ch-ua-mobile'];
+        const ua = Array.isArray(req.headers['user-agent'])
+          ? (req.headers['user-agent'][0] ?? '')
+          : (req.headers['user-agent'] ?? '');
+
+        const target = resolveDevDeviceTarget(ua, chMobile, parseCookieValue(cookieHeader, 'tg_view'));
+        if (target === 'mobile') {
+          req.url = `/mobile.html${parsed.search}`;
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [removeCrossoriginPlugin(), vue()],
+  plugins: [deviceRoutingDevPlugin(), removeCrossoriginPlugin(), vue()],
   define: {
     // 开启 vue-i18n 的 JIT 消息编译：用 AST 解释执行替代运行时 new Function，
     // 避免被 Tauri 的 CSP（script-src 'self'，无 unsafe-eval）拦截导致页面空白。
