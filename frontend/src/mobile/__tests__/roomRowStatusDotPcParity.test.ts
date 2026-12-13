@@ -157,14 +157,17 @@ describe('#538 手机端状态点与 PC 口径一致', () => {
       readFileSync('src/mobile/components/MobileRoomRow.vue', 'utf8'),
       '.mx-row__pin',
     );
+    // #555：PC 侧图钉改为独立文件渲染（`.room-pin-glyph--pin`，?raw + v-html），
+    // 45° 倾角从「.room-pin-mark svg」挪到了这个类上。判据意图不变（两端都写着 45°），
+    // 只是选择器跟着结构走 —— 不放宽断言，也不留一条只为过测试的死规则。
     const pcRule = styleRuleBody(
       readFileSync('src/components/console/RoomListSection.vue', 'utf8'),
-      '.room-pin-mark svg',
+      '.room-pin-glyph--pin',
     );
 
     // 先自证「选择器还定位得到」：改名/挪位置会在这里红，而不是静默变绿。
     expect(mobileRule, '未在 MobileRoomRow.vue 的 <style> 里定位到 .mx-row__pin 规则').not.toBeNull();
-    expect(pcRule, '未在 RoomListSection.vue 的 <style> 里定位到 .room-pin-mark svg 规则').not.toBeNull();
+    expect(pcRule, '未在 RoomListSection.vue 的 <style> 里定位到 .room-pin-glyph--pin 规则').not.toBeNull();
 
     // 两端都要有：只断言手机端 = 把「与 PC 一致」写成同义反复。
     expect(mobileRule).toMatch(ROTATE_45);

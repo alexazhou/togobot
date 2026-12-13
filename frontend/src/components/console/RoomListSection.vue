@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import pinIconSvg from '../../assets/icons/pin.svg?raw';
+import pinSlashSvg from '../../assets/icons/pin-slash.svg?raw';
 import { getAgentAvatarUrl } from '../../avatar';
 import { useResizeObserver } from '../../composables/useResizeObserver';
 import { isPinnedRoom } from '../../realtime/roomOrdering';
@@ -389,12 +391,9 @@ function handleMovePin(room: RoomState, delta: number): void {
                       @keydown.enter.stop.prevent="handleTogglePin(room)"
                       @keydown.space.stop.prevent="handleTogglePin(room)"
                     >
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          fill="currentColor"
-                          d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3Z"
-                        />
-                      </svg>
+                      <!-- #555：图标来自 `src/assets/icons/pin.svg`（`?raw` 导入 + v-html），
+                           同一图形在全组件只保留一份定义；这里不再内联 path。 -->
+                      <span class="room-pin-glyph room-pin-glyph--pin" aria-hidden="true" v-html="pinIconSvg"></span>
                     </span>
                     <div
                       v-else
@@ -411,12 +410,7 @@ function handleMovePin(room: RoomState, delta: number): void {
                         :aria-label="t('room.pinned')"
                         data-testid="room-pin-mark"
                       >
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path
-                            fill="currentColor"
-                            d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3Z"
-                          />
-                        </svg>
+                        <span class="room-pin-glyph room-pin-glyph--pin" aria-hidden="true" v-html="pinIconSvg"></span>
                       </span>
                       <!-- 展开态：取消置顶 / 上移 / 下移。三者同一套尺寸与色板，不再「灰箭头 + 金图钉」混搭。
                            顺序：取消置顶放最左 —— 它就是收起态那枚图钉换个样子，展开时原地变成可点的「拔钉」，
@@ -433,19 +427,12 @@ function handleMovePin(room: RoomState, delta: number): void {
                           @keydown.enter.stop.prevent="handleTogglePin(room)"
                           @keydown.space.stop.prevent="handleTogglePin(room)"
                         >
-                          <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <path
-                              fill="currentColor"
-                              d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3Z"
-                            />
-                            <path
-                              d="M4 3.6L20.4 20"
-                              fill="none"
-                              stroke="currentColor"
-                              stroke-width="2"
-                              stroke-linecap="round"
-                            />
-                          </svg>
+                          <!-- #555：图钉 + 斜线两颗图标叠在同一坐标系里（两层同尺寸、同 viewBox），
+                               等价于原来「一个 svg 里两条 path」，但图钉 path 全组件只有一份。 -->
+                          <span class="room-pin-glyph room-pin-glyph--stack" aria-hidden="true">
+                            <span class="room-pin-glyph__layer" v-html="pinIconSvg"></span>
+                            <span class="room-pin-glyph__layer" v-html="pinSlashSvg"></span>
+                          </span>
                         </span>
                         <span
                           class="room-pin-action"
@@ -968,17 +955,52 @@ function handleMovePin(room: RoomState, delta: number): void {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 16px;
+  /* #555：容器按实际图形收。原 16px 宽里有约 2.5px/边的纯空气——
+     内部 svg 只有 12×12，path 在 24 网格里只占 x≈6–19 / y≈2–20，
+     转 45° 后视觉外接约 11px 见方。现在盒宽 = svg 盒宽（12px），
+     盒内不再留"比图形大一圈"的空白；高度 18 保留，它承担垂直居中对齐
+     （`align-items: center` + `translateY(1px)`），不是"画大"。 */
+  width: 12px;
   height: 18px;
   color: var(--text-secondary);
   transform: translateY(1px);
   transition: opacity 120ms ease;
 }
 
-.room-pin-mark svg {
+/* #555：图标统一由 `.room-pin-glyph` 容器承载（内部 svg 来自 `src/assets/icons/*.svg`，
+   用 `?raw` 导入 + `v-html` 注入）。v-html 插入的节点不会带上 scoped 的 `data-v-*` 属性，
+   所以选中内部 `<svg>` 必须走 `:deep()`，否则尺寸/旋转全部失效。 */
+.room-pin-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.room-pin-glyph :deep(svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 图钉本体：12×12 盒 + 斜 45°（与改前同一个 svg 盒尺寸与同一个旋转）。 */
+.room-pin-glyph--pin {
   width: 12px;
   height: 12px;
   transform: rotate(45deg);
+}
+
+/* 「取消置顶」= 图钉 + 斜线两层叠在同一坐标系：两层同尺寸同 viewBox，
+   等价于改前「一个 svg 里两条 path」，但图钉 path 全组件只有一份定义。 */
+.room-pin-glyph--stack {
+  position: relative;
+  width: 13px;
+  height: 13px;
+}
+
+.room-pin-glyph--stack .room-pin-glyph__layer {
+  position: absolute;
+  inset: 0;
+  display: block;
 }
 
 /* 已置顶房间的置顶区：只设左边距、右边距为 0，与其余图标同一套左间距规则。 */
@@ -988,7 +1010,9 @@ function handleMovePin(room: RoomState, delta: number): void {
   align-items: center;
   flex: 0 0 auto;
   height: 20px;
-  margin-left: 2px;
+  /* #555：3px = 2px（原间距）+ 1px（容器收窄后图形随之左移的补偿）。
+     目标是「星标墨迹 → 图钉墨迹」与「名字墨迹 → 星标墨迹」同为 7px（墨迹口径，实测见交付报告）。 */
+  margin-left: 3px;
   border-radius: 6px;
   outline: none;
 }
@@ -1035,10 +1059,7 @@ function handleMovePin(room: RoomState, delta: number): void {
   transition: color 120ms ease, background 120ms ease;
 }
 
-.room-pin-action svg {
-  width: 13px;
-  height: 13px;
-}
+/* #555：内部 svg 尺寸由 `.room-pin-glyph--stack`（13×13 两层叠加）承担，这里不再选 `svg`。 */
 
 .room-pin-action:hover,
 .room-pin-action:focus-visible {
@@ -1077,18 +1098,15 @@ function handleMovePin(room: RoomState, delta: number): void {
     background 120ms ease;
 }
 
-.room-pin-toggle svg {
-  width: 12px;
-  height: 12px;
-  /* 与已置顶的标记同一姿态，钉上前后的图标不换形。 */
-  transform: rotate(45deg);
-}
+/* #555：内部 svg 的尺寸与姿态由 `.room-pin-glyph--pin`（12×12 + rotate45）承担。
+   原来这里有一条 `.room-pin-toggle svg { … }`，v-html 注入后已匹配不到任何节点，删掉不留死规则。 */
 
 .room-card:hover .room-pin-toggle,
 .room-card:focus-visible .room-pin-toggle,
 .room-pin-toggle:focus-visible {
-  width: 16px;
-  margin-left: 2px;
+  /* #555：与已置顶标记的盒宽同步收窄（原 16px，含 2px/边空气），钉上/钉下同宽同左边界。 */
+  width: 12px;
+  margin-left: 3px;
   opacity: 1;
 }
 
