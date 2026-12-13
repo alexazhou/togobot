@@ -36,7 +36,12 @@ function mountPage(locale: 'zh-CN' | 'en' = 'zh-CN') {
     fallbackLocale: 'zh-CN',
     messages: { 'zh-CN': zhCN, en },
   });
-  return shallowMount(SettingsPage, { global: { plugins: [i18n] } });
+  return shallowMount(SettingsPage, {
+    global: {
+      plugins: [i18n],
+      stubs: { SettingsNavSidebar: false },
+    },
+  });
 }
 
 describe('#543 PC 设置页设备切换入口', () => {
@@ -67,13 +72,14 @@ describe('#543 PC 设置页设备切换入口', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
-  it('返回按钮仍在同一个头部动作区里（没有把原有按钮挤掉）', () => {
+  it('设备切换入口弱化在侧栏底部，头部动作区只保留返回按钮', () => {
     const wrapper = mountPage();
     const actions = wrapper.find('.settings-head-actions');
 
     expect(actions.exists()).toBe(true);
-    expect(actions.find('a[href="/?view=mobile"]').exists()).toBe(true);
+    expect(actions.find('a[href="/?view=mobile"]').exists()).toBe(false);
     expect(actions.find('button.secondary-button').exists()).toBe(true);
+    expect(wrapper.find('.sidebar-footer a[href="/?view=mobile"]').exists()).toBe(true);
   });
 });
 

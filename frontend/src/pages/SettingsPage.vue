@@ -124,12 +124,6 @@ function clearSettingsScrollbarHover(): void {
         </div>
       </div>
       <div class="settings-head-actions">
-        <!-- #543 手动设备切换（方案 §4.2）：普通 `<a>` 整页导航，由后端 `/?view=mobile`
-             写 `tg_view` Cookie 后 302 回干净 `/`，不依赖客户端脚本。
-             #547：Tauri 壳不经后端 `/` 分流，切不动，故只在浏览器形态渲染。 -->
-        <a v-if="showDeviceSwitch" class="secondary-button settings-device-switch" href="/?view=mobile">
-          {{ t('settings.deviceSwitch.toMobile') }}
-        </a>
         <button type="button" class="secondary-button" @click="goBack">{{ topbarBackLabel }}</button>
       </div>
     </header>
@@ -139,7 +133,20 @@ function clearSettingsScrollbarHover(): void {
         :items="navItems"
         :active-id="currentSectionId"
         @select="openSection"
-      />
+      >
+        <template v-if="showDeviceSwitch" #footer>
+          <!-- #543 手动设备切换（方案 §4.2）：普通 `<a>` 整页导航，由后端 `/?view=mobile`
+               写 `tg_view` Cookie 后 302 回干净 `/`，不依赖客户端脚本。
+               #547：Tauri 壳不经后端 `/` 分流，切不动，故只在浏览器形态渲染。 -->
+          <a class="settings-device-switch" href="/?view=mobile">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <rect x="6" y="2" width="12" height="20" rx="2.5" />
+              <line x1="11" y1="18" x2="13" y2="18" stroke-linecap="round" />
+            </svg>
+            <span>{{ t('settings.deviceSwitch.toMobile') }}</span>
+          </a>
+        </template>
+      </SettingsNavSidebar>
 
       <main
         ref="settingsMainRef"
