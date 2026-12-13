@@ -41,6 +41,7 @@
   },
   "env_prefix": {
     "pattern": "TOGOSPACE_",
+    "_note": "frontend/src/App.vue 由 1 下调为 0（2026-12-13）：该文件唯一命中是一句解释性注释，随 63bcf6dd 抽取 composable 一并删除；文件内已无任何环境变量引用，继续逐文件计数无意义。环境变量语义未变，其余文件的基线不动。",
     "files": {
       ".github/workflows/container-e2e.yml": 1,
       "CLAUDE.md": 1,
@@ -52,7 +53,7 @@
       "docs/design/2026-10-31-docker-agent-sandbox/step2_technical.md": 1,
       "docs/design/2026-11-08-desktop-login-shell-path/step1_product.md": 4,
       "docs/design/2026-11-08-desktop-login-shell-path/step2_technical.md": 9,
-      "frontend/src/App.vue": 1,
+      "frontend/src/App.vue": 0,
       "frontend/src/api/system.ts": 1,
       "frontend/src/utils/desktopLog.ts": 1,
       "frontend/src/utils/frontendLogBridge.ts": 1,
