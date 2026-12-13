@@ -51,6 +51,82 @@ pub fn copy_to_clipboard(text: &str) {
     crate::sys::unix::copy_to_clipboard(text)
 }
 
+/// 读取 macOS 剪贴板中的图片（支持内存位图 / 截图以及 Finder 复制的图片文件）。
+///
+/// 返回 `(bytes, mime_type, file_name)`；剪贴板无图片时返回 `None`。
+pub fn read_clipboard_image() -> Option<(Vec<u8>, String, String)> {
+    let temp_path = std::env::temp_dir().join(format!("togobot_clip_{}.png", uuid::Uuid::new_v4()));
+    let script = r#"
+set outPath to system attribute "TOGO_CLIP_OUT"
+try
+    set imgData to the clipboard as «class PNGf»
+    set f to open for access (POSIX file outPath) with write permission
+    set eof of f to 0
+    write imgData to f
+    close access f
+    return "png"
+on error
+    try
+        set fileAlias to the clipboard as alias
+        return POSIX path of fileAlias
+    on error
+        return ""
+    end try
+end try
+"#;
+
+    let output = Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .env("TOGO_CLIP_OUT", &temp_path)
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        let _ = std::fs::remove_file(&temp_path);
+        return None;
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if stdout == "png" {
+        let bytes = std::fs::read(&temp_path).ok();
+        let _ = std::fs::remove_file(&temp_path);
+        return bytes
+            .filter(|b| !b.is_empty())
+            .map(|b| (b, "image/png".to_string(), "pasted.png".to_string()));
+    }
+
+    let _ = std::fs::remove_file(&temp_path);
+    if stdout.is_empty() {
+        return None;
+    }
+
+    let file_path = Path::new(&stdout);
+    let ext = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())?;
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => return None,
+    };
+
+    let bytes = std::fs::read(file_path).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let name = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("pasted.png")
+        .to_string();
+
+    Some((bytes, mime.to_string(), name))
+}
+
 pub fn set_dock_visibility(app: &tauri::AppHandle, visible: bool) {
     let policy = if visible {
         tauri::ActivationPolicy::Regular

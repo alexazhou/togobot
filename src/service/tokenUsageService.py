@@ -16,6 +16,18 @@
 4. **模型维度优先 `usage.model`、回落 `agents.model`**（#480 口径变更）：历史行没有 `model`，
    按 agent **当前**模型归属；新写入的行自带 `model`，精确。两条来源的行数分开计数
    （`legacy_count`），避免把「回落值」当成精确值展示。
+5. **槽位必须穿透到底层模型，且必须标明「这是推算」**（#548）：历史回落值可能是槽位串
+   （`primary@system`）——那是**配置里的位置**，不是模型。若原样当模型名展示，同一个模型会
+   按槽位裂成好几格，且 `primary` 今天是 A 模型、明天换 B 模型后历史行会「跟着变」。所以
+   读时用**当前**配置把槽位解析成 `model@provider`（`ModelKeyResolver`），但解析出来的名字
+   只是「推算值」：`legacy_count` 保留，`status` 明确区分 `exact` / `inferred` / `mixed`。
+   解析不出来（槽位未配置 / provider 或 model 已不存在）⇒ `__unresolved__:<原值>`，
+   既不静默丢行，也不把槽位名伪装成模型；无行内 model 且成员记录已缺失 ⇒
+   `__unattributable__`，同样不冒充模型。
+6. **「成员还在、只是 `agents.model` 为空」不再单列成不可归属**（#549）：`resolve_model("")`
+   的默认规则就是 `default_models.primary`，所以这批历史行按**当前** primary 指向归到具体
+   模型，但只能标 `inferred`（当年 primary 指向谁已不可考，是「推算的推算」），绝不并进
+   `exact`。归并后若某格没有行就不再出现（不留 0 token 的空壳格）。
 
 不改写入侧以外的东西：本模块只读，不建表、不写库、不触发热重载。
 """
@@ -26,10 +38,11 @@ import json
 import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from service import ormService
-from util import i18nUtil
+from service.llmService.core import DEFAULT_MODEL_SLOT
+from util import configUtil, i18nUtil
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +68,29 @@ DEFAULT_WINDOW_DAYS = 30
 SKIP_NULL_USAGE = "null_usage"          # usage 为 NULL / 空串
 SKIP_INVALID_USAGE = "invalid_usage"    # JSON 非法，或解析出来不是对象
 SKIP_NO_TOKEN_FIELDS = "no_token_fields"  # 是对象，但三个 token 字段都缺失/不可解析
+
+
+# ---------------------------------------------------------------------------
+# 模型维度的「归属质量」（#548）
+# ---------------------------------------------------------------------------
+#: 该格所有行都自带 `usage.model` ⇒ 真模型名，可直接当事实。
+MODEL_STATUS_EXACT = "exact"
+#: 该格所有行都靠回落推算（`slot@system` 用**当前**配置解析成具体模型）⇒ 是可核的推断，不是当时的真相。
+MODEL_STATUS_INFERRED = "inferred"
+#: 同一格里既有精确行又有推算行。
+MODEL_STATUS_MIXED = "mixed"
+#: 回落值是槽位但解析不出来（槽位未配置 / 目标 provider 或 model 已不存在）⇒ 不能当模型。
+MODEL_STATUS_UNRESOLVED = "unresolved"
+#: 行内没有 model，且成员记录也不在了 ⇒ 无从归属，不是「某个模型」（#549 后只剩这一种成因）。
+MODEL_STATUS_UNATTRIBUTABLE = "unattributable"
+
+#: 「不可归属」的桶 key。用不可能与真实模型标识（`model@provider`）相撞的前后缀。
+UNATTRIBUTABLE_MODEL_KEY = "__unattributable__"
+#: 「无法解析」的桶 key 前缀，后面接回落到的原值（便于排障时知道是哪个槽位）。
+UNRESOLVED_MODEL_PREFIX = "__unresolved__:"
+
+#: 槽位名 → `model@provider`；返回空串表示解析不出来。生产实现读当前配置，单测直接注入。
+ModelSlotLookup = Callable[[str], str]
 
 
 @dataclass
@@ -99,6 +135,79 @@ class ParsedUsage:
     total_tokens: int = 0
     #: 该行自带的模型标识（#480 起新写入的行才有）；`None` ⇒ 需要按 `agents.model` 回落。
     model: str | None = None
+
+
+@dataclass(frozen=True)
+class ModelKeyResolver:
+    """把「一行」映射成模型维度的分桶 key（#548）。
+
+    三种来源、三种诚实度：
+
+    - 行自带 `usage.model` ⇒ **原样**作为 key（精确值，与 agent 是否还存在无关）；
+    - 回落 `agents.model` 且是槽位 `slot@system` ⇒ 用 `slot_lookup` 按**当前**配置解析成
+      `model@provider`。这是**推算**：当时的真实模型没被记下来，槽位也可能事后被改指向；
+    - 回落值解析不出来（槽位未配置 / 目标 provider 或 model 不存在 / 没有配置可读）
+      ⇒ `__unresolved__:<原值>`；回落值为空 ⇒ `__unattributable__`。
+      两者都不许把「槽位名」或「空串」当成一个模型名混进排行榜。
+
+    「回落值为空」只发生在**成员记录也不在了**的时候（#549）：成员还在、只是
+    `agents.model` 为空的那些行，调用方会先把回落值补成默认槽位（`DEFAULT_MODEL_SLOT`）
+    再进来，走同一套槽位解析 ⇒ 落成「具体模型 + inferred」，不再单列成不可归属。
+
+    `slot_lookup=None` 表示「没有解析能力」——此时所有槽位都如实落进 `__unresolved__:`
+    而不是退回槽位名。纯函数单测就是这么用的（不依赖配置加载）。
+    """
+
+    slot_lookup: ModelSlotLookup | None = None
+
+    def key_for(self, model: str | None, fallback: str | None) -> str:
+        precise = (model or "").strip()
+        if precise:
+            return precise
+        raw = (fallback or "").strip()
+        if not raw:
+            return UNATTRIBUTABLE_MODEL_KEY
+
+        slot_name, sep, provider_name = raw.rpartition("@")
+        if not sep or provider_name != "system":
+            # 非槽位的回落值（历史 `agents.model` 也可能是 `model@provider`）：原样使用
+            return raw
+
+        resolved = (self.slot_lookup(slot_name) if self.slot_lookup else "") or ""
+        resolved = resolved.strip()
+        if resolved and "@" in resolved:
+            return resolved
+        return f"{UNRESOLVED_MODEL_PREFIX}{raw}"
+
+
+def _fallback_model_for(meta: "AgentMeta | None") -> str | None:
+    """模型维度的回落值（`agents.model`）——「成员还在但没配模型」时用默认槽位（#549）。
+
+    三种情况，别混：
+
+    - 成员已不在（`meta is None`）⇒ 返回 `None`，落 `__unattributable__`。这时确实无人可归；
+    - 成员在、`agents.model` 有值 ⇒ 原值返回（可能是 `slot@system`，也可能是 `model@provider`）；
+    - 成员在、`agents.model` 为空 ⇒ 返回 `DEFAULT_MODEL_SLOT`。**这不是新造的口径**：
+      `resolve_model("")` 本来就会落到 `default_models.primary`（`llmService/core.py`），
+      也就是说这些行当年跑的确实是 primary 指向的模型。但「当年 primary 指向谁」只有
+      今天的配置可读，所以解析结果一律标 `inferred`（推算），绝不并进 `exact`。
+    """
+    if meta is None:
+        return None
+    return (meta.model or "").strip() or DEFAULT_MODEL_SLOT
+
+
+def model_status_for(key: str, bucket: "UsageBucket") -> str:
+    """该模型格子的归属质量（前端据此决定是否加「推算」标记）。"""
+    if key == UNATTRIBUTABLE_MODEL_KEY:
+        return MODEL_STATUS_UNATTRIBUTABLE
+    if key.startswith(UNRESOLVED_MODEL_PREFIX):
+        return MODEL_STATUS_UNRESOLVED
+    if bucket.legacy_count == 0:
+        return MODEL_STATUS_EXACT
+    if bucket.legacy_count >= bucket.count:
+        return MODEL_STATUS_INFERRED
+    return MODEL_STATUS_MIXED
 
 
 @dataclass
@@ -198,6 +307,9 @@ def parse_usage_tokens(raw: Any) -> tuple[ParsedUsage | None, str | None]:
         return None, SKIP_NO_TOKEN_FIELDS
 
     model_raw = data.get("model")
+    # 空串 / 纯空白 = 「这一行没记下模型」，与缺键同义：必须归一成 `None`，
+    # 否则下游 `legacy_count`（`tokens.model is None`）会把它当成**精确值**，
+    # 一格同时宣称「没有行内 model」和「精确」——两个信号互相打架（#549）。
     model = model_raw.strip() if isinstance(model_raw, str) and model_raw.strip() else None
     return (
         ParsedUsage(
@@ -231,6 +343,7 @@ class _Accumulator:
     total: UsageBucket = field(default_factory=UsageBucket)
     skipped: SkipStats = field(default_factory=SkipStats)
     rows_scanned: int = 0
+    model_keys: ModelKeyResolver = field(default_factory=ModelKeyResolver)
 
     def _bucket(self, group_by: str, key: Any) -> UsageBucket:
         table = self.buckets[group_by]
@@ -248,11 +361,16 @@ class _Accumulator:
             return
 
         meta = row.agent
-        # `legacy_count` 的语义：这一行没有 `usage.model`，模型归属是「按 agents.model 回落」
-        # 得来的（不精确）。总计与 model 维度用同一个判定，才能对账：
+        # `legacy_count` 的语义：这一行没有 `usage.model`，模型归属是「按 `agents.model`
+        # 回落/推算」得来的（不精确）。总计与 model 维度用同一个判定，才能对账：
         # `sum(model_items.legacy_count) == total.legacy_count`。
+        # 空串/空白不会漏到这里：`parse_usage_tokens` 已把它们归一成 `None`（见那里的注释）。
         legacy_model = tokens.model is None
         self.total.add(tokens, legacy=legacy_model)
+        # 模型归属在这一层就定下来（#548）：槽位穿透、无法解析、不可归属三态都在
+        # `ModelKeyResolver` 里判定，四个维度共用同一个 key，避免「model 维度一套、其它维度另一套」。
+        # `agents.model` 为空 ⇒ 传默认槽位（#549），与 `resolve_model` 的默认规则同源。
+        model_key = self.model_keys.key_for(tokens.model, _fallback_model_for(meta))
 
         day = _day_key(row.created_at)
         self._bucket("day", day).add(tokens, legacy=legacy_model)
@@ -261,18 +379,17 @@ class _Accumulator:
             # agent 已被删除（历史行还在）：团队/名字都无从归属，归入「未知」桶，
             # 而不是丢掉——丢掉会让四个维度的 sum 与其它维度对不上。
             #
-            # 但「模型」这一格不能跟着一起写死空串：`usage.model` 是**行自带的精确值**，
-            # 与 agent 是否还存在无关。若这里固定写 `""`，一行「已删除 agent + 精确 model」
-            # 就会同时出现「进了未设置桶」和「legacy_count=0 声明它精确」两个互相打架的信号
-            # （#483 由验收人指出）。故与在线分支保持同一表达式：精确值优先，没有才空串。
+            # 但「模型」这一格要按行内是否自带 model 决定（#483 / #548）：
+            # `usage.model` 是**行自带的精确值**，与 agent 是否还存在无关；只有「没有行内 model
+            # 且 agent 已删除」才是 `__unattributable__`，不能把两者混成一个「未设置」桶。
             self._bucket("team", None).add(tokens, legacy=legacy_model)
             self._bucket("agent", row.agent_id).add(tokens, legacy=legacy_model)
-            self._bucket("model", tokens.model or "").add(tokens, legacy=legacy_model)
+            self._bucket("model", model_key).add(tokens, legacy=legacy_model)
             return
 
         self._bucket("team", meta.team_id).add(tokens, legacy=legacy_model)
         self._bucket("agent", row.agent_id).add(tokens, legacy=legacy_model)
-        self._bucket("model", tokens.model or (meta.model or "")).add(tokens, legacy=legacy_model)
+        self._bucket("model", model_key).add(tokens, legacy=legacy_model)
 
 
 @dataclass(frozen=True)
@@ -292,13 +409,17 @@ def aggregate_token_usage(
     team_labels: Mapping[int, str],
     agents: Mapping[int, AgentMeta] | None = None,
     include_items: bool = True,
+    model_keys: ModelKeyResolver | None = None,
 ) -> dict[str, Any]:
     """纯函数：把行流聚合成契约里的 `{total, items, skipped}`（不发 SQL、不读配置）。
 
     单独抽出来是为了能在单测里直接喂脏数据（NULL / 坏 JSON / 字符串数字 / 非对象），
     不必为每条边界去造一个库。
+
+    `model_keys` 决定「槽位怎么穿透」：默认 `ModelKeyResolver()`（无配置可读）会把槽位如实
+    落进 `__unresolved__:`；生产路径由 `query_token_usage` 注入读当前配置的实现。
     """
-    acc = _Accumulator()
+    acc = _Accumulator(model_keys=model_keys or ModelKeyResolver())
     for row in rows:
         acc.feed(row)
     return _finalize(
@@ -328,11 +449,17 @@ def _finalize(
 
     items: list[dict[str, Any]] = []
     for key, bucket in acc.buckets[group_by].items():
-        items.append({
+        item: dict[str, Any] = {
             "key": key,
             "label": _label_for(group_by, key, team_labels, agents),
             **bucket.as_dict(),
-        })
+        }
+        if group_by == "model":
+            # #548：让界面能区分「真模型名」与「按当前配置推算/无法归属」的三类格子。
+            # 只加在 model 维度：其它维度的 legacy_count 是「该桶里有多少行模型不精确」，
+            # 语义不同，不能套同一个 status。
+            item["status"] = model_status_for(key, bucket)
+        items.append(item)
 
     if group_by == "day":
         items.sort(key=lambda item: str(item["key"]))
@@ -358,7 +485,16 @@ def _label_for(
             return "未知团队（成员已删除）"
         return team_labels.get(key) or f"团队 #{key}"
     if group_by == "model":
-        return str(key) if key else "未设置"
+        if key == UNATTRIBUTABLE_MODEL_KEY:
+            # 不冒充模型：这批是「行内无 model，且连成员记录都不在了」的历史行。
+            # 不许写「无模型记录」——成员只是没配模型的那些行已经按 primary 归到 `inferred` 了
+            # （#549），再挂在这里会让「不可归属」既说错成因、又抢走本该推算的用量。
+            return "不可归属（历史：成员记录已缺失）"
+        if isinstance(key, str) and key.startswith(UNRESOLVED_MODEL_PREFIX):
+            raw = key[len(UNRESOLVED_MODEL_PREFIX):]
+            # 带出原值便于排障，但前缀明确是「无法解析」，不是模型名
+            return f"无法解析（历史槽位 {raw}）"
+        return str(key)
     meta = (agents or {}).get(key)
     return meta.display_name if meta else f"已删除成员 #{key}"
 
@@ -384,6 +520,45 @@ async def _load_agent_meta() -> tuple[dict[int, AgentMeta], dict[int, str]]:
             model=model or "",
         )
     return agents, team_labels
+
+
+def _config_slot_lookup() -> ModelSlotLookup:
+    """把 `slot@system` 解析成具体 `model@provider`（读**当前**配置，不回写历史）。
+
+    这是 #548 里「推算」的唯一来源：历史行没记下当时的真实模型，只能按现在的槽位配置猜。
+    所以解析结果必须与精确值区分（`legacy_count` + `status`），不能当事实展示。
+
+    解析不出来一律返回空串（调用方落 `__unresolved__:`）：
+
+    - 槽位未配置（`get_slot_model_name` 返回空串）；
+    - 映射串格式坏（没有 `@`）；
+    - provider 不存在，或该 provider 下没有这个 model；
+    - 配置还没加载（单测 / 离线脚本直接调本模块）—— 不抛异常，记一条 warning 后全部标无法解析。
+
+    结果按槽位名 memo：一次扫描里同一个槽位会被问上万次，而配置在单次请求内不会变。
+    """
+    cache: dict[str, str] = {}
+    try:
+        setting = configUtil.get_app_config().setting
+    except Exception as exc:  # noqa: BLE001 - 配置未加载不该让统计接口 500
+        logger.warning("token usage: 配置不可读，模型槽位一律标为「无法解析」：%s", exc)
+        return lambda _slot_name: ""
+
+    def lookup(slot_name: str) -> str:
+        cached = cache.get(slot_name)
+        if cached is not None:
+            return cached
+        target = setting.get_slot_model_name(slot_name)
+        resolved = ""
+        if target and "@" in target:
+            model_name, provider_name = target.rsplit("@", 1)
+            provider = setting.find_provider(provider_name)
+            if provider is not None and provider.find_model(model_name) is not None:
+                resolved = target
+        cache[slot_name] = resolved
+        return resolved
+
+    return lookup
 
 
 def _display_name(i18n_raw: Any, fallback: str) -> str:
@@ -509,7 +684,8 @@ async def query_token_usage(
     end_exclusive = datetime.combine(end_date + timedelta(days=1), datetime.min.time())
 
     agents, team_labels = await _load_agent_meta()
-    acc = _Accumulator()
+    # 槽位穿透用当前配置（读时归属，#548）；不回写历史行
+    acc = _Accumulator(model_keys=ModelKeyResolver(slot_lookup=_config_slot_lookup()))
     async for row in _scan_rows(
         start=start,
         end_exclusive=end_exclusive,

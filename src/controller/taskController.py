@@ -6,6 +6,8 @@
 100 字符截断是面向 Agent 的摘要口径（Agent 可用 `get_task_event` 取全文），
 而 UI 时间线需要完整原文，且必须与 `TASK_EVENT_APPENDED` 推送内容保持一致。
 """
+from pydantic import BaseModel
+
 from controller.baseController import BaseHandler
 from dal.db import gtAgentTaskManager
 from service import taskService
@@ -56,5 +58,33 @@ class TaskEventsHandler(BaseHandler):
                 limit=limit,
                 before_id=before_id,
                 truncate_content=False,
+            )
+        )
+
+
+class MoveTaskFolderRequest(BaseModel):
+    """任务改目录（#557）：`folder_id=None` 表示移回「未归类」。"""
+
+    folder_id: int | None = None
+
+
+class TaskFolderMoveHandler(BaseHandler):
+    """POST /tasks/<task_id>/folder.json - 把任务归到某个目录（只改 folder_id）"""
+
+    async def post(self, task_id_str: str) -> None:
+        request = self.parse_request(MoveTaskFolderRequest)
+        task_id = int(task_id_str)
+        task = await gtAgentTaskManager.get_task(task_id)
+        assertUtil.assertNotNull(
+            task,
+            error_message=f"Task ID '{task_id}' not found",
+            error_code="task_not_found",
+        )
+
+        self.return_json(
+            await taskService.move_task_folder(
+                team_id=task.team_id,
+                task_id=task_id,
+                folder_id=request.folder_id,
             )
         )

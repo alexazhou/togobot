@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getSystemStatus, setLanguage, updateSystemConfig } from '../../api';
 import { isAppLocale } from '../../i18n';
@@ -21,6 +21,7 @@ import {
   type ThemePresetMeta,
 } from '../../theme/presets';
 import { isRealtimeConnected } from '../../realtime/wsClient';
+import { useKeyboardViewport } from '../composables/useKeyboardViewport';
 import { useMobileRuntime } from '../composables/useMobileRuntime';
 import { useMobileAuth } from '../composables/useMobileAuth';
 import { useMobileTheme, type MobileThemeMode, type ResolvedThemeMode } from '../composables/useMobileTheme';
@@ -29,7 +30,7 @@ import SettingsRow from '../components/settings/SettingsRow.vue';
 import SettingsTeamCard from '../components/settings/SettingsTeamCard.vue';
 import SettingsThemeShortcut from '../components/settings/SettingsThemeShortcut.vue';
 import MobileBackButton from '../components/MobileBackButton.vue';
-import SettingsOptionGroup, { type SettingsOption } from '../components/settings/SettingsOptionGroup.vue';
+import SettingsCheckPicker, { type SettingsOption } from '../components/settings/SettingsCheckPicker.vue';
 import SettingsTeamList from '../components/settings/SettingsTeamList.vue';
 import SettingsAccountCard from '../components/settings/SettingsAccountCard.vue';
 import SettingsToast from '../components/settings/SettingsToast.vue';
@@ -67,7 +68,11 @@ const { teamId, switchTeam } = useMobileRuntime();
 const { authRequired, signOut } = useMobileAuth();
 const { mode: themeMode, isDark, setMode: setThemeMode } = useMobileTheme();
 
-const operatorAvatar = getAgentAvatarUrl('operator');
+/**
+ * #535：操作者头像用 `'OPERATOR'`（大写）—— 与 PC 端 `useAgentPendingMessages` 同一口径。
+ * 原先这里传小写 `'operator'`，哈希结果与 PC 不同 ⇒ 同一个「操作者」在两端是两张图。
+ */
+const operatorAvatar = getAgentAvatarUrl('OPERATOR');
 
 // ── 页内二级层（不新增路由）──
 type Panel =
@@ -134,6 +139,8 @@ const mcpPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 const rolesPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 const skillsPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 const teamsPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
+const resourcesPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
+const maintenancePanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 
 const effectivePanelTitle = computed(() => subPanelTitle.value || panelTitle.value);
 
@@ -164,6 +171,12 @@ function handleTopBack(): void {
     return;
   }
   if (panel.value === 'teams' && teamsPanelRef.value?.handleBack?.()) {
+    return;
+  }
+  if (panel.value === 'resources' && resourcesPanelRef.value?.handleBack?.()) {
+    return;
+  }
+  if (panel.value === 'maintenance' && maintenancePanelRef.value?.handleBack?.()) {
     return;
   }
   closePanel();
@@ -471,10 +484,11 @@ onMounted(async () => {
     backendMessage.value = '';
   }
 });
+  useKeyboardViewport(useTemplateRef<HTMLElement>('pageRef'));
 </script>
 
 <template>
-  <section class="mx-page" :class="{ 'mx-page--detail': panel !== 'root' }">
+  <section ref="pageRef" class="mx-page" :class="{ 'mx-page--detail': panel !== 'root' }">
     <!-- 二级层：返回按钮 + 该面板标题 -->
     <header v-if="panel !== 'root'" class="mx-page__header mx-page__header--detail">
       <MobileBackButton @click="handleTopBack" />
@@ -499,7 +513,13 @@ onMounted(async () => {
       <!-- ── 二级层内容 ── -->
       <template v-if="panel === 'theme'">
         <SettingsSection :hint="t('settings.theme.hint')">
-          <SettingsOptionGroup :model-value="themeMode" :options="themeOptions" @select="chooseTheme" />
+          <SettingsCheckPicker
+            :model-value="themeMode"
+            :options="themeOptions"
+            :show-cancel="false"
+            prevent-reselect
+            @select="chooseTheme"
+          />
         </SettingsSection>
 
         <!-- #512：PC `appearance` 分区的两组预设（浅色 / 深色），写后端，跨端同源 -->
@@ -530,10 +550,12 @@ onMounted(async () => {
 
       <template v-else-if="panel === 'language'">
         <SettingsSection :hint="t('settings.language.hint')">
-          <SettingsOptionGroup
+          <SettingsCheckPicker
             :model-value="String(locale)"
             :options="languageOptions"
             :disabled="languageBusy"
+            :show-cancel="false"
+            prevent-reselect
             @select="chooseLanguage"
           />
         </SettingsSection>
@@ -583,15 +605,15 @@ onMounted(async () => {
       </template>
 
       <template v-else-if="panel === 'skills'">
-        <SkillsPanel ref="skillsPanelRef" @subpage-title="subPanelTitle = $event" />
+        <SkillsPanel ref="skillsPanelRef" :show-inline-back="false" @subpage-title="subPanelTitle = $event" />
       </template>
 
       <template v-else-if="panel === 'resources'">
-        <ResourcesPanel @notify="showNotice" />
+        <ResourcesPanel ref="resourcesPanelRef" @notify="showNotice" />
       </template>
 
       <template v-else-if="panel === 'maintenance'">
-        <MaintenancePanel @notify="showNotice" />
+        <MaintenancePanel ref="maintenancePanelRef" @notify="showNotice" />
       </template>
 
       <template v-else-if="panel === 'account'">
@@ -757,6 +779,16 @@ onMounted(async () => {
             :value="appVersion || t('common.notSet')"
             :value-tone="versionFailed ? 'danger' : 'muted'"
             :interactive="false"
+          />
+          <!-- #543 手动设备切换（方案 §4.2）：必须是**普通 `<a>` 整页导航**——点击后由后端
+               `/?view=pc` 写 `tg_view` Cookie 再 302 回干净 `/`。这样 PWA standalone（无地址栏）
+               里也能用，且不依赖任何客户端脚本。 -->
+          <SettingsRow
+            href="/?view=pc"
+            icon="system"
+            tone="gray"
+            :label="t('settings.deviceSwitch.toPc')"
+            :value="t('settings.deviceSwitch.currentMobile')"
           />
         </SettingsSection>
       </template>

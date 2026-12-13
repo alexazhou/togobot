@@ -302,6 +302,8 @@
     "finishActionRoomLabel": "房间【{room}】",
     "backupLabel": "备选Agent",
     "departmentLeader": "主管",
+    "deptMainBot": "部门主Bot",
+    "mainBot": "主Bot",
     "cardSubtitle": "智能体",
     "searchPlaceholder": "搜索Agent",
     "agentLoadFailed": "Agent 加载失败",
@@ -309,6 +311,7 @@
     "supervise": {
       "title": "追加指令",
       "placeholder": "输入指令内容…（Enter 发送，Shift + Enter 换行）",
+      "mobilePlaceholder": "输入指令内容...",
       "send": "发送",
       "sending": "发送中…"
     },
@@ -433,7 +436,27 @@
     "guideNow": "立即引导",
     "guidingNow": "引导中...",
     "pendingMore": "还有 {count} 条待读消息",
-    "pendingCollapse": "收起"
+    "pendingCollapse": "收起",
+    "imagePick": "选择图片",
+    "imageDropHint": "松手添加图片",
+    "imageUploading": "上传中…",
+    "imageUploadFailed": "上传失败",
+    "imageRetry": "重试",
+    "imageRemove": "移除",
+    "imageLoading": "加载中…",
+    "imageLoadFailed": "图片已失效",
+    "imageAlt": "图片",
+    "imagePreview": "查看大图",
+    "imageClose": "关闭",
+    "imageDownload": "下载",
+    "imagePrev": "上一张",
+    "imageNext": "下一张",
+    "imagePreviewLabel": "[图片]",
+    "imageRejectedUnsupported": "不支持的图片格式：{name}",
+    "imageRejectedEmpty": "空文件，已忽略：{name}",
+    "imageRejectedTooLarge": "图片超过 {limit}：{name}（{detail}）",
+    "imageRejectedTooMany": "单条消息最多 {count} 张图片",
+    "imageDropUnsupported": "桌面端暂不支持拖拽图片，请用粘贴或「选择图片」按钮。"
   },
   "console": {
     "loadFailed": "加载消息失败，请检查网络或后端状态。",
@@ -1121,11 +1144,25 @@
         "drillTeam": "点击查看该团队下各 Agent 的用量",
         "drillAgent": "点击查看该 Agent 的模型分布"
       },
+      "modelStatus": {
+        "inferred": "推算",
+        "mixed": "含推算",
+        "mixedMostly": "以推算为主",
+        "unresolved": "无法解析",
+        "inferredTitle": "历史记录缺模型字段，这里的模型是按当前配置的槽位映射推算出来的，不等于当时的真实模型",
+        "inferredNote": "其中 {count} 次为推算（{percent}%）",
+        "inferredNoteAll": "全部 {count} 次为推算",
+        "unresolvedTitle": "历史槽位已删除或映射不到有效模型，无法确定真实模型",
+        "unattributableNote": "这些历史行的成员记录已缺失，无法归属到任何模型；已从上方模型名次中单列，不参与排名。",
+        "legend": "「推算」= 历史记录缺模型字段，按当前配置推算，不等同当时真实模型；「以推算为主」= 该格大部分调用是推算值。"
+      },
       "chart": {
         "title": "按天趋势（跟随当前过滤）",
         "ariaLabel": "按天 Token 用量柱状图",
         "peak": "峰值 {label}：{value} tokens",
-        "valley": "谷值 {label}：{value} tokens"
+        "valley": "谷值 {label}：{value} tokens",
+        "peakLabel": "峰值",
+        "valleyLabel": "谷值"
       },
       "empty": {
         "title": "该时间范围内没有可统计的用量",
@@ -1318,6 +1355,11 @@
       "title": "模型服务",
       "configured": "已配置（{model}）",
       "notConfigured": "未配置"
+    },
+    "deviceSwitch": {
+      "toMobile": "切换到手机版",
+      "toPc": "切换到电脑版",
+      "currentMobile": "当前为手机版"
     }
   },
   "teamCreate": {
@@ -1366,6 +1408,93 @@
     "unreadCount": "未读 {count}",
     "closeSearch": "关闭搜索",
     "messagesTab": "消息",
-    "agentChatsAllHidden": "已隐藏 {count} 个 Agent 间对话"
+    "agentChatsAllHidden": "已隐藏 {count} 个 Agent 间对话",
+    "pullToRefresh": "下拉刷新",
+    "releaseToRefresh": "松开刷新",
+    "refreshing": "正在刷新…",
+    "refreshed": "已刷新"
+  },
+  "taskBoard": {
+    "column": {
+      "todo": "待开始",
+      "inProgress": "进行中",
+      "review": "验收中",
+      "done": "已完成",
+      "cancelled": "已取消"
+    },
+    "emptyColumn": {
+      "todo": "暂无待开始任务",
+      "inProgress": "暂无进行中任务",
+      "review": "暂无验收中任务",
+      "done": "暂无已完成任务",
+      "cancelled": "暂无已取消任务"
+    },
+    "priority": {
+      "HIGH": "高",
+      "NORMAL": "普通",
+      "LOW": "低"
+    },
+    "priorityFilterAll": "全部优先级",
+    "priorityFilterLabel": "优先级筛选",
+    "memberFilterAll": "全部成员",
+    "memberFilterLabel": "成员筛选",
+    "showCancelled": "显示已取消",
+    "searchPlaceholder": "搜索标题或 #编号",
+    "summary": "共 {total} 个 · 未完成 {active} 个",
+    "loadMore": "加载更多（还有 {count} 条）",
+    "crumbsLabel": "目录路径",
+    "card": {
+      "assignee": "处理人：{name}",
+      "current": "当前：{name}",
+      "reviewer": "验收：{name}",
+      "parentTask": "父 #{id}",
+      "childProgress": "子任务 {done}/{total}"
+    },
+    "detail": {
+      "folderLabel": "所属目录"
+    },
+    "viewTitle": "任务看板",
+    "folderDrawer": "目录",
+    "foldersLoadFailed": "任务目录加载失败。"
+  },
+  "taskFolder": {
+    "allTasks": "全部任务",
+    "unfiled": "未归类",
+    "title": "任务目录",
+    "newFolder": "新建目录",
+    "newSubfolder": "新建子目录",
+    "rename": "重命名",
+    "moveTo": "移动到…",
+    "delete": "删除",
+    "create": "创建",
+    "cancel": "取消",
+    "toggle": "展开或折叠",
+    "namePlaceholder": "目录名称",
+    "emptyFolders": "还没有自定义目录，点右上角 ＋ 新建",
+    "deleteConfirmTitle": "删除目录",
+    "deleteConfirmOk": "确认删除",
+    "deleteConfirmBody": "删除「{name}」将一并永久删除 {folders} 个子目录与 {tasks} 条任务，且无法恢复。",
+    "deleteConfirmBodyUnknown": "删除「{name}」将一并永久删除其下全部子目录与任务（数字暂不可用），且无法恢复。",
+    "moveToRoot": "根级",
+    "countUnavailable": "数字暂不可用",
+    "countEstimated": "按已加载任务估算（服务端未提供总数）",
+    "errorNameEmpty": "目录名称不能为空",
+    "errorDepthExceeded": "目录最多 {count} 层",
+    "errorNameConflict": "同级目录下已有同名目录",
+    "errorFolderNotFound": "目录不存在，请刷新后重试",
+    "errors": {
+      "createFailed": "新建目录失败，请稍后重试",
+      "renameFailed": "重命名目录失败，请稍后重试",
+      "moveFailed": "移动目录失败，请稍后重试",
+      "deleteFailed": "删除目录失败，请稍后重试",
+      "moveTaskFailed": "任务归类失败，请稍后重试",
+      "nameConflict": "同级目录下已有同名目录",
+      "nameEmpty": "目录名称不能为空",
+      "depthExceeded": "目录层级超过上限（最多 4 层）",
+      "cycle": "不能把目录移动到它自己或它的子目录下",
+      "folderNotFound": "目录已不存在，已为你刷新列表",
+      "taskNotFound": "任务已不存在，已为你刷新列表",
+      "forbidden": "没有权限操作该目录"
+    }
   }
 }

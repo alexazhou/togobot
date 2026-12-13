@@ -2,6 +2,7 @@ import { ref } from 'vue';
 import { showGlobalSuccessToast, totalMessageCount, updateScheduleState } from '../appUiState';
 import { t } from '../i18n';
 import type { RawMessageInfo } from '../api';
+import { normalizeMessageAttachments } from '../api/normalizers/attachment';
 import type {
   AgentActivity,
   AgentActivityType,
@@ -15,10 +16,11 @@ import type {
   MessageInfo,
   RoleTemplateSummary,
   RoomState,
+  TaskFolder,
 } from '../types';
 import { displayName, formatPreview } from '../utils';
 import type { FrontendRealtimeEvent } from './eventNormalizer';
-import { resolveRoomLastMessageTime, resolveRoomPreview } from './roomPreview';
+import { resolveMessagePreviewText, resolveRoomLastMessageTime, resolveRoomPreview } from './roomPreview';
 import { subscribeRealtimeEvents } from './wsClient';
 
 type RoomMessagesEntry = {
@@ -48,6 +50,13 @@ const agentExecEnvState = ref<Record<number, { execEnv: AgentExecEnv; currentCon
 const agentContextUsageState = ref<Record<number, AgentContextUsage>>({});
 const teamDeptTreeState = ref<Record<number, DeptTreeNode | null>>({});
 const teamTasksState = ref<Record<number, AgentTask[]>>({});
+/**
+ * #558：任务目录缓存（按 team 隔离，平铺列表，树形由 `utils/taskBoard.ts` 派生）。
+ *
+ * 只存后端给的事实（id / name / parent_id），**不存派生的 children 与计数**——
+ * 切目录、改筛选都走纯函数零延迟，避免缓存里出现第二份口径。
+ */
+const teamTaskFoldersState = ref<Record<number, TaskFolder[]>>({});
 const roleTemplatesState = ref<RoleTemplateSummary[]>([]);
 const MAX_AGENT_ACTIVITY_ITEMS = 100;
 export const ROOM_MESSAGES_PAGE_SIZE = 20;
@@ -70,6 +79,8 @@ export function normalizeMessage(teamId: number, raw: RawMessageInfo): MessageIn
     sender_id: raw.sender_id,
     sender_display_name: resolveMessageSenderDisplayName(teamId, raw.sender_id),
     content: raw.content,
+    // #527：HTTP 历史与 WS 实时都经这里，`attachments` 口径必须一条路，缺省兜成 `[]`。
+    attachments: normalizeMessageAttachments(raw.attachments),
     time: raw.send_time,
     // 类型上 seq 恒有值，运行时仍兜一层：旧库未跑迁移 0019 时后端可能给 null，
     // 兜成 0 让它们排在最前面，而不是让 NaN 污染整个排序。
@@ -104,7 +115,12 @@ function messageIdentity(message: MessageInfo): string {
   if (message.db_id !== null) {
     return `db:${message.db_id}`;
   }
-  return `tmp:${message.sender_id}:${message.time}:${message.content}`;
+  // #527：纯图片消息 `content` 为空，只靠 sender+time 撞键（同一毫秒连发两张图）。
+  // 把附件 `resource_id` 摘要纳入，保证每条临时消息身份唯一。
+  const attachmentKey = (message.attachments ?? [])
+    .map((attachment) => attachment.resource_id)
+    .join(',');
+  return `tmp:${message.sender_id}:${message.time}:${attachmentKey}:${message.content}`;
 }
 
 function mergeMessages(messages: MessageInfo[]): MessageInfo[] {
@@ -468,6 +484,57 @@ export function setTeamTasks(teamId: number, tasks: AgentTask[]): void {
   };
 }
 
+// ─── 任务目录缓存（#558） ───────────────────────────────────────
+
+export function getTeamTaskFolders(teamId: number | null): TaskFolder[] {
+  if (teamId === null) {
+    return [];
+  }
+  return teamTaskFoldersState.value[teamId] ?? [];
+}
+
+export function setTeamTaskFolders(teamId: number, folders: TaskFolder[]): void {
+  teamTaskFoldersState.value = {
+    ...teamTaskFoldersState.value,
+    [teamId]: folders,
+  };
+}
+
+/** 目录新增/改名/移动：按 id 覆盖；不存在则追加。 */
+export function upsertTeamTaskFolder(teamId: number, folder: TaskFolder): void {
+  setTeamTaskFolders(teamId, (() => {
+    const current = teamTaskFoldersState.value[teamId] ?? [];
+    const index = current.findIndex((item) => item.id === folder.id);
+    if (index < 0) {
+      return [...current, folder];
+    }
+    const next = [...current];
+    next[index] = folder;
+    return next;
+  })());
+}
+
+/**
+ * 目录删除：移除该目录，并把其直接子目录挂到被删目录的父级（保持子树可见）。
+ *
+ * 后端删除是整棵子树级联（子目录与任务一起没了），正常不会走到"挂父级"这条分支；
+ * 但 WS 载荷若只带被删目录 id（或前端本地先收到删除事件），把子目录直接丢掉会让
+ * 目录树凭空少一截——**宁可多留一层，也不要静默丢目录**。
+ */
+export function removeTeamTaskFolder(teamId: number, folderId: number): void {
+  const current = teamTaskFoldersState.value[teamId] ?? [];
+  const removed = current.find((item) => item.id === folderId);
+  const nextParentId = removed ? removed.parent_id : null;
+  setTeamTaskFolders(
+    teamId,
+    current
+      .filter((item) => item.id !== folderId)
+      .map((item) => (item.parent_id === folderId
+        ? { ...item, parent_id: nextParentId }
+        : item)),
+  );
+}
+
 // ─── 任务事件时间线缓存（方案 B） ───────────────────────────────
 // 按 taskId 索引，同一任务可能在 Agent 侧栏与 Console 任务树同时打开，
 // 共享一份数据可避免重复请求与两套合并逻辑。
@@ -578,7 +645,24 @@ function resolveLastKnownSeq(roomId: number): number | undefined {
 
 export function applyRealtimeEvent(event: FrontendRealtimeEvent): void {
   if (event.type === 'message') {
-    const nextMessage: MessageInfo = event.message;
+    /**
+     * #546：实时消息的 `sender_display_name` 要与**历史路径**同口径。
+     *
+     * `room_messages` 表里没有这一列（名字是读时派生的）：HTTP 历史走 `normalizeMessage` →
+     * `resolveMessageSenderDisplayName`，能拿到 `OPERATOR` / `SYSTEM` / 成员展示名；
+     * 而 WS 实时路径的字段来自后端广播，operator 与系统消息没有人给它赋值 ⇒ 空串。
+     * 于是同一条 operator 消息，「刷新后显示 OPERATOR、实时收到时显示空」——手机端就渲染成 `—`。
+     *
+     * 这里在**进 store 之前**补一次（两条路径进 store 的 `MessageInfo` 从此一致），
+     * 不碰后端：能派生的名字本来就不该由后端持久化。
+     */
+    const incoming: MessageInfo = event.message;
+    const nextMessage: MessageInfo = incoming.sender_display_name
+      ? incoming
+      : {
+        ...incoming,
+        sender_display_name: resolveMessageSenderDisplayName(event.teamId, incoming.sender_id),
+      };
 
     updateTeamRooms(event.teamId, (rooms) =>
       rooms.map((room) => {
@@ -599,7 +683,8 @@ export function applyRealtimeEvent(event: FrontendRealtimeEvent): void {
           ...room,
           preview: formatPreview(
             nextMessage.sender_display_name || resolveMessageSenderDisplayName(event.teamId, nextMessage.sender_id),
-            nextMessage.content,
+            // #527：纯图片消息正文为空，直接取 content 会让会话列表预览变空白。
+            resolveMessagePreviewText(nextMessage),
           ),
           last_message_time: nextMessage.time || room.last_message_time,
           unread: shouldResetUnread ? 0 : room.unread + 1,
@@ -610,11 +695,9 @@ export function applyRealtimeEvent(event: FrontendRealtimeEvent): void {
     const currentMessages = getRoomEntry(event.roomId).messages;
     const alreadyExists = nextMessage.db_id !== null
       ? currentMessages.some((m) => m.db_id === nextMessage.db_id)
-      : currentMessages.some((m) =>
-          m.sender_id === nextMessage.sender_id
-          && m.content === nextMessage.content
-          && m.time === nextMessage.time,
-        );
+      // #527：临时消息（db_id 为 null）去重口径必须与 `messageIdentity` 一致，
+      // 否则同一毫秒连发的两条纯图片消息（content 都为空）会被误判成同一条丢掉。
+      : currentMessages.some((m) => messageIdentity(m) === messageIdentity(nextMessage));
     if (!alreadyExists) {
       setRoomEntry(event.roomId, {
         messages: sortMessages([...currentMessages, nextMessage]),
@@ -749,6 +832,25 @@ export function applyRealtimeEvent(event: FrontendRealtimeEvent): void {
     return;
   }
 
+  if (event.type === 'task_folder_changed') {
+    if (event.action === 'deleted') {
+      // 后端删除是整棵子树级联：`deleted_folder_ids` 里父与后代都在，
+      // 逐个移除即可（`removeTeamTaskFolder` 会把未删的子目录挂到父级，这里最终都删掉）。
+      for (const folderId of event.deletedFolderIds) {
+        removeTeamTaskFolder(event.teamId, folderId);
+      }
+      if (event.deletedTaskIds.length > 0) {
+        const dropped = new Set(event.deletedTaskIds);
+        updateTeamTasks(event.teamId, (tasks) => tasks.filter((task) => !dropped.has(task.id)));
+      }
+      return;
+    }
+    if (event.folder) {
+      upsertTeamTaskFolder(event.teamId, event.folder);
+    }
+    return;
+  }
+
   if (event.type === 'task_event_appended') {
     upsertAgentTask(event.teamId, event.task);
     appendTaskEvent(event.task.id, event.event);
@@ -792,6 +894,7 @@ export function clearRuntimeStore(): void {
   agentContextUsageState.value = {};
   teamDeptTreeState.value = {};
   teamTasksState.value = {};
+  teamTaskFoldersState.value = {};
   taskEventsState.value = {};
   taskEventsTotalState.value = {};
   roleTemplatesState.value = [];

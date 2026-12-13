@@ -24,6 +24,8 @@ def test_update_task_signature_uses_action_and_node_ops():
         "remove_stage_index", "reassign_stage",
         # #298：依赖变更（省略=不改 / []=清空 / [..]=整体替换），追加在末尾
         "depends_on",
+        # #557：任务目录（归类到目录 / 移回未归类），同样是「追加在末尾、不破坏既有调用」
+        "folder_id", "clear_folder",
         "_context",
     ]
     for gone in (

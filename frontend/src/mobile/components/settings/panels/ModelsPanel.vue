@@ -25,17 +25,10 @@
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  getFrontendConfig,
-  getLlmConfig,
-  getProviderPresets,
-  saveLlmConfig,
-  testLlmProvider,
-} from '../../../../api';
+import { testLlmProvider } from '../../../../api';
+import { useLlmConfigState } from '../../../../composables/settings/useLlmConfigState';
 import type {
   DefaultModelSlots,
-  FrontendConfig,
-  LlmConfigPayload,
   LlmModelConfig,
   LlmProviderConfig,
   LlmTestResult,
@@ -63,13 +56,23 @@ type View =
   | { kind: 'providerForm'; index: number | null }
   | { kind: 'modelForm'; providerIndex: number; modelIndex: number | null };
 
-const config = ref<LlmConfigPayload | null>(null);
-const frontendConfig = ref<FrontendConfig | null>(null);
-const presets = ref<Record<string, { label: string; [key: string]: string }>>({});
-const snapshot = ref('');
-const isLoading = ref(false);
-const isSaving = ref(false);
-const loadError = ref('');
+const {
+  config,
+  frontendConfig,
+  presets,
+  isLoading,
+  isSaving,
+  errorMessage: loadError,
+  isDirty,
+  providers,
+  selectableProviders,
+  loadData,
+  resetChanges,
+  saveConfig,
+  upsertProvider,
+  deleteProvider,
+  deleteModel,
+} = useLlmConfigState({ includePresets: true });
 
 const view = ref<View>({ kind: 'root' });
 const saveConfirming = ref(false);
@@ -82,18 +85,6 @@ const pendingDelete = ref<
 const testModelIndex = ref(0);
 const testRunning = ref(false);
 const testResult = ref<LlmTestResult | null>(null);
-
-const providers = computed<LlmProviderConfig[]>(() => config.value?.llm_providers ?? []);
-
-const isDirty = computed(() => {
-  if (!config.value) {
-    return false;
-  }
-  return JSON.stringify(config.value) !== snapshot.value;
-});
-
-/** 可用于默认模型槽位的服务商（PC 同：启用且至少有一个模型）。 */
-const selectableProviders = computed(() => providers.value.filter((p) => p.enable && p.models.length > 0));
 
 /** 槽位顺序与 PC `DefaultModelsSection.modelSlots` 一致。 */
 const MODEL_SLOTS = computed(() => [
@@ -115,36 +106,11 @@ function reasonOf(error: unknown): string {
 }
 
 async function load(): Promise<void> {
-  isLoading.value = true;
-  loadError.value = '';
-  try {
-    const [llmConfig, fc, providerPresets] = await Promise.all([
-      getLlmConfig(),
-      getFrontendConfig(),
-      getProviderPresets(),
-    ]);
-    presets.value = providerPresets ?? {};
-    frontendConfig.value = fc;
-    // context_config 缺失时补后端默认值 —— **补完再取快照**，否则一进页面就是脏的（PC 同）
-    const next: LlmConfigPayload = { ...llmConfig };
-    if (!next.context_config) {
-      next.context_config = { ...(fc?.context_config_defaults ?? {}) };
-    }
-    config.value = next;
-    snapshot.value = JSON.stringify(next);
-  } catch (error) {
-    console.error('[mobile][settings] load llm config failed', error);
-    loadError.value = reasonOf(error);
-  } finally {
-    isLoading.value = false;
-  }
+  await loadData(reasonOf);
 }
 
 function discardChanges(): void {
-  if (!snapshot.value) {
-    return;
-  }
-  config.value = JSON.parse(snapshot.value) as LlmConfigPayload;
+  resetChanges();
   saveConfirming.value = false;
   testResult.value = null;
 }
@@ -154,16 +120,11 @@ async function confirmSave(): Promise<void> {
   if (!config.value || isSaving.value) {
     return;
   }
-  isSaving.value = true;
-  try {
-    await saveLlmConfig(config.value);
-    snapshot.value = JSON.stringify(config.value);
+  const result = await saveConfig();
+  if (result.ok) {
     emit('notify', t('settings.models.saveSuccess'));
-  } catch (error) {
-    console.error('[mobile][settings] save llm config failed', error);
-    emit('notify', t('settings.feedback.actionFailed', { reason: reasonOf(error) }), 'error');
-  } finally {
-    isSaving.value = false;
+  } else {
+    emit('notify', t('settings.feedback.actionFailed', { reason: reasonOf(result.error) }), 'error');
   }
 }
 
@@ -244,24 +205,17 @@ function backToProvider(providerIndex: number): void {
 
 // ── provider 增删改 ──
 function saveProvider(provider: LlmProviderConfig): void {
-  if (!config.value) {
-    return;
-  }
   const current = view.value;
   if (current.kind !== 'providerForm') {
     return;
   }
+  if (!upsertProvider(current.index, provider)) {
+    backToRoot();
+    return;
+  }
   if (current.index !== null) {
-    // 编辑：名字/类型/密钥/URL 由表单说了算，**模型列表原样保留**（PC 同）
-    const target = config.value.llm_providers[current.index];
-    if (!target) {
-      backToRoot();
-      return;
-    }
-    config.value.llm_providers[current.index] = { ...provider, models: target.models };
     backToProvider(current.index);
   } else {
-    config.value.llm_providers.push(provider);
     backToRoot();
   }
 }
@@ -284,11 +238,11 @@ function confirmDelete(): void {
     return;
   }
   if (pending.kind === 'provider') {
-    config.value.llm_providers.splice(pending.providerIndex, 1);
+    deleteProvider(pending.providerIndex);
     pendingDelete.value = null;
     backToRoot();
   } else {
-    config.value.llm_providers[pending.providerIndex]?.models.splice(pending.modelIndex, 1);
+    deleteModel(pending.providerIndex, pending.modelIndex);
     pendingDelete.value = null;
     testResult.value = null;
     testModelIndex.value = 0;
@@ -422,10 +376,33 @@ watch(view, async () => {
   }
 });
 
+const providerFormRef = ref<{ handleBack?: () => boolean } | null>(null);
+const modelFormRef = ref<{ handleBack?: () => boolean } | null>(null);
+
+const testResultDetailText = computed(() => {
+  const detail = testResult.value?.detail;
+  if (!detail) {
+    return '';
+  }
+  if (typeof detail === 'string') {
+    return detail;
+  }
+  if (typeof detail === 'object' && 'duration_ms' in detail && typeof detail.duration_ms === 'number') {
+    return `${detail.duration_ms}ms`;
+  }
+  return '';
+});
+
 function handleBack(): boolean {
   const current = view.value;
   if (current.kind === 'root') {
     return false;
+  }
+  if (current.kind === 'providerForm' && providerFormRef.value?.handleBack?.()) {
+    return true;
+  }
+  if (current.kind === 'modelForm' && modelFormRef.value?.handleBack?.()) {
+    return true;
   }
   if (current.kind === 'providerTest' || current.kind === 'providerTypePicker' || current.kind === 'modelForm') {
     const idx = current.kind === 'modelForm' ? current.providerIndex : current.index;
@@ -510,6 +487,7 @@ onMounted(() => {
           :title="view.index === null ? t('settings.models.newProviderTitle') : t('settings.models.detailFallback')"
         >
           <ProviderForm
+            ref="providerFormRef"
             :presets="presets"
             :initial="view.index === null ? null : providers[view.index] ?? null"
             @save="saveProvider"
@@ -521,6 +499,7 @@ onMounted(() => {
       <!-- ═══ 新建 / 编辑模型 ═══ -->
       <template v-else-if="view.kind === 'modelForm'">
         <ModelForm
+          ref="modelFormRef"
           :initial="view.modelIndex === null ? null : providers[view.providerIndex]?.models[view.modelIndex] ?? null"
           @save="saveModel"
           @cancel="backToProvider(view.providerIndex)"
@@ -633,7 +612,7 @@ onMounted(() => {
                   {{ testResult.status === 'ok' ? t('settings.models.testOk') : t('settings.models.testFailed') }}
                   — {{ testResult.message }}
                 </span>
-                <p v-if="testResult.detail" class="mx-panel-line__note">{{ testResult.detail }}</p>
+                <p v-if="testResultDetailText" class="mx-panel-line__note">{{ testResultDetailText }}</p>
               </div>
             </div>
           </SettingsSection>

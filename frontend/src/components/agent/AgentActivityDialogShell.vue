@@ -100,7 +100,7 @@ const emit = defineEmits<{
               {{ memoryCountLabel }}
             </span>
             <span
-              v-else-if="showStage"
+              v-else-if="showStage && activeTab === 'tasks'"
               class="agent-activity-panel__badge agent-activity-panel__badge--count"
             >
               {{ taskCountLabel }}

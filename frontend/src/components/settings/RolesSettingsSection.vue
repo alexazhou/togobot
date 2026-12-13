@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getRoleTemplates } from '../../api';
-import type { RoleTemplateSummary } from '../../types';
+import {
+  isSystemRoleTemplateType as isSystemType,
+  useRoleTemplatesAdmin,
+} from '../../composables/settings/useRoleTemplatesAdmin';
 import { displayName } from '../../utils';
 import RoleTemplateEditorDialog from './RoleTemplateEditorDialog.vue';
 import SettingsBreadcrumb from './SettingsBreadcrumb.vue';
@@ -19,42 +21,13 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const templates = ref<RoleTemplateSummary[]>([]);
-const isLoading = ref(false);
-const statusText = ref('');
+const {
+  templates,
+  isLoading,
+  errorMessage: statusText,
+  loadTemplates: loadRoleSettings,
+} = useRoleTemplatesAdmin(() => t('settings.roles.loadFailed'));
 const editorDialogRef = ref<InstanceType<typeof RoleTemplateEditorDialog> | null>(null);
-
-function equalsIgnoreCase(value: string | null | undefined, expected: string): boolean {
-  return String(value ?? '').trim().toLowerCase() === expected.toLowerCase();
-}
-
-function isSystemType(type: string | null | undefined): boolean {
-  return equalsIgnoreCase(type, 'system');
-}
-
-function buildSoulPreview(soul: string | undefined): string {
-  const normalized = String(soul ?? '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!normalized) {
-    return t('settings.roles.noSoul');
-  }
-  return normalized.length > 72 ? `${normalized.slice(0, 72)}...` : normalized;
-}
-
-async function loadRoleSettings(): Promise<void> {
-  isLoading.value = true;
-  statusText.value = '';
-
-  try {
-    templates.value = await getRoleTemplates();
-  } catch (error) {
-    console.error(error);
-    statusText.value = t('settings.roles.loadFailed');
-  } finally {
-    isLoading.value = false;
-  }
-}
 
 function openCreate(): void {
   editorDialogRef.value?.openCreate();

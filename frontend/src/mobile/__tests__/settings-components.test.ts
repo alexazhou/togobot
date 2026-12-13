@@ -4,7 +4,7 @@ import { createI18n } from 'vue-i18n';
 import zhCN from '../../locales/zh-CN.json';
 import en from '../../locales/en.json';
 import type { TeamSummary } from '../../types';
-import SettingsOptionGroup from '../components/settings/SettingsOptionGroup.vue';
+import SettingsCheckPicker from '../components/settings/SettingsCheckPicker.vue';
 import SettingsTeamList from '../components/settings/SettingsTeamList.vue';
 import SettingsAccountCard from '../components/settings/SettingsAccountCard.vue';
 
@@ -31,7 +31,7 @@ function team(id: number, name: string, enabled = true): TeamSummary {
   };
 }
 
-describe('mobile/components/settings/SettingsOptionGroup', () => {
+describe('mobile/components/settings/SettingsCheckPicker (radiogroup mode)', () => {
   const options = [
     { value: 'light', label: '浅色' },
     { value: 'dark', label: '深色' },
@@ -39,7 +39,10 @@ describe('mobile/components/settings/SettingsOptionGroup', () => {
   ];
 
   it('标出当前选中项，点击其它项只发一次 select', async () => {
-    const wrapper = mount(SettingsOptionGroup, { props: { modelValue: 'light', options }, global });
+    const wrapper = mount(SettingsCheckPicker, {
+      props: { modelValue: 'light', options, showCancel: false, preventReselect: true },
+      global,
+    });
     const buttons = wrapper.findAll('button');
     expect(buttons).toHaveLength(3);
     expect(buttons[0]?.attributes('aria-checked')).toBe('true');
@@ -50,13 +53,19 @@ describe('mobile/components/settings/SettingsOptionGroup', () => {
   });
 
   it('重复点当前项不发事件（避免无意义的重复写入）', async () => {
-    const wrapper = mount(SettingsOptionGroup, { props: { modelValue: 'dark', options }, global });
+    const wrapper = mount(SettingsCheckPicker, {
+      props: { modelValue: 'dark', options, showCancel: false, preventReselect: true },
+      global,
+    });
     await wrapper.findAll('button')[1]?.trigger('click');
     expect(wrapper.emitted('select')).toBeUndefined();
   });
 
   it('禁用时点击不发事件', async () => {
-    const wrapper = mount(SettingsOptionGroup, { props: { modelValue: 'light', options, disabled: true }, global });
+    const wrapper = mount(SettingsCheckPicker, {
+      props: { modelValue: 'light', options, disabled: true, showCancel: false, preventReselect: true },
+      global,
+    });
     await wrapper.findAll('button')[1]?.trigger('click');
     expect(wrapper.emitted('select')).toBeUndefined();
     expect(wrapper.find('[role="radiogroup"]').exists()).toBe(true);

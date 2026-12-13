@@ -42,6 +42,22 @@ debug 构建下后端命令为 `.venv/bin/python3 src/desktopEntry.py`（Windows
 `.venv\Scripts\python.exe`）；release 构建下为 `Resources/backend/Togobot-backend`
 （Windows 为 `backend\Togobot-backend.exe`）。
 
+### 外部后端模式（只启动 Tauri 外壳）
+
+如果本地已经有后端开发服务器在运行（例如 `8180` 端口），可以只启动 Tauri 外壳而不拉起内置 Python 后端：
+
+```bash
+cd tauri
+# 推荐经 Vite 代理同源转发到 8180（避免后端未开 development_mode 时出现 CORS/WS 拦截）
+TOGOSPACE_EXTERNAL_BACKEND_URL=http://127.0.0.1:8181 npm run dev
+
+# 若后端已开 development_mode 且需传桌面鉴权 token，也可直连后端并附带 token：
+TOGOSPACE_EXTERNAL_BACKEND_URL=http://127.0.0.1:8180 TOGOSPACE_EXTERNAL_BACKEND_TOKEN=<token> npm run dev
+```
+
+- `TOGOSPACE_EXTERNAL_BACKEND_URL`：设置后跳过内置后端启动与端口检测，直接打开主窗口并连接该地址。
+- `TOGOSPACE_EXTERNAL_BACKEND_TOKEN`（可选）：外部后端开启 token 鉴权时传入，不设置则留空。
+
 ## 构建
 
 ```bash

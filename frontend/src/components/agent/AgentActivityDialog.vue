@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getAgentDetail, resumeAgent, stopAgent, superviseAgent } from '../../api';
 import { connectionState, showGlobalSuccessToast } from '../../appUiState';
@@ -14,6 +14,13 @@ import AgentTaskPanel from './AgentTaskPanel.vue';
 import AgentMemoryPanel from './AgentMemoryPanel.vue';
 import AgentPropertiesPanel from './AgentPropertiesPanel.vue';
 import AgentContainerPanel from './AgentContainerPanel.vue';
+import ChatImagePreviewStrip from '../chat/ChatImagePreviewStrip.vue';
+import {
+  describeRejectedImages,
+  uploadImagesForSend,
+  useChatImageAttachments,
+} from '../../composables/useChatImageAttachments';
+import { handleClipboardImagePaste, pickImageFiles } from '../../utils/imageInput';
 import type { AgentDetail, AgentStatus } from '../../types';
 
 const { t } = useI18n();
@@ -210,15 +217,99 @@ async function copyFailureMessage(): Promise<void> {
   }
 }
 
-async function sendSupervise(): Promise<void> {
-  if (!props.agentId || !superviseContent.value.trim() || supervising.value) {
+/**
+ * #527：督导输入区与房间输入区共用同一份图片共享层。
+ * 团队 ID 取 Agent 详情里的 `team_id`（上传必须落在该团队下）。
+ */
+const superviseImages = useChatImageAttachments();
+onBeforeUnmount(() => {
+  // #527：组件卸载时释放 blob 预览 URL，避免内存泄漏。
+  superviseImages.dispose();
+});
+const superviseImageDropActive = ref(false);
+const superviseFileInputRef = ref<HTMLInputElement | null>(null);
+
+const superviseTeamId = computed(() => agent.value?.team_id ?? null);
+
+const superviseImageNotice = computed(() => describeRejectedImages(superviseImages.rejected.value, t));
+
+const canSendSupervise = computed(() => (
+  !supervising.value
+  && (superviseContent.value.trim().length > 0 || superviseImages.items.value.length > 0)
+));
+
+function handleSupervisePaste(event: ClipboardEvent): void {
+  handleClipboardImagePaste(event, (files) => superviseImages.addFiles(files));
+}
+
+function handleSuperviseDragOver(event: DragEvent): void {
+  if (Array.from(event.dataTransfer?.types ?? []).includes('Files')) {
+    event.preventDefault();
+    superviseImageDropActive.value = true;
+  }
+}
+
+function handleSuperviseDragLeave(): void {
+  superviseImageDropActive.value = false;
+}
+
+function handleSuperviseDrop(event: DragEvent): void {
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  if (files.length === 0) {
     return;
   }
+  event.preventDefault();
+  superviseImageDropActive.value = false;
+  const images = pickImageFiles(files);
+  if (images.length > 0) {
+    superviseImages.addFiles(images);
+  }
+}
+
+function openSuperviseImagePicker(): void {
+  superviseFileInputRef.value?.click();
+}
+
+function handleSuperviseFileInput(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  if (files.length > 0) {
+    superviseImages.addFiles(files);
+  }
+  input.value = '';
+}
+
+function retrySuperviseImage(localId: string): void {
+  const teamId = superviseTeamId.value;
+  if (teamId === null) {
+    return;
+  }
+  void superviseImages.retryUpload(teamId, localId);
+}
+
+async function sendSupervise(): Promise<void> {
+  if (!props.agentId || !canSendSupervise.value) {
+    return;
+  }
+
   supervising.value = true;
   superviseError.value = '';
   try {
-    const result = await superviseAgent(props.agentId, superviseContent.value.trim());
+    // 上传失败：保留草稿与已选图片，已成功项有缓存，重试不重传。
+    const uploadResult = await uploadImagesForSend(superviseImages, superviseTeamId.value, t);
+    if (!uploadResult.ok) {
+      superviseError.value = uploadResult.errorMessage;
+      return;
+    }
+
+    const result = await superviseAgent(
+      props.agentId,
+      superviseContent.value.trim(),
+      true,
+      uploadResult.resourceIds,
+    );
     superviseContent.value = '';
+    superviseImages.clear();
     if (superviseTextareaRef.value) {
       superviseTextareaRef.value.style.height = '';
     }
@@ -419,9 +510,24 @@ watch(
     </template>
 
     <template #supervise>
-      <section class="agent-supervise-section" :class="{ 'is-following': isActivitiesFollowing && activeTab === 'activities' }">
+      <section
+        class="agent-supervise-section"
+        :class="{
+          'is-following': isActivitiesFollowing && activeTab === 'activities',
+          'is-image-drag': superviseImageDropActive,
+        }"
+        @dragover="handleSuperviseDragOver"
+        @dragleave="handleSuperviseDragLeave"
+        @drop="handleSuperviseDrop"
+      >
         <div class="agent-supervise-section__input-row">
           <div class="agent-supervise-section__editor" :class="{ 'is-focused': superviseFocused }">
+            <!-- #527：待发送图片预览条，与房间输入区共用同一组件 -->
+            <ChatImagePreviewStrip
+              :items="superviseImages.items.value"
+              @remove="superviseImages.remove"
+              @retry="retrySuperviseImage"
+            />
             <textarea
               ref="superviseTextareaRef"
               v-model="superviseContent"
@@ -432,20 +538,43 @@ watch(
               @focus="superviseFocused = true"
               @blur="superviseFocused = false"
               @input="autoGrowSupervise"
+              @paste="handleSupervisePaste"
               @compositionstart="superviseComposing = true"
               @compositionend="superviseComposing = false"
               @keydown.enter.exact="handleSuperviseEnter"
             />
+            <div class="agent-supervise-section__actions">
+              <input
+                ref="superviseFileInputRef"
+                class="agent-supervise-section__file-input"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                multiple
+                :disabled="supervising"
+                @change="handleSuperviseFileInput"
+              />
+              <button
+                type="button"
+                class="agent-supervise-section__attach"
+                :title="t('chat.imagePick')"
+                :aria-label="t('chat.imagePick')"
+                :disabled="supervising"
+                @click="openSuperviseImagePicker"
+              >
+                {{ t('chat.imagePick') }}
+              </button>
+            </div>
           </div>
           <button
             type="button"
             class="agent-supervise-section__send"
-            :disabled="supervising || !superviseContent.trim()"
+            :disabled="!canSendSupervise"
             @click="sendSupervise"
           >
             {{ supervising ? t('agent.supervise.sending') : t('agent.supervise.send') }}
           </button>
         </div>
+        <p v-if="superviseImageNotice" class="agent-supervise-section__image-notice">{{ superviseImageNotice }}</p>
         <p v-if="superviseError" class="agent-supervise-section__error">{{ superviseError }}</p>
       </section>
     </template>
@@ -672,6 +801,7 @@ watch(
 .agent-supervise-section__editor {
   flex: 1;
   min-width: 0;
+  position: relative;
   background: var(--surface-input);
   border: 1px solid color-mix(in srgb, var(--border-subtle) 78%, var(--border-default) 22%);
   border-radius: 8px;
@@ -692,7 +822,8 @@ watch(
   resize: none;
   border: none;
   border-radius: 0;
-  padding: 7px 10px;
+  /* 右侧留出选图按钮的宽度，正文不会压到按钮下面 */
+  padding: 7px 62px 7px 10px;
   font-size: 0.8rem;
   font-family: inherit;
   background: transparent;
@@ -702,6 +833,53 @@ watch(
   max-height: 160px;
   overflow-y: auto;
   outline: none;
+}
+
+.agent-supervise-section.is-image-drag .agent-supervise-section__editor {
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+
+/* 选图按钮放在输入框内部右侧、垂直居中（不占行、不贴底）；textarea 右侧留出它的位置 */
+.agent-supervise-section__actions {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-supervise-section__file-input {
+  display: none;
+}
+
+.agent-supervise-section__attach {
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.agent-supervise-section__attach:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.agent-supervise-section__attach:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.agent-supervise-section__image-notice {
+  margin: 4px 4px 0;
+  font-size: 0.72rem;
+  color: var(--warning, #c98a2b);
 }
 
 .agent-supervise-section__textarea::placeholder {

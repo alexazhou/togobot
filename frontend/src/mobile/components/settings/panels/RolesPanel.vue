@@ -20,11 +20,15 @@ import {
   createRoleTemplate,
   deleteRoleTemplate,
   getRoleTemplateDetail,
-  getRoleTemplates,
   updateRoleTemplate,
 } from '../../../../api';
-import type { RoleTemplateDetail, RoleTemplateSummary } from '../../../../types';
+import {
+  isSystemRoleTemplateType as isSystemType,
+  useRoleTemplatesAdmin,
+} from '../../../../composables/settings/useRoleTemplatesAdmin';
+import type { RoleTemplateDetail } from '../../../../types';
 import { displayName } from '../../../../utils';
+import MobileInlineConfirm from '../MobileInlineConfirm.vue';
 import SettingsSection from '../SettingsSection.vue';
 
 const emit = defineEmits<{
@@ -34,9 +38,12 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const templates = ref<RoleTemplateSummary[]>([]);
-const isLoading = ref(false);
-const loadError = ref('');
+const {
+  templates,
+  isLoading,
+  errorMessage: loadError,
+  loadTemplates,
+} = useRoleTemplatesAdmin(() => t('settings.roles.loadFailed'));
 
 type View = { kind: 'list' } | { kind: 'editor'; templateId: number | null };
 const view = ref<View>({ kind: 'list' });
@@ -74,14 +81,6 @@ function handleBack(): boolean {
 
 defineExpose({ handleBack });
 
-function equalsIgnoreCase(value: string | null | undefined, expected: string): boolean {
-  return String(value ?? '').trim().toLowerCase() === expected.toLowerCase();
-}
-
-function isSystemType(type: string | null | undefined): boolean {
-  return equalsIgnoreCase(type, 'system');
-}
-
 const isCreating = computed(() => view.value.kind === 'editor' && view.value.templateId === null);
 const isSystemTemplate = computed(() => isSystemType(currentDetail.value?.type));
 const isNameReadonly = computed(() => !isCreating.value && isSystemTemplate.value);
@@ -115,19 +114,6 @@ const canSave = computed(() => {
 
 function reasonOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : String(error);
-}
-
-async function loadTemplates(): Promise<void> {
-  isLoading.value = true;
-  loadError.value = '';
-  try {
-    templates.value = await getRoleTemplates();
-  } catch (error) {
-    console.error('[mobile][settings] load role templates failed', error);
-    loadError.value = t('settings.roles.loadFailed');
-  } finally {
-    isLoading.value = false;
-  }
 }
 
 function openCreate(): void {
@@ -298,44 +284,24 @@ onMounted(() => {
             {{ t('common.back') }}
           </button>
 
-          <!-- 内联确认：把「确认的是什么」写在按钮上方 -->
-          <div v-if="confirming" class="mx-confirm" data-test="role-confirm">
-            <p class="mx-panel-note">
-              <template v-if="confirming === 'save'">{{ t('settings.roles.saveConfirmMsg') }}</template>
-              <template v-else-if="confirming === 'delete'">{{ t('settings.roles.deleteConfirmMsg', { name: currentDetail?.name || '' }) }}</template>
-              <template v-else>{{ t('settings.roles.cancelConfirmMsg') }}</template>
-            </p>
-            <button
-              v-if="confirming === 'save'"
-              type="button"
-              class="mx-cell-action mx-cell-action--primary"
-              data-test="role-confirm-ok"
-              @click="doSave()"
-            >
-              {{ t('common.save') }}
-            </button>
-            <button
-              v-else-if="confirming === 'delete'"
-              type="button"
-              class="mx-cell-action mx-cell-action--danger"
-              data-test="role-confirm-ok"
-              @click="doDelete()"
-            >
-              {{ t('settings.roles.deleteConfirmBtn') }}
-            </button>
-            <button
-              v-else
-              type="button"
-              class="mx-cell-action mx-cell-action--danger"
-              data-test="role-confirm-ok"
-              @click="discardAndBack()"
-            >
-              {{ t('common.confirm') }}
-            </button>
-            <button type="button" class="mx-cell-action" @click="confirming = null">
-              {{ t('common.cancel') }}
-            </button>
-          </div>
+          <MobileInlineConfirm
+            v-if="confirming"
+            data-test="role-confirm"
+            confirm-data-test="role-confirm-ok"
+            :tone="confirming === 'save' ? 'primary' : 'danger'"
+            :message="confirming === 'save'
+              ? t('settings.roles.saveConfirmMsg')
+              : confirming === 'delete'
+                ? t('settings.roles.deleteConfirmMsg', { name: currentDetail?.name || '' })
+                : t('settings.roles.cancelConfirmMsg')"
+            :confirm-label="confirming === 'save'
+              ? t('common.save')
+              : confirming === 'delete'
+                ? t('settings.roles.deleteConfirmBtn')
+                : t('common.confirm')"
+            @confirm="confirming === 'save' ? doSave() : confirming === 'delete' ? doDelete() : discardAndBack()"
+            @cancel="confirming = null"
+          />
         </div>
       </SettingsSection>
     </template>

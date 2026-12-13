@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, computed } from 'vue';
+import { onMounted, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getFrontendConfig, getLlmConfig, saveLlmConfig } from '../../api';
-import type { FrontendConfig, LlmConfigPayload, LlmProviderConfig, LlmModelConfig } from '../../types';
+import { useLlmConfigState } from '../../composables/settings/useLlmConfigState';
+import type { LlmProviderConfig, LlmModelConfig } from '../../types';
 import ProviderEditorDialog from './ProviderEditorDialog.vue';
 import ModelEditorDialog from './ModelEditorDialog.vue';
 import ModelTestDialog from './ModelTestDialog.vue';
@@ -62,16 +62,21 @@ onBeforeUnmount(() => {
   window.removeEventListener('settings-reload', onSettingsReload);
 });
 
-const config = ref<LlmConfigPayload | null>(null);
-const frontendConfig = ref<FrontendConfig | null>(null);
-const initialConfigSnapshot = ref<string>('');
-const isDirty = computed(() => {
-  if (!config.value) return false;
-  return JSON.stringify(config.value) !== initialConfigSnapshot.value;
-});
-const isLoading = ref(false);
-const isSaving = ref(false);
-const statusText = ref('');
+const {
+  config,
+  frontendConfig,
+  isDirty,
+  isLoading,
+  isSaving,
+  errorMessage: statusText,
+  loadData: loadLlmData,
+  resetChanges,
+  saveConfig,
+  upsertProvider,
+  deleteProvider,
+  upsertModel,
+  deleteModel,
+} = useLlmConfigState();
 
 const providerDialogRef = ref<InstanceType<typeof ProviderEditorDialog> | null>(null);
 const modelDialogRef = ref<InstanceType<typeof ModelEditorDialog> | null>(null);
@@ -87,28 +92,7 @@ const currentEditingModelIndex = ref<number | null>(null);
 const currentEditingProviderIndexForEdit = ref<number | null>(null);
 
 async function loadData(): Promise<void> {
-  isLoading.value = true;
-  statusText.value = '';
-  try {
-    const [llmConfig, fc] = await Promise.all([getLlmConfig(), getFrontendConfig()]);
-    config.value = llmConfig;
-    frontendConfig.value = fc;
-    // Initialize context_config with defaults if null
-    if (!config.value.context_config) {
-      config.value.context_config = { ...fc.context_config_defaults };
-    }
-    initialConfigSnapshot.value = JSON.stringify(config.value);
-  } catch (error) {
-    console.error(error);
-    statusText.value = t('settings.models.loadFailed', 'Failed to load configuration');
-  } finally {
-    isLoading.value = false;
-  }
-}
-
-function resetChanges(): void {
-  if (!initialConfigSnapshot.value) return;
-  config.value = JSON.parse(initialConfigSnapshot.value) as LlmConfigPayload;
+  await loadLlmData(() => t('settings.models.loadFailed', 'Failed to load configuration'));
 }
 
 function requestSave(): void {
@@ -122,17 +106,11 @@ function closeSaveConfirm(): void {
 async function confirmSave(): Promise<void> {
   saveConfirmOpen.value = false;
   if (!config.value) return;
-  isSaving.value = true;
-  statusText.value = '';
-  try {
-    await saveLlmConfig(config.value);
-    initialConfigSnapshot.value = JSON.stringify(config.value);
+  const result = await saveConfig();
+  if (result.ok) {
     showGlobalSuccessToast(t('settings.models.saveSuccess', 'Configuration saved successfully!'));
-  } catch (error) {
-    console.error(error);
+  } else {
     statusText.value = t('settings.models.saveFailed', 'Failed to save configuration');
-  } finally {
-    isSaving.value = false;
   }
 }
 
@@ -154,20 +132,13 @@ function requestDeleteProvider(index: number) {
 }
 
 function confirmDeleteProvider() {
-  if (!config.value) return;
-  config.value.llm_providers.splice(deleteProviderIndex.value, 1);
+  if (!deleteProvider(deleteProviderIndex.value)) return;
   deleteProviderConfirmOpen.value = false;
   showGlobalSuccessToast(t('settings.models.deletePending'));
 }
 
 function handleProviderSave(provider: LlmProviderConfig) {
-  if (!config.value) return;
-  if (currentEditingProviderIndexForEdit.value !== null) {
-    provider.models = config.value.llm_providers[currentEditingProviderIndexForEdit.value].models;
-    config.value.llm_providers[currentEditingProviderIndexForEdit.value] = provider;
-  } else {
-    config.value.llm_providers.push(provider);
-  }
+  upsertProvider(currentEditingProviderIndexForEdit.value, provider);
 }
 
 // Model actions
@@ -190,21 +161,15 @@ function requestDeleteModel(providerIndex: number, modelIndex: number) {
 }
 
 function confirmDeleteModel() {
-  if (!config.value) return;
   const { providerIndex, modelIndex } = deleteModelInfo.value;
-  config.value.llm_providers[providerIndex].models.splice(modelIndex, 1);
+  if (!deleteModel(providerIndex, modelIndex)) return;
   deleteModelConfirmOpen.value = false;
   showGlobalSuccessToast(t('settings.models.deletePending'));
 }
 
 function handleModelSave(model: LlmModelConfig) {
-  if (!config.value || currentEditingProviderIndex.value === null) return;
-  const pIndex = currentEditingProviderIndex.value;
-  if (currentEditingModelIndex.value !== null) {
-    config.value.llm_providers[pIndex].models[currentEditingModelIndex.value] = model;
-  } else {
-    config.value.llm_providers[pIndex].models.push(model);
-  }
+  if (currentEditingProviderIndex.value === null) return;
+  upsertModel(currentEditingProviderIndex.value, currentEditingModelIndex.value, model);
 }
 
 // Test connectivity

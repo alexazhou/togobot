@@ -1,17 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import pinIconSvg from '../../assets/icons/pin.svg?raw';
+import pinSlashSvg from '../../assets/icons/pin-slash.svg?raw';
 import { getAgentAvatarUrl } from '../../avatar';
 import { useResizeObserver } from '../../composables/useResizeObserver';
 import { isPinnedRoom } from '../../realtime/roomOrdering';
 import type { AgentInfo, RoomState } from '../../types';
 import { displayName, formatRoomListTime, i18nText } from '../../utils';
+import { cleanRoomPreview } from '../../utils/roomDisplay';
 import RoomAvatarCollage from '../ui/RoomAvatarCollage.vue';
 
 const props = defineProps<{
   loading: boolean;
   rooms: RoomState[];
-  agents?: AgentInfo[];
+  agents?: Array<AgentInfo & { isDepartmentLeader?: boolean; isMainBot?: boolean }>;
   currentRoomId: number | null;
   createDisabled?: boolean;
   embedded?: boolean;
@@ -181,6 +184,20 @@ function privateRoomAgent(room: RoomState): AgentInfo | null {
   return members.length === 1 ? members[0] : null;
 }
 
+function privateRoomRoleBadge(room: RoomState): { kind: 'main-bot' | 'leader'; label: string } | null {
+  const agent = privateRoomAgent(room) as (AgentInfo & { isDepartmentLeader?: boolean; isMainBot?: boolean }) | null;
+  if (!agent) {
+    return null;
+  }
+  if (agent.isMainBot) {
+    return { kind: 'main-bot', label: t('agent.mainBot') };
+  }
+  if (agent.isDepartmentLeader) {
+    return { kind: 'leader', label: t('agent.deptMainBot') };
+  }
+  return null;
+}
+
 function groupRoomAvatars(room: RoomState): AgentInfo[] {
   return roomMemberAgents(room).slice(0, 4);
 }
@@ -190,12 +207,14 @@ function showMemberCount(room: RoomState): boolean {
 }
 
 function roomPreviewText(room: RoomState): string {
-  const preview = room.preview ?? '';
-  if (!privateRoomAgent(room)) {
-    return preview;
+  if (!room.preview) {
+    return '';
   }
-  const colonIndex = preview.indexOf(': ');
-  return colonIndex > 0 ? preview.slice(colonIndex + 2) : preview;
+  return cleanRoomPreview(
+    room.preview,
+    { empty: '', symbolOnly: '' },
+    { keepSender: !privateRoomAgent(room) },
+  );
 }
 
 function handlePrivateAvatarClick(agent: AgentInfo): void {
@@ -312,6 +331,45 @@ function handleMovePin(room: RoomState, delta: number): void {
                 <div class="room-head">
                   <div class="room-title">
                     <strong>{{ i18nText(room.i18n, 'display_name', room.room_name) }}</strong>
+                    <span
+                      v-if="privateRoomRoleBadge(room)"
+                      class="room-tag-role"
+                      :class="`room-tag-${privateRoomRoleBadge(room)!.kind}`"
+                      :aria-label="privateRoomRoleBadge(room)!.label"
+                      data-testid="room-role-badge"
+                    >
+                      <svg
+                        class="room-tag-role__icon"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <defs>
+                          <linearGradient
+                            :id="`room-star-grad-${room.room_id}`"
+                            x1="0%"
+                            y1="0%"
+                            x2="100%"
+                            y2="100%"
+                          >
+                            <template v-if="privateRoomRoleBadge(room)!.kind === 'main-bot'">
+                              <stop offset="0%" stop-color="#fbbf24" />
+                              <stop offset="100%" stop-color="#d97706" />
+                            </template>
+                            <template v-else>
+                              <stop offset="0%" stop-color="#94a3b8" />
+                              <stop offset="100%" stop-color="#64748b" />
+                            </template>
+                          </linearGradient>
+                        </defs>
+                        <path
+                          d="M12 2.4l2.8 5.7 6.3.9-4.5 4.4 1.1 6.3L12 16.7l-5.7 3 1.1-6.3L2.9 9l6.3-.9L12 2.4Z"
+                          :fill="`url(#room-star-grad-${room.room_id})`"
+                        />
+                        <!-- 右上角小星芒高光点，不遮挡星体本身 -->
+                        <circle cx="17.8" cy="5.2" r="1.15" fill="#ffffff" opacity="0.85" />
+                      </svg>
+                      <span class="room-tag-role__tip">{{ privateRoomRoleBadge(room)!.label }}</span>
+                    </span>
                     <!-- #475：置顶入口与标记合并成一个 cluster，紧跟在房间名后面 —— 图钉是这个名字
                          的状态标记，放在行尾（时间戳旁边）会被读成另一条信息。状态圆点排在图钉之后：
                          图钉答「这个名字被钉住了吗」，圆点答「这个房间现在跑得怎么样」，先身份后状态。
@@ -333,12 +391,9 @@ function handleMovePin(room: RoomState, delta: number): void {
                       @keydown.enter.stop.prevent="handleTogglePin(room)"
                       @keydown.space.stop.prevent="handleTogglePin(room)"
                     >
-                      <svg viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          fill="currentColor"
-                          d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3Z"
-                        />
-                      </svg>
+                      <!-- #555：图标来自 `src/assets/icons/pin.svg`（`?raw` 导入 + v-html），
+                           同一图形在全组件只保留一份定义；这里不再内联 path。 -->
+                      <span class="room-pin-glyph room-pin-glyph--pin" aria-hidden="true" v-html="pinIconSvg"></span>
                     </span>
                     <div
                       v-else
@@ -355,12 +410,7 @@ function handleMovePin(room: RoomState, delta: number): void {
                         :aria-label="t('room.pinned')"
                         data-testid="room-pin-mark"
                       >
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                          <path
-                            fill="currentColor"
-                            d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3Z"
-                          />
-                        </svg>
+                        <span class="room-pin-glyph room-pin-glyph--pin" aria-hidden="true" v-html="pinIconSvg"></span>
                       </span>
                       <!-- 展开态：取消置顶 / 上移 / 下移。三者同一套尺寸与色板，不再「灰箭头 + 金图钉」混搭。
                            顺序：取消置顶放最左 —— 它就是收起态那枚图钉换个样子，展开时原地变成可点的「拔钉」，
@@ -377,19 +427,12 @@ function handleMovePin(room: RoomState, delta: number): void {
                           @keydown.enter.stop.prevent="handleTogglePin(room)"
                           @keydown.space.stop.prevent="handleTogglePin(room)"
                         >
-                          <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <path
-                              fill="currentColor"
-                              d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3Z"
-                            />
-                            <path
-                              d="M4 3.6L20.4 20"
-                              fill="none"
-                              stroke="currentColor"
-                              stroke-width="2"
-                              stroke-linecap="round"
-                            />
-                          </svg>
+                          <!-- #555：图钉 + 斜线两颗图标叠在同一坐标系里（两层同尺寸、同 viewBox），
+                               等价于原来「一个 svg 里两条 path」，但图钉 path 全组件只有一份。 -->
+                          <span class="room-pin-glyph room-pin-glyph--stack" aria-hidden="true">
+                            <span class="room-pin-glyph__layer" v-html="pinIconSvg"></span>
+                            <span class="room-pin-glyph__layer" v-html="pinSlashSvg"></span>
+                          </span>
                         </span>
                         <span
                           class="room-pin-action"
@@ -404,7 +447,7 @@ function handleMovePin(room: RoomState, delta: number): void {
                           @keydown.enter.stop.prevent="canMoveUp(room) && handleMovePin(room, -1)"
                           @keydown.space.stop.prevent="canMoveUp(room) && handleMovePin(room, -1)"
                         >
-                          <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <svg class="room-pin-arrow" viewBox="0 0 24 24" aria-hidden="true">
                             <path fill="currentColor" d="M12 4l7 8.5h-4.4V20H9.4v-7.5H5L12 4Z" />
                           </svg>
                         </span>
@@ -421,7 +464,7 @@ function handleMovePin(room: RoomState, delta: number): void {
                           @keydown.enter.stop.prevent="canMoveDown(room) && handleMovePin(room, 1)"
                           @keydown.space.stop.prevent="canMoveDown(room) && handleMovePin(room, 1)"
                         >
-                          <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <svg class="room-pin-arrow" viewBox="0 0 24 24" aria-hidden="true">
                             <path fill="currentColor" d="M12 20l-7-8.5h4.4V4h5.2v7.5H19L12 20Z" />
                           </svg>
                         </span>
@@ -563,6 +606,10 @@ function handleMovePin(room: RoomState, delta: number): void {
   cursor: pointer;
 }
 
+.room-card:hover {
+  z-index: 3;
+}
+
 .room-row {
   display: flex;
   align-items: center;
@@ -627,6 +674,7 @@ function handleMovePin(room: RoomState, delta: number): void {
   width: 7px;
   height: 7px;
   flex: 0 0 7px;
+  margin-left: 4px;
   border-radius: 999px;
   pointer-events: none;
 }
@@ -757,12 +805,12 @@ function handleMovePin(room: RoomState, delta: number): void {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  gap: 5px;
+  gap: 0;
   min-width: 0;
 }
 
 .room-title strong {
-  font-size: 0.88rem;
+  font-size: 0.875rem;
   line-height: 1.15;
   color: var(--text-primary);
   min-width: 0;
@@ -827,15 +875,67 @@ function handleMovePin(room: RoomState, delta: number): void {
   height: 18px;
   padding: 0 7px;
   border-radius: 6px;
-  font-size: 0.66rem;
+  font-size: 11px;
+  font-weight: 400;
   line-height: 1;
   white-space: nowrap;
 }
 
 .room-tag-dept {
+  margin-left: 4px;
   border: 1px solid color-mix(in srgb, var(--state-success) 24%, var(--border-default) 76%);
   background: color-mix(in srgb, var(--state-success) 12%, var(--surface-panel) 88%);
   color: color-mix(in srgb, var(--state-success) 84%, var(--text-primary) 16%);
+}
+
+.room-tag-role {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  cursor: default;
+}
+
+.room-tag-role__icon {
+  width: 13px;
+  height: 13px;
+}
+
+.room-tag-role__tip {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  z-index: 12;
+  padding: 3px 7px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(-2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.room-tag-role:hover .room-tag-role__tip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* 金色五角星（主 Bot）与银色五角星（主管）的微光质感 */
+.room-tag-role:hover .room-tag-role__icon {
+  filter: brightness(1.12);
 }
 
 .room-tag-dept__label {
@@ -855,35 +955,96 @@ function handleMovePin(room: RoomState, delta: number): void {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 18px;
+  /* #556：抬到兜底命中面之上 —— 收起态鼠标命中的仍是图钉本体（title 提示照旧），
+     hover 后本元素被 display:none 时才由 cluster::before 接管命中，见下方规则。 */
+  position: relative;
+  z-index: 1;
+  /* #555：容器按实际图形收。原 16px 宽里有约 2.5px/边的纯空气——
+     内部 svg 只有 12×12，path 在 24 网格里只占 x≈6–19 / y≈2–20，
+     转 45° 后视觉外接约 11px 见方。现在盒宽 = svg 盒宽（12px），
+     盒内不再留"比图形大一圈"的空白；高度 18 保留，它承担垂直居中对齐
+     （`align-items: center` + `translateY(1px)`），不是"画大"。 */
+  width: var(--room-pin-mark-w);
   height: 18px;
   color: var(--text-secondary);
+  transform: translateY(1px);
   transition: opacity 120ms ease;
 }
 
-.room-pin-mark svg {
+/* #555：图标统一由 `.room-pin-glyph` 容器承载（内部 svg 来自 `src/assets/icons/*.svg`，
+   用 `?raw` 导入 + `v-html` 注入）。v-html 插入的节点不会带上 scoped 的 `data-v-*` 属性，
+   所以选中内部 `<svg>` 必须走 `:deep()`，否则尺寸/旋转全部失效。 */
+.room-pin-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.room-pin-glyph :deep(svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 图钉本体：12×12 盒 + 斜 45°（与改前同一个 svg 盒尺寸与同一个旋转）。 */
+.room-pin-glyph--pin {
   width: 12px;
   height: 12px;
   transform: rotate(45deg);
 }
 
-/* 已置顶房间的置顶区：收起态只有上面那枚图钉，hover / 键盘聚焦时换成三个操作。
-   热区就是 cluster 本身，所以「hover 到标记上」与「hover 到操作条上」是同一块区域，
-   展开后鼠标不会因为元素位移而掉出去（除非真的移开一整条）。 */
+/* 「取消置顶」= 图钉 + 斜线两层叠在同一坐标系：两层同尺寸同 viewBox，
+   等价于改前「一个 svg 里两条 path」，但图钉 path 全组件只有一份定义。 */
+.room-pin-glyph--stack {
+  position: relative;
+  width: 13px;
+  height: 13px;
+}
+
+.room-pin-glyph--stack .room-pin-glyph__layer {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+/* 已置顶房间的置顶区：只设左边距、右边距为 0，与其余图标同一套左间距规则。 */
 .room-pin-cluster {
   position: relative;
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  height: 20px;
-  /* 图标本体 12px，热区 18~20px，盒子两侧各余 3~4px 空白；再叠上 `.room-title` 的
-     5px gap，视觉间距就变成 8~9px 了。往回缩 6px 抵掉这段 padding，让图钉真正贴着名字。 */
-  margin-left: -6px;
-  /* 右侧同理：标记盒子里 12px 图标居中留出的 3px 空白 + `.room-title` 的 5px gap，
-     会让图钉和后面那颗状态圆点隔出 8px，比「名字→图钉」「名字→圆点」都宽。往回缩 3px 拉平。 */
-  margin-right: -3px;
+  /* #556：收起态图钉盒宽 / cluster 高各只有一处定义 —— 图钉本体、兜底命中面（::before）
+     与命中面契约测试都读这两个变量，避免「改了图钉尺寸却忘改热区」各写一份漂移。 */
+  --room-pin-mark-w: 12px;
+  --room-pin-cluster-h: 20px;
+  height: var(--room-pin-cluster-h);
+  /* #555：3px = 2px（原间距）+ 1px（容器收窄后图形随之左移的补偿）。
+     目标是「星标墨迹 → 图钉墨迹」与「名字墨迹 → 星标墨迹」同为 7px（墨迹口径，实测见交付报告）。 */
+  margin-left: 3px;
   border-radius: 6px;
   outline: none;
+}
+
+/* #556：hover 抖动的根因与修法。
+ *
+ * 现象：鼠标停在图钉**右半边**（> 8px 处）时「上移 / 下移」永远长不出来。
+ * 成因：hover 后收起态图钉 `.room-pin-mark` 被 `display: none`，cluster 的收缩到只剩
+ * `.room-pin-actions` 的 `max-width`（0 → 64px 线性过渡）。光标若距 cluster 左边界 >8px，
+ * 展开条还没长到光标处，cluster 的命中区就先容不下光标 ⇒ hover 丢失 ⇒ 图钉重现 ⇒ 死循环。
+ *
+ * 修法：给 cluster 一块**与收起态图钉同尺寸、透明、不参与视觉**的兜底命中面。
+ * 它只在「图钉已消失、展开条还没长过来」这段窗口里承担命中，让 hover 不再中断；
+ * 图钉本身抬到它上面（z-index: 1），所以工具提示与点击落点都不变。
+ * 尺寸取 `--room-pin-mark-w` × `--room-pin-cluster-h`（= 收起态图钉盒宽 × cluster 高，#555 定下的盒宽），
+ * 与图钉本体同一个变量源，不各写一份。
+ */
+.room-pin-cluster::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--room-pin-mark-w);
+  height: var(--room-pin-cluster-h);
 }
 
 .room-pin-cluster:focus-visible {
@@ -928,7 +1089,12 @@ function handleMovePin(room: RoomState, delta: number): void {
   transition: color 120ms ease, background 120ms ease;
 }
 
-.room-pin-action svg {
+/* 「取消置顶」的尺寸由 `.room-pin-glyph--stack`（13×13 两层叠加）承担；
+   上移 / 下移仍是模板内联 svg，必须显式给尺寸 —— 无 width/height 的 svg 会按默认 300×150 布局，
+   箭头画在中心（x≈150px），被 `.room-pin-actions` 的 64px overflow 裁掉，看起来就是「按钮没了」。 */
+.room-pin-arrow {
+  display: block;
+  flex: 0 0 auto;
   width: 13px;
   height: 13px;
 }
@@ -951,10 +1117,7 @@ function handleMovePin(room: RoomState, delta: number): void {
   pointer-events: none;
 }
 
-/* 未置顶房间的「置顶」入口：#465 行为不变 —— 指针进入卡片或键盘聚焦时出现。
-   但它夹在房间名和状态圆点之间，静止时必须不占位：宽度 0、负 margin 抵掉 `.room-title` 的 gap，
-   圆点才会贴着名字。hover / 聚焦时展开成热区，圆点平滑右移，而不是被永久推开 18px。
-   展开后的 18px 与已置顶的标记同宽同偏移，钉上 / 取消置顶时图标不左右跳。 */
+/* 未置顶房间的「置顶」入口：静止时宽度与左边距均为 0，完全不占位；hover 时再展开。 */
 .room-pin-toggle {
   display: inline-flex;
   align-items: center;
@@ -962,29 +1125,26 @@ function handleMovePin(room: RoomState, delta: number): void {
   flex: 0 0 auto;
   width: 0;
   height: 20px;
-  margin-left: -6px;
+  margin-left: 0;
   overflow: hidden;
   border-radius: 6px;
   color: var(--text-secondary);
   opacity: 0;
   cursor: pointer;
-  transition: width 140ms ease, margin-right 140ms ease, opacity 120ms ease, color 120ms ease,
+  transform: translateY(1px);
+  transition: width 140ms ease, margin-left 140ms ease, opacity 120ms ease, color 120ms ease,
     background 120ms ease;
 }
 
-.room-pin-toggle svg {
-  width: 12px;
-  height: 12px;
-  /* 与已置顶的标记同一姿态，钉上前后的图标不换形。 */
-  transform: rotate(45deg);
-}
+/* #555：内部 svg 的尺寸与姿态由 `.room-pin-glyph--pin`（12×12 + rotate45）承担。
+   原来这里有一条 `.room-pin-toggle svg { … }`，v-html 注入后已匹配不到任何节点，删掉不留死规则。 */
 
 .room-card:hover .room-pin-toggle,
 .room-card:focus-visible .room-pin-toggle,
 .room-pin-toggle:focus-visible {
-  width: 18px;
-  /* 与已置顶的标记同一套左右间距：展开后图钉到圆点也是 5px，不随状态变宽变窄。 */
-  margin-right: -3px;
+  /* #555：与已置顶标记的盒宽同步收窄（原 16px，含 2px/边空气），钉上/钉下同宽同左边界。 */
+  width: 12px;
+  margin-left: 3px;
   opacity: 1;
 }
 

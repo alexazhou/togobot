@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import '../theme/legacy-aliases.css';
-import { computed, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
-import { getAgents } from '../api';
 import { showQuickInit, totalMessageCount, appVersion, hasUpdate, latestVersion } from '../appUiState';
 import ModelsSettingsSection from '../components/settings/ModelsSettingsSection.vue';
 import RolesSettingsSection from '../components/settings/RolesSettingsSection.vue';
@@ -19,8 +18,8 @@ import ThirdPartyServicesSection from '../components/settings/ThirdPartyServices
 import TeamsSettingsSection from '../components/settings/TeamsSettingsSection.vue';
 import { useSettingsNavItems } from '../components/settings/settingsNavItems';
 import { useSettingsRouting } from '../composables/useSettingsRouting';
-import { openExternal } from '../utils/platform';
-import type { AgentInfo, TeamDetail } from '../types';
+import { isTauri, openExternal } from '../utils/platform';
+import type { TeamDetail } from '../types';
 
 const route = useRoute();
 const router = useRouter();
@@ -29,7 +28,6 @@ const { t } = useI18n();
 totalMessageCount.value = 0;
 
 const teamId = computed(() => Number(route.params.teamId));
-const agents = ref<AgentInfo[]>([]);
 /**
  * 团队详情对象：**仅供面包屑显示团队名**（`useSettingsRouting` 需要它）。
  * 加载/草稿/保存/删除/清空等动作全部在 `TeamsSettingsSection` 内闭合，页面不持有这些逻辑。
@@ -37,6 +35,19 @@ const agents = ref<AgentInfo[]>([]);
 const selectedTeamDetail = ref<TeamDetail | null>(null);
 const settingsMainRef = ref<HTMLElement | null>(null);
 const settingsScrollbarHovered = ref(false);
+
+/**
+ * 头部「切换到手机版」入口是否给：**只在浏览器（web 服务）里给**（#547）。
+ *
+ * 设备切换全靠后端 Tornado 的 `/` 分流：点 `/?view=mobile` → 后端写 `tg_view` Cookie 再 302 回干净 `/`。
+ * Tauri 桌面壳不经这条路（打包态主窗口是 `WebviewUrl::App("index.html")`，走 tauri 资源协议），
+ * 点它切不了端，留着就是一个点了没反应的按钮。
+ *
+ * 判据与全仓一致用 `isTauri()`（`utils/platform.ts`，`main.ts` / `desktopLog.ts` / `TopBarUtilityGroup.vue` 同口径），
+ * 不另造开关：桌面端与浏览器端唯一客观的差异就是这个运行时标记。用 `computed` 而非 setup 常量，
+ * 挂载前后标记变化都能跟上（测试亦依赖这点）。
+ */
+const showDeviceSwitch = computed(() => !isTauri());
 
 const navItems = useSettingsNavItems();
 const {
@@ -89,16 +100,6 @@ function updateSettingsScrollbarHover(event: PointerEvent): void {
 function clearSettingsScrollbarHover(): void {
   settingsScrollbarHovered.value = false;
 }
-
-onMounted(() => {
-  getAgents()
-    .then((result) => {
-      agents.value = result;
-    })
-    .catch((error) => {
-      console.error(error);
-    });
-});
 </script>
 
 <template>
@@ -122,7 +123,9 @@ onMounted(() => {
           </div>
         </div>
       </div>
-      <button type="button" class="secondary-button" @click="goBack">{{ topbarBackLabel }}</button>
+      <div class="settings-head-actions">
+        <button type="button" class="secondary-button" @click="goBack">{{ topbarBackLabel }}</button>
+      </div>
     </header>
 
     <div class="settings-layout">
@@ -130,7 +133,20 @@ onMounted(() => {
         :items="navItems"
         :active-id="currentSectionId"
         @select="openSection"
-      />
+      >
+        <template v-if="showDeviceSwitch" #footer>
+          <!-- #543 手动设备切换（方案 §4.2）：普通 `<a>` 整页导航，由后端 `/?view=mobile`
+               写 `tg_view` Cookie 后 302 回干净 `/`，不依赖客户端脚本。
+               #547：Tauri 壳不经后端 `/` 分流，切不动，故只在浏览器形态渲染。 -->
+          <a class="settings-device-switch" href="/?view=mobile">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <rect x="6" y="2" width="12" height="20" rx="2.5" />
+              <line x1="11" y1="18" x2="13" y2="18" stroke-linecap="round" />
+            </svg>
+            <span>{{ t('settings.deviceSwitch.toMobile') }}</span>
+          </a>
+        </template>
+      </SettingsNavSidebar>
 
       <main
         ref="settingsMainRef"

@@ -12,12 +12,13 @@
  * - 弹窗 → 页内分区（上传表单、预览区都在同一滚动流里，返回键不会被模态层挡住）；
  * - 拖拽区 → `<input type="file" multiple>`（手机没有拖拽语义，硬留一个「拖拽到此处」只会误导）。
  *
- * 纯规则与安全基线**全部复用 PC 模块**，不重写一套：
- * - `components/settings/resourcePreview.ts`：`resolvePreviewKind` / `resolveEffectiveKind` /
- *   `isSourceOnlyKind` / `formatBytes`。文本一律按源码 `<pre>` 展示、永不 innerHTML；
- *   PDF 必须由回包 `Content-Type` 自证，否则降级（同源 blob 进 `<iframe>` 是可执行面）。
- * - `components/settings/resourceUploadRules.ts`：`validateSelectedFiles`（空文件 / 超 50MB 预校验）、
- *   `buildResourcePath`（以 `/` 结尾按目录前缀；多文件一律按前缀）。
+ * 上传与预览的**状态机不再由本文件实现**，而是复用跨端 composable（与 PC 同一份）：
+ * - `composables/settings/useResourceUpload.ts`：去重入队、空文件 / 超 50MB 预校验、
+ *   逐条顺序上传与失败明细（纯规则取自 `components/settings/resourceUploadRules.ts`）。
+ * - `composables/settings/useResourcePreview.ts`：鉴权拉流、回包类型矫正、文本切片、
+ *   `ObjectURL` 生命周期、下载（纯规则取自 `components/settings/resourcePreview.ts`）。
+ *   文本一律按源码 `<pre>` 展示、永不 innerHTML；PDF 必须由回包 `Content-Type` 自证，
+ *   否则降级（同源 blob 进 `<iframe>` 是可执行面）。
  *
  * 与 PC 的**一处有意差异**：PC 筛选是 300ms 防抖（每敲一个字都可能发请求）；手机端改为
  * `change`（输入框失焦 / 回车，下拉选中即触发）+ 显式「刷新」。理由：移动网络下按键级请求
@@ -28,25 +29,19 @@ import { useI18n } from 'vue-i18n';
 import {
   deleteResource,
   fetchResourceContent,
-  getAgentsByTeamId,
-  listResources,
   uploadResource,
   type ResourceItem,
 } from '../../../../api';
-import type { AgentInfo } from '../../../../types';
+import {
+  formatResourceTimestamp as formatTimestamp,
+  RESOURCE_MIME_FILTER_DEFS,
+  resourceFileNameOf as fileNameOf,
+  useResourcesList,
+} from '../../../../composables/settings/useResourcesList';
 import { loadTeams, preferredTeamId, setPreferredTeamId, teams as teamStoreTeams } from '../../../../teamStore';
-import {
-  formatBytes,
-  isSourceOnlyKind,
-  resolveEffectiveKind,
-  resolvePreviewKind,
-  type ResourcePreviewKind,
-} from '../../../../components/settings/resourcePreview';
-import {
-  buildResourcePath,
-  MAX_RESOURCE_SIZE_MB,
-  validateSelectedFiles,
-} from '../../../../components/settings/resourceUploadRules';
+import { formatBytes } from '../../../../components/settings/resourcePreview';
+import { useResourcePreview } from '../../../../composables/settings/useResourcePreview';
+import { useResourceUpload } from '../../../../composables/settings/useResourceUpload';
 import SettingsCheckPicker, { type CheckPickerOption } from '../SettingsCheckPicker.vue';
 import SettingsSection from '../SettingsSection.vue';
 
@@ -56,69 +51,100 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-/** 与 PC 同值（`ResourcesSettingsSection.PAGE_SIZE`）：一页 50 条，够手机滚很久。 */
-const PAGE_SIZE = 50;
-/** 文本预览上限，与 PC `ResourcePreviewModal.MAX_TEXT_PREVIEW_BYTES` 同值。 */
-const MAX_TEXT_PREVIEW_BYTES = 512 * 1024;
-
-const MIME_FILTERS = computed(() => [
-  { value: '', label: t('settings.resources.mimeAll') },
-  { value: 'image/', label: t('settings.resources.mimeImage') },
-  { value: 'text/', label: t('settings.resources.mimeText') },
-  { value: 'application/pdf', label: t('settings.resources.mimePdf') },
-]);
-
-const maxSizeLabel = `${MAX_RESOURCE_SIZE_MB} MB`;
+const MIME_FILTERS = computed(() =>
+  RESOURCE_MIME_FILTER_DEFS.map((option) => ({
+    value: option.value,
+    label: t(option.labelKey),
+  })),
+);
 
 const teams = teamStoreTeams;
-const selectedTeamId = ref<number | null>(null);
-const agents = ref<AgentInfo[]>([]);
-
-const items = ref<ResourceItem[]>([]);
-const total = ref<number | null>(null);
-const hasMore = ref(false);
-const isLoading = ref(false);
-const listError = ref('');
+const {
+  selectedTeamId,
+  agents,
+  items,
+  hasMore,
+  isLoading,
+  errorMessage: listError,
+  prefixFilter,
+  mimeFilter,
+  creatorFilter,
+  keywordFilter,
+  hasFilters,
+  totalLabel,
+  creatorLabel,
+  loadAgents,
+  loadResources,
+  clearFilters,
+} = useResourcesList({
+  t: (key, params) => t(key, params ?? {}),
+});
 
 const filtersOpen = ref(false);
-const prefixFilter = ref('');
-const mimeFilter = ref('');
-const creatorFilter = ref('');
-const keywordFilter = ref('');
-
 const pendingDeleteId = ref<number | null>(null);
 
-// ── 上传（多文件，逐条结果，与 PC `ResourceUploadDialog` 同语义）──
+// ── 上传（多文件，逐条结果）：状态机来自跨端 `useResourceUpload`，与 PC `ResourceUploadDialog` 同一份 ──
+const {
+  files: uploadFiles,
+  resourcePath: uploadPath,
+  description: uploadDescription,
+  isUploading: uploadBusy,
+  currentIndex: uploadCurrent,
+  total: uploadTotal,
+  successCount: uploadSuccess,
+  failures: uploadFailures,
+  maxSizeLabel,
+  issues: uploadIssues,
+  blockingIssue: uploadBlockingIssue,
+  canUpload: canUploadFiles,
+  issueMessage,
+  addFiles: addUploadFiles,
+  removeFile: removeUploadFile,
+  reset: resetUploadForm,
+  startUpload,
+} = useResourceUpload({
+  teamId: () => selectedTeamId.value,
+  // 显式传本侧的请求引用，保持既有单测 `vi.mock('../../api')` 继续生效。
+  upload: uploadResource,
+  t: (key, params) => t(key, params ?? {}),
+  onUploaded: () => loadResources(),
+});
+
 const uploadOpen = ref(false);
-const uploadFiles = ref<File[]>([]);
-const uploadPath = ref('');
-const uploadDescription = ref('');
-const uploadBusy = ref(false);
-const uploadCurrent = ref(0);
-const uploadTotal = ref(0);
-const uploadSuccess = ref(0);
-const uploadFailures = ref<Array<{ fileName: string; message: string }>>([]);
+/** 模板沿用既有命名，语义来自 `useResourceUpload.canUpload`。 */
+const canUpload = canUploadFiles;
 
-// ── 预览 ──
-const previewTarget = ref<ResourceItem | null>(null);
-const previewKind = ref<ResourcePreviewKind>('download');
-const previewContentType = ref('');
-const previewServerFileName = ref('');
-const previewText = ref('');
-const previewTextTruncated = ref(false);
-const previewObjectUrl = ref('');
-const previewLoading = ref(false);
-const previewError = ref('');
-const previewFailedFetch = ref(false);
-
-const agentNamesById = computed(() => {
-  const map = new Map<number, string>();
-  for (const agent of agents.value) {
-    if (typeof agent.id === 'number') {
-      map.set(agent.id, agent.name);
+// ── 预览：控制器来自跨端 `useResourcePreview`，与 PC `ResourcePreviewModal` 同一份 ──
+const {
+  target: previewTarget,
+  kind: previewKind,
+  contentType: previewContentType,
+  serverFileName: previewServerFileName,
+  textContent: previewText,
+  textTruncated: previewTextTruncated,
+  objectUrl: previewObjectUrl,
+  isLoading: previewLoading,
+  errorMessage: previewError,
+  failedFetch: previewFailedFetch,
+  fileName: previewFileName,
+  sourceOnlyHint: previewSourceOnly,
+  open: openPreviewContent,
+  close: closePreview,
+  download: downloadViaBlob,
+  handleImageError,
+  releaseObjectUrl: releasePreviewObjectUrl,
+} = useResourcePreview({
+  t: (key, params) => t(key, params ?? {}),
+  fetchContent: fetchResourceContent,
+  // 手机端原本就没有「拉流失败再弹 toast」这一层（只有内容区红字），
+  // 这里按来源区分，保持提示条数与改前一致。
+  dedupeFailureNotice: false,
+  notifyFailure: (phase, reason) => {
+    if (phase === 'preview-fetch') {
+      return;
     }
-  }
-  return map;
+    emit('notify', phase === 'image' ? t('settings.resources.previewErrorTitle') : reason, 'error');
+  },
 });
 
 const teamSelectValue = computed(() => (selectedTeamId.value === null ? '' : String(selectedTeamId.value)));
@@ -149,126 +175,8 @@ const creatorPickerOptions = computed<CheckPickerOption[]>(() => [
   })),
 ]);
 
-const hasFilters = computed(
-  () => Boolean(prefixFilter.value || mimeFilter.value || creatorFilter.value || keywordFilter.value),
-);
-
-const totalLabel = computed(() => (
-  total.value === null
-    ? t('settings.resources.loadedCount', { count: items.value.length })
-    : t('settings.resources.totalCount', { count: total.value })
-));
-
-const uploadIssues = computed(() => validateSelectedFiles(uploadFiles.value));
-const uploadBlockingIssue = computed(
-  () => uploadIssues.value.find((issue) => issue.code === 'too-large') ?? null,
-);
-const canUpload = computed(() => Boolean(
-  selectedTeamId.value !== null
-  && uploadFiles.value.length > 0
-  && !uploadBusy.value
-  && !uploadBlockingIssue.value,
-));
-
-const previewFileName = computed(() => {
-  const fallback = (previewTarget.value?.resource_path ?? '').split('/').pop() ?? '';
-  return previewServerFileName.value || fallback;
-});
-
-const previewSourceOnly = computed(() => {
-  const resource = previewTarget.value;
-  if (!resource) {
-    return false;
-  }
-  return isSourceOnlyKind(previewContentType.value || resource.mime_type, resource.resource_path);
-});
-
-function fileNameOf(resourcePath: string): string {
-  return resourcePath.split('/').pop() || resourcePath;
-}
-
-function formatTimestamp(value: string): string {
-  if (!value) {
-    return '-';
-  }
-  // 与 PC 同一口径：后端给 ISO 串，展示到秒即可，不做时区换算（`replace('T',' ')` + 截 19 位）。
-  return value.replace('T', ' ').slice(0, 19);
-}
-
-function creatorLabel(creatorId: number): string {
-  if (creatorId === -1) {
-    return t('settings.resources.creatorOperator');
-  }
-  return agentNamesById.value.get(creatorId) ?? t('settings.resources.creatorUnknown', { id: creatorId });
-}
-
-/**
- * 预校验问题的文案。
- *
- * 注意这里**没有照抄 PC**：PC `ResourceUploadDialog.issueMessage()` 把 `name` 传成了
- * `issue.detail`，而 `uploadTooLarge` 的模板是「「{name}」（{detail}）超过单文件上限 {max}」，
- * PC 又没传 `detail` ⇒ 超限时渲染成「「60.0 MB」（）超过单文件上限 50 MB。」（文件名丢了、
- * 括号空着）。手机端按模板原意传全三样，超限提示才能指认是哪个文件。
- */
-function issueMessage(issue: { code: 'empty' | 'too-large'; fileName: string; detail: string }): string {
-  return issue.code === 'empty'
-    ? t('settings.resources.uploadEmptyFile', { name: issue.fileName })
-    : t('settings.resources.uploadTooLarge', {
-      name: issue.fileName,
-      detail: issue.detail,
-      max: maxSizeLabel,
-    });
-}
-
 function reasonOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : '';
-}
-
-async function loadAgents(teamId: number): Promise<void> {
-  try {
-    agents.value = await getAgentsByTeamId(teamId);
-  } catch (error) {
-    // 来源列只是展示优化：拉不到成员列表时降级成「成员 #ID」，不影响资源功能（PC 同）。
-    console.error('[mobile][settings] load agents for resources failed', error);
-    agents.value = [];
-  }
-}
-
-async function loadResources(options: { append?: boolean } = {}): Promise<void> {
-  const teamId = selectedTeamId.value;
-  if (teamId === null) {
-    items.value = [];
-    total.value = null;
-    hasMore.value = false;
-    return;
-  }
-
-  const append = options.append === true;
-  isLoading.value = true;
-  listError.value = '';
-  try {
-    const result = await listResources(teamId, {
-      prefix: prefixFilter.value.trim() || undefined,
-      mimeType: mimeFilter.value || undefined,
-      creatorId: creatorFilter.value === '' ? null : Number(creatorFilter.value),
-      keyword: keywordFilter.value.trim() || undefined,
-      limit: PAGE_SIZE,
-      offset: append ? items.value.length : 0,
-    });
-    items.value = append ? [...items.value, ...result.items] : result.items;
-    total.value = result.total;
-    hasMore.value = result.hasMore;
-  } catch (error) {
-    console.error('[mobile][settings] load resources failed', error);
-    if (!append) {
-      items.value = [];
-      total.value = null;
-      hasMore.value = false;
-    }
-    listError.value = reasonOf(error) || t('settings.resources.loadFailed');
-  } finally {
-    isLoading.value = false;
-  }
 }
 
 async function selectTeam(value: string): Promise<void> {
@@ -286,117 +194,28 @@ async function selectTeam(value: string): Promise<void> {
   await loadResources();
 }
 
-function clearFilters(): void {
-  prefixFilter.value = '';
-  mimeFilter.value = '';
-  creatorFilter.value = '';
-  keywordFilter.value = '';
-  void loadResources();
-}
-
 // ── 预览 ──
 
-function releasePreviewObjectUrl(): void {
-  if (previewObjectUrl.value) {
-    URL.revokeObjectURL(previewObjectUrl.value);
-    previewObjectUrl.value = '';
-  }
-}
-
-function resetPreviewState(): void {
-  releasePreviewObjectUrl();
-  previewContentType.value = '';
-  previewServerFileName.value = '';
-  previewText.value = '';
-  previewTextTruncated.value = false;
-  previewLoading.value = false;
-  previewError.value = '';
-  previewFailedFetch.value = false;
-}
-
-function closePreview(): void {
-  resetPreviewState();
-  previewTarget.value = null;
-}
-
+/**
+ * 同一张卡片重复点：不重复拉流（否则前一个 ObjectURL 会被顶掉、图片闪一下）。
+ * 这条幂等约定属于手机端的点按交互，控制器本体不做。
+ */
 async function openPreview(resource: ResourceItem): Promise<void> {
-  // 同一张卡片重复点：不重复拉流（否则前一个 ObjectURL 会被顶掉、图片闪一下）
   if (previewTarget.value?.id === resource.id && resource.team_id === selectedTeamId.value) {
     return;
   }
-  resetPreviewState();
-  previewTarget.value = resource;
-  previewKind.value = resolvePreviewKind(resource.mime_type, resource.resource_path);
-  if (previewKind.value === 'download') {
-    // 不可预览类型不预拉内容：用户点「下载」时才取流，避免白拉一次几十 MB（PC 同）。
-    return;
-  }
-
-  const teamId = selectedTeamId.value;
-  if (teamId === null) {
-    return;
-  }
-
-  previewLoading.value = true;
-  try {
-    const content = await fetchResourceContent(teamId, resource.id, { suppressGlobalError: true });
-    previewContentType.value = content.contentType || resource.mime_type;
-    previewServerFileName.value = content.fileName;
-
-    // 初判只看元数据，回包类型才是 blob 的真实类型：pdf 必须由回包自证，否则降级。
-    previewKind.value = resolveEffectiveKind(previewKind.value, content.contentType);
-
-    if (previewKind.value === 'text') {
-      const slice = content.blob.size > MAX_TEXT_PREVIEW_BYTES
-        ? content.blob.slice(0, MAX_TEXT_PREVIEW_BYTES)
-        : content.blob;
-      previewText.value = await slice.text();
-      previewTextTruncated.value = content.blob.size > MAX_TEXT_PREVIEW_BYTES;
-      return;
-    }
-
-    if (previewKind.value === 'image' || previewKind.value === 'pdf') {
-      previewObjectUrl.value = URL.createObjectURL(content.blob);
-    }
-  } catch (error) {
-    console.error('[mobile][settings] fetch resource content failed', error);
-    previewFailedFetch.value = true;
-    previewError.value = reasonOf(error) || t('settings.resources.previewFailed');
-  } finally {
-    previewLoading.value = false;
-  }
-}
-
-function handleImageError(): void {
-  previewError.value = t('settings.resources.previewFailed');
-  emit('notify', t('settings.resources.previewErrorTitle'), 'error');
+  await openPreviewContent(resource, selectedTeamId.value);
 }
 
 /**
  * 下载走同一个鉴权 blob 通道（`requestBlob` 已带 token），`<a download>` 只指向 `blob:`，
- * 绝不指向后端地址——直连会把 token 拼进 URL。
+ * 绝不指向后端地址——直连会把 token 拼进 URL。实现与 PC 同一份（`useResourcePreview`）。
  */
 async function downloadResource(resource: ResourceItem | null): Promise<void> {
-  const teamId = selectedTeamId.value;
-  if (!resource || teamId === null) {
+  if (!resource) {
     return;
   }
-  try {
-    const content = await fetchResourceContent(teamId, resource.id, { suppressGlobalError: true });
-    const url = URL.createObjectURL(content.blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = content.fileName || fileNameOf(resource.resource_path);
-    anchor.style.display = 'none';
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    // 桌面壳是 WebKit 且下载交接异步，同步 revoke 有把下载取消掉的风险（PC 同处理）。
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  } catch (error) {
-    console.error('[mobile][settings] download resource failed', error);
-    emit('notify', reasonOf(error) || t('settings.resources.downloadFailed'), 'error');
-  }
+  await downloadViaBlob();
 }
 
 async function copyResourceId(resource: ResourceItem): Promise<void> {
@@ -433,85 +252,30 @@ async function confirmDelete(): Promise<void> {
 
 // ── 上传 ──
 
-function addFiles(incoming: File[]): void {
-  const existing = new Set(uploadFiles.value.map((file) => `${file.name}:${file.size}`));
-  for (const file of incoming) {
-    const key = `${file.name}:${file.size}`;
-    if (!existing.has(key)) {
-      uploadFiles.value.push(file);
-      existing.add(key);
-    }
-  }
-}
-
+/** 手机端只有 `<input type="file">`（没有拖拽语义），入队规则在 `useResourceUpload` 里。 */
 function onFileChange(event: Event): void {
   const input = event.target as HTMLInputElement;
-  addFiles(Array.from(input.files ?? []));
+  addUploadFiles(Array.from(input.files ?? []));
   // 清空 value，否则再选同一个文件不触发 change（PC 同）
   input.value = '';
 }
 
-function removeUploadFile(index: number): void {
-  uploadFiles.value.splice(index, 1);
-}
-
-function resetUploadForm(): void {
-  uploadFiles.value = [];
-  uploadPath.value = '';
-  uploadDescription.value = '';
-  uploadCurrent.value = 0;
-  uploadTotal.value = 0;
-  uploadSuccess.value = 0;
-  uploadFailures.value = [];
-}
-
+/**
+ * 提交上传：逐条上传与失败明细由 `useResourceUpload` 完成，这里只做手机端的结果处理
+ * ——成功时弹一条汇总（列表刷新由 `onUploaded` 回调触发），全成功则收起表单。
+ */
 async function submitUpload(): Promise<void> {
-  const teamId = selectedTeamId.value;
-  if (teamId === null || !canUpload.value) {
+  const summary = await startUpload();
+  if (!summary) {
     return;
   }
-
-  const multiple = uploadFiles.value.length > 1;
-  uploadFailures.value = [];
-  uploadSuccess.value = 0;
-
-  // 空文件不提交，但要在结果里出现（否则用户以为漏处理了）
-  for (const issue of uploadIssues.value.filter((entry) => entry.code === 'empty')) {
-    uploadFailures.value.push({ fileName: issue.fileName, message: issueMessage(issue) });
-  }
-
-  const uploadable = uploadFiles.value.filter((file) => file.size > 0);
-  uploadBusy.value = true;
-  uploadTotal.value = uploadable.length;
-  uploadCurrent.value = 0;
-
-  for (const [index, file] of uploadable.entries()) {
-    uploadCurrent.value = index + 1;
-    try {
-      await uploadResource(teamId, {
-        file,
-        resourcePath: buildResourcePath(uploadPath.value, file.name, multiple),
-        description: uploadDescription.value,
-      });
-      uploadSuccess.value += 1;
-    } catch (error) {
-      console.error('[mobile][settings] upload resource failed', error);
-      uploadFailures.value.push({
-        fileName: file.name,
-        message: reasonOf(error) || t('settings.resources.uploadFailed'),
-      });
-    }
-  }
-
-  uploadBusy.value = false;
-  if (uploadSuccess.value > 0) {
+  if (summary.success > 0) {
     emit('notify', t('settings.resources.uploadSummary', {
-      success: uploadSuccess.value,
-      failed: uploadFailures.value.length,
+      success: summary.success,
+      failed: summary.failed,
     }));
-    await loadResources();
   }
-  if (uploadFailures.value.length === 0) {
+  if (summary.failed === 0) {
     resetUploadForm();
     uploadOpen.value = false;
   }
@@ -539,6 +303,24 @@ onBeforeUnmount(() => {
 });
 
 const picker = ref<'team' | 'mime' | 'creator' | null>(null);
+
+function handleBack(): boolean {
+  if (previewTarget.value) {
+    closePreview();
+    return true;
+  }
+  if (picker.value) {
+    picker.value = null;
+    return true;
+  }
+  if (uploadOpen.value && !uploadBusy.value) {
+    uploadOpen.value = false;
+    return true;
+  }
+  return false;
+}
+
+defineExpose({ handleBack });
 
 const selectedTeamName = computed(() => {
   const found = teams.value.find((team) => String(team.id) === teamSelectValue.value);

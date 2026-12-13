@@ -50,6 +50,10 @@ const navEntries = computed(() =>
         </button>
       </template>
     </nav>
+
+    <div v-if="$slots.footer" class="sidebar-footer">
+      <slot name="footer" />
+    </div>
   </aside>
 </template>
 
@@ -57,14 +61,18 @@ const navEntries = computed(() =>
 .settings-sidebar {
   min-height: 0;
   height: 100%;
-  padding: 10px 18px 0 0;
+  padding: 10px 18px 12px 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
   border-right: 1px solid var(--divider);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .sidebar-head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -78,9 +86,16 @@ const navEntries = computed(() =>
 }
 
 .settings-nav {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.sidebar-footer {
+  flex-shrink: 0;
+  margin-top: auto;
+  padding: 12px 4px 0;
 }
 
 .nav-group-label {
@@ -108,14 +123,14 @@ const navEntries = computed(() =>
 .nav-link strong {
   display: block;
   color: var(--text-strong);
-  font-size: 0.82rem;
+  font-size: 0.88rem;
 }
 
 .nav-link span {
   display: block;
   margin-top: 2px;
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.76rem;
 }
 
 .nav-link:hover {

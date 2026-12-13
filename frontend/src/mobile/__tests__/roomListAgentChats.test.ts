@@ -27,6 +27,9 @@ const STORAGE_KEY = 'console-show-agent-chats';
 
 vi.mock('../../realtime/runtimeActions', () => ({
   loadTeamRooms: vi.fn(async () => []),
+  // #553：列表页为了让角色星标拿到 `isMainBot` / `isDepartmentLeader`，会在 teamId 变化时拉一次组织树。
+  // 本文件只关心「隐藏 Agent 间对话」的行为，组织树给空实现即可（不影响被断言的那些判据）。
+  loadDeptTree: vi.fn(async () => null),
 }));
 
 vi.mock('../composables/useMobileRuntime', async () => {
@@ -61,10 +64,11 @@ vi.mock('../../teamStore', () => ({
 
 function makeRoom(overrides: Partial<RoomState> = {}): RoomState {
   const roomId = overrides.room_id ?? 1;
+  const defaultName = overrides.room_name ?? `房间 ${roomId}`;
   return {
     room_id: roomId,
     room_name: `room-${roomId}`,
-    i18n: { display_name: { 'zh-CN': `房间 ${roomId}` } },
+    i18n: { display_name: { 'zh-CN': defaultName } },
     room_type: 'group',
     state: 'IDLE',
     need_scheduling: false,
@@ -280,5 +284,31 @@ describe('#513 开关行为：开启隐藏 / 关闭恢复', () => {
     expect(after).toEqual(keptBefore);
     // 未读数没被这次过滤改写：human-a 仍带 2。
     expect(after.join(' ')).toContain('2');
+  });
+
+  it('隐藏 Agent 间对话时，底部消息 tab 角标不再计入隐藏房间的未读数，且与开关实时同步', async () => {
+    clearRuntimeStore();
+    seedTeamAgents(TEAM_ID, [makeAgent(3, '小马哥'), makeAgent(4, '阿张'), makeAgent(5, '小美')]);
+    seedTeamRooms(TEAM_ID, [
+      { ...humanRoomA, unread: 2 },
+      { ...agentRoomX, unread: 120 },
+    ]);
+
+    const { wrapper: page } = mountPage();
+    const { wrapper: bar } = mountBar();
+    await nextTick();
+
+    // 默认不隐藏：2 + 120 = 122 → 显示 99+
+    expect(bar.find('.mx-tabbar__badge').text()).toBe('99+');
+
+    // 点列表页顶部开关隐藏 Agent 间对话：仅剩 humanRoomA 的 2 条未读
+    await toggleButton(page).trigger('click');
+    await nextTick();
+    expect(bar.find('.mx-tabbar__badge').text()).toBe('2');
+
+    // 再点一次恢复显示：回到 99+
+    await toggleButton(page).trigger('click');
+    await nextTick();
+    expect(bar.find('.mx-tabbar__badge').text()).toBe('99+');
   });
 });

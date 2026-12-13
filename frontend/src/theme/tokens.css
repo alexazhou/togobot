@@ -1,9 +1,8 @@
 :root {
-  font-family: "IBM Plex Sans", "Noto Sans SC", sans-serif;
+  font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  /* 1x 非 Retina 屏用 500 (Medium) 避免 14px 黑体多横字笔画粘连；2x Retina 屏下方媒体查询恢复为 600 */
+  --font-weight-strong: 500;
 
   /* Theme schema */
   /* Page-level background and ambient color anchors. */
@@ -171,8 +170,8 @@
 
   /* Text hierarchy from primary content to helper copy. */
   --text-primary: #213244;
-  --text-secondary: #72859b;
-  --text-tertiary: #8ba0b7;
+  --text-secondary: #51647a;
+  --text-tertiary: #6a7d93;
   --text-on-accent: #fbfbfb;
 
   /* Shared border strengths for cards, inputs, and separators. */
@@ -313,4 +312,30 @@
   --markdown-inline-code-bg-default: #eef2f5;
   --markdown-table-header-bg-default: #f8fbfe;
   --surface-activity-item-active: #f7fbff;
+}
+
+/* 所有屏幕统一灰度抗锯齿：macOS 10.14+ 已无亚像素渲染，默认 auto 会触发 CoreText 笔画加粗，
+   在 1x 非 Retina 屏上表现为字体发粗、发糊 */
+:root {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 仅高分屏（Retina >= 2x）启用 optimizeLegibility 与 600 字重；1x 屏保持 500 字重避免笔画粘连 */
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 2dppx) {
+  :root {
+    text-rendering: optimizeLegibility;
+    --font-weight-strong: 600;
+  }
+}
+
+strong,
+b,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-weight: var(--font-weight-strong, 600);
 }

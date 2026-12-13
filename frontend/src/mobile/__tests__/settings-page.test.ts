@@ -118,6 +118,7 @@ vi.mock('../composables/useMobileTheme', () => ({
 }));
 
 const MobileSettingsPage = (await import('../pages/MobileSettingsPage.vue')).default;
+const SettingsRow = (await import('../components/settings/SettingsRow.vue')).default;
 
 function team(id: number, name: string, enabled = true): TeamSummary {
   return {
@@ -135,10 +136,10 @@ function team(id: number, name: string, enabled = true): TeamSummary {
 
 /** 用真实 locale 文件挂载：既测页面行为，也顺带验证 `settings.*` 文案键真的落盘了
  *  （缺键时 vue-i18n 会回落成原始 key，断言会失败）。 */
-function makeI18n() {
+function makeI18n(locale: 'zh-CN' | 'en' = 'zh-CN') {
   return createI18n({
     legacy: false,
-    locale: 'zh-CN',
+    locale,
     fallbackLocale: 'zh-CN',
     messages: { 'zh-CN': zhCN, en },
   });
@@ -225,6 +226,8 @@ describe('mobile/pages/MobileSettingsPage · 结构与行式入口（标准 1/4�
       '高级设置',
       '账号',
       '软件版本',
+      // #543：设备切换入口（`<a href="/?view=pc">`，系统分组最后一行）
+      '切换到电脑版',
     ]);
   });
 
@@ -235,19 +238,26 @@ describe('mobile/pages/MobileSettingsPage · 结构与行式入口（标准 1/4�
     const rows = wrapper.findAll('.mx-set-row');
     const chevronCount = rows.filter((row) => row.find('.mx-set-row__chevron').exists()).length;
     // 可点：主题、语言、大模型服务管理、三方服务集成、MCP 服务、团队管理、角色管理、
-    //   技能管理、资源管理、用量统计、系统维护、高级设置、账号；不可点：模型服务（只读状态行）、软件版本
-    expect(chevronCount).toBe(13);
+    //   技能管理、资源管理、用量统计、系统维护、高级设置、账号，
+    //   以及 #543 的设备切换入口（`<a>`，整页导航）；不可点：模型服务（只读状态行）、软件版本
+    expect(chevronCount).toBe(14);
 
-    // 反过来也钉一次：**每一行要么是 button + 箭头，要么是 div + 无箭头**，
-    // 不存在「长得能点但点了没反应」的第三种形态（#507 口径）。
+    // 反过来也钉一次：**每一行要么是可点形态（button 或 #543 的整页链接 a）+ 箭头，
+    // 要么是不可点形态（div）+ 无箭头**，不存在「长得能点但点了没反应」的第四种形态（#507 口径）。
     for (const row of rows) {
       const hasChevron = row.find('.mx-set-row__chevron').exists();
-      const isButton = row.element.tagName === 'BUTTON';
-      expect(hasChevron).toBe(isButton);
+      const tag = row.element.tagName;
+      const clickable = tag === 'BUTTON' || tag === 'A';
+      expect(hasChevron).toBe(clickable);
+      // `<a>` 只允许出现在整页导航行上（必须有 href，否则就是个点了没反应的假链接）
+      if (tag === 'A') {
+        expect(row.attributes('href')).toBeTruthy();
+      }
     }
 
     const versionRow = rows.find((row) => row.text().includes('软件版本'));
     expect(versionRow?.element.tagName).not.toBe('BUTTON');
+    expect(versionRow?.element.tagName).not.toBe('A');
     expect(versionRow?.find('.mx-set-row__chevron').exists()).toBe(false);
 
     // 注意：标签要**精确**匹配。`大模型服务管理` 也含「模型服务」子串，
@@ -870,5 +880,49 @@ describe('mobile/pages/MobileSettingsPage · #512 主题预设（对齐 PC appea
 
     expect(lightTheme.value).toBe('light-white');
     expect(wrapper.find('.mx-set-toast').text()).toContain('403');
+  });
+});
+
+/**
+ * #543 设备切换入口（方案 §4.2）。
+ *
+ * 判据着力点不是「有个按钮」而是**它必须是真链接**：
+ * 1. 渲染成 `<a href="/?view=pc">` —— 手写 `router.push`/`location.assign` 都不行，
+ *    PWA standalone（无地址栏）里要能用，且后端 `?view=` 分流是整页请求；
+ * 2. 点了不发 `select`（不拦截），否则页面会当成「打开二级层」把它吃掉；
+ * 3. 文案两种语言都能解析（vue-i18n 缺 key 只会原样渲染 key，肉眼很容易当成设计如此）。
+ */
+describe('mobile/pages/MobileSettingsPage · #543 设备切换入口', () => {
+  it('系统分组里是普通 `<a href="/?view=pc">`，不是 button', () => {
+    const { wrapper } = mountPage();
+    const link = wrapper.find('a[href="/?view=pc"]');
+
+    expect(link.exists()).toBe(true);
+    expect(link.element.tagName).toBe('A');
+    expect(link.text()).toContain('切换到电脑版');
+    // 有 href 就不该带 button 的语义属性
+    expect(link.attributes('type')).toBeUndefined();
+    expect(link.attributes('disabled')).toBeUndefined();
+  });
+
+  it('英文界面同样有文案（不是把 key 原样渲染出来）', () => {
+    const i18n = makeI18n('en');
+    const wrapper = mount(MobileSettingsPage, { global: { plugins: [i18n] } });
+    const link = wrapper.find('a[href="/?view=pc"]');
+
+    expect(link.exists()).toBe(true);
+    expect(link.text()).toContain('Switch to desktop');
+    expect(link.text()).not.toContain('settings.deviceSwitch');
+  });
+
+  it('`SettingsRow` 拿到 href 时不 emit select（点击留给浏览器导航）', async () => {
+    const wrapper = mount(SettingsRow, {
+      props: { href: '/?view=pc', icon: 'system', label: '切换到电脑版' },
+    });
+
+    expect(wrapper.element.tagName).toBe('A');
+    expect(wrapper.attributes('href')).toBe('/?view=pc');
+    await wrapper.trigger('click');
+    expect(wrapper.emitted('select')).toBeUndefined();
   });
 });

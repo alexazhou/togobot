@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import '../theme/legacy-aliases.css';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
-import { connectionState } from '../appUiState';
 import AgentActivityDialog from '../components/agent/AgentActivityDialog.vue';
 import ConsoleAgentListPanel from '../components/console/ConsoleAgentListPanel.vue';
 import ConsoleChatPanel from '../components/console/ConsoleChatPanel.vue';
 import ConsoleRoomListPanel from '../components/console/ConsoleRoomListPanel.vue';
 import ConsoleSidebarPanel from '../components/console/ConsoleSidebarPanel.vue';
-import ConsoleTaskTreePanel from '../components/console/ConsoleTaskTreePanel.vue';
+import ConsoleTaskBoardView from '../components/console/tasks/ConsoleTaskBoardView.vue';
 import CreateRoomDialog from '../components/console/CreateRoomDialog.vue';
 import { useAgentActivityDialogState } from '../composables/useAgentActivityDialogState';
 import { useConsoleRuntimeState } from '../composables/useConsoleRuntimeState';
+import { useWsReconnectRefresh } from '../composables/useRoomChatController';
 import { loadDeptTree, loadRoleTemplates } from '../realtime/runtimeActions';
 import { getAgentControlRoom } from '../api';
 import { useDeptTree, useRoleTemplates } from '../realtime/selectors';
@@ -54,6 +54,41 @@ const currentTeamLabel = computed(() => (
   currentTeam.value ? displayName(currentTeam.value) : t('topbar.selectTeam')
 ));
 const currentConsoleView = computed<ConsoleMainView>(() => (route.query.view === 'tasks' ? 'tasks' : 'chat'));
+const isTasksView = computed(() => currentConsoleView.value === 'tasks');
+
+/**
+ * 任务视图全宽展示，聊天面板**不卸载**（`v-show`）：选中房间与消息列表状态都留在原组件里，
+ * 切回对话不需要重新拉一遍。
+ *
+ * 滚动位置单独存取一次：`v-show` 只是 `display: none`，隐藏期间 `scrollTop` 读不到真实值，
+ * 而新消息到达时的 `scrollMessagesToBottom` 也会把隐藏容器写坏 ⇒ 离开前记下偏移，
+ * 回来后写回并**补发一次 `scroll` 事件**，让消息流的「是否跟随最新」重新按真实位置判定
+ * （否则用户明明停在历史中间，回来一有新消息就被拽到底部）。
+ */
+const chatPaneRef = ref<HTMLElement | null>(null);
+let chatStreamScrollTop = 0;
+
+function messageStreamEl(): HTMLElement | null {
+  const el = chatPaneRef.value?.querySelector('.message-stream');
+  return el instanceof HTMLElement ? el : null;
+}
+
+watch(currentConsoleView, async (view, previous) => {
+  if (view === previous) {
+    return;
+  }
+  if (view === 'tasks') {
+    chatStreamScrollTop = messageStreamEl()?.scrollTop ?? 0;
+    return;
+  }
+  await nextTick();
+  const stream = messageStreamEl();
+  if (!stream) {
+    return;
+  }
+  stream.scrollTop = chatStreamScrollTop;
+  stream.dispatchEvent(new Event('scroll'));
+});
 
 async function navigateToRoom(roomId: number, replace = false): Promise<void> {
   const method = replace ? router.replace : router.push;
@@ -252,17 +287,9 @@ watch(
   },
 );
 
-watch(
-  () => connectionState.value,
-  (state, previousState) => {
-    if (
-      !currentTeam.value
-      || state !== 'connected'
-      || previousState === 'connected'
-      || previousState === 'connecting'
-    ) {
-      return;
-    }
+useWsReconnectRefresh(
+  () => Boolean(currentTeam.value),
+  () => {
     refreshAll().catch(console.error);
   },
 );
@@ -290,8 +317,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="workspace-grid" :class="{ 'workspace-grid-mobile': isMobileLayout }">
-    <div v-if="!isMobileLayout" class="left-stack">
+  <div
+    class="workspace-grid"
+    :class="{ 'workspace-grid-mobile': isMobileLayout, 'workspace-grid-tasks': isTasksView }"
+  >
+    <div v-if="!isMobileLayout && !isTasksView" class="left-stack">
       <ConsoleSidebarPanel
         :team-id="teamId"
         :loading="loading"
@@ -302,7 +332,7 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <div class="chat-pane" :class="{ 'chat-pane-mobile': isMobileLayout }">
+    <div ref="chatPaneRef" class="chat-pane" :class="{ 'chat-pane-mobile': isMobileLayout }">
       <div class="chat-pane-shell">
         <section v-if="isMobileLayout" class="mobile-console-bar panel">
           <button type="button" class="mobile-room-chip" @click="openMobileSheet('rooms')">
@@ -345,7 +375,7 @@ onBeforeUnmount(() => {
         </section>
 
         <ConsoleChatPanel
-          v-if="currentConsoleView === 'chat'"
+          v-show="!isTasksView"
           :current-room="currentRoom"
           :agents="agents"
           :dept-tree="deptTree"
@@ -356,6 +386,7 @@ onBeforeUnmount(() => {
           :error-message="errorMessage"
           :reloading-messages="reloadingMessages"
           :team-enabled="currentTeam?.enabled ?? true"
+          :team-id="teamId"
           @update-error="errorMessage = $event"
           @click-agent="openAgent"
           @click-working-agent="openAgent"
@@ -363,10 +394,10 @@ onBeforeUnmount(() => {
           @room-updated="refreshAll().catch(console.error)"
         />
 
-        <ConsoleTaskTreePanel
-          v-else
+        <ConsoleTaskBoardView
+          v-if="isTasksView"
           :team-id="teamId"
-          :active="currentConsoleView === 'tasks'"
+          :active="isTasksView"
           :agents="agents"
           :refresh-token="runtimeRefreshToken"
         />
@@ -456,6 +487,11 @@ onBeforeUnmount(() => {
   min-height: 0;
   height: 100%;
   overflow: hidden;
+}
+
+/* 任务视图：左侧对话列表整列去掉，主区独占（step1 §2「全宽」）。 */
+.workspace-grid-tasks {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .left-stack {

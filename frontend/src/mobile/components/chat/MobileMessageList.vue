@@ -2,7 +2,9 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import ChatMessageItem from './ChatMessageItem.vue';
+import ImageLightbox from '../../../components/chat/ImageLightbox.vue';
 import { buildMessageRows, messageKey } from './messageRows';
+import { resolveSenderAvatarName } from './senderAvatarName';
 import type { MessageInfo } from '../../../types';
 
 /**
@@ -21,11 +23,23 @@ const props = withDefaults(defineProps<{
   loadingHistory?: boolean;
   loadingInitial?: boolean;
   loadError?: string;
+  /** #528：图片附件按 `(teamId, resourceId)` 拉内容；`null` 时只显示占位。 */
+  teamId?: number | null;
+  /**
+   * #535：房间成员的「id → **内部名**（`agent.name`）」表。
+   *
+   * 头像按名字哈希取图（`avatar.ts`），PC 传内部名；手机端原先拿 `sender_display_name`
+   * （展示名）取图 ⇒ 同一个人在两端头像不同。这里由页面把内部名传下来，列表层再交给气泡，
+   * 保证「房间列表 / 消息流 / 成员卡」用的是同一套名字。
+   */
+  memberNames?: ReadonlyArray<{ id: number; name: string }>;
 }>(), {
   hasMoreHistory: false,
   loadingHistory: false,
   loadingInitial: false,
   loadError: '',
+  teamId: null,
+  memberNames: () => [],
 });
 
 const emit = defineEmits<{
@@ -34,6 +48,43 @@ const emit = defineEmits<{
   /** 点某条消息的发送者（头像/名字）→ 交给页面去开该 Agent 的活动卡片（#514）。 */
   openAgent: [agentId: number];
 }>();
+
+/**
+ * #535：`sender_id → 内部名`。头像按名字哈希取图，只有内部名与 PC 一致：
+ * PC 用 `agent.name`，手机端原先用 `sender_display_name`（展示名）⇒ 两端不同图。
+ */
+const memberNameById = computed(() => {
+  const map = new Map<number, string>();
+  for (const member of props.memberNames) {
+    if (typeof member?.id === 'number' && member.name) {
+      map.set(member.id, member.name);
+    }
+  }
+  return map;
+});
+
+/** 与 PC `MessageStream.resolveSenderStableName` 同口径（含 `-1`/`-2` 与查不到时的兜底）。 */
+function avatarNameFor(senderId: number): string {
+  return resolveSenderAvatarName(senderId, memberNameById.value.get(senderId));
+}
+
+/**
+ * #528：全屏预览层放在列表这一层持有 —— 每个气泡各持一份状态会让「滑动切换」
+ * 变成只能在单条消息内部翻页；在这里持有，点任意一张图进入的都是同一层覆盖物。
+ */
+const previewImages = ref<Array<{ url: string; filename: string }>>([]);
+const previewIndex = ref(0);
+const previewOpen = computed(() => previewImages.value.length > 0);
+
+function openImagePreview(index: number, images: Array<{ url: string; filename: string }>): void {
+  previewImages.value = images;
+  previewIndex.value = index;
+}
+
+function closeImagePreview(): void {
+  previewImages.value = [];
+  previewIndex.value = 0;
+}
 
 const { t } = useI18n();
 
@@ -158,9 +209,19 @@ defineExpose({ scrollToBottom, isNearBottom });
         :message="row.message"
         :show-sender="row.showSender"
         :show-avatar="row.showAvatar"
+        :team-id="props.teamId"
+        :avatar-name="avatarNameFor(row.message.sender_id)"
         @open-agent="emit('openAgent', $event)"
+        @open-image="openImagePreview"
       />
     </div>
+
+    <ImageLightbox
+      v-if="previewOpen"
+      :images="previewImages"
+      :start-index="previewIndex"
+      @close="closeImagePreview"
+    />
   </div>
 </template>
 

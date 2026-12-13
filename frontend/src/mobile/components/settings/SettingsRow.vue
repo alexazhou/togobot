@@ -2,10 +2,12 @@
 /**
  * 设置页「行式入口」（#507 对齐参考图）。
  *
- * 一行 = 图标 + 名称 +（当前值）+（右箭头）。两种形态都在这一个组件里：
+ * 一行 = 图标 + 名称 +（当前值）+（右箭头）。三种形态都在这一个组件里：
  * - `interactive`（默认）= 可点，渲染成 `<button>`，右侧带箭头，点开页内二级选择层；
  * - 非交互（如「版本」）= 渲染成 `<div>`，右侧只有值、**不画箭头**——画了箭头就暗示能点进去，
  *   那是树形控件里的谎言。
+ * - 给了 `href`（如设备切换 `/?view=pc`）= 渲染成 `<a>`，走**浏览器整页导航**：这类跳转要
+ *   经过后端分流、且必须在 PWA standalone（无地址栏）里也能用，不能拦成 JS 调用。
  *
  * 组件不发请求、不改状态，只把点击抛给页面，便于单测。
  */
@@ -25,6 +27,11 @@ withDefaults(defineProps<{
   valueTone?: 'normal' | 'muted' | 'danger';
   /** 是否可点（渲染 button + 箭头）。 */
   interactive?: boolean;
+  /**
+   * 整页导航目标（#543）：给了就渲染成 `<a href>`，不拦截点击。
+   * 设备切换必须是真链接——它要经过后端 `?view=` 分流，且在 PWA standalone 里也得能用。
+   */
+  href?: string;
   /** 禁用（可点行但当前不可操作，如切换中）。 */
   disabled?: boolean;
 }>(), {
@@ -32,6 +39,7 @@ withDefaults(defineProps<{
   value: '',
   valueTone: 'muted',
   interactive: true,
+  href: '',
   disabled: false,
 });
 
@@ -46,12 +54,14 @@ function onClick(): void {
 
 <template>
   <component
-    :is="interactive ? 'button' : 'div'"
+    :is="href ? 'a' : interactive ? 'button' : 'div'"
     class="mx-set-row"
-    :class="{ 'mx-set-row--static': !interactive, 'is-disabled': disabled }"
-    :type="interactive ? 'button' : undefined"
-    :disabled="interactive ? disabled : undefined"
-    @click="interactive && onClick()"
+    :class="{ 'mx-set-row--static': !href && !interactive, 'is-disabled': !href && disabled }"
+    :href="href || undefined"
+    :type="!href && interactive ? 'button' : undefined"
+    :disabled="!href && interactive ? disabled : undefined"
+    :data-test="href ? 'settings-row-link' : undefined"
+    @click="!href && interactive && onClick()"
   >
     <SettingsIcon :name="icon" :tone="tone" />
     <span class="mx-set-row__label">{{ label }}</span>
@@ -89,6 +99,7 @@ function onClick(): void {
   font: inherit;
   font-size: 0.94rem;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }

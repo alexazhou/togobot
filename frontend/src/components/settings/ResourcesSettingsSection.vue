@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getAgentsByTeamId } from '../../api/agents';
 import { getTeams } from '../../api/teams';
-import { deleteResource, listResources, type ResourceItem } from '../../api/resources';
+import { deleteResource, type ResourceItem } from '../../api/resources';
 import { showGlobalSuccessToast } from '../../appUiState';
-import type { AgentInfo, TeamSummary } from '../../types';
+import {
+  formatResourceTimestamp as formatTimestamp,
+  RESOURCE_MIME_FILTER_DEFS as MIME_FILTERS,
+  resourceFileNameOf as fileNameOf,
+  useResourcesList,
+} from '../../composables/settings/useResourcesList';
+import type { TeamSummary } from '../../types';
 import ConfirmDialog from '../ui/ConfirmDialog.vue';
 import CustomSelect from '../ui/CustomSelect.vue';
 import SettingsBreadcrumb from './SettingsBreadcrumb.vue';
@@ -24,46 +29,33 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const PAGE_SIZE = 50;
-const FILTER_DEBOUNCE_MS = 300;
-
-const MIME_FILTERS = [
-  { value: '', labelKey: 'settings.resources.mimeAll' },
-  { value: 'image/', labelKey: 'settings.resources.mimeImage' },
-  { value: 'text/', labelKey: 'settings.resources.mimeText' },
-  { value: 'application/pdf', labelKey: 'settings.resources.mimePdf' },
-] as const;
-
 const teams = ref<TeamSummary[]>([]);
-const selectedTeamId = ref<number | null>(null);
-const agents = ref<AgentInfo[]>([]);
 
-const items = ref<ResourceItem[]>([]);
-const total = ref<number | null>(null);
-const hasMore = ref(false);
-const isLoading = ref(false);
-const errorMessage = ref('');
-
-const prefixFilter = ref('');
-const mimeFilter = ref('');
-const creatorFilter = ref('');
-const keywordFilter = ref('');
+const {
+  selectedTeamId,
+  agents,
+  items,
+  hasMore,
+  isLoading,
+  errorMessage,
+  prefixFilter,
+  mimeFilter,
+  creatorFilter,
+  keywordFilter,
+  totalLabel,
+  creatorLabel,
+  describeError,
+  loadAgents,
+  loadResources,
+  scheduleReload,
+  clearFilters,
+} = useResourcesList({
+  t: (key, params) => t(key, params ?? {}),
+});
 
 const uploadOpen = ref(false);
 const previewTarget = ref<ResourceItem | null>(null);
 const deleteTarget = ref<ResourceItem | null>(null);
-
-let filterTimer: ReturnType<typeof setTimeout> | null = null;
-
-const agentNamesById = computed(() => {
-  const map = new Map<number, string>();
-  for (const agent of agents.value) {
-    if (typeof agent.id === 'number') {
-      map.set(agent.id, agent.name);
-    }
-  }
-  return map;
-});
 
 const teamOptions = computed(() => teams.value.map((team) => ({
   value: String(team.id),
@@ -91,37 +83,6 @@ const creatorOptions = computed(() => [
     .map((agent) => ({ value: String(agent.id), label: agent.name })),
 ]);
 
-const totalLabel = computed(() => (
-  total.value === null
-    ? t('settings.resources.loadedCount', { count: items.value.length })
-    : t('settings.resources.totalCount', { count: total.value })
-));
-
-function creatorLabel(creatorId: number): string {
-  if (creatorId === -1) {
-    return t('settings.resources.creatorOperator');
-  }
-  return agentNamesById.value.get(creatorId) ?? t('settings.resources.creatorUnknown', { id: creatorId });
-}
-
-function formatTimestamp(value: string): string {
-  if (!value) {
-    return '-';
-  }
-  return value.replace('T', ' ').slice(0, 19);
-}
-
-function fileNameOf(resourcePath: string): string {
-  return resourcePath.split('/').pop() ?? resourcePath;
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
-  return t('settings.resources.loadFailed');
-}
-
 async function loadTeams(): Promise<void> {
   try {
     const list = await getTeams();
@@ -132,69 +93,6 @@ async function loadTeams(): Promise<void> {
   } catch (error) {
     errorMessage.value = describeError(error);
   }
-}
-
-async function loadAgents(teamId: number): Promise<void> {
-  try {
-    agents.value = await getAgentsByTeamId(teamId);
-  } catch {
-    // 来源列只是展示优化：拉不到成员列表时降级成「#ID」，不影响资源功能。
-    agents.value = [];
-  }
-}
-
-async function loadResources(options: { append?: boolean } = {}): Promise<void> {
-  const teamId = selectedTeamId.value;
-  if (teamId === null) {
-    items.value = [];
-    total.value = null;
-    hasMore.value = false;
-    return;
-  }
-
-  const append = options.append === true;
-  const offset = append ? items.value.length : 0;
-  isLoading.value = true;
-  errorMessage.value = '';
-
-  try {
-    const result = await listResources(teamId, {
-      prefix: prefixFilter.value.trim() || undefined,
-      mimeType: mimeFilter.value || undefined,
-      creatorId: creatorFilter.value === '' ? null : Number(creatorFilter.value),
-      keyword: keywordFilter.value.trim() || undefined,
-      limit: PAGE_SIZE,
-      offset,
-    });
-    items.value = append ? [...items.value, ...result.items] : result.items;
-    total.value = result.total;
-    hasMore.value = result.hasMore;
-  } catch (error) {
-    if (!append) {
-      items.value = [];
-    }
-    errorMessage.value = describeError(error);
-  } finally {
-    isLoading.value = false;
-  }
-}
-
-function scheduleReload(): void {
-  if (filterTimer) {
-    clearTimeout(filterTimer);
-  }
-  filterTimer = setTimeout(() => {
-    filterTimer = null;
-    void loadResources();
-  }, FILTER_DEBOUNCE_MS);
-}
-
-function clearFilters(): void {
-  prefixFilter.value = '';
-  mimeFilter.value = '';
-  creatorFilter.value = '';
-  keywordFilter.value = '';
-  void loadResources();
 }
 
 function openPreview(resource: ResourceItem): void {
@@ -257,12 +155,6 @@ watch([prefixFilter, mimeFilter, creatorFilter, keywordFilter], () => {
 
 onMounted(() => {
   void loadTeams();
-});
-
-onBeforeUnmount(() => {
-  if (filterTimer) {
-    clearTimeout(filterTimer);
-  }
 });
 </script>
 

@@ -105,7 +105,7 @@ watch(
     overlay-background="rgba(6, 10, 16, 0.42)"
     overlay-blur="blur(6px)"
     @close="() => requestClose()"
-  > requestClose()">
+  >
     <section class="room-settings-dialog panel">
       <div class="room-settings-head">
         <p class="room-settings-eyebrow">Room Settings</p>

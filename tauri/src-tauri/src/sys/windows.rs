@@ -69,6 +69,10 @@ pub fn copy_to_clipboard(text: &str) {
 
 pub fn set_dock_visibility(_app: &tauri::AppHandle, _visible: bool) {}
 
+pub fn read_clipboard_image() -> Option<(Vec<u8>, String, String)> {
+    None
+}
+
 pub fn handle_run_event(_app: &tauri::AppHandle, _event: &tauri::RunEvent) -> bool {
     false
 }

@@ -302,6 +302,8 @@
     "finishActionRoomLabel": "Room [{room}]",
     "backupLabel": "Backup Agents",
     "departmentLeader": "Leader",
+    "deptMainBot": "Dept Main Bot",
+    "mainBot": "Main Bot",
     "cardSubtitle": "Agent",
     "searchPlaceholder": "Search Agents",
     "agentLoadFailed": "Failed to load agents",
@@ -309,6 +311,7 @@
     "supervise": {
       "title": "Supervise",
       "placeholder": "Enter instruction… (Enter to send, Shift + Enter for a new line)",
+      "mobilePlaceholder": "Enter instruction...",
       "send": "Send",
       "sending": "Sending…"
     },
@@ -433,7 +436,27 @@
     "guideNow": "Guide Now",
     "guidingNow": "Guiding...",
     "pendingMore": "{count} more pending message | {count} more pending messages",
-    "pendingCollapse": "Collapse"
+    "pendingCollapse": "Collapse",
+    "imagePick": "Choose image",
+    "imageDropHint": "Drop to attach image",
+    "imageUploading": "Uploading…",
+    "imageUploadFailed": "Upload failed",
+    "imageRetry": "Retry",
+    "imageRemove": "Remove",
+    "imageLoading": "Loading…",
+    "imageLoadFailed": "Image unavailable",
+    "imageAlt": "Image",
+    "imagePreview": "View image",
+    "imageClose": "Close",
+    "imageDownload": "Download",
+    "imagePrev": "Previous",
+    "imageNext": "Next",
+    "imagePreviewLabel": "[Image]",
+    "imageRejectedUnsupported": "Unsupported image type: {name}",
+    "imageRejectedEmpty": "Empty file ignored: {name}",
+    "imageRejectedTooLarge": "Image exceeds {limit}: {name} ({detail})",
+    "imageRejectedTooMany": "Up to {count} images per message",
+    "imageDropUnsupported": "Dragging images is not supported in the desktop app; use paste or the picker."
   },
   "console": {
     "loadFailed": "Failed to load messages. Check network or backend status.",
@@ -1121,11 +1144,25 @@
         "drillTeam": "Click to see this team's agents",
         "drillAgent": "Click to see this agent's model breakdown"
       },
+      "modelStatus": {
+        "inferred": "Inferred",
+        "mixed": "Partly inferred",
+        "mixedMostly": "Mostly inferred",
+        "unresolved": "Unresolved",
+        "inferredTitle": "Historical rows have no model field: the model here is inferred from the current slot mapping, not the model actually used at the time",
+        "inferredNote": "{count} calls inferred ({percent}%)",
+        "inferredNoteAll": "All {count} calls inferred",
+        "unresolvedTitle": "The historical slot was deleted or maps to no valid model, so the real model is unknown",
+        "unattributableNote": "The member record is missing for these historical rows, so they cannot be attributed to any model; they are listed separately and excluded from the model ranking.",
+        "legend": "\"Inferred\" = historical rows have no model field; the value is inferred from the current slot mapping, not the model used at the time. \"Mostly inferred\" = most calls in that row are inferred."
+      },
       "chart": {
         "title": "Daily trend (follows current filters)",
         "ariaLabel": "Daily token usage bar chart",
         "peak": "Peak {label}: {value} tokens",
-        "valley": "Trough {label}: {value} tokens"
+        "valley": "Trough {label}: {value} tokens",
+        "peakLabel": "Peak",
+        "valleyLabel": "Trough"
       },
       "empty": {
         "title": "No usage to report in this time range",
@@ -1318,6 +1355,11 @@
       "title": "Model service",
       "configured": "Configured ({model})",
       "notConfigured": "Not configured"
+    },
+    "deviceSwitch": {
+      "toMobile": "Switch to mobile",
+      "toPc": "Switch to desktop",
+      "currentMobile": "Mobile now"
     }
   },
   "teamCreate": {
@@ -1366,6 +1408,93 @@
     "unreadCount": "{count} unread",
     "closeSearch": "Close search",
     "messagesTab": "Messages",
-    "agentChatsAllHidden": "{count} agent-only conversation(s) hidden"
+    "agentChatsAllHidden": "{count} agent-only conversation(s) hidden",
+    "pullToRefresh": "Pull to refresh",
+    "releaseToRefresh": "Release to refresh",
+    "refreshing": "Refreshing...",
+    "refreshed": "Refreshed"
+  },
+  "taskBoard": {
+    "column": {
+      "todo": "To do",
+      "inProgress": "In progress",
+      "review": "In review",
+      "done": "Done",
+      "cancelled": "Cancelled"
+    },
+    "emptyColumn": {
+      "todo": "No to-do tasks",
+      "inProgress": "Nothing in progress",
+      "review": "Nothing in review",
+      "done": "Nothing done yet",
+      "cancelled": "Nothing cancelled"
+    },
+    "priority": {
+      "HIGH": "High",
+      "NORMAL": "Normal",
+      "LOW": "Low"
+    },
+    "priorityFilterAll": "All priorities",
+    "priorityFilterLabel": "Filter by priority",
+    "memberFilterAll": "All members",
+    "memberFilterLabel": "Filter by member",
+    "showCancelled": "Show cancelled",
+    "searchPlaceholder": "Search title or #id",
+    "summary": "{total} total · {active} open",
+    "loadMore": "Load more ({count} left)",
+    "crumbsLabel": "Folder path",
+    "card": {
+      "assignee": "Owner: {name}",
+      "current": "Now: {name}",
+      "reviewer": "Reviewer: {name}",
+      "parentTask": "Parent #{id}",
+      "childProgress": "Subtasks {done}/{total}"
+    },
+    "detail": {
+      "folderLabel": "Folder"
+    },
+    "viewTitle": "Task board",
+    "folderDrawer": "Folders",
+    "foldersLoadFailed": "Failed to load task folders."
+  },
+  "taskFolder": {
+    "allTasks": "All tasks",
+    "unfiled": "Unfiled",
+    "title": "Folders",
+    "newFolder": "New folder",
+    "newSubfolder": "New subfolder",
+    "rename": "Rename",
+    "moveTo": "Move to…",
+    "delete": "Delete",
+    "create": "Create",
+    "cancel": "Cancel",
+    "toggle": "Expand or collapse",
+    "namePlaceholder": "Folder name",
+    "emptyFolders": "No custom folders yet. Use the + button to create one.",
+    "deleteConfirmTitle": "Delete folder",
+    "deleteConfirmOk": "Delete",
+    "deleteConfirmBody": "Deleting \"{name}\" will permanently delete {folders} subfolder(s) and {tasks} task(s). This cannot be undone.",
+    "deleteConfirmBodyUnknown": "Deleting \"{name}\" will permanently delete all of its subfolders and tasks (exact counts unavailable). This cannot be undone.",
+    "moveToRoot": "Root level",
+    "countUnavailable": "Count unavailable",
+    "countEstimated": "Estimated from loaded tasks (server total unavailable)",
+    "errorNameEmpty": "Folder name cannot be empty",
+    "errorDepthExceeded": "Folders can be nested at most {count} levels",
+    "errorNameConflict": "A folder with this name already exists at the same level",
+    "errorFolderNotFound": "Folder no longer exists, please refresh",
+    "errors": {
+      "createFailed": "Failed to create folder, please try again",
+      "renameFailed": "Failed to rename folder, please try again",
+      "moveFailed": "Failed to move folder, please try again",
+      "deleteFailed": "Failed to delete folder, please try again",
+      "moveTaskFailed": "Failed to move task, please try again",
+      "nameConflict": "A folder with this name already exists at the same level",
+      "nameEmpty": "Folder name cannot be empty",
+      "depthExceeded": "Folder nesting limit exceeded (max 4 levels)",
+      "cycle": "A folder cannot be moved into itself or its subfolders",
+      "folderNotFound": "Folder no longer exists; list refreshed",
+      "taskNotFound": "Task no longer exists; list refreshed",
+      "forbidden": "You do not have permission to modify this folder"
+    }
   }
 }

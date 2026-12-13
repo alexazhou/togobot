@@ -18,288 +18,69 @@
  * 2. 自定义区间非法（不完整/起止颠倒）时**不发请求**，并把上一次结果清空，
  *    不让旧数据冒充当前条件的结果。
  */
-import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
-  getTokenUsage,
-  type TokenUsageItem,
-  type TokenUsageQuery,
-  type TokenUsageResponse,
-} from '../../../../api/stats';
-import {
-  buildDateRange,
-  checkTotalsConsistency,
-  fillMissingDays,
-  formatExactCount,
-  formatTokenCount,
-  pickExtremeDay,
-  shortDayLabel,
-  validateCustomRange,
-  type DateRange,
-  type TokenUsageRangePreset,
-} from '../../../../utils/tokenUsage/format';
+  TOKEN_USAGE_DIMENSIONS as DIMENSIONS,
+  TOKEN_USAGE_RANGE_PRESETS as RANGE_PRESETS,
+  type TokenUsageDimension as Dimension,
+  useTokenUsageStats,
+} from '../../../../composables/settings/useTokenUsageStats';
+import { formatExactCount, formatTokenCount } from '../../../../utils/tokenUsage/format';
 import TokenUsageTrendChart from '../../../../components/settings/tokenUsage/TokenUsageTrendChart.vue';
 
 const { t, locale } = useI18n();
 
-type Dimension = 'day' | 'team' | 'agent' | 'model';
-
-const RANGE_PRESETS: TokenUsageRangePreset[] = ['today', 'last7', 'last30', 'custom'];
-const DIMENSIONS: Dimension[] = ['day', 'team', 'agent', 'model'];
-
-const ZERO_BUCKET = {
-  prompt_tokens: 0,
-  completion_tokens: 0,
-  total_tokens: 0,
-  count: 0,
-  legacy_count: 0,
-};
-
-const currentLocale = computed(() => (locale.value === 'en' ? 'en' : 'zh-CN'));
-
-const preset = ref<TokenUsageRangePreset>('last7');
-const customFrom = ref(buildDateRange('last30').from);
-const customTo = ref(buildDateRange('today').to);
-const dimension = ref<Dimension>('day');
-const filterTeamId = ref<number | null>(null);
-const filterAgentId = ref<number | null>(null);
-
-const dimensionData = ref<TokenUsageResponse | null>(null);
-const trendData = ref<TokenUsageResponse | null>(null);
-const isLoading = ref(false);
-const errorMessage = ref('');
-
-const activeRange = computed<DateRange>(() => {
-  if (preset.value === 'custom') {
-    return { from: customFrom.value, to: customTo.value };
-  }
-  return buildDateRange(preset.value);
+const {
+  currentLocale,
+  preset,
+  customFrom,
+  customTo,
+  dimension,
+  filterTeamId,
+  filterAgentId,
+  isLoading,
+  errorMessage,
+  rangeError,
+  rangeErrorText,
+  dimensionItems,
+  isModelDimension,
+  rankedItems,
+  unattributableItem,
+  total,
+  trendItems,
+  consistency,
+  extremes,
+  hasAnyData,
+  scannedRows,
+  skippedRows,
+  isEmpty,
+  emptyReason,
+  activeRangeText,
+  filterChips,
+  skippedSummary,
+  peakLabel,
+  valleyLabel,
+  load,
+  selectPreset,
+  selectDimension: baseSelectDimension,
+  canDrill,
+  drillLabel,
+  drill,
+  clearFilters,
+  itemLabel,
+  statusTag,
+  statusTagClass,
+  statusTagText,
+  statusTagTitle,
+  inferredNote,
+  rankBarWidth: barWidth,
+} = useTokenUsageStats({
+  t: (key, params) => t(key, params ?? {}),
+  locale,
 });
-
-const rangeError = computed<'invalid' | 'reversed' | null>(() => {
-  if (preset.value !== 'custom') {
-    return null;
-  }
-  return validateCustomRange(customFrom.value, customTo.value);
-});
-
-const rangeErrorText = computed(() => {
-  if (rangeError.value === 'invalid') {
-    return t('settings.tokenUsage.range.invalid');
-  }
-  if (rangeError.value === 'reversed') {
-    return t('settings.tokenUsage.range.reversed');
-  }
-  return '';
-});
-
-const dimensionItems = computed<TokenUsageItem[]>(() => dimensionData.value?.items ?? []);
-const total = computed(() => dimensionData.value?.total ?? ZERO_BUCKET);
-
-const trendItems = computed<TokenUsageItem[]>(() => {
-  const source = dimension.value === 'day' ? dimensionData.value : trendData.value;
-  const items = source?.items ?? [];
-  if (!items.length) {
-    return [];
-  }
-  return fillMissingDays(items, source?.from ?? activeRange.value.from, source?.to ?? activeRange.value.to);
-});
-
-const consistency = computed(() => checkTotalsConsistency(total.value, dimensionItems.value));
-const extremes = computed(() => pickExtremeDay(trendItems.value));
-
-const hasAnyData = computed(() => dimensionItems.value.length > 0);
-const scannedRows = computed(() => dimensionData.value?.rows_scanned ?? 0);
-
-const isEmpty = computed(() => (
-  !isLoading.value && !errorMessage.value && !rangeError.value && !hasAnyData.value
-));
-
-const emptyReason = computed<'noRows' | 'noRows-but-skipped'>(() => (
-  scannedRows.value > 0 ? 'noRows-but-skipped' : 'noRows'
-));
-
-const maxRankValue = computed(() => (
-  dimensionItems.value.reduce((acc, item) => Math.max(acc, item.total_tokens), 0)
-));
-
-const activeRangeText = computed(() => t('settings.tokenUsage.range.captured', {
-  from: dimensionData.value?.from ?? activeRange.value.from,
-  to: dimensionData.value?.to ?? activeRange.value.to,
-}));
-
-const filterChips = computed(() => {
-  const chips: Array<{ key: 'team' | 'agent'; label: string }> = [];
-  if (filterTeamId.value !== null) {
-    chips.push({ key: 'team', label: t('settings.tokenUsage.filter.teamChip', { id: filterTeamId.value }) });
-  }
-  if (filterAgentId.value !== null) {
-    chips.push({ key: 'agent', label: t('settings.tokenUsage.filter.agentChip', { id: filterAgentId.value }) });
-  }
-  return chips;
-});
-
-const skippedSummary = computed(() => {
-  const data = dimensionData.value;
-  const skipped = data?.skipped;
-  if (!skipped || skipped.rows === 0) {
-    return '';
-  }
-  // `rows_scanned` 缺失时按契约不变式 `rows_scanned == count + skipped.rows` 兜底，
-  // 不回落到 `skipped.rows`（那会把「扫描 N 条」写成一个比计入数还小的数）。
-  const scanned = data?.rows_scanned ?? (total.value.count + skipped.rows);
-  return t('settings.tokenUsage.note.skippedRows', {
-    rows: formatExactCount(scanned, currentLocale.value),
-    nullRows: formatExactCount(skipped.null_usage, currentLocale.value),
-    invalidRows: formatExactCount(skipped.invalid_usage, currentLocale.value),
-    partialRows: formatExactCount(skipped.no_token_fields, currentLocale.value),
-  });
-});
-
-const BROWSER_LEVEL_ERROR = /failed to fetch|load failed|networkerror|network error/i;
-
-function describeError(error: unknown): string {
-  if (error instanceof Error && error.message && !BROWSER_LEVEL_ERROR.test(error.message)) {
-    return error.message;
-  }
-  return t('settings.tokenUsage.error.fallback');
-}
-
-/** 竞态保护：切维度/区间很快时，只认最后一次请求的结果。 */
-let requestToken = 0;
-
-async function load(): Promise<void> {
-  if (rangeError.value) {
-    dimensionData.value = null;
-    trendData.value = null;
-    errorMessage.value = '';
-    isLoading.value = false;
-    return;
-  }
-
-  const token = ++requestToken;
-  isLoading.value = true;
-  errorMessage.value = '';
-
-  const baseQuery: TokenUsageQuery = {
-    groupBy: dimension.value,
-    from: activeRange.value.from,
-    to: activeRange.value.to,
-    teamId: filterTeamId.value,
-    agentId: filterAgentId.value,
-  };
-
-  try {
-    const primary = await getTokenUsage(baseQuery);
-    // 排行维度下趋势图必须跟着过滤条件走，所以再取一次 `day`（PC 同逻辑）
-    const trend = dimension.value === 'day'
-      ? null
-      : await getTokenUsage({ ...baseQuery, groupBy: 'day' });
-
-    if (token !== requestToken) {
-      return;
-    }
-    dimensionData.value = primary;
-    trendData.value = trend;
-  } catch (error) {
-    if (token !== requestToken) {
-      return;
-    }
-    dimensionData.value = null;
-    trendData.value = null;
-    errorMessage.value = describeError(error);
-  } finally {
-    if (token === requestToken) {
-      isLoading.value = false;
-    }
-  }
-}
-
-watch([preset, customFrom, customTo, dimension, filterTeamId, filterAgentId], () => {
-  void load();
-}, { immediate: true });
-
-function selectPreset(next: TokenUsageRangePreset): void {
-  if (preset.value === next) {
-    return;
-  }
-  preset.value = next;
-}
 
 function selectDimension(next: Dimension): void {
-  if (dimension.value === next) {
-    return;
-  }
-  dimension.value = next;
-  // 换维度时清掉下钻条件：从「按团队」下钻到 agent 后再切到「按模型」，
-  // 留着 teamId 会把模型排行也限制在那个团队里，用户会以为数据少了。
-  filterTeamId.value = null;
-  filterAgentId.value = null;
-}
-
-function canDrill(item: TokenUsageItem): boolean {
-  if (dimension.value === 'team') {
-    return typeof item.key === 'number';
-  }
-  if (dimension.value === 'agent') {
-    return typeof item.key === 'number' && item.key >= 0;
-  }
-  return false;
-}
-
-function drillLabel(): string {
-  return dimension.value === 'team'
-    ? t('settings.tokenUsage.rank.drillTeam')
-    : t('settings.tokenUsage.rank.drillAgent');
-}
-
-function drill(item: TokenUsageItem): void {
-  if (!canDrill(item)) {
-    return;
-  }
-  const id = item.key as number;
-  if (dimension.value === 'team') {
-    filterTeamId.value = id;
-    // 下钻到该团队的 Agent 分布（PC 同行为）
-    dimension.value = 'agent';
-  } else {
-    filterAgentId.value = id;
-    dimension.value = 'model';
-  }
-}
-
-function clearFilters(): void {
-  filterTeamId.value = null;
-  filterAgentId.value = null;
-}
-
-/** 峰/谷的横轴标签：日期键取「MM-DD」，其它维度退回原始键。 */
-const peakLabel = computed(() => {
-  const key = extremes.value.peak?.key;
-  return typeof key === 'string' ? shortDayLabel(key) : '-';
-});
-
-const valleyLabel = computed(() => {
-  const key = extremes.value.valley?.key;
-  return typeof key === 'string' ? shortDayLabel(key) : '-';
-});
-
-function itemLabel(item: TokenUsageItem): string {
-  if (typeof item.key === 'string' && item.key) {
-    return item.key;
-  }
-  if (typeof item.key === 'number') {
-    return `#${item.key}`;
-  }
-  return t('common.none');
-}
-
-function barWidth(item: TokenUsageItem): string {
-  if (maxRankValue.value <= 0) {
-    return '0%';
-  }
-  const pct = Math.round((item.total_tokens / maxRankValue.value) * 100);
-  return `${Math.max(pct, 1)}%`;
+  baseSelectDimension(next, { resetFilters: true });
 }
 </script>
 
@@ -402,7 +183,7 @@ function barWidth(item: TokenUsageItem): string {
         <p class="mx-empty">{{ t('settings.tokenUsage.empty.title') }}</p>
         <p class="mx-empty mx-empty--sub">
           {{ emptyReason === 'noRows-but-skipped'
-            ? t('settings.tokenUsage.empty.skipped', { rows: formatExactCount(scannedRows, currentLocale), skipped: formatExactCount(scannedRows, currentLocale) })
+            ? t('settings.tokenUsage.empty.skipped', { rows: formatExactCount(scannedRows, currentLocale), skipped: formatExactCount(skippedRows, currentLocale) })
             : t('settings.tokenUsage.empty.noRows') }}
         </p>
         <p class="mx-empty mx-empty--sub">{{ t('settings.tokenUsage.empty.hint') }}</p>
@@ -410,7 +191,7 @@ function barWidth(item: TokenUsageItem): string {
 
       <!-- 排行（day 维度不显示排行，直接看图） -->
       <ul v-else-if="dimension !== 'day'" class="mx-rank">
-        <li v-for="item in dimensionItems" :key="String(item.key)">
+        <li v-for="item in rankedItems" :key="String(item.key)">
           <button
             type="button"
             class="mx-rank__row"
@@ -420,7 +201,17 @@ function barWidth(item: TokenUsageItem): string {
             @click="drill(item)"
           >
             <span class="mx-rank__head">
-              <span class="mx-rank__name">{{ itemLabel(item) }}</span>
+              <span class="mx-rank__name">
+                <span class="mx-rank__label">{{ itemLabel(item) }}</span>
+                <!-- #548：推算值必须与精确值可区分 -->
+                <span
+                  v-if="statusTag(item)"
+                  class="mx-rank__tag"
+                  :class="`mx-rank__tag--${statusTagClass(item)}`"
+                  :title="statusTagTitle(item)"
+                  data-test="model-status-tag"
+                >{{ statusTagText(item) }}</span>
+              </span>
               <span class="mx-rank__value">{{ formatTokenCount(item.total_tokens, currentLocale) }}</span>
             </span>
             <span class="mx-rank__bar" aria-hidden="true">
@@ -428,22 +219,52 @@ function barWidth(item: TokenUsageItem): string {
             </span>
             <span class="mx-rank__meta">
               {{ t('settings.tokenUsage.metric.countUnit', { count: formatExactCount(item.count, currentLocale) }) }}
+              <span v-if="inferredNote(item)" class="mx-rank__inferred" data-test="model-inferred-note">
+                · {{ inferredNote(item) }}
+              </span>
             </span>
           </button>
         </li>
       </ul>
+
+      <!-- #548：「不可归属」是历史行的合计，不是模型 —— 单独一块、不参与名次 -->
+      <div v-if="unattributableItem" class="mx-unattributable" data-test="model-unattributable">
+        <div class="mx-unattributable__row">
+          <span class="mx-unattributable__name">{{ itemLabel(unattributableItem) }}</span>
+          <span class="mx-unattributable__value">
+            {{ formatTokenCount(unattributableItem.total_tokens, currentLocale) }}
+          </span>
+        </div>
+        <span class="mx-unattributable__meta">
+          {{ t('settings.tokenUsage.metric.countUnit', { count: formatExactCount(unattributableItem.count, currentLocale) }) }}
+        </span>
+        <p class="mx-unattributable__note">
+          {{ t('settings.tokenUsage.modelStatus.unattributableNote') }}
+        </p>
+      </div>
+
+      <p v-if="isModelDimension" class="mx-rank__legend" data-test="model-status-legend">
+        {{ t('settings.tokenUsage.modelStatus.legend') }}
+      </p>
     </section>
 
     <!-- 趋势图：排行维度下也显示（跟着过滤条件走） -->
     <section v-if="!isLoading && !errorMessage && trendItems.length" class="mx-card mx-card--chart">
       <h4 class="mx-card__title">{{ t('settings.tokenUsage.chart.title') }}</h4>
       <div class="mx-chart-wrap">
-        <TokenUsageTrendChart :items="trendItems" :max-axis-labels="5" />
+        <TokenUsageTrendChart
+          :items="trendItems"
+          :highlight-key="extremes.peak ? String(extremes.peak.key) : null"
+          :max-axis-labels="5"
+          contain-tip
+        />
       </div>
       <p class="mx-card__meta">
         {{ t('settings.tokenUsage.chart.peak', { label: peakLabel, value: formatExactCount(extremes.peak?.total_tokens ?? 0, currentLocale) }) }}
-        ·
-        {{ t('settings.tokenUsage.chart.valley', { label: valleyLabel, value: formatExactCount(extremes.valley?.total_tokens ?? 0, currentLocale) }) }}
+        <template v-if="extremes.valley">
+          ·
+          {{ t('settings.tokenUsage.chart.valley', { label: valleyLabel, value: formatExactCount(extremes.valley.total_tokens, currentLocale) }) }}
+        </template>
       </p>
     </section>
 
@@ -465,6 +286,7 @@ function barWidth(item: TokenUsageItem): string {
 }
 
 .mx-card--chart {
+  overflow: visible;
   padding-bottom: 8px;
 }
 
@@ -566,9 +388,102 @@ function barWidth(item: TokenUsageItem): string {
 
 .mx-rank__name {
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 0.88rem;
   font-weight: 600;
+}
+
+/* 名字过长时自己截断，标记不被挤掉（#548）。 */
+.mx-rank__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 归属质量标记：推算 / 含推算 / 无法解析。精确值不加标记。 */
+.mx-rank__tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.mx-rank__tag--inferred {
+  color: var(--state-warning);
+  background: var(--state-warning-track);
+}
+
+.mx-rank__tag--mixed {
+  color: var(--state-warning);
+  background: color-mix(in srgb, var(--state-warning-track) 62%, transparent);
+}
+
+.mx-rank__tag--unresolved {
+  color: var(--state-danger);
+  background: color-mix(in srgb, var(--state-danger) 16%, transparent);
+}
+
+.mx-rank__inferred {
+  color: var(--state-warning);
+}
+
+/* #548：「不可归属（历史）」单列，不参与名次。 */
+.mx-unattributable {
+  margin: 10px 14px 4px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-soft, transparent);
+}
+
+.mx-unattributable__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.84rem;
+}
+
+.mx-unattributable__name {
+  /* 这一格不是模型名而是整句说明，窄屏下**换行**而不是省略号（信息不丢）。 */
+  min-width: 0;
+  font-weight: 600;
+  line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+.mx-unattributable__value {
+  flex: none;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mx-unattributable__meta {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+.mx-unattributable__note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.mx-rank__legend {
+  margin: 10px 14px 4px;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.45;
 }
 
 .mx-rank__value {

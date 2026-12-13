@@ -14,6 +14,7 @@ function buildTask(overrides: Partial<AgentTask> & Pick<AgentTask, 'id' | 'title
     status: overrides.status ?? 'TODO',
     priority: overrides.priority ?? 'NORMAL',
     parent_id: overrides.parent_id ?? null,
+    folder_id: overrides.folder_id ?? null,
     depends_on: overrides.depends_on ?? [],
     room_id: overrides.room_id ?? null,
     created_at: overrides.created_at ?? null,

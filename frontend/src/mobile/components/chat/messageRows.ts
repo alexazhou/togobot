@@ -1,4 +1,5 @@
 import type { MessageInfo } from '../../../types';
+import { parseBackendDateTime } from '../../../utils';
 
 /**
  * 消息列表行模型（#501）。
@@ -29,8 +30,7 @@ export function messageKey(message: MessageInfo): string {
 }
 
 function parseTime(value: string): number | null {
-  const timestamp = Date.parse(value);
-  return Number.isNaN(timestamp) ? null : timestamp;
+  return parseBackendDateTime(value)?.getTime() ?? null;
 }
 
 function isSameGroup(previous: MessageInfo, current: MessageInfo): boolean {

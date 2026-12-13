@@ -248,7 +248,7 @@ const isCancelled = computed(() => props.task.status === 'CANCELLED');
   border-radius: 6px;
   background: var(--surface-pill);
   color: var(--text-secondary);
-  font-size: 0.66rem;
+  font-size: 0.7rem;
   font-weight: 500;
   white-space: nowrap;
 }

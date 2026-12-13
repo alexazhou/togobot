@@ -13,66 +13,149 @@ const props = defineProps<{
   distance: number;
   armed: boolean;
   refreshing: boolean;
+  pulling?: boolean;
+  refreshed?: boolean;
   threshold: number;
 }>();
 
 const { t } = useI18n();
 
-/** 转动角度：拉到阈值时正好转满一圈，给「再拉就刷」一个可看出来的进度。 */
-const rotation = computed(() => Math.round((props.distance / props.threshold) * 180));
+/** 转动角度：跟手从 0° 转到 180°（朝上提示松手刷新），封顶 180° 不再歪转。 */
+const rotation = computed(() => Math.min(180, Math.round((props.distance / props.threshold) * 180)));
 
 const visible = computed(() => props.refreshing || props.distance > 0);
+const isDragging = computed(() => props.pulling ?? (props.distance > 0 && !props.refreshing));
+const statusText = computed(() => {
+  if (props.refreshing) {
+    return t('mobile.refreshing');
+  }
+  return props.armed ? t('mobile.releaseToRefresh') : t('mobile.pullToRefresh');
+});
 </script>
 
 <template>
   <div
     class="mx-ptr"
-    :class="{ 'mx-ptr--refreshing': refreshing }"
+    :class="{
+      'mx-ptr--dragging': isDragging,
+      'mx-ptr--armed': armed && !refreshing,
+      'mx-ptr--refreshing': refreshing,
+      'mx-ptr--refreshed': !visible && refreshed,
+    }"
     :style="{ height: `${refreshing ? threshold : distance}px` }"
     role="status"
     :aria-label="t('common.refresh')"
-    :aria-hidden="!visible"
+    :aria-hidden="!visible && !refreshed"
     data-test="pull-indicator"
   >
-    <svg
-      v-if="visible"
-      class="mx-ptr__icon"
-      :class="{ 'mx-ptr__icon--armed': armed, 'mx-ptr__icon--spin': refreshing }"
-      :style="refreshing ? undefined : { transform: `rotate(${rotation}deg)` }"
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-    >
-      <path
-        d="M12 5v12M6 12l6 6 6-6"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.9"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-    </svg>
+    <div v-if="visible" class="mx-ptr__content" :class="{ 'is-armed': armed && !refreshing }">
+      <span class="mx-ptr__badge">
+        <svg
+          class="mx-ptr__icon"
+          :class="{ 'mx-ptr__icon--armed': armed, 'mx-ptr__icon--spin': refreshing }"
+          :style="refreshing ? undefined : { transform: `rotate(${rotation}deg)` }"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
+          <circle
+            v-if="refreshing"
+            cx="12"
+            cy="12"
+            r="7.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-dasharray="33 15"
+          />
+          <path
+            v-else
+            d="M12 5v12M6 12l6 6 6-6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </span>
+      <span class="mx-ptr__label">{{ statusText }}</span>
+    </div>
+
+    <Transition name="mx-ptr-toast">
+      <p v-if="!visible && refreshed" class="mx-ptr__toast" aria-live="polite" data-test="pull-refreshed-toast">
+        <svg class="mx-ptr__toast-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M5 12.5l4.5 4.5L19 7.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.1"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span>{{ t('mobile.refreshed') }}</span>
+      </p>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
 .mx-ptr {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
   color: var(--text-tertiary);
-  /* 松手回弹 / 刷新结束收起的过渡；跟手阶段由 JS 每帧改高度，无需过渡。 */
-  transition: height 0.18s ease;
+  /* 仅松手回弹 / 刷新结束收起时启用高度过渡 */
+  transition: height 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.mx-ptr--refreshing {
+.mx-ptr--refreshed {
+  overflow: visible;
+}
+
+/* 跟手拖拽阶段禁用过渡，确保高度与角度零延迟跟随手指 */
+.mx-ptr--dragging {
   transition: none;
 }
 
+.mx-ptr__content {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 7px;
+  border-radius: 999px;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.mx-ptr__content.is-armed {
+  background: color-mix(in srgb, var(--state-info) 16%, transparent);
+  color: var(--state-info);
+  transform: scale(1.06);
+}
+
+.mx-ptr__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.mx-ptr__content.is-armed .mx-ptr__badge {
+  background: color-mix(in srgb, var(--state-info) 18%, transparent);
+  border-color: var(--state-info);
+}
+
 .mx-ptr__icon {
-  width: 20px;
-  height: 20px;
-  transition: transform 0.18s ease, color 0.18s ease;
+  width: 16px;
+  height: 16px;
+  transition: color 0.16s ease;
 }
 
 .mx-ptr__icon--armed {
@@ -80,10 +163,67 @@ const visible = computed(() => props.refreshing || props.distance > 0);
 }
 
 .mx-ptr__icon--spin {
-  animation: mx-ptr-spin 0.9s linear infinite;
+  width: 18px;
+  height: 18px;
+  color: var(--state-info);
+  animation: mx-ptr-spin 0.8s linear infinite;
+}
+
+.mx-ptr__label {
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.mx-ptr__content.is-armed .mx-ptr__label {
+  font-weight: 600;
+}
+
+.mx-ptr__toast {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 5px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.mx-ptr__toast-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--state-info);
+}
+
+.mx-ptr-toast-enter-active,
+.mx-ptr-toast-leave-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.mx-ptr-toast-enter-from,
+.mx-ptr-toast-leave-to {
+  opacity: 0;
+  transform: translate(-50%, -6px);
 }
 
 @keyframes mx-ptr-spin {
+  from {
+    transform: rotate(0deg);
+  }
   to {
     transform: rotate(360deg);
   }

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import ConsoleRoomListPanel from '../ConsoleRoomListPanel.vue';
 import i18n from '../../../i18n';
-import { clearRuntimeStore, getTeamRooms, seedTeamAgents, seedTeamRooms } from '../../../realtime/runtimeStore';
+import { clearRuntimeStore, getTeamRooms, seedDeptTree, seedTeamAgents, seedTeamRooms } from '../../../realtime/runtimeStore';
 import type { RoomState } from '../../../types';
 
 vi.mock('../../../api/rooms', () => ({
@@ -232,5 +232,59 @@ describe('ConsoleRoomListPanel 私聊行双热区', () => {
 
     await card.trigger('click');
     expect(wrapper.emitted('selectRoom')).toEqual([[12]]);
+  });
+});
+
+describe('ConsoleRoomListPanel 主 Bot 与主管标记', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearRuntimeStore();
+    seedTeamAgents(TEAM_ID, [
+      { id: 1, name: '小马哥', i18n: {}, model: 'm', status: 'idle' },
+      { id: 2, name: '阿张', i18n: {}, model: 'm', status: 'idle' },
+      { id: 3, name: '小美', i18n: {}, model: 'm', status: 'idle' },
+    ]);
+    seedDeptTree(TEAM_ID, {
+      id: 1,
+      name: '总部',
+      responsibility: '',
+      manager_id: 1,
+      agent_ids: [1],
+      children: [
+        {
+          id: 2,
+          name: '前端部',
+          responsibility: '',
+          manager_id: 2,
+          agent_ids: [2, 3],
+          children: [],
+        },
+      ],
+    });
+    seedTeamRooms(TEAM_ID, [
+      createRoom({ room_id: 101, room_name: '小马哥', room_type: 'private', agents: [-1, 1] }),
+      createRoom({ room_id: 102, room_name: '阿张', room_type: 'private', agents: [-1, 2] }),
+      createRoom({ room_id: 103, room_name: '小美', room_type: 'private', agents: [-1, 3] }),
+      createRoom({ room_id: 104, room_name: '研发群', room_type: 'group', agents: [-1, 1, 2] }),
+    ]);
+  });
+
+  it('总部 manager_id 显示「主 Bot」，子部门 manager_id 显示「主管」，普通成员与群聊不显示', () => {
+    const wrapper = mountPanel();
+
+    const mainCard = cardByName(wrapper, '小马哥');
+    const mainBadge = mainCard.find('[data-testid="room-role-badge"]');
+    expect(mainBadge.exists()).toBe(true);
+    expect(mainBadge.text()).toBe('主Bot');
+    expect(mainBadge.classes()).toContain('room-tag-main-bot');
+
+    const leaderCard = cardByName(wrapper, '阿张');
+    const leaderBadge = leaderCard.find('[data-testid="room-role-badge"]');
+    expect(leaderBadge.exists()).toBe(true);
+    expect(leaderBadge.text()).toBe('部门主Bot');
+    expect(leaderBadge.classes()).toContain('room-tag-leader');
+
+    expect(cardByName(wrapper, '小美').find('[data-testid="room-role-badge"]').exists()).toBe(false);
+    expect(cardByName(wrapper, '研发群').find('[data-testid="room-role-badge"]').exists()).toBe(false);
   });
 });

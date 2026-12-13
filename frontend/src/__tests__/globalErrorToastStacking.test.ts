@@ -58,10 +58,20 @@ function zIndexOfRule(source: string, selector: string): number | null {
 }
 
 const appSource = readFileSync(join(SRC_DIR, 'App.vue'), 'utf8');
+const mobileAppSource = readFileSync(join(SRC_DIR, 'mobile', 'MobileApp.vue'), 'utf8');
+const toastOverlaySource = readFileSync(
+  join(SRC_DIR, 'components', 'layout', 'GlobalToastOverlay.vue'),
+  'utf8',
+);
 
 describe('#448 错误提示层与弹窗的层级关系', () => {
+  it('PC App.vue 与手机 MobileApp.vue 均挂载了 GlobalToastOverlay', () => {
+    expect(appSource).toContain('<GlobalToastOverlay');
+    expect(mobileAppSource).toContain('<GlobalToastOverlay');
+  });
+
   it('错误提示层高于所有 ModalDialog 调用点，且低于窗口按钮', () => {
-    const toastZ = zIndexOfRule(appSource, '.global-error-toast-layer');
+    const toastZ = zIndexOfRule(toastOverlaySource, '.global-error-toast-layer');
     expect(toastZ).not.toBeNull();
 
     const modalZValues: { file: string; z: number }[] = [];
@@ -96,14 +106,14 @@ describe('#448 错误提示层与弹窗的层级关系', () => {
   });
 
   it('错误提示层仍在 Teleport to="body" 内（与弹窗同一层叠上下文，数值比较才成立）', () => {
-    const toastIndex = appSource.indexOf('class="global-error-toast-layer"');
+    const toastIndex = toastOverlaySource.indexOf('class="global-error-toast-layer"');
     expect(toastIndex).toBeGreaterThan(-1);
 
-    const teleportBefore = appSource.lastIndexOf('<Teleport to="body">', toastIndex);
+    const teleportBefore = toastOverlaySource.lastIndexOf('<Teleport to="body">', toastIndex);
     expect(teleportBefore).toBeGreaterThan(-1);
 
     // Teleport 开标签与目标节点之间不应先出现闭合标签（否则说明提示层不在该 Teleport 内）。
-    const between = appSource.slice(teleportBefore, toastIndex);
+    const between = toastOverlaySource.slice(teleportBefore, toastIndex);
     expect(between.includes('</Teleport>')).toBe(false);
   });
 });

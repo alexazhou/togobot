@@ -1,6 +1,6 @@
 import { computed, type MaybeRefOrGetter, toValue } from 'vue';
 import { t } from '../i18n';
-import { i18nText, findDepartmentPath, isDepartmentLeader } from '../utils';
+import { i18nText, findDepartmentPath, isDepartmentLeader, isTeamMainBot } from '../utils';
 import type {
   AgentActivity,
   AgentContextUsage,
@@ -26,6 +26,7 @@ import {
 type AgentInfoWithDepartmentPath = AgentInfo & {
   departmentPath: string;
   isDepartmentLeader: boolean;
+  isMainBot: boolean;
 };
 
 export function useTeamAgents(teamId: MaybeRefOrGetter<number | null>) {
@@ -45,6 +46,7 @@ export function useTeamAgentsWithDepartmentPath(teamId: MaybeRefOrGetter<number 
         ...agent,
         departmentPath: departmentPath?.join(' / ') ?? t('teamTree.unassignedDepartment'),
         isDepartmentLeader: agentId !== null ? isDepartmentLeader(deptTree, agentId) : false,
+        isMainBot: agentId !== null ? isTeamMainBot(deptTree, agentId) : false,
       };
     });
   });

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { uploadResource } from '../../api/resources';
+import { useResourceUpload } from '../../composables/settings/useResourceUpload';
 import ModalDialog from '../ui/ModalDialog.vue';
 import { formatBytes } from './resourcePreview';
-import { buildResourcePath, MAX_RESOURCE_SIZE_MB, validateSelectedFiles } from './resourceUploadRules';
 
 const props = defineProps<{
   open: boolean;
@@ -18,54 +18,38 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const files = ref<File[]>([]);
-const resourcePath = ref('');
-const description = ref('');
+/**
+ * 文件去重入队、空文件 / 超限预校验、逐条顺序上传、失败明细与进度计数，全部来自
+ * 跨端 `useResourceUpload`（手机 `ResourcesPanel` 用的是同一个）。本弹窗只剩桌面端
+ * 专有的交互外壳：拖拽区、隐藏 `<input type="file">`、上传中禁止关闭。
+ */
+const {
+  files,
+  resourcePath,
+  description,
+  isUploading,
+  currentIndex,
+  successCount,
+  failures,
+  maxSizeLabel,
+  issues,
+  blockingIssue,
+  canUpload,
+  issueMessage,
+  addFiles,
+  removeFile,
+  reset,
+  startUpload,
+} = useResourceUpload({
+  teamId: () => props.teamId,
+  // 显式传本侧的请求引用，保持既有单测 `vi.mock('../../../api/resources')` 继续生效。
+  upload: uploadResource,
+  t: (key, params) => t(key, params ?? {}),
+  onUploaded: () => emit('uploaded'),
+});
+
 const isDragActive = ref(false);
-const isUploading = ref(false);
-const currentIndex = ref(0);
-const successCount = ref(0);
-const failures = ref<Array<{ fileName: string; message: string }>>([]);
 const fileInputRef = ref<HTMLInputElement | null>(null);
-
-const maxSizeLabel = `${MAX_RESOURCE_SIZE_MB} MB`;
-
-const issues = computed(() => validateSelectedFiles(files.value));
-const blockingIssue = computed(() => issues.value.find((issue) => issue.code === 'too-large') ?? null);
-
-const canUpload = computed(() => Boolean(
-  props.teamId !== null
-  && files.value.length > 0
-  && !isUploading.value
-  && !blockingIssue.value,
-));
-
-function issueMessage(issue: { code: 'empty' | 'too-large'; detail: string }): string {
-  return issue.code === 'empty'
-    ? t('settings.resources.uploadEmptyFile', { name: issue.detail })
-    : t('settings.resources.uploadTooLarge', { name: issue.detail, max: maxSizeLabel });
-}
-
-function resetState(): void {
-  files.value = [];
-  resourcePath.value = '';
-  description.value = '';
-  isDragActive.value = false;
-  isUploading.value = false;
-  currentIndex.value = 0;
-  successCount.value = 0;
-  failures.value = [];
-}
-
-function addFiles(incoming: File[]): void {
-  const existing = new Set(files.value.map((file) => `${file.name}:${file.size}`));
-  for (const file of incoming) {
-    if (!existing.has(`${file.name}:${file.size}`)) {
-      files.value.push(file);
-      existing.add(`${file.name}:${file.size}`);
-    }
-  }
-}
 
 function handleInputChange(event: Event): void {
   const input = event.target as HTMLInputElement;
@@ -82,53 +66,8 @@ function handleDrop(event: DragEvent): void {
   }
 }
 
-function removeFile(index: number): void {
-  files.value.splice(index, 1);
-}
-
 function openFilePicker(): void {
   fileInputRef.value?.click();
-}
-
-async function startUpload(): Promise<void> {
-  const teamId = props.teamId;
-  if (teamId === null || isUploading.value || !files.value.length) {
-    return;
-  }
-
-  const multiple = files.value.length > 1;
-  const emptyIssues = issues.value.filter((issue) => issue.code === 'empty');
-  for (const issue of emptyIssues) {
-    failures.value.push({ fileName: issue.fileName, message: issueMessage(issue) });
-  }
-
-  const uploadable = files.value.filter((file) => file.size > 0);
-  isUploading.value = true;
-  currentIndex.value = 0;
-
-  for (const [index, file] of uploadable.entries()) {
-    currentIndex.value = index + 1;
-    try {
-      await uploadResource(teamId, {
-        file,
-        resourcePath: buildResourcePath(resourcePath.value, file.name, multiple),
-        description: description.value,
-      });
-      successCount.value += 1;
-    } catch (error) {
-      failures.value.push({
-        fileName: file.name,
-        message: error instanceof Error && error.message
-          ? error.message
-          : t('settings.resources.uploadFailed'),
-      });
-    }
-  }
-
-  isUploading.value = false;
-  if (successCount.value > 0) {
-    emit('uploaded');
-  }
 }
 
 function handleClose(): void {
@@ -142,7 +81,8 @@ watch(
   () => props.open,
   (open) => {
     if (open) {
-      resetState();
+      reset();
+      isDragActive.value = false;
     }
   },
 );

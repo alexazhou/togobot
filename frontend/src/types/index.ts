@@ -249,6 +249,8 @@ export interface AgentTask {
   status: AgentTaskStatus;
   priority: AgentTaskPriority;
   parent_id: number | null;
+  /** 所属任务目录；`null` = 「未归类」（存量任务与未指定目录的新任务都是 null）。 */
+  folder_id: number | null;
   depends_on: number[];
   room_id: number | null;
   created_at: string | null;
@@ -263,6 +265,37 @@ export interface AgentTask {
   current_owner_id?: number | null;
   current_owner_name?: string | null;
   stages?: AgentTaskStage[];
+}
+
+/**
+ * 任务目录（`task_folders` 表的前端投影）。
+ *
+ * 目录以 Team 为隔离边界；`parent_id` 为 `null` 表示根级目录。
+ * 后端返回**平铺列表**（不嵌套 children），树形结构由前端纯函数
+ * `utils/taskBoard.ts` 的 `buildFolderForest` 构建；同级按 `id` 升序。
+ */
+export interface TaskFolder {
+  id: number;
+  team_id: number;
+  name: string;
+  parent_id: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+/**
+ * 单个目录的任务计数（父子**子树聚合**口径，来自 `GET /teams/<id>/task_folders/counts.json`）。
+ *
+ * 为什么不让前端算：`GET /teams/<id>/tasks.json` 有 limit（默认 500 / 上限 1000），
+ * 团队任务积累到上千条时前端手里的数组会被截断，用它算计数会偏小——
+ * 而删除确认框写「将一并删除 N 条任务」时，数字偏小是**会删掉用户没预期的东西**。
+ */
+export interface TaskFolderTaskCounts {
+  folder_id: number;
+  /** 该目录及其全部子目录下的任务总数（**含** DONE / CANCELLED）。 */
+  task_count: number;
+  /** 同范围内活跃任务数（排除 DONE / CANCELLED），用于侧边栏徽标。 */
+  active_count: number;
 }
 
 export interface RoomInfo {
@@ -293,11 +326,23 @@ export interface RoomInfo {
   operator_unread?: number;
 }
 
+/** 消息附件（图片）：前端统一口径，来自服务端 `attachments`。 */
+export interface MessageAttachment {
+  resource_id: number;
+  filename: string;
+  mime_type: string;
+}
+
 export interface MessageInfo {
   db_id: number | null;
   sender_id: number;
   sender_display_name: string;
   content: string;
+  /**
+   * #527：图片附件。**归一化后恒为数组**（`normalizeMessage` 负责兜底），
+   * 声明成可选只为兼容存量测试夹具与「非聊天消息」构造点。
+   */
+  attachments?: MessageAttachment[];
   time: string;
   /** 插入即分配，永远有值（旧版可能为 null，现由迁移 0019 补齐存量）。 */
   seq: number;

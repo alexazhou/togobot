@@ -48,6 +48,7 @@ CATEGORY_CONFIG: dict[str, ToolCategory] = {
     "list_task_events": ToolCategory.BASIC,
     "get_task_event": ToolCategory.BASIC,
     "list_tasks": ToolCategory.BASIC,
+    "list_task_folders": ToolCategory.BASIC,
     "load_skill": ToolCategory.BASIC,
     # 管理控制台（#154）：注册为 BASIC，否则所有没有 Admin 的 Agent 连 `dept ls` /
     # `get_time` 这类只读查询都失去。这里的类别只决定「console 这个入口是否可用」，

@@ -24,6 +24,34 @@
   min-width: 0;
 }
 
+.settings-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.settings-device-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  opacity: 0.72;
+  transition: opacity 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.settings-device-switch:hover {
+  opacity: 1;
+  color: var(--text-primary);
+  background: var(--surface-hover, rgba(255, 255, 255, 0.04));
+}
+
 .settings-head {
   position: relative;
   z-index: 2;

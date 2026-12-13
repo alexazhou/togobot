@@ -4,8 +4,8 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { getAgentAvatarUrl } from '../../avatar';
-import { createTeamRoom } from '../../api';
 import { showGlobalSuccessToast } from '../../appUiState';
+import { filterCreateRoomCandidates, useCreateRoomForm } from '../../composables/useCreateRoomForm';
 import { loadRoleTemplates, loadTeamAgents, loadTeamRooms } from '../../realtime/runtimeActions';
 import { useRoleTemplates, useTeamAgents } from '../../realtime/selectors';
 import { displayName } from '../../utils';
@@ -32,12 +32,8 @@ const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
 
-const roomName = ref('');
-const selectedMemberIds = ref<number[]>([]);
 const loadingMembers = ref(false);
-const submitting = ref(false);
 const confirmOpen = ref(false);
-const errorMessage = ref('');
 
 const teamId = computed<number | null>(() => {
   const raw = route.params.teamId;
@@ -49,6 +45,39 @@ const teamId = computed<number | null>(() => {
   return Number.isFinite(value) ? value : null;
 });
 
+const {
+  roomName,
+  selectedMemberIds,
+  submitting,
+  errorMessage,
+  canSubmit,
+  isSelected,
+  toggleMember,
+  resetForm,
+  submitCreateRoom,
+} = useCreateRoomForm({
+  teamId,
+  minMembers: 2,
+  loadingMembers,
+  onCreateFailedMessage: () => t('createRoom.createFailed'),
+  onCreated: async (createdRoomName, currentTeamId) => {
+    const nextRooms = await loadTeamRooms(currentTeamId);
+    const createdRoom = nextRooms.find((room) => room.room_name === createdRoomName) ?? null;
+
+    confirmOpen.value = false;
+    showGlobalSuccessToast(t('createRoom.createSuccess'));
+
+    if (createdRoom) {
+      await router.push({
+        name: 'console',
+        params: { teamId: currentTeamId, roomId: createdRoom.room_id },
+      });
+    }
+
+    requestClose(true);
+  },
+});
+
 const agents = useTeamAgents(teamId);
 const roleTemplates = useRoleTemplates();
 const roleTemplateNameMap = computed<Record<number, string>>(() =>
@@ -56,32 +85,17 @@ const roleTemplateNameMap = computed<Record<number, string>>(() =>
 );
 
 const members = computed<CreateRoomMemberOption[]>(() =>
-  agents.value
-    .filter((agent): agent is typeof agent & { id: number } =>
-      typeof agent.id === 'number'
-      && agent.id !== 0
-      && agent.special !== 'system'
-      && (agent.special !== null && agent.special !== undefined
-        || String(agent.employ_status ?? '').toUpperCase() !== 'OFF_BOARD'),
-    )
-    .map((agent) => ({
-      id: agent.id,
-      name: displayName(agent),
-      avatarName: agent.name,
-      subtitle: agent.special === 'operator'
-        ? t('createRoom.operator')
-        : agent.special === 'system'
-          ? t('createRoom.systemSender')
-          : (agent.role_template_id ? (roleTemplateNameMap.value[agent.role_template_id] ?? null) : null),
-      status: agent.status,
-    })),
-);
-
-const canSubmit = computed(() =>
-  Boolean(roomName.value.trim())
-  && selectedMemberIds.value.length >= 2
-  && !submitting.value
-  && !loadingMembers.value,
+  filterCreateRoomCandidates(agents.value, { includeOperator: true }).map((agent) => ({
+    id: agent.id,
+    name: displayName(agent),
+    avatarName: agent.name,
+    subtitle: agent.special === 'operator'
+      ? t('createRoom.operator')
+      : agent.special === 'system'
+        ? t('createRoom.systemSender')
+        : (agent.role_template_id ? (roleTemplateNameMap.value[agent.role_template_id] ?? null) : null),
+    status: agent.status,
+  })),
 );
 
 const confirmMessage = computed(() => {
@@ -96,17 +110,10 @@ const confirmMessage = computed(() => {
   });
 });
 
-function isSelected(memberId: number): boolean {
-  return selectedMemberIds.value.includes(memberId);
-}
-
 function resetDialogState(): void {
-  roomName.value = '';
-  selectedMemberIds.value = [];
+  resetForm();
   loadingMembers.value = false;
-  submitting.value = false;
   confirmOpen.value = false;
-  errorMessage.value = '';
 }
 
 async function loadDialogData(): Promise<void> {
@@ -138,12 +145,6 @@ function requestClose(force = false): void {
   emit('close');
 }
 
-function toggleMember(memberId: number): void {
-  selectedMemberIds.value = selectedMemberIds.value.includes(memberId)
-    ? selectedMemberIds.value.filter((id) => id !== memberId)
-    : [...selectedMemberIds.value, memberId];
-}
-
 function requestConfirm(): void {
   if (!canSubmit.value) {
     return;
@@ -159,39 +160,7 @@ function closeConfirm(): void {
 }
 
 async function confirmCreateRoom(): Promise<void> {
-  if (teamId.value === null || !canSubmit.value) {
-    return;
-  }
-
-  submitting.value = true;
-  errorMessage.value = '';
-
-  try {
-    const payload = {
-      name: roomName.value.trim(),
-      agent_ids: [...selectedMemberIds.value],
-    };
-    const result = await createTeamRoom(teamId.value, payload);
-    const nextRooms = await loadTeamRooms(teamId.value);
-    const createdRoom = nextRooms.find((room) => room.room_name === result.room_name) ?? null;
-
-    confirmOpen.value = false;
-    showGlobalSuccessToast(t('createRoom.createSuccess'));
-
-    if (createdRoom) {
-      await router.push({
-        name: 'console',
-        params: { teamId: teamId.value, roomId: createdRoom.room_id },
-      });
-    }
-
-    requestClose(true);
-  } catch (error) {
-    errorMessage.value = t('createRoom.createFailed');
-    console.error(error);
-  } finally {
-    submitting.value = false;
-  }
+  await submitCreateRoom();
 }
 
 watch(
@@ -217,7 +186,7 @@ watch(
     overlay-background="rgba(6, 10, 16, 0.52)"
     overlay-blur="blur(8px)"
     @close="() => requestClose()"
-  > requestClose()">
+  >
     <section class="create-room-dialog panel">
       <div class="create-room-head">
         <p class="create-room-eyebrow">Create Room</p>

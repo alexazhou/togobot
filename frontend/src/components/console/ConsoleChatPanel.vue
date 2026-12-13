@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { escalateMessageToImmediate, postRoomMessage } from '../../api';
 import { useConsoleMessageScroll } from '../../composables/useConsoleMessageScroll';
+import { useRoomChatController } from '../../composables/useRoomChatController';
 import { displayName, findDepartmentPath, findDepartmentPathByDept } from '../../utils';
 import ChatPanel from '../chat/ChatPanel.vue';
 import RoomSettingsDialog from './RoomSettingsDialog.vue';
@@ -26,6 +26,8 @@ const props = defineProps<{
   errorMessage: string;
   reloadingMessages: boolean;
   teamEnabled: boolean;
+  /** #527：当前团队 ID（图片上传与内容拉取都要它）。 */
+  teamId?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -38,7 +40,6 @@ const emit = defineEmits<{
 
 const messageViewport = useTemplateRef('messageViewport');
 const draft = defineModel<string>('draft', { default: '' });
-const escalatingMessageIds = ref<number[]>([]);
 
 const {
   shouldFollowMessages,
@@ -191,40 +192,26 @@ const controlAgentMeta = computed(() => {
   };
 });
 
-async function handleSubmit(): Promise<void> {
-  const content = draft.value.trim();
-  if (!content || !props.currentRoom || !canOperatorCompose.value) {
-    return;
-  }
-
-  emit('updateError', '');
-
-  try {
-    await postRoomMessage(props.currentRoom.room_id, content);
-    draft.value = '';
-  } catch (error) {
-    emit('updateError', '消息发送失败。');
-    console.error(error);
-  }
-}
-
-async function handleEscalateMessage(messageId: number): Promise<void> {
-  if (!props.currentRoom || escalatingMessageIds.value.includes(messageId)) {
-    return;
-  }
-
-  emit('updateError', '');
-  escalatingMessageIds.value = [...escalatingMessageIds.value, messageId];
-
-  try {
-    await escalateMessageToImmediate(props.currentRoom.room_id, messageId);
-  } catch (error) {
-    emit('updateError', t('chat.escalateFailed'));
-    console.error(error);
-  } finally {
-    escalatingMessageIds.value = escalatingMessageIds.value.filter((id) => id !== messageId);
-  }
-}
+const {
+  imageAttachments,
+  canSendMessage,
+  imageNotice,
+  escalatingMessageIds,
+  handleAddImages,
+  handleRemoveImage,
+  handleRetryImage,
+  handleImageDropUnsupported,
+  handleSubmit,
+  handleEscalateMessage,
+} = useRoomChatController({
+  teamId: () => props.teamId,
+  roomId: () => props.currentRoom?.room_id ?? null,
+  draft,
+  canCompose: canOperatorCompose,
+  t: (key, params) => t(key, params ?? {}),
+  sendFailedMessage: () => '消息发送失败。',
+  onError: (msg) => emit('updateError', msg),
+});
 
 function openRoomSettings(): void {
   if (!props.currentRoom) {
@@ -284,6 +271,10 @@ onBeforeUnmount(() => {
       :reloading-messages="reloadingMessages"
       :draft="draft"
       :composer-notice="composerNotice"
+      :team-id="props.teamId ?? null"
+      :image-attachments="imageAttachments.items.value"
+      :can-send="canSendMessage"
+      :image-notice="imageNotice"
       :escalating-message-ids="escalatingMessageIds"
       @update-draft="draft = $event"
       @submit="handleSubmit"
@@ -292,6 +283,10 @@ onBeforeUnmount(() => {
       @load-older-messages="emit('loadOlderMessages')"
       @escalate-message="handleEscalateMessage"
       @open-room-settings="openRoomSettings"
+      @add-images="handleAddImages"
+      @remove-image="handleRemoveImage"
+      @retry-image="handleRetryImage"
+      @image-drop-unsupported="handleImageDropUnsupported"
     />
     <RoomSettingsDialog
       :open="roomSettingsOpen"

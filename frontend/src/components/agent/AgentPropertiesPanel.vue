@@ -1,15 +1,13 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from 'vue';
+import { ref, computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getAvailableSkills, getAvailableTools, getFrontendConfig, updateAgentProperties, SkillConfig, ToolConfig } from '../../api';
 import { showGlobalSuccessToast } from '../../appUiState';
+import { useAgentPropertiesForm } from '../../composables/useAgentPropertiesForm';
 import AvatarPicker from '../ui/AvatarPicker.vue';
 import CustomMultiSelect from '../ui/CustomMultiSelect.vue';
 import CustomSelect from '../ui/CustomSelect.vue';
 import AgentTemplateViewDialog from './AgentTemplateViewDialog.vue';
-import type { AgentDetail, AvailableModelOption, ModelSlotOption } from '../../types';
-import { buildModelPickerOptions, type ModelPickerOption } from '../../utils/modelPickerOptions';
-import { normalizeAvatarRef } from '../../avatar';
+import type { AgentDetail } from '../../types';
 
 const props = defineProps<{
   agentId: number | null;
@@ -23,13 +21,31 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const loadingConfig = ref(false);
-const saving = ref(false);
-
-const availableTools = ref<ToolConfig[]>([]);
-const availableSkills = ref<SkillConfig[]>([]);
-const modelSlots = ref<ModelSlotOption[]>([]);
-const availableModels = ref<AvailableModelOption[]>([]);
+const {
+  loadingConfig,
+  saving,
+  availableTools,
+  availableSkills,
+  modelOptions,
+  selectedModel,
+  selectedAvatar,
+  configModeTools,
+  selectedTools,
+  configModeSkills,
+  selectedSkills,
+  hasChanges,
+  canSave,
+  handleRestore,
+  handleSave,
+} = useAgentPropertiesForm({
+  agentId: () => props.agentId,
+  agent: () => props.initialAgent,
+  t: (key, params) => t(key, params ?? {}),
+  onSaved: (updatedAgent) => {
+    showGlobalSuccessToast(t('agent.propertiesSaved'));
+    emit('saved', updatedAgent);
+  },
+});
 
 const toolOptions = computed(() => availableTools.value.map(t => ({
   value: t.name,
@@ -48,24 +64,6 @@ const configModeOptions = computed(() => [
   { value: 'auto', label: t('common.auto') },
   { value: 'manual', label: t('common.manual') }
 ]);
-
-/**
- * 模型下拉：自动 / 4 个系统槽位 / 各供应商的具体模型（`模型名@供应商`，后端 `resolve_model`
- * 直接支持）。分组与「已不可用」回显都在 `buildModelPickerOptions` 里，便于单测覆盖。
- */
-const modelOptions = computed<ModelPickerOption[]>(() => buildModelPickerOptions({
-  slots: modelSlots.value,
-  availableModels: availableModels.value,
-  currentValue: selectedModel.value,
-  t: (key, params) => t(key, params ?? {}),
-}));
-
-const configModeTools = ref('auto');const configModeSkills = ref('auto');
-const selectedModel = ref('');
-const selectedTools = ref<string[]>([]);
-const selectedSkills = ref<string[]>([]);
-/** 头像编号（#517）：`null` = 未设置，沿用按名字哈希。 */
-const selectedAvatar = ref<string | null>(null);
 
 const templateDialogOpen = ref(false);
 
@@ -92,136 +90,6 @@ function openTemplateDialog(): void {
     return;
   }
   templateDialogOpen.value = true;
-}
-
-async function loadConfig() {
-  loadingConfig.value = true;
-  try {
-    const [tools, skills, frontendConfig] = await Promise.all([
-      getAvailableTools(),
-      getAvailableSkills(),
-      getFrontendConfig(),
-    ]);
-    availableTools.value = tools;
-    availableSkills.value = skills;
-    modelSlots.value = frontendConfig.model_slots;
-    availableModels.value = frontendConfig.available_models ?? [];
-  } catch (error) {
-    console.error('Failed to load tools and skills config', error);
-  } finally {
-    loadingConfig.value = false;
-  }
-}
-
-watch(
-  () => props.initialAgent,
-  (agent) => {
-    if (agent) {
-      selectedModel.value = agent.model || '';
-      selectedAvatar.value = normalizeAvatarRef(agent.avatar);
-      if (agent.allow_tools === null || agent.allow_tools === undefined) {
-        configModeTools.value = 'auto';
-        selectedTools.value = [];
-      } else {
-        configModeTools.value = 'manual';
-        selectedTools.value = [...agent.allow_tools];
-      }
-      if (agent.allow_skills === null || agent.allow_skills === undefined) {
-        configModeSkills.value = 'auto';
-        selectedSkills.value = [];
-      } else {
-        configModeSkills.value = 'manual';
-        selectedSkills.value = [...agent.allow_skills];
-      }
-    } else {
-      selectedModel.value = '';
-      selectedAvatar.value = null;
-      configModeTools.value = 'auto';
-      configModeSkills.value = 'auto';
-      selectedTools.value = [];
-      selectedSkills.value = [];
-    }
-  },
-  { immediate: true }
-);
-
-onMounted(() => {
-  loadConfig();
-});
-
-const canSave = computed(() => props.agentId !== null && !saving.value && hasChanges.value);
-
-const hasChanges = computed(() => {
-  if (!props.initialAgent) return false;
-
-  if ((props.initialAgent.model || '') !== selectedModel.value) return true;
-
-  if (normalizeAvatarRef(props.initialAgent.avatar) !== selectedAvatar.value) return true;
-
-  const initialAutoTools = props.initialAgent.allow_tools === null || props.initialAgent.allow_tools === undefined;
-  const isCurrentlyAuto = configModeTools.value === 'auto';
-
-  if (initialAutoTools !== isCurrentlyAuto) return true;
-
-  if (!isCurrentlyAuto) {
-    const initialTools = [...(props.initialAgent.allow_tools || [])].sort();
-    const currentTools = [...selectedTools.value].sort();
-    if (initialTools.join(',') !== currentTools.join(',')) return true;
-  }
-
-  const initialAutoSkills = props.initialAgent.allow_skills === null || props.initialAgent.allow_skills === undefined;
-  const isCurrentlyAutoSkills = configModeSkills.value === 'auto';
-
-  if (initialAutoSkills !== isCurrentlyAutoSkills) return true;
-
-  if (!isCurrentlyAutoSkills) {
-    const initialSkills = [...(props.initialAgent.allow_skills || [])].sort();
-    const currentSkills = [...selectedSkills.value].sort();
-    if (initialSkills.join(',') !== currentSkills.join(',')) return true;
-  }
-
-  return false;
-});
-
-function handleRestore() {
-  if (props.initialAgent) {
-    selectedModel.value = props.initialAgent.model || '';
-    selectedAvatar.value = normalizeAvatarRef(props.initialAgent.avatar);
-    if (props.initialAgent.allow_tools === null || props.initialAgent.allow_tools === undefined) {
-      configModeTools.value = 'auto';
-      selectedTools.value = [];
-    } else {
-      configModeTools.value = 'manual';
-      selectedTools.value = [...props.initialAgent.allow_tools];
-    }
-    if (props.initialAgent.allow_skills === null || props.initialAgent.allow_skills === undefined) {
-      configModeSkills.value = 'auto';
-      selectedSkills.value = [];
-    } else {
-      configModeSkills.value = 'manual';
-      selectedSkills.value = [...props.initialAgent.allow_skills];
-    }
-  }
-}
-
-async function handleSave() {
-  if (!props.agentId) return;
-  saving.value = true;
-  try {
-    const updatedAgent = await updateAgentProperties(props.agentId, {
-      model: selectedModel.value,
-      allow_tools: configModeTools.value === 'auto' ? null : selectedTools.value,
-      allow_skills: configModeSkills.value === 'auto' ? null : selectedSkills.value,
-      // `null` = 清除设置（回到按名字哈希），不是「第 0 张」。
-      avatar: selectedAvatar.value,
-    });
-    showGlobalSuccessToast(t('agent.propertiesSaved'));
-    emit('saved', updatedAgent);
-  } catch (error) {
-    console.error('Failed to save properties', error);
-  } finally {
-    saving.value = false;
-  }
 }
 </script>
 

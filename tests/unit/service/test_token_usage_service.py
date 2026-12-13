@@ -14,12 +14,21 @@ import pytest
 from service.tokenUsageService import (
     AgentMeta,
     GROUP_BY_VALUES,
+    MODEL_STATUS_EXACT,
+    MODEL_STATUS_INFERRED,
+    MODEL_STATUS_MIXED,
+    MODEL_STATUS_UNATTRIBUTABLE,
+    MODEL_STATUS_UNRESOLVED,
     SKIP_INVALID_USAGE,
     SKIP_NO_TOKEN_FIELDS,
     SKIP_NULL_USAGE,
+    UNATTRIBUTABLE_MODEL_KEY,
+    UNRESOLVED_MODEL_PREFIX,
+    ModelKeyResolver,
     UsageRow,
     aggregate_token_usage,
     default_window,
+    model_status_for,
     parse_usage_tokens,
     resolve_window,
 )
@@ -184,8 +193,10 @@ def test_unknown_agent_rows_are_kept_not_dropped():
     assert result["items"][0]["total_tokens"] == 7
 
     model_result = aggregate_token_usage([row], group_by="model", team_labels={})
-    assert model_result["items"][0]["key"] == ""
-    assert model_result["items"][0]["label"] == "未设置"
+    # #548：不再是一个空串 key + 「未设置」label 的伪模型格子，而是明确的「不可归属」
+    assert model_result["items"][0]["key"] == UNATTRIBUTABLE_MODEL_KEY
+    assert model_result["items"][0]["label"].startswith("不可归属")
+    assert model_result["items"][0]["status"] == MODEL_STATUS_UNATTRIBUTABLE
     assert model_result["items"][0]["legacy_count"] == 1
 
     agent_result = aggregate_token_usage([row], group_by="agent", team_labels={})
@@ -246,19 +257,22 @@ def test_deleted_agent_row_with_precise_model_keeps_its_model_bucket():
         UsageRow(agent_id=99, created_at="2026-12-04 09:00:00",
                  usage='{"total_tokens": 7, "model": "precise@svc"}', agent=None),
         UsageRow(agent_id=99, created_at="2026-12-04 10:00:00",
-                 usage='{"total_tokens": 3}', agent=None),  # 无 model ⇒ 才落空串
+                 usage='{"total_tokens": 3}', agent=None),  # 无 model ⇒ 不可归属（#548）
     ]
     result = aggregate_token_usage(rows, group_by="model", team_labels={})
     by_key = {item["key"]: item for item in result["items"]}
 
-    assert set(by_key) == {"precise@svc", ""}, by_key
+    assert set(by_key) == {"precise@svc", UNATTRIBUTABLE_MODEL_KEY}, by_key
     assert by_key["precise@svc"]["count"] == 1
     assert by_key["precise@svc"]["total_tokens"] == 7
     assert by_key["precise@svc"]["legacy_count"] == 0, "行自带 model，不能算回落"
     assert by_key["precise@svc"]["label"] == "precise@svc"
-    assert by_key[""]["count"] == 1
-    assert by_key[""]["legacy_count"] == 1
-    assert by_key[""]["label"] == "未设置"
+    assert by_key["precise@svc"]["status"] == MODEL_STATUS_EXACT
+    assert by_key[UNATTRIBUTABLE_MODEL_KEY]["count"] == 1
+    assert by_key[UNATTRIBUTABLE_MODEL_KEY]["legacy_count"] == 1
+    # #548：不再是「未设置」这种像模型的空串格子，而是明确的「不可归属」
+    assert by_key[UNATTRIBUTABLE_MODEL_KEY]["label"].startswith("不可归属")
+    assert by_key[UNATTRIBUTABLE_MODEL_KEY]["status"] == MODEL_STATUS_UNATTRIBUTABLE
 
     # 修这条不许把对账打破
     assert result["total"]["count"] == 2

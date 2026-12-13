@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import MarkdownContent from '../../../components/ui/MarkdownContent.vue';
+import ChatImageGrid from '../../../components/chat/ChatImageGrid.vue';
 import { getAgentAvatarUrl } from '../../../avatar';
 import { bubbleSide, formatTime } from '../../../utils';
+import { resolveSenderDisplayName } from './senderDisplayName';
 import type { MessageInfo } from '../../../types';
 
 /**
@@ -20,17 +22,53 @@ const props = withDefaults(defineProps<{
   showSender?: boolean;
   /** 是否显示头像（同上）。 */
   showAvatar?: boolean;
+  /**
+   * #528：当前团队 ID，图片附件按 `(teamId, resourceId)` 拉内容。
+   * 缺省 `null` 时不发请求、只显示占位（团队未就绪 / 单元测试不关心图片）。
+   */
+  teamId?: number | null;
+  /**
+   * #535：该条消息发送者的**头像稳定名**（内部名 `agent.name`），由列表层按成员表解析后传入。
+   *
+   * 头像默认按名字哈希取图（`avatar.ts`），PC 传内部名、手机端原先传 `sender_display_name`
+   * （展示名）⇒ 内部名 ≠ 展示名的成员两端头像不同。这里优先用稳定名，取不到（未传）时才
+   * 退回展示名——**不要**在这里拿展示名当主口径。
+   */
+  avatarName?: string;
 }>(), {
   showSender: true,
   showAvatar: true,
+  teamId: null,
+  avatarName: '',
 });
 
-const emit = defineEmits<{ 'open-agent': [agentId: number] }>();
+const emit = defineEmits<{
+  'open-agent': [agentId: number];
+  /** #528：点缩略图 → 交给消息流打开全屏预览（`index` 是已就绪图里的下标）。 */
+  'open-image': [index: number, images: Array<{ url: string; filename: string }>];
+}>();
+
+/**
+ * #528：图片附件（历史与实时两条路径都经 `normalizeMessage` 归一化 ⇒ 恒为数组）。
+ * 空正文的纯图片消息也要照常出图，所以这里不看 `content`。
+ */
+const attachments = computed(() => props.message.attachments ?? []);
 
 const side = computed(() => bubbleSide(props.message.sender_id));
-const senderName = computed(() => props.message.sender_display_name || '—');
+/**
+ * #546：名字按 `sender_id` 解析，**不再拿破折号兜底**。
+ *
+ * `sender_display_name` 是读时派生的字段，实时路径（WS）下 operator / 系统消息那个字段是空的，
+ * 原来 `|| '—'` 就把它渲染成一个没有信息量的破折号。现在与 PC `resolveSenderDisplayName` 同口径：
+ * 有名字用名字；没有就按身份类型给可读值（`-1`→OPERATOR、`-2`→SYSTEM、查不到→发送者 id）。
+ */
+const senderName = computed(() => resolveSenderDisplayName(
+  props.message.sender_id,
+  props.message.sender_display_name,
+));
 const timeText = computed(() => formatTime(props.message.time));
-const avatarUrl = computed(() => getAgentAvatarUrl(senderName.value));
+/** #535：头像优先用「内部名」（与 PC 同口径），拿不到才退回展示名。 */
+const avatarUrl = computed(() => getAgentAvatarUrl(props.avatarName || senderName.value));
 
 /**
  * 只有「Agent 发的、靠左的气泡」才有活动卡片可看（#514 入口）。
@@ -45,6 +83,10 @@ function openAgent(): void {
     return;
   }
   emit('open-agent', props.message.sender_id);
+}
+
+function handleOpenImages(index: number, images: Array<{ url: string; filename: string }>): void {
+  emit('open-image', index, images);
 }
 </script>
 
@@ -91,8 +133,20 @@ function openAgent(): void {
       <time class="mx-msg__time" :datetime="message.time">{{ timeText }}</time>
     </div>
 
-    <div class="mx-msg__bubble">
-      <MarkdownContent :content="message.content" />
+    <!-- #528：图片附件在气泡内、正文之上（纯图片消息正文为空，不渲染空段落）。 -->
+    <div
+      v-if="attachments.length || message.content"
+      class="mx-msg__bubble"
+      :class="{ 'mx-msg__bubble--images': attachments.length > 0 }"
+    >
+      <ChatImageGrid
+        v-if="attachments.length"
+        class="mx-msg__images"
+        :attachments="attachments"
+        :team-id="teamId"
+        @open="handleOpenImages"
+      />
+      <MarkdownContent v-if="message.content" :content="message.content" />
     </div>
 
     <time v-if="side === 'center'" class="mx-msg__time mx-msg__time--center" :datetime="message.time">
@@ -223,6 +277,25 @@ function openAgent(): void {
 
 .mx-msg__bubble :deep(p:last-child) {
   margin-bottom: 0;
+}
+
+/* #528：带图片的气泡把内边距收到 6px（纯图片时不留一圈文字内边距），
+ * 网格宽度跟随气泡而不是写死 320px —— 小屏气泡只有 ~82vw。 */
+.mx-msg__bubble--images {
+  padding: 6px;
+}
+
+.mx-msg__images {
+  margin-bottom: 6px;
+}
+
+.mx-msg__images :deep(.chat-image-grid) {
+  max-width: 100%;
+}
+
+.mx-msg__bubble--images :deep(.chat-image-grid.is-single .chat-image-grid__image) {
+  max-width: 100%;
+  max-height: 260px;
 }
 
 .mx-msg__time--center {

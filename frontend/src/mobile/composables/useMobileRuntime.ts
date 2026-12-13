@@ -1,4 +1,5 @@
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
+import { connectionState } from '../../appUiState';
 import { findTeamById, firstTeamId, loadTeams, preferredTeamId, setPreferredTeamId } from '../../teamStore';
 import { loadTeamAgents, loadTeamRooms, installRuntimeActions } from '../../realtime/runtimeActions';
 import { startRealtimeClient, stopRealtimeClient } from '../../realtime/wsClient';
@@ -17,13 +18,47 @@ const teamId = ref<number | null>(null);
 const ready = ref(false);
 const error = ref<string | null>(null);
 let bootstrapped = false;
+let reconnectHookInstalled = false;
 
 export function useMobileRuntime() {
+  async function refreshCurrentTeam(): Promise<void> {
+    if (teamId.value === null) {
+      return;
+    }
+    try {
+      await Promise.all([
+        loadTeamAgents(teamId.value, { includeSpecial: true }),
+        loadTeamRooms(teamId.value),
+      ]);
+    } catch (caught) {
+      console.error('[mobile][runtime] reconnect refresh failed', caught);
+    }
+  }
+
   async function bootstrap(): Promise<void> {
     if (bootstrapped) {
       return;
     }
     bootstrapped = true;
+
+    if (!reconnectHookInstalled) {
+      reconnectHookInstalled = true;
+      watch(
+        () => connectionState.value,
+        (state, previousState) => {
+          if (
+            !ready.value
+            || teamId.value === null
+            || state !== 'connected'
+            || previousState === 'connected'
+            || previousState === 'connecting'
+          ) {
+            return;
+          }
+          void refreshCurrentTeam();
+        },
+      );
+    }
 
     try {
       await loadTeams();

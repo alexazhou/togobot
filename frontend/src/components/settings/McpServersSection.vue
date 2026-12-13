@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  listMcpServers,
-  saveMcpServer,
-  deleteMcpServer,
-  setMcpServerEnabled,
-  type McpServerEntry,
-} from '../../api';
+import type { McpServerEntry } from '../../api';
 import { showGlobalSuccessToast, showGlobalRequestError } from '../../appUiState';
+import {
+  formatFullMcpCredentials as fullCredentials,
+  formatMaskedMcpCredentials as maskedCredentials,
+  formatMcpKindLabel,
+  useMcpServersAdmin,
+} from '../../composables/settings/useMcpServersAdmin';
 import ToggleSwitch from '../ui/ToggleSwitch.vue';
 import ConfirmDialog from '../ui/ConfirmDialog.vue';
 import SettingsBreadcrumb from './SettingsBreadcrumb.vue';
@@ -25,11 +25,17 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const servers = ref<McpServerEntry[]>([]);
-const isLoading = ref(false);
-const loadFailed = ref(false);
-const isSubmitting = ref(false);
-const showFullCredentials = ref(false);
+const {
+  servers,
+  isLoading,
+  loadFailed,
+  isSubmitting,
+  showFullCredentials,
+  load: loadMcpServers,
+  save: saveMcp,
+  remove: removeMcp,
+  setEnabled: setMcpEnabled,
+} = useMcpServersAdmin();
 const deleteTargetName = ref<string | null>(null);
 
 const editorDialogRef = ref<InstanceType<typeof McpServerEditorDialog> | null>(null);
@@ -47,15 +53,9 @@ function closeEditor(): void {
 }
 
 async function load(): Promise<void> {
-  isLoading.value = true;
-  loadFailed.value = false;
-  try {
-    servers.value = await listMcpServers();
-  } catch {
-    loadFailed.value = true;
+  const ok = await loadMcpServers();
+  if (!ok) {
     showGlobalRequestError({ title: t('settings.mcpServers.mcpServersLoadFailed'), path: '/mcp/servers.json' });
-  } finally {
-    isLoading.value = false;
   }
 }
 
@@ -76,24 +76,20 @@ async function handleSave(payload: {
   if (Object.keys(payload.env).length > 0) {
     config.env = payload.env;
   }
-  isSubmitting.value = true;
-  try {
-    await saveMcpServer({
-      name: payload.name,
-      kind: payload.kind,
-      protocol: payload.protocol,
-      target: payload.target,
-      note: payload.note,
-      config: Object.keys(config).length > 0 ? config : null,
-      overwrite: payload.overwrite,
-    });
+  const result = await saveMcp({
+    name: payload.name,
+    kind: payload.kind,
+    protocol: payload.protocol,
+    target: payload.target,
+    note: payload.note,
+    config: Object.keys(config).length > 0 ? config : null,
+    overwrite: payload.overwrite,
+  });
+  if (result.ok) {
     showGlobalSuccessToast(t('settings.mcpServers.mcpServersSaved'));
     closeEditor();
-    await load();
-  } catch {
+  } else {
     showGlobalRequestError({ title: t('settings.mcpServers.mcpServersFormTitle'), path: '/mcp/servers/save.json' });
-  } finally {
-    isSubmitting.value = false;
   }
 }
 
@@ -103,80 +99,26 @@ async function confirmDelete(): Promise<void> {
     return;
   }
   deleteTargetName.value = null;
-  try {
-    await deleteMcpServer(name);
+  const result = await removeMcp(name);
+  if (result.ok) {
     showGlobalSuccessToast(t('settings.mcpServers.mcpServersDeleted'));
-    await load();
-  } catch {
+  } else {
     showGlobalRequestError({ title: t('settings.mcpServers.mcpServersDelete'), path: '/mcp/servers/delete.json' });
   }
 }
 
 async function toggleEnabled(entry: McpServerEntry, next: boolean): Promise<void> {
-  try {
-    await setMcpServerEnabled(entry.name, next);
+  const result = await setMcpEnabled(entry.name, next);
+  if (result.ok) {
     showGlobalSuccessToast(t('settings.mcpServers.mcpServersEnabledToggled'));
-    await load();
-  } catch {
+  } else {
     showGlobalRequestError({ title: t('settings.mcpServers.mcpServersEnable'), path: '/mcp/servers/enable.json' });
   }
 }
 
-/** 与后端 `mask_config_value` 同口径：首个空格/冒号前 token（≤8 字符）+ `***`。 */
-function maskValue(value: string): string {
-  if (!value) {
-    return '***';
-  }
-  const token = value.split(/[\s:]/, 1)[0] || '';
-  const prefix = token.slice(0, 8);
-  if (value.length <= prefix.length) {
-    return '***';
-  }
-  return `${prefix}***`;
-}
-
-function maskedCredentials(entry: McpServerEntry): string {
-  const creds = entry.config;
-  if (!creds || Object.keys(creds).length === 0) {
-    return '—';
-  }
-  const masked: Record<string, Record<string, string>> = {};
-  for (const [layer, values] of Object.entries(creds)) {
-    masked[layer] = Object.fromEntries(
-      Object.entries(values ?? {}).map(([key, value]) => [key, maskValue(String(value))]),
-    );
-  }
-  return JSON.stringify(masked);
-}
-
-function fullCredentials(entry: McpServerEntry): string {
-  const creds = entry.config;
-  if (!creds || Object.keys(creds).length === 0) {
-    return '—';
-  }
-  return JSON.stringify(creds, null, 2);
-}
-
 /** kind/protocol 不裸显（Operator 要求）：列表里也一律给说明标签。 */
 function kindLabel(entry: McpServerEntry): string {
-  const kindText = entry.kind === 'mcp'
-    ? t('settings.mcpServers.mcpServersKindMcp')
-    : entry.kind === 'openapi'
-      ? t('settings.mcpServers.mcpServersKindOpenapi')
-      : entry.kind === 'graphql'
-        ? t('settings.mcpServers.mcpServersKindGraphql')
-        : entry.kind;
-  if (entry.kind !== 'mcp' || !entry.protocol) {
-    return kindText;
-  }
-  const protocolText = entry.protocol === 'stdio'
-    ? t('settings.mcpServers.mcpServersProtocolStdio')
-    : entry.protocol === 'sse'
-      ? t('settings.mcpServers.mcpServersProtocolSse')
-      : entry.protocol === 'streamable_http'
-        ? t('settings.mcpServers.mcpServersProtocolStreamable')
-        : entry.protocol;
-  return `${kindText} · ${protocolText}`;
+  return formatMcpKindLabel(entry, t);
 }
 
 onMounted(() => {

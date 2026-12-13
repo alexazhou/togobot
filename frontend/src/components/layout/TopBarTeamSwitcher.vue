@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import LabeledSwitch from '../ui/LabeledSwitch.vue';
+import ToggleSwitch from '../ui/ToggleSwitch.vue';
 import type { TeamSummary } from '../../types';
 import { displayName } from '../../utils';
 
@@ -213,7 +213,8 @@ function optionLabel(team: TeamSummary): string {
     </div>
   </div>
 
-  <LabeledSwitch
+  <ToggleSwitch
+    variant="chip"
     class="topbar-team-enabled-switch"
     :disabled="activeTeamId === null || activeTeamEnabledPending"
     :checked="activeTeamEnabled"

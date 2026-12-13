@@ -26,6 +26,7 @@ from dal.db import (
     gtAgentTaskManager,
     gtAgentTaskEventManager,
     gtAgentTaskStageManager,
+    gtTaskFolderManager,
 )
 from model.dbModel.base import atomic
 from model.dbModel.gtAgentTask import GtAgentTask
@@ -1097,6 +1098,7 @@ async def create_task(
     room_id: Optional[int] = None,
     hold_on_create: bool = False,
     note: str = '',
+    folder_id: Optional[int] = None,
 ) -> dict:
     """创建协作任务（形态 A：**一条 `stages` 数组表达全链**，无 `assignee_id`/`reviewer_id`）。
 
@@ -1118,6 +1120,10 @@ async def create_task(
 
     `hold_on_create=True` 创建即 `ON_HOLD`（`note` 即搁置原因），优先于依赖推导；
     否则按 `depends_on` 推导 `PENDING`（有未完成依赖）或 `TODO`。
+
+    `folder_id`（#557）是任务目录；不传时按产品规则继承父任务的目录（父任务存在且已归类），
+    否则留在「未归类」（`NULL`）。目录必须属于同一 Team —— 否则前端会把任务归到一个
+    本团队根本看不到的目录里。
     """
     priority_enum = TaskPriority.value_of(str(priority).upper())
     if priority_enum is None:
@@ -1184,6 +1190,23 @@ async def create_task(
             return toolResult.failure(f"依赖任务不属于当前团队：{wrong_team}", toolResult.PERMISSION_DENIED)
         dep_unfinished = [t.id for t in dep_tasks if t.status != TaskStatus.DONE]
 
+    # 目录归属（#557）：显式传了就校验「存在 + 同团队」；没传则继承父任务的目录。
+    # 父任务不存在的场景不在这里报错 —— 子任务的 parent_id 只做展示分组，允许指向已删父。
+    resolved_folder_id: Optional[int] = None
+    if folder_id is not None:
+        folder = await gtTaskFolderManager.get_folder(int(folder_id))
+        if folder is None:
+            return toolResult.failure(f"任务目录不存在：{folder_id}", toolResult.NOT_FOUND)
+        if int(folder.team_id) != int(team_id):
+            return toolResult.failure(
+                f"任务目录不属于当前团队：{folder_id}", toolResult.PERMISSION_DENIED
+            )
+        resolved_folder_id = int(folder.id)
+    elif parent_id is not None:
+        parent_task = await gtAgentTaskManager.get_task(int(parent_id))
+        if parent_task is not None and parent_task.folder_id is not None:
+            resolved_folder_id = int(parent_task.folder_id)
+
     # 首节点只有「真的轮到、且闸门放行」时才写 READY：取消/搁置或依赖未满足时保持
     # WAITING——让 `READY` 只表达一件事（轮到且可以认领），不兼任「依赖已满足」。
     gate_open = not hold_on_create and not dep_unfinished
@@ -1204,6 +1227,7 @@ async def create_task(
         room_id=room_id,
         current_stage=0,
         current_owner_id=first_owner,
+        folder_id=resolved_folder_id,
     )
     async with atomic():
         initial_status = await _sync_task_status(task, chain, hold=hold_on_create)
@@ -1235,6 +1259,51 @@ async def create_task(
         "task_id": task.id,
         "message": f"任务已创建，task_id={task.id}，状态={initial_status.value}{stage_hint}",
     }
+
+
+async def move_task_folder(
+    team_id: int,
+    task_id: int,
+    folder_id: Optional[int],
+) -> dict:
+    """把任务归到某个目录；`folder_id=None` 表示移回「未归类」（#557）。
+
+    **只改 `folder_id`**：状态、节点链、事件时间线一概不碰 —— 目录是组织维度，
+    与 `agent_task_stages` 的棒次流转正交。改完复用 `TASK_CHANGED` 广播
+    （`old_status` 与当前状态相同），前端据此原地更新卡片归属。
+
+    幂等：目标目录与当前一致时不写库、不广播，直接回当前形态。
+    """
+    task = await gtAgentTaskManager.get_task(int(task_id))
+    if task is None or int(task.team_id) != int(team_id):
+        # 跨团队与不存在同一个错误码，不泄露其它团队的任务是否存在。
+        raise TogoException(f"任务 ID '{task_id}' 不存在", error_code="task_not_found")
+
+    target: Optional[int] = None
+    if folder_id is not None:
+        folder = await gtTaskFolderManager.get_folder(int(folder_id))
+        if folder is None:
+            raise TogoException(
+                f"任务目录 ID '{folder_id}' 不存在", error_code="folder_not_found"
+            )
+        if int(folder.team_id) != int(team_id):
+            raise TogoException(
+                f"任务目录不属于当前团队：{folder_id}", error_code="folder_team_mismatch"
+            )
+        target = int(folder.id)
+
+    if task.folder_id == target:
+        return {"success": True, "task": task.to_json()}
+
+    old_status = task.status.value
+    task.folder_id = target
+    await gtAgentTaskManager.update_task(task, [GtAgentTask.folder_id])
+    logger.info(
+        f"任务目录变更：task_id={task.id}, team_id={team_id}, "
+        f"folder_id={target}, status={old_status}（状态未变）"
+    )
+    _publish_task_changed(task, old_status)
+    return {"success": True, "task": task.to_json()}
 
 
 #: `update_task` 接受的显式动作（Agent 只传动词，目标状态由引擎算）

@@ -4,13 +4,29 @@ import os
 import tornado.web
 
 import appPaths
-from controller import roleTemplateController, agentController, roomController, wsController, teamController, deptController, configController, activityController, settingController, systemController, initController, superviseController, thirdPartyController, taskController, mcpController, resourceController, statsController
+from controller import roleTemplateController, agentController, roomController, wsController, teamController, deptController, configController, activityController, settingController, systemController, initController, superviseController, thirdPartyController, taskController, taskFolderController, mcpController, resourceController, statsController
+from util.deviceRouting import (
+    COOKIE_MAX_AGE,
+    COOKIE_NAME,
+    QUERY_KEY,
+    DeviceTarget,
+    ViewOverride,
+    parse_view_override,
+    resolve_device_target,
+    strip_view_query,
+)
 
 _FRONTEND_DIST = os.path.join(appPaths.ASSETS_DIR, "frontend")
 
 
 class _SPAHandler(tornado.web.StaticFileHandler):
-    """Vue SPA fallback：文件不存在时回退到 index.html。"""
+    """Vue SPA 壳文件服务 + PC/手机同 URL 分流（#543）。
+
+    规格见 `docs/tech/11_refactor/frontend_single_entry_device_routing.md`：
+    `/` 与 404 兜底都走同一套判定（§3.2），返回哪个壳文件由 `resolve_device_target`
+    决定；`?view=` 只当一次性切换触发器，写完 Cookie 立刻 302 洗掉参数（§3.3）。
+    地址栏始终保持用户请求的路径，不做客户端跳转，因此没有首屏闪烁。
+    """
 
     # 「入口壳」文件：文件名固定、内容每次构建都变，必须强 no-store —— 否则浏览器会继续
     # 用缓存里的旧入口，去引用已经换名的 chunk（表现为白屏 / 旧样式）。
@@ -21,18 +37,94 @@ class _SPAHandler(tornado.web.StaticFileHandler):
     # 只列没有内容哈希的壳文件；`/assets/<hash>.js`、`/pwa/icon-*.png` 这类固定资源仍按默认缓存。
     _SHELL_FILES = frozenset({"index.html", "mobile.html", "manifest.webmanifest"})
 
+    _PC_SHELL = "index.html"
+    _MOBILE_SHELL = "mobile.html"
+    # 显式入口路径 → 它本身就是哪一端（用于 X-Device-Target）
+    _SHELL_OWNER: dict[str, DeviceTarget] = {"index.html": "pc", "mobile.html": "mobile"}
+
     @staticmethod
     def _is_shell_path(path: str) -> bool:
         return path in ("", "/") or path in _SPAHandler._SHELL_FILES
 
+    # ---------------------------------------------------------------- 设备判定
+
+    def _device_target(self) -> DeviceTarget:
+        """本请求的目标端（每个请求只算一次）。
+
+        `set_extra_headers`（写 `X-Device-Target`）与壳文件选择必须用**同一个**
+        判定结果，否则响应头会和实际返回的页面互相矛盾。
+        """
+        cached = getattr(self, "_device_target_cache", None)
+        if cached is None:
+            cached = resolve_device_target(
+                self.request.headers.get("User-Agent", ""),
+                self.request.headers.get("Sec-CH-UA-Mobile"),
+                self.get_cookie(COOKIE_NAME),
+            )
+            self._device_target_cache = cached
+        return cached
+
+    def _shell_for_target(self) -> str:
+        return self._MOBILE_SHELL if self._device_target() == "mobile" else self._PC_SHELL
+
+    def _header_target(self, path: str) -> DeviceTarget:
+        """`X-Device-Target` 写**实际发出的那一端**，而不是「判定结果」。
+
+        显式入口 `/index.html`、`/mobile.html` 按文档 §3.2 绕过判定直达：这时若仍写判定
+        结果，排障会看到「响应头说 mobile、返回的却是 PC 壳」的自相矛盾。
+        """
+        return self._SHELL_OWNER.get(path, self._device_target())
+
+    def _view_override(self) -> ViewOverride | None:
+        # 用 get_query_arguments 而非 get_query_argument：后者遇到重复参数会抛 400，
+        # 而重复 `?view=a&view=b` 只是脏链接，不该把整个页面打成错误页。
+        raw = self.get_query_arguments(QUERY_KEY)
+        return parse_view_override(raw[0] if raw else None)
+
+    def _apply_view_override(self, override: ViewOverride) -> None:
+        if override == "auto":
+            # 删除覆盖：值清空 + 过期时间在过去 + `Max-Age=0`。
+            # 这里不走 `set_cookie(..., max_age=0)`：Tornado 6.5 的实现是 `if max_age:`，
+            # 0 是 falsy ⇒ `Max-Age=0` 会被**静默丢掉**，只剩下 expires（文档 §3.3 要求
+            # 两者都有）。所以直接写响应头，语义与文档一致且不依赖框架的 falsy 判断。
+            self.add_header(
+                "Set-Cookie",
+                f'{COOKIE_NAME}=""; expires=Thu, 01 Jan 1970 00:00:00 GMT; '
+                f"Max-Age=0; Path=/; SameSite=Lax",
+            )
+            return
+        self.set_cookie(
+            COOKIE_NAME,
+            override,
+            path="/",
+            max_age=COOKIE_MAX_AGE,
+            samesite="Lax",
+        )
+
+    # ------------------------------------------------------------------ 请求
+
     async def get(self, path: str, include_body: bool = True) -> None:
+        override = self._view_override()
+        if override is not None:
+            self._apply_view_override(override)
+            # 切换用的 302 不能被缓存：代理若记住这次跳转，用户之后点「切回」会失效
+            self.set_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.set_header("Vary", "User-Agent, Sec-CH-UA-Mobile")
+            # 保留其它 query 参数、洗掉 view 本身；浏览器会自己保住 hash
+            self.redirect(strip_view_query(self.request.uri), permanent=False)
+            return
+
+        if path in ("", "/"):
+            await super().get(self._shell_for_target(), include_body)
+            return
+
         try:
             await super().get(path, include_body)
         except tornado.web.HTTPError as e:
-            if e.status_code == 404:
-                await super().get("index.html", include_body)
-            else:
+            if e.status_code != 404:
                 raise
+            # 404 兜底与根路径同一判定：手机访问不存在的子路径仍进手机端
+            await super().get(self._shell_for_target(), include_body)
 
     def get_cache_time(self, path: str, modified: datetime.datetime | None, mime_type: str) -> int:
         # SPA 壳文件不缓存，保证每次都拿到最新页面（避免浏览器继续引用旧 bundle）
@@ -48,6 +140,10 @@ class _SPAHandler(tornado.web.StaticFileHandler):
             self.set_header("Expires", "0")
             self.clear_header("Etag")
             self.clear_header("Last-Modified")
+            # 同 URL 返回不同页面 ⇒ 必须 Vary，否则前置代理/网关会把 PC 页面发给手机。
+            self.set_header("Vary", "User-Agent, Sec-CH-UA-Mobile")
+            # 排障用：直接看响应头就知道命中/返回了哪一端
+            self.set_header("X-Device-Target", self._header_target(path))
 
 
 tornado_settings = {
@@ -105,6 +201,13 @@ application = tornado.web.Application([
     (r"/agents/(\d+)/error_message.json",           agentController.AgentErrorMessageHandler),
     (r"/tasks/(\d+).json",                          taskController.TaskDetailHandler),
     (r"/tasks/(\d+)/events.json",                   taskController.TaskEventsHandler),
+    (r"/tasks/(\d+)/folder.json",                   taskController.TaskFolderMoveHandler),
+    # Task Folders（任务目录树，#557）
+    (r"/teams/(\d+)/task_folders.json",             taskFolderController.TaskFolderListHandler),
+    (r"/teams/(\d+)/task_folders/counts.json",      taskFolderController.TaskFolderCountsHandler),
+    (r"/teams/(\d+)/task_folders/create.json",      taskFolderController.TaskFolderCreateHandler),
+    (r"/teams/(\d+)/task_folders/(\d+)/modify.json", taskFolderController.TaskFolderModifyHandler),
+    (r"/teams/(\d+)/task_folders/(\d+)/delete.json", taskFolderController.TaskFolderDeleteHandler),
     (r"/agents/(\d+)/resume.json",                  agentController.AgentResumeHandler),
     (r"/agents/(\d+)/stop.json",                    agentController.AgentStopHandler),
     (r"/agents/(\d+)/compact.json",                 agentController.AgentCompactHandler),

@@ -6,7 +6,7 @@
  * 宽度天然自适应、文字不会跟着拉伸变形（`viewBox` 缩放会把轴标签压扁，除非再手算像素）。
  * 后续要加折线/双轴时再换 SVG，届时本组件的 props 契约不变。
  */
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { TokenUsageItem } from '../../../api/stats';
 import {
@@ -15,6 +15,7 @@ import {
   formatTokenCount,
   shortDayLabel,
 } from '../../../utils/tokenUsage/format';
+import { clampTipOffset } from '../../../utils/tokenUsage/tipPlacement';
 
 const props = withDefaults(
   defineProps<{
@@ -23,8 +24,10 @@ const props = withDefaults(
     maxAxisLabels?: number;
     /** 已被选中的日期（下钻/高亮用），不影响柱子高度。 */
     highlightKey?: string | null;
+    /** 是否在鼠标 hover 时也将提示框收进绘图区（手机端卡片空间有限，避免被裁切）。 */
+    containTip?: boolean;
   }>(),
-  { maxAxisLabels: 8, highlightKey: null },
+  { maxAxisLabels: 8, highlightKey: null, containTip: false },
 );
 
 const { t, locale } = useI18n();
@@ -83,10 +86,114 @@ function exact(value: number): string {
 function compact(value: number): string {
   return formatTokenCount(value, currentLocale.value);
 }
+
+/*
+ * 触屏读数（#544）：手机没有 hover，`tabindex` + `:focus-visible` 在手指点击时也不触发
+ * （`focus-visible` 是给键盘用的）。但手机上的真实病**不是「读不到」** —— 触屏点击会带出
+ * sticky `:hover`，读数其实弹出来了，只是**位置越界被卡片裁掉一半、而且点不掉**
+ * （BASE 实测 7 列全部上溢 54.9px、第 5 列还右溢 12.4px；再点同一列关不掉）。
+ * 所以修的是两件事：①点击语义（点某一列出读数、再点同一列收起、点图表外也收起）；
+ * ②位置越界交给 `utils/tokenUsage/tipPlacement.ts` 的夹取把框收进容器。
+ *
+ * 只接非鼠标指针：鼠标仍走 CSS `:hover`，PC 的读数位置与交互完全不经过这套代码
+ * （PC 上一旦改走夹取，就等于改了它的排版 —— 本单只修手机）。
+ */
+
+/** 当前被点开的列；`null` = 没有读数（鼠标端始终是 null）。 */
+const activeIndex = ref<number | null>(null);
+const chartRef = ref<HTMLElement | null>(null);
+const plotRef = ref<HTMLElement | null>(null);
+
+/** 提示框与图表边界之间留的空隙（px）。 */
+const TIP_GAP_X = 2;
+const TIP_GAP_Y = 4;
+
+function closeTip(): void {
+  activeIndex.value = null;
+}
+
+/**
+ * 把某一列的提示框收进绘图区。
+ *
+ * 提示框是列的绝对定位子元素，列的宽高等于绘图区宽高，所以这里量到的 rect 就是
+ * 「相对列」的坐标；位移写回 CSS 变量后由 `transform` 追加，不改变原定位基准。
+ * 先归零再量，避免把上一次的修正量算进基准（否则越点越偏）。
+ */
+function placeTip(colEl: HTMLElement): void {
+  const plot = plotRef.value;
+  const tip = colEl.querySelector<HTMLElement>('.token-chart__tip');
+  if (!plot || !tip) {
+    return;
+  }
+  tip.style.setProperty('--tip-dx', '0px');
+  tip.style.setProperty('--tip-dy', '0px');
+  const { dx, dy } = clampTipOffset(tip.getBoundingClientRect(), plot.getBoundingClientRect(), TIP_GAP_X, TIP_GAP_Y);
+  tip.style.setProperty('--tip-dx', `${dx}px`);
+  tip.style.setProperty('--tip-dy', `${dy}px`);
+}
+
+function onColPointerUp(event: Event, index: number): void {
+  const pointerType = (event as PointerEvent).pointerType;
+  if (pointerType === 'mouse') {
+    return;
+  }
+  const colEl = event.currentTarget as HTMLElement | null;
+  if (!colEl) {
+    return;
+  }
+  if (activeIndex.value === index) {
+    closeTip();
+    return;
+  }
+  activeIndex.value = index;
+  placeTip(colEl);
+}
+
+function onColPointerEnter(event: Event): void {
+  if (!props.containTip) {
+    return;
+  }
+  const pointerType = (event as PointerEvent).pointerType;
+  if (pointerType !== 'mouse') {
+    return;
+  }
+  const colEl = event.currentTarget as HTMLElement | null;
+  if (!colEl) {
+    return;
+  }
+  placeTip(colEl);
+}
+
+/** 点图表以外的任何地方都收起（触屏上常用的「点空白处关掉气泡」）。 */
+function onDocumentPointerDown(event: Event): void {
+  const target = event.target as Node | null;
+  if (target && chartRef.value?.contains(target)) {
+    return;
+  }
+  closeTip();
+}
+
+watch(activeIndex, (value, previous) => {
+  if (value !== null && previous === null) {
+    document.addEventListener('pointerdown', onDocumentPointerDown, true);
+  } else if (value === null && previous !== null) {
+    document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+  }
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+});
 </script>
 
 <template>
-  <div class="token-chart" role="img" :aria-label="t('settings.tokenUsage.chart.ariaLabel')">
+  <div
+    ref="chartRef"
+    class="token-chart"
+    role="img"
+    :aria-label="t('settings.tokenUsage.chart.ariaLabel')"
+    @keydown.escape="closeTip"
+  >
     <div class="token-chart__body">
       <div class="token-chart__gutter">
         <span v-for="(tick, index) in ticksTopDown" :key="`tick-${index}`" class="token-chart__tick">
@@ -94,21 +201,24 @@ function compact(value: number): string {
         </span>
       </div>
 
-      <div class="token-chart__plot">
+      <div ref="plotRef" class="token-chart__plot">
         <div class="token-chart__grid" aria-hidden="true">
           <span v-for="(tick, index) in ticksTopDown" :key="`grid-${index}`" class="token-chart__grid-line"></span>
         </div>
 
         <div class="token-chart__cols">
           <div
-            v-for="item in items"
+            v-for="(item, index) in items"
             :key="String(item.key)"
             class="token-chart__col"
             :class="{
               'is-highlight': highlightKey !== null && String(item.key) === highlightKey,
               'is-zero': item.total_tokens === 0,
+              'is-active': activeIndex === index,
             }"
             tabindex="0"
+            @pointerenter="onColPointerEnter"
+            @pointerup="onColPointerUp($event, index)"
           >
             <span class="token-chart__bar" :style="{ height: barHeight(item) }">
               <span class="token-chart__bar-cap"></span>
@@ -157,6 +267,13 @@ function compact(value: number): string {
 .token-chart {
   display: grid;
   gap: 6px;
+  /*
+   * 触屏读数「容器内夹取」的追加位移（见 `utils/tokenUsage/tipPlacement.ts`）。
+   * 默认 0px：鼠标端（PC）永远读到默认值，位置与修复前逐像素一致；
+   * 触屏点击时由脚本写到具体那一列的读数元素上（内联样式优先级高于这里的继承值）。
+   */
+  --tip-dx: 0px;
+  --tip-dy: 0px;
 }
 
 .token-chart__body {
@@ -228,29 +345,22 @@ function compact(value: number): string {
   width: 100%;
   max-width: 34px;
   border-radius: 4px 4px 0 0;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--accent) 78%, transparent),
-    color-mix(in srgb, var(--accent) 34%, transparent)
-  );
-  transition: filter 0.12s ease;
+  background: color-mix(in srgb, var(--state-info) 58%, transparent);
+  transition: filter 0.12s ease, background 0.12s ease;
 }
 
 .token-chart__bar-cap {
-  display: block;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
+  display: none;
 }
 
 .token-chart__col:hover .token-chart__bar,
 .token-chart__col:focus-visible .token-chart__bar {
-  filter: brightness(1.25) saturate(1.1);
+  filter: brightness(1.15);
 }
 
-/* 峰值柱：只是亮一点点在深色主题下看不出来，改成实色（其余柱子是半透明渐变），一眼能定位 */
+/* 峰值柱：纯色高亮，简洁区分 */
 .token-chart__col.is-highlight .token-chart__bar {
-  background: var(--accent);
+  background: var(--state-info);
   filter: none;
 }
 
@@ -259,7 +369,10 @@ function compact(value: number): string {
  * 并压暗到不参与读数比较——否则那 2px 的柱帽会被看成「这天有一点点用量」。
  */
 .token-chart__col.is-zero .token-chart__bar-cap {
-  opacity: 0.4;
+  display: block;
+  height: 2px;
+  background: var(--divider);
+  opacity: 0.6;
 }
 
 .token-chart__col.is-zero .token-chart__bar {
@@ -275,7 +388,11 @@ function compact(value: number): string {
   position: absolute;
   bottom: calc(100% - 8px);
   left: 50%;
-  transform: translate(-50%, -6px);
+  /*
+   * `--tip-dx/--tip-dy` 是触屏点击时的「容器内夹取」追加位移（见 tipPlacement.ts）。
+   * 鼠标端这两个变量恒为 0px，因此 PC 的位置与修复前逐像素一致。
+   */
+  transform: translate(calc(-50% + var(--tip-dx, 0px)), calc(-6px + var(--tip-dy, 0px)));
   z-index: 5;
   display: grid;
   gap: 2px;
@@ -297,19 +414,41 @@ function compact(value: number): string {
 /* 首尾两根柱子：提示框贴边对齐，否则会溢出容器被裁掉 */
 .token-chart__col:first-child .token-chart__tip {
   left: 0;
-  transform: translate(0, -6px);
+  transform: translate(var(--tip-dx, 0px), calc(-6px + var(--tip-dy, 0px)));
 }
 
 .token-chart__col:last-child .token-chart__tip {
   left: auto;
   right: 0;
-  transform: translate(0, -6px);
+  transform: translate(var(--tip-dx, 0px), calc(-6px + var(--tip-dy, 0px)));
 }
 
 .token-chart__col:hover .token-chart__tip,
 .token-chart__col:focus-visible .token-chart__tip {
   opacity: 1;
   visibility: visible;
+}
+
+/*
+ * 触屏没有 hover：手指点过之后浏览器会把 `:hover` 粘在该列上（sticky hover），
+ * 于是旧的「列顶居中」读数会一直挂着 —— 而它正是被卡片裁掉的那一版。
+ * 触屏统一交给下面的 `.is-active`（已夹取到图表内）。
+ */
+@media (hover: none) {
+  .token-chart__col:hover .token-chart__tip {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+/* 点开的列：读数与柱身高亮（必须排在 sticky-hover 规则之后，同特异性靠顺序取胜） */
+.token-chart__col.is-active .token-chart__tip {
+  opacity: 1;
+  visibility: visible;
+}
+
+.token-chart__col.is-active .token-chart__bar {
+  filter: brightness(1.25) saturate(1.1);
 }
 
 .token-chart__tip-title {

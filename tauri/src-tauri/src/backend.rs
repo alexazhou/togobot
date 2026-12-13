@@ -138,6 +138,10 @@ pub fn reset_to_not_started() {
     with_state(|state| *state = BackendState::NotStarted);
 }
 
+pub fn mark_external_ready() {
+    with_state(|state| *state = BackendState::Ready);
+}
+
 /// 尝试 NotStarted → Starting；返回是否由本次调用完成迁移。
 pub fn transition_to_starting() -> bool {
     with_state(|state| {
@@ -311,12 +315,13 @@ fn handle_ready(app: &tauri::AppHandle, url: &str) {
     }
 
     cancel_start_timeout();
-    logger::log("shell", format!("backend ready, url={}", url));
 
     if let Some(backend_url) = app.try_state::<crate::BackendUrl>() {
-        if let Ok(mut value) = backend_url.0.lock() {
-            *value = url.to_string();
-        }
+        let client_url = backend_url.set_from_listen_url(url);
+        logger::log(
+            "shell",
+            format!("backend ready, listen_url={} client_url={}", url, client_url),
+        );
     }
 
     let launch = app.state::<BackendLaunchConfig>().inner().clone();

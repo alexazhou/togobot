@@ -42,7 +42,7 @@ function styleBlockOf(file: string): string {
 const SOURCES: Record<string, string> = {
   'mobile.css': readFileSync('src/mobile/styles/mobile.css', 'utf8'),
   'MobileTopBar.vue': styleBlockOf('src/mobile/components/MobileTopBar.vue'),
-  'MobileNewRoomSheet.vue': styleBlockOf('src/mobile/components/MobileNewRoomSheet.vue'),
+  'MobileBottomSheet.vue': styleBlockOf('src/mobile/components/MobileBottomSheet.vue'),
   'MobileThemeButton.vue': styleBlockOf('src/mobile/components/MobileThemeButton.vue'),
   'MobileTabBar.vue': styleBlockOf('src/mobile/components/MobileTabBar.vue'),
   'MobileChatPage.vue': styleBlockOf('src/mobile/pages/MobileChatPage.vue'),
@@ -80,17 +80,17 @@ describe('iOS HIG 触控命中区（#523）', () => {
     }
   });
 
-  it('视觉尺寸没有被顺手放大（顶栏 38 / 关闭 34 / eye 32 / back 40）', () => {
-    expect(declarationsOf('.mx-topbar__icon-btn')).toMatch(/width:\s*38px/);
-    expect(declarationsOf('.mx-theme-btn')).toMatch(/width:\s*38px/);
+  it('视觉尺寸没有被顺手放大（顶栏 32 / 关闭 34 / eye 32 / back 40）', () => {
+    expect(declarationsOf('.mx-topbar__icon-btn')).toMatch(/width:\s*32px/);
+    expect(declarationsOf('.mx-theme-btn')).toMatch(/width:\s*32px/);
     expect(declarationsOf('.mx-chat__members-btn')).toMatch(/width:\s*38px/);
     expect(declarationsOf('.mx-sheet__close')).toMatch(/width:\s*34px/);
     expect(declarationsOf('.mx-eye-btn')).toMatch(/width:\s*32px/);
     expect(declarationsOf('.mx-back')).toMatch(/width:\s*40px/);
   });
 
-  it('顶栏图标之间留出 44px 中心距，避免两个命中区重叠', () => {
-    expect(declarationsOf('.mx-topbar__actions')).toMatch(/gap:\s*6px/);
+  it('顶栏图标紧凑排列（gap 2px，伪元素仍保证 44×44 命中区）', () => {
+    expect(declarationsOf('.mx-topbar__actions')).toMatch(/gap:\s*2px/);
   });
 
   it('UISwitch 规格的 .mx-toggle 未被改动（31px 高是对的）', () => {
@@ -122,7 +122,7 @@ describe('滚动与动效口径（#523 P2）', () => {
 
   it('需要锁定的容器各自 contain：列表滚动体 / 弹层面板', () => {
     expect(declarationsOf('.mx-page__body', ['mobile.css'])).toContain('overscroll-behavior-y: contain');
-    expect(declarationsOf('.mx-sheet__panel', ['MobileNewRoomSheet.vue'])).toContain('overscroll-behavior: contain');
+    expect(declarationsOf('.mx-sheet__panel', ['MobileBottomSheet.vue'])).toContain('overscroll-behavior: contain');
   });
 
   it('prefers-reduced-motion 覆盖手机端整棵树，而不是只降级 2 处', () => {

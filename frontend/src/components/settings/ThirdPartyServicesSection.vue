@@ -1,19 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  getThirdPartyServicesConfig,
-  saveThirdPartyServicesConfig,
-  testDeepSeekSearchService,
-  testXiaomiMimoSearchService,
-} from '../../api';
 import { showGlobalSuccessToast, showGlobalRequestError } from '../../appUiState';
+import {
+  buildDefaultThirdPartyTestQuery,
+  THIRD_PARTY_SERVICE_NAMES as SERVICE_NAMES,
+  useThirdPartyServicesAdmin,
+} from '../../composables/settings/useThirdPartyServicesAdmin';
 import { openExternal } from '../../utils/platform';
-import type {
-  ThirdPartySearchResult,
-  ThirdPartySearchService,
-  ThirdPartyServicesConfigPayload,
-} from '../../types';
+import type { ThirdPartySearchService } from '../../types';
 import ToggleSwitch from '../ui/ToggleSwitch.vue';
 import ConfirmDialog from '../ui/ConfirmDialog.vue';
 import UiTag from '../ui/UiTag.vue';
@@ -21,13 +16,6 @@ import ModalDialog from '../ui/ModalDialog.vue';
 import FormField from '../ui/FormField.vue';
 import SettingsBreadcrumb from './SettingsBreadcrumb.vue';
 import type { SettingsBreadcrumbItem } from './types';
-
-type ServiceForm = {
-  enabled: boolean;
-  api_key: string;
-};
-
-const SERVICE_NAMES: ThirdPartySearchService[] = ['deepseek', 'xiaomi_mimo'];
 
 const props = defineProps<{
   breadcrumbItems: SettingsBreadcrumbItem[];
@@ -42,22 +30,29 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const isLoading = ref(false);
-const isSaving = ref(false);
-const statusText = ref('');
-const showApiKey = ref(false);
-const initialSnapshot = ref('');
-const defaultSearchService = ref<ThirdPartySearchService>('deepseek');
-const serviceForms = ref<Record<ThirdPartySearchService, ServiceForm>>({
-  deepseek: { enabled: false, api_key: '' },
-  xiaomi_mimo: { enabled: false, api_key: '' },
-});
+const {
+  isLoading,
+  isSaving,
+  errorMessage: statusText,
+  defaultSearchService,
+  serviceForms,
+  isDirty,
+  isTesting,
+  testResult,
+  serviceLabel,
+  serviceSubtitle,
+  apiKeyPlaceholder,
+  serviceForm,
+  loadConfig: loadData,
+  resetChanges,
+  saveConfig: persistConfig,
+  testSearchService,
+} = useThirdPartyServicesAdmin(t);
 
+const showApiKey = ref(false);
 const showTestDialog = ref(false);
 const testService = ref<ThirdPartySearchService>('deepseek');
 const testQuery = ref('');
-const isTesting = ref(false);
-const testResult = ref<ThirdPartySearchResult | null>(null);
 
 const showSaveConfirm = ref(false);
 const showListToggleConfirm = ref(false);
@@ -69,44 +64,6 @@ const detailService = computed<ThirdPartySearchService | null>(() =>
     ? props.detailService as ThirdPartySearchService
     : null,
 );
-
-const isDirty = computed(() => JSON.stringify(toPayload()) !== initialSnapshot.value);
-
-function serviceLabel(service: ThirdPartySearchService): string {
-  return service === 'deepseek'
-    ? t('settings.thirdParty.deepseekTitle')
-    : t('settings.thirdParty.mimoTitle');
-}
-
-function serviceSubtitle(service: ThirdPartySearchService): string {
-  return service === 'deepseek'
-    ? t('settings.thirdParty.deepseekSubtitle')
-    : t('settings.thirdParty.mimoSubtitle');
-}
-
-function apiKeyPlaceholder(service: ThirdPartySearchService): string {
-  return service === 'deepseek'
-    ? t('settings.thirdParty.deepseekApiKeyPlaceholder')
-    : t('settings.thirdParty.mimoApiKeyPlaceholder');
-}
-
-function serviceForm(service: ThirdPartySearchService): ServiceForm {
-  return serviceForms.value[service];
-}
-
-function toPayload(): ThirdPartyServicesConfigPayload {
-  return {
-    third_party_services: {
-      default_service: { search: defaultSearchService.value },
-      deepseek: { ...serviceForms.value.deepseek },
-      xiaomi_mimo: { ...serviceForms.value.xiaomi_mimo },
-    },
-  };
-}
-
-function takeSnapshot(): void {
-  initialSnapshot.value = JSON.stringify(toPayload());
-}
 
 function handleConfirmSave(): void {
   showSaveConfirm.value = false;
@@ -122,9 +79,7 @@ function handleConfirmListToggle(): void {
 function openTestDialog(service: ThirdPartySearchService): void {
   testService.value = service;
   showTestDialog.value = true;
-  const d = new Date();
-  const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  testQuery.value = `今天 ${dateStr} 天气怎么样`;
+  testQuery.value = buildDefaultThirdPartyTestQuery();
   testResult.value = null;
   isTesting.value = false;
 }
@@ -136,87 +91,15 @@ function closeTestDialog(): void {
 }
 
 async function runTest(): Promise<void> {
-  if (!testQuery.value.trim() || isTesting.value) {
-    return;
-  }
-  isTesting.value = true;
-  testResult.value = null;
-  const form = serviceForm(testService.value);
-  const payload = {
-    enabled: form.enabled,
-    api_key: form.api_key,
-    query: testQuery.value.trim(),
-  };
-  try {
-    testResult.value = testService.value === 'deepseek'
-      ? await testDeepSeekSearchService(payload)
-      : await testXiaomiMimoSearchService(payload);
-  } catch (error: any) {
-    console.error(error);
-    testResult.value = {
-      success: false,
-      service: testService.value,
-      error_message: error?.message || t('settings.thirdParty.testFailed'),
-    };
-  } finally {
-    isTesting.value = false;
-  }
-}
-
-async function loadData(): Promise<void> {
-  isLoading.value = true;
-  statusText.value = '';
-  try {
-    const config = await getThirdPartyServicesConfig();
-    const services = config.third_party_services;
-    defaultSearchService.value = services.default_service.search;
-    serviceForms.value = {
-      deepseek: {
-        enabled: Boolean(services.deepseek.enabled),
-        api_key: services.deepseek.api_key || '',
-      },
-      xiaomi_mimo: {
-        enabled: Boolean(services.xiaomi_mimo.enabled),
-        api_key: services.xiaomi_mimo.api_key || '',
-      },
-    };
-    takeSnapshot();
-  } catch (error) {
-    console.error(error);
-    statusText.value = t('settings.thirdParty.loadFailed');
-  } finally {
-    isLoading.value = false;
-  }
-}
-
-function resetChanges(): void {
-  if (!initialSnapshot.value) {
-    return;
-  }
-  const snapshot = JSON.parse(initialSnapshot.value) as ThirdPartyServicesConfigPayload;
-  const services = snapshot.third_party_services;
-  defaultSearchService.value = services.default_service.search;
-  serviceForms.value = {
-    deepseek: { ...services.deepseek },
-    xiaomi_mimo: { ...services.xiaomi_mimo },
-  };
+  await testSearchService(testService.value, testQuery.value);
 }
 
 async function saveConfig(): Promise<void> {
-  if (isSaving.value) {
-    return;
-  }
-  isSaving.value = true;
-  statusText.value = '';
-  try {
-    await saveThirdPartyServicesConfig(toPayload());
-    takeSnapshot();
+  const result = await persistConfig();
+  if (result.ok) {
     showGlobalSuccessToast(t('settings.thirdParty.saveSuccess'));
-  } catch (error) {
-    console.error(error);
+  } else {
     statusText.value = t('settings.thirdParty.saveFailed');
-  } finally {
-    isSaving.value = false;
   }
 }
 

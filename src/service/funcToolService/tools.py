@@ -3050,6 +3050,7 @@ async def create_task(
     room_id: Optional[int] = None,
     hold_on_create: bool = False,
     note: str = '',
+    folder_id: Optional[int] = None,
     _context: Optional[ToolCallContext] = None,
 ) -> dict:
     """创建协作任务（**不会唤醒首棒执行人**，需另发 send_chat_msg 通知对方）。
@@ -3064,6 +3065,7 @@ async def create_task(
         room_id: 关联房间 ID，便于溯源
         hold_on_create: 创建即搁置：true 时任务初始状态为 ON_HOLD（note 即搁置原因），优先于依赖推导；恢复（action="resume"）时按依赖与认领情况回到 PENDING / TODO
         note: 创建说明，写入创建事件；hold_on_create=true 时作为「当前搁置原因」
+        folder_id: 任务所属目录 ID（可选，用 list_task_folders 查）。不传时若 parent_id 指向的父任务已归属某个目录，则**继承父任务目录**；否则进「未归类」
     """
     import service.taskService as taskService
 
@@ -3083,6 +3085,7 @@ async def create_task(
         room_id=room_id,
         hold_on_create=hold_on_create,
         note=note,
+        folder_id=folder_id,
     )
     # 建单**不会**唤醒执行人：提示归工具自己，直调工具与 console 两条入口说同一句话。
     if isinstance(result, dict) and result.get("success"):
@@ -3114,6 +3117,8 @@ async def update_task(
     remove_stage_index: Optional[int] = None,
     reassign_stage: Optional[dict] = None,
     depends_on: Optional[list[int]] = None,
+    folder_id: Optional[int] = None,
+    clear_folder: bool = False,
     _context: Optional[ToolCallContext] = None,
 ) -> dict:
     """更新协作任务：按动作动词流转（交棒/打回/搁置/恢复/取消/评论），或编排节点链与依赖（任何团队成员都可以评论）。
@@ -3130,12 +3135,36 @@ async def update_task(
         remove_stage_index: 删除尚未开始的节点序号（**仅创建人**：减人 = 撤销已指派出去的活）。节点 0、在途节点与已过节点不可删；认领后 REVIEW 节点一律不可删（防绕过审批）。
         reassign_stage: 节点换人：{"stage_index": 1, "owner_id": 9}（**仅创建人**，且只能换尚未开始的节点）。首棒新负责人须是自己或下属；非创建人不能改后续审核节点的负责人。
         depends_on: 修改任务依赖（**三态，务必区分**）：①**省略本参数 = 不改依赖**；②**显式传 [] = 清空依赖**；③传 [1, 2] = 整体替换为新依赖列表（不是增量追加）。只有**任务创建人**能改。拒绝条件（错误码全部 `task_depends_on_*` 前缀）：目标任务不存在/不属于本团队（task_depends_on_invalid_target）、成环（task_depends_on_cycle）、任务已 DONE/CANCELLED（task_depends_on_terminal）、非创建人（task_depends_on_not_creator）、形态非法（task_depends_on_invalid_input）。状态联动：依赖全部完成或已清空且任务为 PENDING ⇒ 自动转 TODO；给 TODO 任务加未完成依赖 ⇒ 回到 PENDING；已 IN_PROGRESS/WAIT_REVIEW/REVIEWING 的任务状态不变。
+        folder_id: 把任务归到某个目录（用 list_task_folders 查 ID）。**只改目录，不碰状态机**；目录必须属于本团队。
+        clear_folder: 移回「未归类」（与 folder_id 二选一）。`folder_id`/`clear_folder` 不能与 action / 节点编排 / depends_on 同时给。
     """
     import service.taskService as taskService
 
     ok, team_id = _require_team_context(_context)
     if not ok:
         return toolResult.failure("无法获取团队上下文", toolResult.MISSING_CONTEXT)
+
+    # 目录变更单独一条路径（#557）：它不是状态机动作，也不写事件时间线，
+    # 所以不塞进 taskService.update_task 的互斥判定里（那会牵动既有流转逻辑）。
+    # 「移到未归类」无法用 `folder_id=None` 表达（None 与「没传」同形），故用 clear_folder 区分。
+    if folder_id is not None or clear_folder:
+        others = (action, note, target_stage, append_stages, remove_stage_index, reassign_stage)
+        if any(not _is_blank_update_value(value) for value in others) or depends_on is not None:
+            return toolResult.failure(
+                "目录变更不能与其它变更同时进行：一次调用只做一件事"
+                "（folder_id / clear_folder 与 action、节点编排、depends_on 互斥）",
+                toolResult.INVALID_TOOL_ARGS,
+            )
+        if folder_id is not None and clear_folder:
+            return toolResult.failure(
+                "folder_id 与 clear_folder 只能给一个：前者归类到指定目录，后者移回「未归类」",
+                toolResult.INVALID_TOOL_ARGS,
+            )
+        return await taskService.move_task_folder(
+            team_id=team_id,
+            task_id=task_id,
+            folder_id=None if clear_folder else folder_id,
+        )
 
     # 「什么都没给」显式拒绝（不许静默成功）：判定看**是否构成变更**，不看参数个数。
     # `depends_on` 例外：显式 `[]` 是「清空依赖」，属于真实变更，所以只判 `is None`。
@@ -3240,6 +3269,50 @@ async def list_task_events(
         limit=limit,
         before_id=before_id,
     )
+
+
+@tool(visibility=ToolVisibility.BOTH)
+async def list_task_folders(_context: Optional[ToolCallContext] = None) -> dict:
+    """列出当前团队的任务目录（含层级路径），用于把任务归到目录（#557）。
+
+    返回 `folders: [{id, name, parent_id, path}]`，按 `id` 升序；`path` 形如
+    `v0.8 迭代/前端优化`。把某个 `id` 传给 `create_task` / `update_task` 的 `folder_id`
+    即可归类；任务默认不归属任何目录（「未归类」）。
+
+    Args:
+        无参数（目录按 Team 隔离，取当前团队）。
+    """
+    import service.taskFolderService as taskFolderService
+
+    ok, team_id = _require_team_context(_context)
+    if not ok:
+        return toolResult.failure("无法获取团队上下文", toolResult.MISSING_CONTEXT)
+
+    result = await taskFolderService.list_folders(team_id)
+    by_id = {int(folder["id"]): folder for folder in result["folders"]}
+
+    def _path_of(folder: dict) -> str:
+        """自底向上拼路径。带 `guard`：脏数据成环时截断而不是死循环。"""
+        parts: list[str] = []
+        current: Optional[dict] = folder
+        seen: set[int] = set()
+        while current is not None and int(current["id"]) not in seen and len(parts) < 16:
+            seen.add(int(current["id"]))
+            parts.append(str(current["name"]))
+            parent_id = current.get("parent_id")
+            current = by_id.get(int(parent_id)) if parent_id is not None else None
+        return "/".join(reversed(parts))
+
+    folders = [
+        {
+            "id": int(folder["id"]),
+            "name": folder["name"],
+            "parent_id": folder["parent_id"],
+            "path": _path_of(folder),
+        }
+        for folder in result["folders"]
+    ]
+    return {"success": True, "folders": folders, "count": len(folders)}
 
 
 @tool(

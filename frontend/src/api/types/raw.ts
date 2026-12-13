@@ -80,6 +80,7 @@ export type RawAgentTask = Partial<AgentTask> & {
   status?: unknown;
   priority?: unknown;
   parent_id?: unknown;
+  folder_id?: unknown;
   depends_on?: unknown;
   room_id?: unknown;
   created_at?: unknown;
@@ -93,6 +94,15 @@ export type RawAgentTask = Partial<AgentTask> & {
   current_owner_id?: unknown;
   current_owner_name?: unknown;
   stages?: unknown;
+};
+
+export type RawTaskFolder = {
+  id?: unknown;
+  team_id?: unknown;
+  name?: unknown;
+  parent_id?: unknown;
+  created_at?: unknown;
+  updated_at?: unknown;
 };
 
 export type RawAgentTaskEvent = {
@@ -168,11 +178,20 @@ export type RawFrontendConfig = {
   context_config_defaults?: { context_window_tokens?: number; reserve_output_tokens?: number; compact_trigger_ratio?: number; compact_summary_max_tokens?: number };
 };
 
+/** 消息附件（服务端 `attachments` 数组的一项，见设计 §2.1）。 */
+export type RawMessageAttachment = {
+  resource_id: number;
+  filename?: string;
+  mime_type?: string;
+};
+
 export type RawMessageInfo = {
   id: number;
   room_id?: number;
   sender_id: number;
   content: string;
+  /** #527：老消息 / 老后端没有该字段时为 `undefined`，归一化层兜成 `[]`。 */
+  attachments?: RawMessageAttachment[] | null;
   send_time: string;
   /** 插入即分配，业务层恒有值（迁移 0019 会补齐存量）。 */
   seq: number;

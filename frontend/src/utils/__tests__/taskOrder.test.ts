@@ -14,6 +14,7 @@ function createTask(overrides: Partial<AgentTask> = {}): AgentTask {
     status: 'TODO',
     priority: 'NORMAL',
     parent_id: null,
+    folder_id: null,
     depends_on: [],
     room_id: null,
     created_at: '2026-11-01 00:00:00.000000',

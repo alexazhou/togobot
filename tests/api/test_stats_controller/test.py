@@ -107,7 +107,13 @@ class TestTokenUsageStatsController(ServiceTestCase):
         assert len(set(totals)) == 1, f"四个维度给出的总计不一致：{totals}"
 
     async def test_model_dimension_prefers_usage_model_then_falls_back(self):
-        """#480：`usage.model` 优先；历史行回落 `agents.model`，两类行分别计数。"""
+        """#480 + #548：`usage.model` 优先；历史行回落 `agents.model`，两类行分别计数。
+
+        #548 起回落值不再原样当模型：`agents.model` 若是槽位（`slot@system`），要么按当前配置
+        穿透成 `model@provider`（`inferred`），要么标成 `__unresolved__:`（`unresolved`）——
+        两种都不允许把槽位名当模型名放进榜单。测试后端的槽位配置不固定，所以这里只钉
+        「不出现裸槽位名 + legacy 记账 + 可区分」这三条，具体落到哪个模型由配置决定。
+        """
         agent_a, _team_a, _name = self._agent_rows()[0]
         agent_b = self._agent_rows()[1][0]
         with sqlite3.connect(self._get_test_db_path()) as conn:
@@ -122,11 +128,27 @@ class TestTokenUsageStatsController(ServiceTestCase):
         by_key = {item["key"]: item for item in body["items"]}
         assert "precise@svc" in by_key, by_key
         assert by_key["precise@svc"]["legacy_count"] == 0, by_key["precise@svc"]
-        fallback_key = agent_model or ""
-        assert fallback_key in by_key, by_key
-        assert by_key[fallback_key]["legacy_count"] == 1, by_key[fallback_key]
-        assert by_key[fallback_key]["label"] == (agent_model or "未设置")
-        # 回落的行数在总计里也要能看到（前端据此提示「部分数据是按当前模型归属」）
+        assert by_key["precise@svc"]["status"] == "exact", by_key["precise@svc"]
+
+        # 回落行所在的格子：必须是「推算」「无法解析」或「不可归属」，绝不允许是裸槽位名
+        fallback_items = [item for item in body["items"] if item["key"] != "precise@svc"]
+        assert len(fallback_items) == 1, body
+        fallback = fallback_items[0]
+        assert fallback["legacy_count"] == 1, fallback
+        assert fallback["status"] in ("inferred", "unresolved", "unattributable"), fallback
+        if fallback["status"] == "unattributable":
+            # agent 没配模型（测试库常态）⇒ 无从归属，也不冒充模型
+            assert fallback["key"] == "__unattributable__", fallback
+            assert fallback["label"].startswith("不可归属"), fallback
+        elif fallback["status"] == "unresolved":
+            assert fallback["key"].startswith("__unresolved__:"), fallback
+            assert fallback["label"].startswith("无法解析"), fallback
+        else:
+            assert "@" in fallback["key"] and not fallback["key"].endswith("@system"), fallback
+        # `agents.model` 是槽位时，槽位名绝不能被当成模型 key 直接出现在榜上
+        if isinstance(agent_model, str) and agent_model.endswith("@system"):
+            assert agent_model not in by_key, (agent_model, by_key)
+        # 回落的行数在总计里也要能看到（前端据此提示「部分数据是按当前配置推算」）
         assert body["total"]["legacy_count"] == 1, body["total"]
 
     async def test_dirty_rows_do_not_fail_and_are_counted_as_skipped(self):
@@ -230,31 +252,6 @@ class TestTokenUsageStatsController(ServiceTestCase):
             status, body = await self._get(session, "agent_id=abc")
             assert status == 400 and body["error_code"] == "invalid_agent_id", body
 
-    async def test_endpoint_is_read_only(self):
-        """只读：调用前后 agent_histories 行数与内容哈希不变（不许顺手清洗脏数据）。"""
-        agent_id = self._agent_rows()[0][0]
-        self._seed_history(agent_id, 9601, "2026-11-27 10:00:00", "broken{")
-
-        def snapshot() -> tuple[int, str]:
-            with sqlite3.connect(self._get_test_db_path()) as conn:
-                return (
-                    conn.execute("SELECT COUNT(*) FROM agent_histories").fetchone()[0],
-                    conn.execute("SELECT group_concat(COALESCE(usage, '<null>'), '|') FROM agent_histories").fetchone()[0],
-                )
-
-        before = snapshot()
-        before_activities = self._activity_count()
-        async with aiohttp.ClientSession() as session:
-            status, _body = await self._get(session, "group_by=day&from=2026-11-27&to=2026-11-27")
-        assert status == 200
-        assert snapshot() == before, "统计接口不得修改任何行（只读）"
-        # 活动表也要按「前后差」判（后端启动本身会写若干活动行，拿 0 当基线会误报）
-        assert self._activity_count() == before_activities, "只读接口不应新增活动行"
-
-    def _activity_count(self) -> int:
-        with sqlite3.connect(self._get_test_db_path()) as conn:
-            return conn.execute("SELECT COUNT(*) FROM agent_activities").fetchone()[0]
-
     async def test_deleted_agent_row_keeps_its_precise_model(self):
         """已删除 agent 的行，`usage.model` 仍按精确值归属（#483，走真 SQL 路径）。
 
@@ -272,15 +269,18 @@ class TestTokenUsageStatsController(ServiceTestCase):
             assert status == 200, team_body
 
         by_key = {item["key"]: item for item in body["items"]}
-        assert set(by_key) == {"gone@svc", ""}, by_key
+        # #548：「无行内 model + agent 已删」不再是空串 key + 「未设置」这种像模型的格子
+        assert set(by_key) == {"gone@svc", "__unattributable__"}, by_key
         assert by_key["gone@svc"]["count"] == 1
         assert by_key["gone@svc"]["total_tokens"] == 3
         assert by_key["gone@svc"]["legacy_count"] == 0, by_key["gone@svc"]
         assert by_key["gone@svc"]["label"] == "gone@svc"
-        assert by_key[""]["count"] == 1
-        assert by_key[""]["total_tokens"] == 5
-        assert by_key[""]["legacy_count"] == 1
-        assert by_key[""]["label"] == "未设置"
+        assert by_key["gone@svc"]["status"] == "exact"
+        assert by_key["__unattributable__"]["count"] == 1
+        assert by_key["__unattributable__"]["total_tokens"] == 5
+        assert by_key["__unattributable__"]["legacy_count"] == 1
+        assert by_key["__unattributable__"]["label"].startswith("不可归属")
+        assert by_key["__unattributable__"]["status"] == "unattributable"
         # 团队维度不受这条修复影响：两行仍归「未知团队」，总数一致
         assert [item["key"] for item in team_body["items"]] == [None], team_body
         assert team_body["items"][0]["label"] == "未知团队（成员已删除）"

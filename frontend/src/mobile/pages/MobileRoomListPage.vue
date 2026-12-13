@@ -1,35 +1,26 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import MobileNewRoomSheet from '../components/MobileNewRoomSheet.vue';
 import MobilePullRefresh from '../components/MobilePullRefresh.vue';
 import MobileRoomRow from '../components/MobileRoomRow.vue';
 import MobileTopBar from '../components/MobileTopBar.vue';
+import { useKeyboardViewport } from '../composables/useKeyboardViewport';
 import { useLastOpenedRoom } from '../composables/useLastOpenedRoom';
 import { usePullToRefresh } from '../composables/usePullToRefresh';
 import { useMobileRuntime } from '../composables/useMobileRuntime';
-import { useLocalStorageState } from '../../composables/useLocalStorageState';
-import { useTeamAgents, useTeamRooms } from '../../realtime/selectors';
-import { loadTeamRooms } from '../../realtime/runtimeActions';
-import { sortRoomsForSidebar } from '../../realtime/roomOrdering';
-import { displayName, i18nText } from '../../utils';
+import { filterCreateRoomCandidates } from '../../composables/useCreateRoomForm';
+import {
+  filterAndSortRooms,
+  filterOnboardAgents,
+  useShowAgentChatsPreference,
+} from '../../composables/useRoomListFilter';
+import { useTeamAgentsWithDepartmentPath, useTeamRooms } from '../../realtime/selectors';
+import { loadDeptTree, loadTeamRooms } from '../../realtime/runtimeActions';
+import { displayName } from '../../utils';
 import { teams } from '../../teamStore';
 import type { RoomState } from '../../types';
-
-/**
- * 「隐藏 Agent 间对话」开关（#513，对齐 PC）。
- *
- * 三处刻意与 PC **同源**，而不是各写一套：
- * 1. **存储键**：`console-show-agent-chats`，与 `ConsoleSidebarPanel.vue` 是同一个 localStorage 项
- *    （PC 的开关就是纯本地存储，没有后端字段）⇒ 任一端改过，另一端进入页面即读到同一值；
- *    本单不新增后端字段，也不做「跨设备同步」（PC 本来也没有）。
- * 2. **解析规则**：只有 `'true'` / `'false'` 是可用的落盘值，其它一律当没存过（默认显示）——
- *    与 PC 的 `parse` 逐字一致，避免两端对脏值判定不同。
- * 3. **「全机器人房间」口径**：`!room.agents.includes(-1)`，即成员里没有 `-1`（当前用户）的房间。
- *    PC 的 `ConsoleSidebarPanel.hiddenAgentChatCount` 与 `ConsoleRoomListPanel` 的过滤都用这一条。
- */
-const SHOW_AGENT_CHATS_STORAGE_KEY = 'console-show-agent-chats';
 
 /**
  * 手机端会话列表（#492）。
@@ -40,53 +31,52 @@ const SHOW_AGENT_CHATS_STORAGE_KEY = 'console-show-agent-chats';
  */
 const router = useRouter();
 const { t } = useI18n();
+const pageRef = useTemplateRef<HTMLElement>('pageRef');
+useKeyboardViewport(pageRef);
 const { teamId, ready, error, switchTeam } = useMobileRuntime();
 
 const rooms = useTeamRooms(teamId);
-const agents = useTeamAgents(teamId);
-
-const orderedRooms = computed<RoomState[]>(() => sortRoomsForSidebar(rooms.value, agents.value));
-
-const showAgentChatsStorage = useLocalStorageState<boolean>(SHOW_AGENT_CHATS_STORAGE_KEY, {
-  parse: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
-});
-const showAgentChats = ref(showAgentChatsStorage.read() ?? true);
-
-/** 与 PC 同口径：成员里没有 `-1`（当前用户）的房间 = Agent 之间的对话。 */
-const hiddenAgentChatCount = computed(() => rooms.value.filter((room) => !room.agents.includes(-1)).length);
-
-function toggleAgentChats(): void {
-  showAgentChats.value = !showAgentChats.value;
-  showAgentChatsStorage.write(showAgentChats.value);
-}
+/**
+ * #553：**必须用富化版**（`useTeamAgentsWithDepartmentPath`）而不是 `useTeamAgents` ——
+ * 角色星标依赖 `isMainBot` / `isDepartmentLeader`，这两个字段只由这个 selector 用组织树算出来，
+ * 后端 `/api/agents` 不返回。PC 侧 `ConsoleRoomListPanel` 用的就是同一个 selector，
+ * 两端角色判定因此同源；换回 `useTeamAgents` 会让星标静默消失（不是报错）。
+ */
+const agents = useTeamAgentsWithDepartmentPath(teamId);
 
 /**
- * 开关过滤与搜索是**两级**：先按「是否隐藏 Agent 间对话」筛，再按关键词筛。
- * 顺序不能反——搜索的「无匹配」提示只该在用户输了关键词时出现，而「全被隐藏」是开关态的结果。
+ * 移动端运行时 bootstrap 只拉 agents/rooms，不拉组织树（PC 是 `ConsolePage` 自己 `loadDeptTree`），
+ * 所以这里补一次。失败只打日志、不阻塞列表：拿不到组织树时星标不出现 ——
+ * 宁可少一个标记，也不猜角色（安全侧）。
  */
-const agentChatFilteredRooms = computed<RoomState[]>(() =>
-  showAgentChats.value
-    ? orderedRooms.value
-    : orderedRooms.value.filter((room) => room.agents.includes(-1)),
+watch(
+  teamId,
+  (id) => {
+    if (id === null) {
+      return;
+    }
+    void loadDeptTree(id).catch((caught) => {
+      console.warn('[mobile][roomList] loadDeptTree failed', caught);
+    });
+  },
+  { immediate: true },
 );
+
+const {
+  showAgentChats,
+  hiddenAgentChatCount,
+  toggleAgentChats,
+} = useShowAgentChatsPreference(rooms);
 
 const query = ref('');
 const normalizedQuery = computed(() => query.value.trim().toLowerCase());
 
-/**
- * 搜索：**本地过滤房间名**（口径由小马哥定：不加后端接口）。`/rooms/list.json` 已把当前团队
- * 的全部房间放在 store 里，这里只在内存里过一遍 `i18nText(room.i18n, 'room_name')`。
- * 不搜消息正文——那是另一个量级的检索，需要后端接口，另单。
- */
-const visibleRooms = computed<RoomState[]>(() => {
-  const needle = normalizedQuery.value;
-  if (!needle) {
-    return agentChatFilteredRooms.value;
-  }
-  return agentChatFilteredRooms.value.filter((room) => (
-    i18nText(room.i18n, 'room_name', room.room_name).toLowerCase().includes(needle)
-  ));
-});
+const visibleRooms = computed<RoomState[]>(() =>
+  filterAndSortRooms(rooms.value, agents.value, {
+    searchQuery: query.value,
+    showAgentChats: showAgentChats.value,
+  }),
+);
 
 const searching = computed(() => normalizedQuery.value.length > 0);
 
@@ -110,21 +100,16 @@ const refreshRooms = async (): Promise<void> => {
   }
   await loadTeamRooms(teamId.value);
 };
-const { containerRef, distance, armed, refreshing, threshold } = usePullToRefresh({
+const { containerRef, distance, armed, refreshing, pulling, justRefreshed, threshold } = usePullToRefresh({
   onRefresh: refreshRooms,
   threshold: 64,
   maxPull: 96,
 });
 
-const teamAgents = computed(() => agents.value.filter((agent) => typeof agent.id === 'number' && agent.id > 0));
+const teamAgents = computed(() => filterCreateRoomCandidates(agents.value, { includeOperator: false }));
 
 const activeAgents = computed(() =>
-  agents.value.filter(
-    (agent) =>
-      !agent.special
-      && String(agent.employ_status ?? '').toUpperCase() !== 'OFF_BOARD'
-      && agent.status === 'active',
-  ),
+  filterOnboardAgents(agents.value).filter((agent) => agent.status === 'active'),
 );
 const activeAgentNames = computed(() => activeAgents.value.map((agent) => displayName(agent)));
 
@@ -159,7 +144,7 @@ function rowActive(room: RoomState): boolean {
 </script>
 
 <template>
-  <section class="mx-page">
+  <section ref="pageRef" class="mx-page">
     <MobileTopBar
       v-model:query="query"
       :teams="teams"
@@ -180,15 +165,17 @@ function rowActive(room: RoomState): boolean {
         :distance="distance"
         :armed="armed"
         :refreshing="refreshing"
+        :pulling="pulling"
+        :refreshed="justRefreshed"
         :threshold="threshold"
       />
       <p v-if="!ready && !error" class="mx-hint">{{ t('room.syncing') }}</p>
       <p v-else-if="error" class="mx-hint mx-hint--error">{{ error }}</p>
       <p v-else-if="visibleRooms.length === 0 && searching" class="mx-hint">{{ t('console.noMatchingRooms') }}</p>
-      <p v-else-if="visibleRooms.length === 0 && !showAgentChats" class="mx-hint">
+      <p v-else-if="visibleRooms.length === 0 && !showAgentChats && hiddenAgentChatCount > 0" class="mx-hint">
         {{ t('mobile.agentChatsAllHidden', { count: hiddenAgentChatCount }) }}
       </p>
-      <p v-else-if="orderedRooms.length === 0" class="mx-hint">{{ t('room.noRooms') }}</p>
+      <p v-else-if="rooms.length === 0" class="mx-hint">{{ t('room.noRooms') }}</p>
 
       <ul v-else class="mx-rooms">
         <li v-for="room in visibleRooms" :key="room.room_id">

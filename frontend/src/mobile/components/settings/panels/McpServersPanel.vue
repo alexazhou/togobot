@@ -19,13 +19,12 @@
  */
 import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import type { McpServerEntry } from '../../../../api';
 import {
-  deleteMcpServer,
-  listMcpServers,
-  saveMcpServer,
-  setMcpServerEnabled,
-  type McpServerEntry,
-} from '../../../../api';
+  formatMcpKindLabel,
+  useMcpServersAdmin,
+} from '../../../../composables/settings/useMcpServersAdmin';
+import MobileInlineConfirm from '../MobileInlineConfirm.vue';
 import SettingsSection from '../SettingsSection.vue';
 import SettingsToggle from '../SettingsToggle.vue';
 
@@ -48,11 +47,17 @@ const PROTOCOL_CHOICES = computed(() => [
   { value: 'stdio', label: t('settings.mcpServers.mcpServersProtocolStdio') },
 ]);
 
-const servers = ref<McpServerEntry[]>([]);
-const isLoading = ref(false);
-const loadFailed = ref(false);
-const isSubmitting = ref(false);
-const showFullCredentials = ref(false);
+const {
+  servers,
+  isLoading,
+  loadFailed,
+  isSubmitting,
+  showFullCredentials,
+  load,
+  save: saveMcp,
+  remove: removeMcp,
+  setEnabled: setMcpEnabled,
+} = useMcpServersAdmin();
 const pendingDeleteName = ref<string | null>(null);
 
 const view = ref<{ kind: 'list' } | { kind: 'form'; entry: McpServerEntry | null }>({ kind: 'list' });
@@ -146,74 +151,9 @@ function reasonOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : String(error);
 }
 
-/** 与后端 `mask_config_value` 同口径。 */
-function maskValue(value: string): string {
-  if (!value) {
-    return '***';
-  }
-  const token = value.split(/[\s:]/, 1)[0] || '';
-  const prefix = token.slice(0, 8);
-  if (value.length <= prefix.length) {
-    return '***';
-  }
-  return `${prefix}***`;
-}
-
-function maskedCredentials(entry: McpServerEntry): string {
-  const creds = entry.config;
-  if (!creds || Object.keys(creds).length === 0) {
-    return '—';
-  }
-  const masked: Record<string, Record<string, string>> = {};
-  for (const [layer, values] of Object.entries(creds)) {
-    masked[layer] = Object.fromEntries(
-      Object.entries(values ?? {}).map(([key, value]) => [key, maskValue(String(value))]),
-    );
-  }
-  return JSON.stringify(masked);
-}
-
-function fullCredentials(entry: McpServerEntry): string {
-  const creds = entry.config;
-  if (!creds || Object.keys(creds).length === 0) {
-    return '—';
-  }
-  return JSON.stringify(creds, null, 2);
-}
-
 /** kind/protocol 不裸显（Operator 要求）：一律给说明标签。 */
 function kindLabel(entry: McpServerEntry): string {
-  const kindText = entry.kind === 'mcp'
-    ? t('settings.mcpServers.mcpServersKindMcp')
-    : entry.kind === 'openapi'
-      ? t('settings.mcpServers.mcpServersKindOpenapi')
-      : entry.kind === 'graphql'
-        ? t('settings.mcpServers.mcpServersKindGraphql')
-        : entry.kind;
-  if (entry.kind !== 'mcp' || !entry.protocol) {
-    return kindText;
-  }
-  const protocolText = entry.protocol === 'stdio'
-    ? t('settings.mcpServers.mcpServersProtocolStdio')
-    : entry.protocol === 'sse'
-      ? t('settings.mcpServers.mcpServersProtocolSse')
-      : entry.protocol === 'streamable_http'
-        ? t('settings.mcpServers.mcpServersProtocolStreamable')
-        : entry.protocol;
-  return `${kindText} · ${protocolText}`;
-}
-
-async function load(): Promise<void> {
-  isLoading.value = true;
-  loadFailed.value = false;
-  try {
-    servers.value = await listMcpServers();
-  } catch (error) {
-    console.error('[mobile][settings] list mcp servers failed', error);
-    loadFailed.value = true;
-  } finally {
-    isLoading.value = false;
-  }
+  return formatMcpKindLabel(entry, t);
 }
 
 function openCreate(): void {
@@ -276,43 +216,36 @@ async function handleSave(): Promise<void> {
   const headerRecord = rowsToRecord(headers.value);
   const envRecord = rowsToRecord(env.value);
   const config: Record<string, Record<string, string>> = {};
-  if (Object.keys(headerRecord).length > 0) {
+  if (credentialLayer.value === 'headers' && Object.keys(headerRecord).length > 0) {
     config.headers = headerRecord;
   }
-  if (Object.keys(envRecord).length > 0) {
+  if (credentialLayer.value === 'env' && Object.keys(envRecord).length > 0) {
     config.env = envRecord;
   }
-  isSubmitting.value = true;
-  try {
-    await saveMcpServer({
-      name: form.value.name.trim(),
-      kind: form.value.kind,
-      protocol: isMcpKind.value ? form.value.protocol : null,
-      target: form.value.target.trim(),
-      note: form.value.note,
-      config: Object.keys(config).length > 0 ? config : null,
-      // 新建不允许覆盖已有登记（重名由后端拒绝）；改已有记录必须覆盖
-      overwrite: !isCreating.value,
-    });
+  const result = await saveMcp({
+    name: form.value.name.trim(),
+    kind: form.value.kind,
+    protocol: isMcpKind.value ? form.value.protocol : null,
+    target: form.value.target.trim(),
+    note: form.value.note,
+    config: Object.keys(config).length > 0 ? config : null,
+    // 新建不允许覆盖已有登记（重名由后端拒绝）；改已有记录必须覆盖
+    overwrite: !isCreating.value,
+  });
+  if (result.ok) {
     emit('notify', t('settings.mcpServers.mcpServersSaved'));
     backToList();
-    await load();
-  } catch (error) {
-    console.error('[mobile][settings] save mcp server failed', error);
-    emit('notify', t('settings.feedback.actionFailed', { reason: reasonOf(error) }), 'error');
-  } finally {
-    isSubmitting.value = false;
+  } else {
+    emit('notify', t('settings.feedback.actionFailed', { reason: reasonOf(result.error) }), 'error');
   }
 }
 
 async function toggleEnabled(entry: McpServerEntry, next: boolean): Promise<void> {
-  try {
-    await setMcpServerEnabled(entry.name, next);
+  const result = await setMcpEnabled(entry.name, next);
+  if (result.ok) {
     emit('notify', t('settings.mcpServers.mcpServersEnabledToggled'));
-    await load();
-  } catch (error) {
-    console.error('[mobile][settings] toggle mcp server failed', error);
-    emit('notify', t('settings.feedback.actionFailed', { reason: reasonOf(error) }), 'error');
+  } else {
+    emit('notify', t('settings.feedback.actionFailed', { reason: reasonOf(result.error) }), 'error');
   }
 }
 
@@ -322,15 +255,13 @@ async function confirmDelete(): Promise<void> {
   if (!name) {
     return;
   }
-  try {
-    await deleteMcpServer(name);
+  const result = await removeMcp(name);
+  if (result.ok) {
     emit('notify', t('settings.mcpServers.mcpServersDeleted'));
     formSubView.value = 'main';
     view.value = { kind: 'list' };
-    await load();
-  } catch (error) {
-    console.error('[mobile][settings] delete mcp server failed', error);
-    emit('notify', t('settings.feedback.actionFailed', { reason: reasonOf(error) }), 'error');
+  } else {
+    emit('notify', t('settings.feedback.actionFailed', { reason: reasonOf(result.error) }), 'error');
   }
 }
 
@@ -498,13 +429,14 @@ onMounted(() => {
       <!-- 编辑态底部独立危险操作区 -->
       <SettingsSection v-if="view.kind === 'form' && view.entry !== null">
         <div class="mx-panel-block">
-          <template v-if="pendingDeleteName === form.name">
-            <p class="mx-panel-note">{{ t('settings.mcpServers.mcpServersDeleteConfirm', { name: form.name }) }}</p>
-            <button type="button" class="mx-cell-action mx-cell-action--danger" data-test="delete-confirm" @click="confirmDelete()">
-              {{ t('common.confirm') }}
-            </button>
-            <button type="button" class="mx-cell-action" @click="pendingDeleteName = null">{{ t('common.cancel') }}</button>
-          </template>
+          <MobileInlineConfirm
+            v-if="pendingDeleteName === form.name"
+            tone="danger"
+            confirm-data-test="delete-confirm"
+            :message="t('settings.mcpServers.mcpServersDeleteConfirm', { name: form.name })"
+            @confirm="confirmDelete()"
+            @cancel="pendingDeleteName = null"
+          />
           <button
             v-else
             type="button"
@@ -579,35 +511,5 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 18px;
-}
-
-.mx-inline-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 8px;
-}
-
-.mx-inline-row .mx-input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.mx-pre {
-  margin: 0;
-  font-family: inherit;
-  font-size: 0.74rem;
-  white-space: pre-wrap;
-  word-break: break-all;
-  color: var(--text-secondary);
-}
-
-.mx-check-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  font-size: 0.82rem;
-  color: var(--text-secondary);
 }
 </style>

@@ -34,7 +34,6 @@ const currentDetail = ref<RoleTemplateDetail | null>(null);
 const editorLoading = ref(false);
 const isSaving = ref(false);
 const isDeleting = ref(false);
-const advancedOpen = ref(false);
 const deleteConfirmOpen = ref(false);
 const saveConfirmOpen = ref(false);
 const cancelConfirmOpen = ref(false);
@@ -117,7 +116,6 @@ function resetForm(detail?: RoleTemplateDetail | null): void {
     name: detail?.name || '',
     soul: detail?.soul || '',
   };
-  advancedOpen.value = false;
   statusText.value = '';
 }
 
@@ -369,8 +367,7 @@ defineExpose({
 
 .dialog-empty,
 .editor-status,
-.role-field span,
-.advanced-toggle__state {
+.role-field span {
   color: var(--muted);
   font-size: 0.76rem;
 }
@@ -382,8 +379,7 @@ defineExpose({
   background: color-mix(in srgb, var(--surface-soft) 82%, var(--panel-bg) 18%);
 }
 
-.role-form-grid,
-.advanced-grid {
+.role-form-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
@@ -428,38 +424,6 @@ defineExpose({
   min-height: 220px;
 }
 
-.advanced-card {
-  border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface-soft) 84%, var(--panel-bg) 16%);
-  overflow: hidden;
-}
-
-.advanced-toggle {
-  width: 100%;
-  min-height: 56px;
-  padding: 10px 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border: none;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.advanced-toggle strong {
-  color: var(--text-strong);
-  font-size: 0.96rem;
-}
-
-.advanced-grid {
-  padding: 0 14px 14px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .secondary-button--danger {
   border-color: color-mix(in srgb, var(--state-danger) 38%, var(--panel-border) 62%);
   background: color-mix(in srgb, var(--state-danger) 10%, var(--panel-bg) 90%);
@@ -471,11 +435,5 @@ defineExpose({
   background: color-mix(in srgb, var(--state-danger) 18%, var(--surface-soft) 82%);
   color: color-mix(in srgb, var(--state-danger) 92%, var(--text-strong) 8%);
   transform: translateY(-1px);
-}
-
-@media (max-width: 780px) {
-  .advanced-grid {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

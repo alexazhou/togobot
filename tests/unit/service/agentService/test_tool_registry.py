@@ -94,6 +94,21 @@ def test_read_image_categorized_and_enabled_under_read() -> None:
     assert "read_image" in registry.list_enabled_tool_names()
 
 
+def test_download_resource_enabled_under_default_specs() -> None:
+    """#526 T3 核查：默认档位（未显式配置 `allow_tools`）含 `Category:Write`。
+
+    Agent 读图链路是 `get_resource`(BASIC) → `download_resource`(WRITE) → `read_image`(READ)：
+    只要有一个环节的档位不在默认集合里，普通 Agent 就看得见附件 id 却取不到图片。
+    这条用例把「默认能下载」钉成可判定事实（契约 step2 §2.3-2 的「工具链前提」）。
+    """
+    registry = AgentToolRegistry()
+    _register_tools(registry, "download_resource", "read_image", "get_resource")
+    registry.apply_tool_allow_specs(build_runtime_allow_specs(None, is_root_leader=False))
+
+    enabled = registry.list_enabled_tool_names()
+    assert {"get_resource", "download_resource", "read_image"} <= set(enabled)
+
+
 def test_basic_category_has_no_get_task() -> None:
     """#71：废弃name get_task 已删除，Category:Basic 与注册表都不再出现它，正式工具仍在。"""
     from service.funcToolService import core
@@ -393,6 +408,9 @@ EXPECTED_TOOL_CATEGORIES = {
     "list_mcp_servers": ToolCategory.BASIC,
     "list_role_templates": ToolCategory.ADMIN,
     "list_task_events": ToolCategory.BASIC,
+    # #557：目录列表是只读查询，归 BASIC（与 `list_tasks` 同口径）；目录写操作
+    # 由 HTTP 接口承担，没有对应的 Agent 工具。
+    "list_task_folders": ToolCategory.BASIC,
     "list_tasks": ToolCategory.BASIC,
     # #434 团队资源：查询归 BASIC，写入/删除归 WRITE（与 `list_*` 系工具同口径）。
     "list_resources": ToolCategory.BASIC,

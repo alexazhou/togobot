@@ -1,12 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { escalateMessageToImmediate, getAgentActivitiesPage } from '../../api';
-import { connectionState } from '../../appUiState';
-import { useAgentActivities } from '../../realtime/selectors';
-import { useStickToBottom } from '../../composables/useStickToBottom';
-import { useAgentPendingMessages } from '../../composables/useAgentPendingMessages';
-import type { AgentActivity } from '../../types';
+import { useAgentActivityFeed } from '../../composables/useAgentActivityFeed';
 import AgentActivityItem from './AgentActivityItem.vue';
 import PendingMessageDock from '../chat/pending/PendingMessageDock.vue';
 import ErrorBanner from '../ui/ErrorBanner.vue';
@@ -26,255 +21,34 @@ const { t } = useI18n();
 
 const activityListRef = ref<HTMLElement | null>(null);
 const activityContentRef = ref<HTMLElement | null>(null);
-const loadedActivities = ref<AgentActivity[]>([]);
-const activitiesLoading = ref(false);
-const activitiesLoadingOlder = ref(false);
-const activitiesErrorMessage = ref('');
-const activitiesHasMore = ref(false);
-const ACTIVITY_PAGE_SIZE = 50;
-let activityRequestToken = 0;
 
-/**
- * 自动贴底跟随。
- * 以前用 `programmaticScroll` 布尔 + 50ms 定时器去猜「这次 scroll 是谁造成的」，会被程序
- * 滚动和浏览器 scroll anchoring 补偿污染；一旦误判就把跟随永久关掉、且没有自愈路径。
- * 现在意图只看用户输入事件（wheel / touch / 键盘 / 位置被向上拖动），事实只看
- * distanceToBottom，两者分离（见 composable 顶部注释）。
- */
-const stickToBottom = useStickToBottom({
-  onFollowChange: (value) => emit('followChange', value),
-});
-const activityFollowing = stickToBottom.following;
-const hasNewActivitiesBelow = stickToBottom.hasNewContent;
-
-/** 仅用于「往上滚到顶就加载更早一页」，与跟随状态机无关。 */
-let lastActivityScrollTop = 0;
-
-const realtimeActivities = useAgentActivities(() => props.agentId);
-
-/**
- * 待读消息（控制房里发给这个 Agent、它还没读到的）。
- *
- * 数据源独立于活动列表：待读条目不是 Activity，id 空间也不同，混进 `visibleActivities`
- * 会污染排序和分页。这里只负责把算好的展示数据交给 `PendingMessageDock`。
- */
-const pendingState = useAgentPendingMessages({
+const {
+  visibleActivities,
+  loading: activitiesLoading,
+  loadingOlder: activitiesLoadingOlder,
+  errorMessage: activitiesErrorMessage,
+  stickToBottom,
+  pendingItems,
+  escalatingPendingIds,
+  notifyControlRoom,
+  handleScroll: handleActivityListScroll,
+  handlePendingEscalate,
+  scrollToBottom: scrollActivitiesToBottom,
+} = useAgentActivityFeed({
   agentId: () => props.agentId,
   teamId: () => props.teamId ?? null,
   open: () => props.open,
+  pageSize: 50,
+  listRef: activityListRef,
+  contentRef: activityContentRef,
+  onFollowChange: (value) => emit('followChange', value),
+  onError: () => t('agent.loadFailed'),
 });
-const pendingItems = pendingState.pendingItems;
-const escalatingPendingIds = ref<number[]>([]);
 
-/**
- * 待读条目增减也计入贴底跟随。
- *
- * 待读区挂在滚动容器外面、输入框上方，它一变高就把活动列表的视口压矮；贴底控制器
- * 观察的是视口自身尺寸，本来就能感知到。这里再主动通知一次，是为了在视口 RO 回调
- * 之前（同一次渲染里）就把位置补到底，避免出现一帧的可见跳动。
- */
-watch(
-  () => pendingItems.value.length,
-  () => {
-    stickToBottom.notifyContentChanged();
-  },
-  { flush: 'post' },
-);
-
-async function handlePendingEscalate(dbId: number): Promise<void> {
-  const roomId = pendingState.controlRoomId.value;
-  if (roomId === null || escalatingPendingIds.value.includes(dbId)) {
-    return;
-  }
-  escalatingPendingIds.value = [...escalatingPendingIds.value, dbId];
-  try {
-    await escalateMessageToImmediate(roomId, dbId);
-  } catch (error) {
-    console.error(error);
-  } finally {
-    escalatingPendingIds.value = escalatingPendingIds.value.filter((id) => id !== dbId);
-  }
-}
-
-/**
- * 供 `AgentActivityDialog` 在 `sendSupervise` 成功后调用：第一次督导时控制房是后端刚建的，
- * 这时把返回的 `room_id` 直接告诉面板，待读区才能立刻接上。
- */
-function notifyControlRoom(roomId: number): void {
-  pendingState.notifyControlRoom(roomId);
-}
+const activityFollowing = stickToBottom.following;
+const hasNewActivitiesBelow = stickToBottom.hasNewContent;
 
 defineExpose({ notifyControlRoom });
-
-function sortActivitiesAscending(items: AgentActivity[]): AgentActivity[] {
-  return [...items].sort((left, right) => left.id - right.id);
-}
-
-function mergeActivityCollections(...groups: AgentActivity[][]): AgentActivity[] {
-  const merged = new Map<number, AgentActivity>();
-  for (const group of groups) {
-    for (const activity of group) {
-      merged.set(activity.id, activity);
-    }
-  }
-  return sortActivitiesAscending([...merged.values()]);
-}
-
-const visibleActivities = computed(() =>
-  mergeActivityCollections(loadedActivities.value, realtimeActivities.value)
-    .filter((activity) => activity.activity_type !== 'agent_state'),
-);
-
-async function scrollActivitiesToBottom(): Promise<void> {
-  await nextTick();
-  stickToBottom.scrollToLatest();
-}
-
-async function loadActivities(): Promise<void> {
-  if (!props.open || props.agentId === null) {
-    loadedActivities.value = [];
-    activitiesHasMore.value = false;
-    activitiesErrorMessage.value = '';
-    activitiesLoadingOlder.value = false;
-    activitiesLoading.value = false;
-    lastActivityScrollTop = 0;
-    return;
-  }
-
-  const requestToken = ++activityRequestToken;
-  activitiesLoading.value = true;
-  activitiesErrorMessage.value = '';
-  activitiesLoadingOlder.value = false;
-  loadedActivities.value = [];
-  activitiesHasMore.value = false;
-  lastActivityScrollTop = 0;
-
-  try {
-    const page = await getAgentActivitiesPage(props.agentId, { limit: ACTIVITY_PAGE_SIZE });
-    if (requestToken !== activityRequestToken) {
-      return;
-    }
-    loadedActivities.value = sortActivitiesAscending(page.activities);
-    activitiesHasMore.value = page.hasMore;
-    await scrollActivitiesToBottom();
-  } catch (error) {
-    if (requestToken !== activityRequestToken) {
-      return;
-    }
-    activitiesErrorMessage.value = t('agent.loadFailed');
-    console.error(error);
-  } finally {
-    if (requestToken === activityRequestToken) {
-      activitiesLoading.value = false;
-    }
-  }
-}
-
-async function loadOlderActivities(): Promise<void> {
-  if (
-    !props.open
-    || props.agentId === null
-    || activitiesLoading.value
-    || activitiesLoadingOlder.value
-    || !activitiesHasMore.value
-    || loadedActivities.value.length === 0
-  ) {
-    return;
-  }
-
-  const oldestLoadedId = loadedActivities.value[0]?.id;
-  const listEl = activityListRef.value;
-  if (!oldestLoadedId || !listEl) {
-    return;
-  }
-
-  const requestToken = activityRequestToken;
-  const previousScrollHeight = listEl.scrollHeight;
-  const previousScrollTop = listEl.scrollTop;
-  activitiesLoadingOlder.value = true;
-
-  try {
-    const page = await getAgentActivitiesPage(props.agentId, {
-      limit: ACTIVITY_PAGE_SIZE,
-      beforeId: oldestLoadedId,
-    });
-    if (requestToken !== activityRequestToken) {
-      return;
-    }
-
-    if (page.activities.length > 0) {
-      loadedActivities.value = mergeActivityCollections(page.activities, loadedActivities.value);
-      await nextTick();
-      if (activityListRef.value === listEl) {
-        // 一次性位置补偿：把新增内容的等量高度补回 scrollTop，视线不跳。
-        // 这是「向上翻页」的局部修正，不参与跟随状态机（此时本来就是 IDLE）。
-        listEl.scrollTop = listEl.scrollHeight - previousScrollHeight + previousScrollTop;
-        lastActivityScrollTop = listEl.scrollTop;
-      }
-    }
-
-    activitiesHasMore.value = page.hasMore;
-  } catch (error) {
-    if (requestToken !== activityRequestToken) {
-      return;
-    }
-    if (loadedActivities.value.length === 0 && realtimeActivities.value.length === 0) {
-      activitiesErrorMessage.value = t('agent.loadFailed');
-    }
-    console.error(error);
-  } finally {
-    if (requestToken === activityRequestToken) {
-      activitiesLoadingOlder.value = false;
-    }
-  }
-}
-
-function handleActivityListScroll(): void {
-  const listEl = activityListRef.value;
-  if (!listEl) {
-    return;
-  }
-  const currentScrollTop = listEl.scrollTop;
-  const scrollingUp = currentScrollTop < lastActivityScrollTop;
-  lastActivityScrollTop = currentScrollTop;
-  if (scrollingUp && currentScrollTop <= 24) {
-    loadOlderActivities().catch(console.error);
-  }
-}
-
-watch(
-  () => [props.open, props.agentId] as const,
-  () => {
-    stickToBottom.scrollToLatest();
-    loadActivities().catch(console.error);
-  },
-  { immediate: true },
-);
-
-watch(
-  () => connectionState.value,
-  (state, previousState) => {
-    if (
-      !props.open
-      || props.agentId === null
-      || state !== 'connected'
-      || previousState === 'connected'
-      || previousState === 'connecting'
-    ) {
-      return;
-    }
-    loadActivities().catch(console.error);
-  },
-);
-
-// 列表元素会在 loading / empty / 正常三态间出现和消失，出现时重新绑定跟随控制器。
-watch(
-  () => [activityListRef.value, activityContentRef.value] as const,
-  ([listEl, contentEl]) => {
-    stickToBottom.bind(listEl ?? null, contentEl ?? null);
-  },
-  { flush: 'post', immediate: true },
-);
 </script>
 
 <template>

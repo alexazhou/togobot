@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
+import { readFileSync } from 'node:fs';
 import { flushPromises, mount } from '@vue/test-utils';
 import MobileAgentActivityPanel from '../components/agent/MobileAgentActivityPanel.vue';
 import i18n from '../../i18n';
@@ -145,7 +146,35 @@ describe('运行活动面板', () => {
     await wrapper.find('.mx-composer__send').trigger('click');
     await flushPromises();
 
-    expect(superviseAgentMock).toHaveBeenCalledWith(AGENT_ID, '请先跑一遍单测');
+    expect(superviseAgentMock).toHaveBeenCalledWith(AGENT_ID, '请先跑一遍单测', true, []);
     expect((textarea.element as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('模型推理行保持单行并在空间不足时压缩中间模型徽标', () => {
+    const source = readFileSync('src/mobile/components/agent/MobileAgentActivityPanel.vue', 'utf8');
+    expect(source).toMatch(
+      /\.mx-activity\[data-type='llm_infer'\]\s*:deep\(\.agent-activity-item__row\)\s*\{[^}]*flex-wrap:\s*nowrap/,
+    );
+    expect(source).toMatch(
+      /\.mx-activity\[data-type='llm_infer'\]\s*:deep\(\.agent-activity-item__chip\)\s*\{[^}]*flex:\s*0 1 auto/,
+    );
+  });
+
+  it('思考条目在手机端保持单行：按 data-type 定向覆盖 flex-wrap（#537）', () => {
+    const source = readFileSync('src/mobile/components/agent/MobileAgentActivityPanel.vue', 'utf8');
+    // 只对 reasoning 定向覆盖，不删掉其它类型共用的 wrap
+    expect(source).toMatch(
+      /\.mx-activity\[data-type='reasoning'\]\s*:deep\(\.agent-activity-item__row\)\s*\{[^}]*flex-wrap:\s*nowrap/,
+    );
+    // 共用 wrap 仍在（其它类型的长 chip / summary 依赖它）
+    expect(source).toMatch(
+      /\.mx-activity\s*:deep\(\.agent-activity-item__row\)\s*\{[^}]*flex-wrap:\s*wrap/,
+    );
+  });
+
+  it('思考条目只保留首行 💭 标记，不对续行做悬挂缩进', () => {
+    const panel = readFileSync('src/mobile/components/agent/MobileAgentActivityPanel.vue', 'utf8');
+    expect(panel).not.toMatch(/--reasoning-mark-width/);
+    expect(panel).not.toMatch(/text-indent/);
   });
 });

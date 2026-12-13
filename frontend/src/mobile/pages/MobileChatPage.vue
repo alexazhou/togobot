@@ -1,18 +1,31 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
+import ChatWorkingIndicator from '../../components/chat/ChatWorkingIndicator.vue';
 import MobileChatComposer from '../components/chat/MobileChatComposer.vue';
 import MobileBackButton from '../components/MobileBackButton.vue';
+import MobileBottomSheet from '../components/MobileBottomSheet.vue';
 import MobileMessageList from '../components/chat/MobileMessageList.vue';
+import { useKeyboardViewport } from '../composables/useKeyboardViewport';
 import { useMobileBack } from '../composables/useMobileBack';
 import { useMobileRuntime } from '../composables/useMobileRuntime';
-import { useRoomMessageHistory, useRoomMessages, useTeamAgents, useTeamRooms } from '../../realtime/selectors';
+import {
+  useAgentStatus,
+  useRoomMessageHistory,
+  useRoomMessages,
+  useTeamAgents,
+  useTeamRooms,
+} from '../../realtime/selectors';
 import { loadOlderRoomMessagesState, loadRoomMessagesState } from '../../realtime/runtimeActions';
 import { setActiveRealtimeContext } from '../../realtime/runtimeStore';
-import { postRoomMessage } from '../../api';
+import {
+  useRoomChatController,
+  useWsReconnectRefresh,
+} from '../../composables/useRoomChatController';
 import { getAgentAvatarUrl } from '../../avatar';
-import { displayName, i18nText } from '../../utils';
+import { displayName } from '../../utils';
+import { roomDisplayName } from '../../utils/roomDisplay';
 
 /**
  * 手机端对话页（#501）。
@@ -41,7 +54,7 @@ const history = useRoomMessageHistory(() => props.roomId);
 const room = computed(() => rooms.value.find((item) => item.room_id === props.roomId) ?? null);
 
 const roomTitle = computed(() => (
-  room.value ? i18nText(room.value.i18n, 'room_name', room.value.room_name) : ''
+  room.value ? roomDisplayName(room.value) : ''
 ));
 
 const roomMembers = computed(() => {
@@ -56,10 +69,23 @@ const roomMembers = computed(() => {
     ))
     .map((agent) => ({
       id: agent.id,
+      /** 展示名：给界面显示（成员抽屉、标题）。 */
       name: displayName(agent),
+      /** #535：内部名 `agent.name` —— 头像哈希只认它，才与 PC 端同一张图。 */
+      stableName: agent.name,
       avatarUrl: getAgentAvatarUrl(agent.name),
     }));
 });
+
+/**
+ * #535：给消息流用的 `sender_id → 内部名` 表。
+ * 头像按名字哈希取图，PC 传 `agent.name`；手机端消息原先只带 `sender_display_name`（展示名），
+ * 于是内部名 ≠ 展示名的成员（18 个里 14 个）两端头像不同。这里把内部名传下去。
+ */
+const memberNames = computed(() => roomMembers.value.map((member) => ({
+  id: member.id,
+  name: member.stableName,
+})));
 
 // 头像取图复用 src/avatar.ts（与 PC 同一条规则：/avatars/NNN.png，由 agent 名哈希得出）。
 // 1:1 聊天优先取房间内非操作者 Agent（避免轮次指针命中操作者时显示成操作者头像）。
@@ -89,12 +115,55 @@ const headerAgent = computed(() => {
 const memberCount = computed(() => room.value?.agents.length ?? 0);
 const membersDrawerOpen = ref(false);
 
+/**
+ * #536：「处理中」标记 —— 判定口径**照抄 PC**（`ChatPanel.workingAgent`）：
+ * 房间在调度中（`state === 'scheduling'`）+ 当前轮到某 Agent（`current_turn_agent_id`）
+ * + 该 Agent 状态为 `active`，三者同时成立才显示。
+ *
+ * 为什么不在手机端另发明一套：两端同一房间出现「PC 显示处理中、手机端不显示」正是本单要消除的形态，
+ * 判定必须同源（同一个 `room.state` / `current_turn_agent_id` / `useAgentStatus`）。
+ */
+const isScheduling = computed(() => room.value?.state === 'scheduling');
+const currentTurnAgentId = computed(() => room.value?.current_turn_agent_id ?? null);
+const turnAgentStatus = useAgentStatus(currentTurnAgentId);
+const workingAgent = computed(() => {
+  if (!isScheduling.value) {
+    return null;
+  }
+  const agentId = currentTurnAgentId.value;
+  if (agentId === null || turnAgentStatus.value !== 'active') {
+    return null;
+  }
+  // 成员表里查不到就不显示（PC 同样用 memberProfiles.find，取不到即 null）。
+  return roomMembers.value.find((member) => member.id === agentId) ?? null;
+});
+
 const pageRef = useTemplateRef<HTMLElement>('pageRef');
 const listRef = useTemplateRef<InstanceType<typeof MobileMessageList>>('listRef');
 
 const draft = ref('');
-const sending = ref(false);
-const sendError = ref('');
+
+const {
+  sending,
+  sendError,
+  imageAttachments,
+  canSendMessage,
+  imageNotice,
+  handleAddImages,
+  handleRemoveImage,
+  handleRetryImage,
+  handleSubmit,
+} = useRoomChatController({
+  teamId,
+  roomId: () => props.roomId,
+  draft,
+  t: (key, params) => t(key, params ?? {}),
+  onSent: async () => {
+    await nextTick();
+    await listRef.value?.scrollToBottom(true);
+  },
+});
+
 const loadingInitial = ref(false);
 const loadError = ref('');
 
@@ -123,6 +192,10 @@ async function loadInitial(): Promise<void> {
   }
 }
 
+useWsReconnectRefresh(() => teamId.value !== null, () => {
+  void loadInitial();
+});
+
 /** 上翻加载更早一页；`loadOlderRoomMessagesState` 内部已做「没有更多/正在加载」的短路。 */
 async function handleLoadOlder(): Promise<void> {
   const currentTeamId = teamId.value;
@@ -134,27 +207,6 @@ async function handleLoadOlder(): Promise<void> {
   } catch (error) {
     // 历史翻页失败不覆盖主列表（已加载的消息仍然可用），只在控制台留证据。
     console.error('[mobile][chat] load older messages failed', error);
-  }
-}
-
-async function handleSubmit(): Promise<void> {
-  const content = draft.value.trim();
-  if (!content || sending.value) {
-    return;
-  }
-  sending.value = true;
-  sendError.value = '';
-  try {
-    await postRoomMessage(props.roomId, content);
-    draft.value = '';
-    await nextTick();
-    await listRef.value?.scrollToBottom(true);
-  } catch (error) {
-    // 草稿**不清空**：用户再按一次发送就是重试，消息不会因为失败而消失。
-    sendError.value = t('chat.sendFailed');
-    console.error('[mobile][chat] send message failed', error);
-  } finally {
-    sending.value = false;
   }
 }
 
@@ -173,35 +225,44 @@ function openAgentCard(agentId: number): void {
   void router.push({ name: 'mobile-agent-card', params: { agentId: String(agentId) } });
 }
 
-/**
- * 键盘/可见区域同步：`visualViewport` 在 iOS 上会随键盘缩放，布局视口不会。
- * 只在键盘真的挡住内容时（可见高度比布局高度小 80px 以上）收紧页面高度，
- * 其余情况清掉变量交回 100%，避免 PWA standalone 下把安全区算错。
- */
-function syncViewportHeight(): void {
-  const element = pageRef.value;
-  const viewport = window.visualViewport;
-  if (!element || !viewport) {
-    return;
-  }
-  const keyboardOpen = window.innerHeight - viewport.height > 80;
-  if (!keyboardOpen) {
-    element.style.removeProperty('--mx-vv-height');
-    return;
-  }
-  element.style.setProperty('--mx-vv-height', `${Math.round(viewport.height)}px`);
-  // 键盘弹出后列表可视高度变小：贴回底部，避免用户要在盲区里手动找最后一条。
-  void listRef.value?.scrollToBottom();
-}
-
-onMounted(() => {
-  window.visualViewport?.addEventListener('resize', syncViewportHeight);
-  window.visualViewport?.addEventListener('scroll', syncViewportHeight);
+useKeyboardViewport(pageRef, {
+  onResize: () => {
+    // 键盘弹出后列表可视高度变小：贴回底部，避免用户要在盲区里手动找最后一条。
+    void listRef.value?.scrollToBottom();
+  },
 });
 
+/**
+ * #539：处理中标记出现/消失时，**原本贴底**的用户要跟着贴回底部。
+ *
+ * 补的是 #536 漏掉的那一步：标记（`.mx-working`）在消息流**之外**（列表与输入条之间），
+ * 它一出现列表可视高度就少掉这一行（真页面实测 −40px = 标记 36 + 间距 4），
+ * 原本停在底部的人最后一条会被裁掉一截，直到再滚动或收到新消息。PC 侧对应实现是
+ * `MessageStream.vue` 的 `watch(() => props.workingAgent)`：先取「是否贴底」→ `nextTick()` → `scrollToBottom()`。
+ *
+ * 三个口径说明：
+ * 1. **只跟随贴底的人**：用列表自己的 `isNearBottom()`（96px 内，见 `MobileMessageList`），
+ *    正在往上翻历史的人一律不动——「一律滚到底」会把人的阅读位置抢走，PC 也不是这么做的。
+ * 2. **只在「有 ↔ 无」切换时动作**：watch 的是 `Boolean(workingAgent)`，换人（A→B）不触发。
+ *    换人不改变标记高度、贴底的人本来就在底部，滚与不滚结果相同，省掉一次无意义的吸附。
+ * 3. **`flush: 'pre'` 是判据的一部分**：回调跑在 DOM 更新之前，此刻 `isNearBottom()`
+ *    读到的还是**标记出现前**的几何；放到更新后就变成「已经被裁掉 36px 之后」的位置，
+ *    贴底的人会被误判成「不在底部」从而永远不跟随（与 PC 先读 `stickToBottom` 再 `nextTick` 同序）。
+ */
+watch(
+  () => Boolean(workingAgent.value),
+  async () => {
+    const stickToBottom = listRef.value?.isNearBottom() ?? false;
+    if (!stickToBottom) {
+      return;
+    }
+    await nextTick();
+    await listRef.value?.scrollToBottom();
+  },
+  { flush: 'pre' },
+);
+
 onBeforeUnmount(() => {
-  window.visualViewport?.removeEventListener('resize', syncViewportHeight);
-  window.visualViewport?.removeEventListener('scroll', syncViewportHeight);
   // 离开房间后不再把新消息算到这个房间的未读上。
   setActiveRealtimeContext(teamId.value, null);
 });
@@ -263,42 +324,58 @@ watch(
       :loading-history="history.loadingHistory"
       :loading-initial="loadingInitial"
       :load-error="loadError"
+      :team-id="teamId"
+      :member-names="memberNames"
       @load-older="handleLoadOlder"
       @retry-load="loadInitial"
       @open-agent="openAgentCard"
     />
 
+    <!-- #536：处理中标记。放在列表与输入条之间（不入滚动内容）：
+         列表高度变化时不会挤动用户正在看的历史，键盘展开态下也始终在输入条上方可见。 -->
+    <ChatWorkingIndicator
+      v-if="workingAgent"
+      variant="bar"
+      :agent-id="workingAgent.id"
+      :name="workingAgent.name"
+      :avatar-url="workingAgent.avatarUrl"
+      @click="openAgentCard"
+    />
+
     <MobileChatComposer
       v-model="draft"
+      chrome="wechat"
       :sending="sending"
       :send-error="sendError"
       :mention-candidates="roomMembers"
+      :attachments="imageAttachments.items.value"
+      :can-send="canSendMessage"
+      :image-notice="imageNotice"
       @submit="handleSubmit"
+      @add-images="handleAddImages"
+      @remove-image="handleRemoveImage"
+      @retry-image="handleRetryImage"
     />
 
-    <div v-if="membersDrawerOpen" class="mx-chat-drawer-overlay" @click.self="membersDrawerOpen = false">
-      <div class="mx-chat-drawer" role="dialog" aria-modal="true">
-        <div class="mx-chat-drawer__header">
-          <h2 class="mx-chat-drawer__title">{{ roomTitle }} · {{ t('room.membersCount', { count: memberCount }) }}</h2>
-          <button type="button" class="mx-chat-drawer__close" @click="membersDrawerOpen = false">{{ t('common.close') }}</button>
-        </div>
-        <ul class="mx-chat-drawer__list">
-          <li v-for="member in roomMembers" :key="member.id">
-            <button
-              type="button"
-              class="mx-chat-drawer__item"
-              @click="membersDrawerOpen = false; openAgentCard(member.id)"
-            >
-              <img class="mx-chat-drawer__avatar" :src="member.avatarUrl" :alt="member.name" width="36" height="36" />
-              <span class="mx-chat-drawer__info">
-                <span class="mx-chat-drawer__name">{{ member.name }}</span>
-              </span>
-              <span class="mx-chat-drawer__chevron" aria-hidden="true">›</span>
-            </button>
-          </li>
-        </ul>
-      </div>
-    </div>
+    <MobileBottomSheet
+      v-if="membersDrawerOpen"
+      :title="`${roomTitle} · ${t('room.membersCount', { count: memberCount })}`"
+      @close="membersDrawerOpen = false"
+    >
+      <ul class="mx-chat-drawer__list">
+        <li v-for="member in roomMembers" :key="member.id">
+          <button
+            type="button"
+            class="mx-chat-drawer__item"
+            @click="membersDrawerOpen = false; openAgentCard(member.id)"
+          >
+            <img class="mx-chat-drawer__avatar" :src="member.avatarUrl" :alt="member.name" width="36" height="36" />
+            <span class="mx-chat-drawer__name">{{ member.name }}</span>
+            <span class="mx-chat-drawer__chevron" aria-hidden="true">›</span>
+          </button>
+        </li>
+      </ul>
+    </MobileBottomSheet>
   </section>
 </template>
 
@@ -341,62 +418,10 @@ watch(
   background: var(--surface-panel-muted);
 }
 
-.mx-chat-drawer-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  /* 横屏左右安全区：同 ResourcesPanel 的预览层——蒙版铺满、面板内缩。 */
-  padding-left: var(--mx-safe-left);
-  padding-right: var(--mx-safe-right);
-  background: rgba(5, 10, 18, 0.65);
-  backdrop-filter: blur(4px);
-}
-
-.mx-chat-drawer {
-  display: flex;
-  flex-direction: column;
-  max-height: 70vh;
-  background: var(--surface-panel);
-  border-top: 1px solid var(--border-subtle);
-  border-radius: 18px 18px 0 0;
-  padding-bottom: max(12px, var(--mx-safe-bottom, 0px));
-  overflow: hidden;
-}
-
-.mx-chat-drawer__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.mx-chat-drawer__title {
-  margin: 0;
-  font-size: 0.96rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.mx-chat-drawer__close {
-  border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  padding: 6px 12px;
-  background: var(--surface-panel-muted);
-  color: var(--text-primary);
-  font-size: 0.82rem;
-  cursor: pointer;
-}
-
 .mx-chat-drawer__list {
   list-style: none;
   margin: 0;
-  padding: 8px 12px;
-  overflow-y: auto;
+  padding: 0;
 }
 
 .mx-chat-drawer__item {
@@ -424,22 +449,11 @@ watch(
   object-fit: cover;
 }
 
-.mx-chat-drawer__info {
+.mx-chat-drawer__name {
   flex: 1 1 auto;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.mx-chat-drawer__name {
   font-size: 0.92rem;
   font-weight: 500;
-}
-
-.mx-chat-drawer__role {
-  font-size: 0.76rem;
-  color: var(--text-tertiary);
 }
 
 .mx-chat-drawer__chevron {
