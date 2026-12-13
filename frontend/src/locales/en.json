@@ -1142,6 +1142,16 @@
         "drillTeam": "Click to see this team's agents",
         "drillAgent": "Click to see this agent's model breakdown"
       },
+      "modelStatus": {
+        "inferred": "Inferred",
+        "mixed": "Partly inferred",
+        "unresolved": "Unresolved",
+        "inferredTitle": "Historical rows have no model field: the model here is inferred from the current slot mapping, not the model actually used at the time",
+        "inferredNote": "{count} calls inferred",
+        "unresolvedTitle": "The historical slot was deleted or maps to no valid model, so the real model is unknown",
+        "unattributableNote": "Member deleted and no model recorded, so these rows cannot be attributed to any model; they are listed separately and excluded from the model ranking.",
+        "legend": "\"Inferred\" = historical rows have no model field; the value is inferred from the current slot mapping, not the model used at the time."
+      },
       "chart": {
         "title": "Daily trend (follows current filters)",
         "ariaLabel": "Daily token usage bar chart",

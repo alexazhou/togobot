@@ -46,6 +46,9 @@ const {
   rangeError,
   rangeErrorText,
   dimensionItems,
+  isModelDimension,
+  rankedItems,
+  unattributableItem,
   total,
   trendItems,
   consistency,
@@ -64,6 +67,11 @@ const {
   drillLabel,
   drill,
   clearFilters,
+  itemLabel,
+  statusTag,
+  statusTagText,
+  statusTagTitle,
+  inferredNote,
   rankBarWidth,
   exact,
   compact,
@@ -250,7 +258,7 @@ const extremeRows = computed(() => {
           </div>
 
           <ol class="tu-rank">
-            <li v-for="item in dimensionItems" :key="`${dimension}-${String(item.key)}`">
+            <li v-for="item in rankedItems" :key="`${dimension}-${String(item.key)}`">
               <component
                 :is="canDrill(item) ? 'button' : 'div'"
                 :type="canDrill(item) ? 'button' : undefined"
@@ -259,15 +267,50 @@ const extremeRows = computed(() => {
                 :title="canDrill(item) ? drillLabel() : undefined"
                 @click="drill(item)"
               >
-                <span class="tu-rank__name">{{ item.label }}</span>
+                <span class="tu-rank__name">
+                  <span class="tu-rank__label">{{ item.label }}</span>
+                  <!-- #548：推算值必须与精确值可区分，不让它看起来就是当时的真实模型 -->
+                  <span
+                    v-if="statusTag(item)"
+                    class="tu-rank__tag"
+                    :class="`tu-rank__tag--${statusTag(item)}`"
+                    :title="statusTagTitle(item)"
+                    data-test="model-status-tag"
+                  >{{ statusTagText(item) }}</span>
+                </span>
                 <span class="tu-rank__bar" aria-hidden="true">
                   <span class="tu-rank__bar-fill" :style="{ width: rankBarWidth(item) }"></span>
                 </span>
                 <span class="tu-rank__value" :title="exact(item.total_tokens)">{{ compact(item.total_tokens) }}</span>
-                <span class="tu-rank__count">{{ t('settings.tokenUsage.metric.countUnit', { count: exact(item.count) }) }}</span>
+                <span class="tu-rank__count">
+                  {{ t('settings.tokenUsage.metric.countUnit', { count: exact(item.count) }) }}
+                  <span v-if="inferredNote(item)" class="tu-rank__inferred" data-test="model-inferred-note">
+                    · {{ inferredNote(item) }}
+                  </span>
+                </span>
               </component>
             </li>
           </ol>
+
+          <!-- #548：「不可归属」是历史行的合计，不是模型 —— 单独一块、不参与名次 -->
+          <div v-if="unattributableItem" class="tu-unattributable" data-test="model-unattributable">
+            <div class="tu-unattributable__row">
+              <span class="tu-unattributable__name">{{ itemLabel(unattributableItem) }}</span>
+              <span class="tu-unattributable__value" :title="exact(unattributableItem.total_tokens)">
+                {{ compact(unattributableItem.total_tokens) }}
+              </span>
+              <span class="tu-unattributable__count">
+                {{ t('settings.tokenUsage.metric.countUnit', { count: exact(unattributableItem.count) }) }}
+              </span>
+            </div>
+            <p class="tu-unattributable__note">
+              {{ t('settings.tokenUsage.modelStatus.unattributableNote') }}
+            </p>
+          </div>
+
+          <p v-if="isModelDimension" class="tu-rank__legend" data-test="model-status-legend">
+            {{ t('settings.tokenUsage.modelStatus.legend') }}
+          </p>
         </div>
 
         <div v-if="trendItems.length" class="tu-panel">
@@ -722,13 +765,101 @@ const extremeRows = computed(() => {
 }
 
 .tu-rank__name {
-  flex: 0 1 30%;
+  flex: 0 1 32%;
   min-width: 88px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--text-primary);
   font-size: 0.8rem;
+}
+
+/* 名字过长时自己截断，标记永远不被挤掉（#548）。 */
+.tu-rank__label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 归属质量标记：推算 / 含推算 / 无法解析。精确值不加标记。 */
+.tu-rank__tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.tu-rank__tag--inferred {
+  color: var(--state-warning);
+  background: var(--state-warning-track);
+}
+
+.tu-rank__tag--mixed {
+  color: var(--state-warning);
+  background: color-mix(in srgb, var(--state-warning-track) 62%, transparent);
+}
+
+.tu-rank__tag--unresolved {
+  color: var(--state-danger);
+  background: color-mix(in srgb, var(--state-danger) 16%, transparent);
+}
+
+.tu-rank__inferred {
+  color: var(--state-warning);
+}
+
+/* #548：「不可归属（历史）」既不是模型，也不能被排名 —— 单独一块、视觉上也不进名次序列。 */
+.tu-unattributable {
+  margin-top: 8px;
+  padding: 9px 10px;
+  border: 1px dashed var(--border-subtle, var(--divider));
+  border-radius: 9px;
+  background: var(--surface-soft, transparent);
+}
+
+.tu-unattributable__row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--text-secondary, var(--muted));
+  font-size: 0.78rem;
+}
+
+.tu-unattributable__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tu-unattributable__value {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.tu-unattributable__count {
+  flex: none;
+  color: var(--muted);
+}
+
+.tu-unattributable__note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.tu-rank__legend {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
 }
 
 .tu-rank__bar {
