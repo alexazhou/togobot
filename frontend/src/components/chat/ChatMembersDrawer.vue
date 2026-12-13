@@ -178,11 +178,16 @@ const emit = defineEmits<{
   width: 56px;
   height: 56px;
   box-sizing: border-box;
-  padding: 8px 4px 0;
+  /* #552：与消息流 `.sender-avatar` 完全同构 —— **无内边距**，图像铺满 56×56 圆角方块
+     （四边留白 0/0/0/0）。原值 `padding: 8px 4px 0` + `object-position: center bottom`
+     会把图像压到盒底（上 8 / 左右 4 / 下 0）；#551 曾改成 `padding: 4px`（图像内缩到
+     48×48、四边 4/4/4/4），Operator 最终选 A「像消息列表页一样」⇒ 内边距整个去掉。
+     无 padding 时 `object-position` 已无意义（1:1 素材 + `contain` 恰好铺满内容区），
+     一并删除、恢复默认 `50% 50%`。圆角 16px 与消息流 10px/36px 比例同构（0.286 vs
+     0.278），不动。 */
   border-radius: 16px;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--interactive-focus-border) 22%, var(--border-default) 78%);
   object-fit: contain;
-  object-position: center bottom;
   background: color-mix(in srgb, var(--surface-panel-muted) 76%, var(--surface-panel) 24%);
 }
 
