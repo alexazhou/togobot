@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getAgentAvatarUrl } from '../../avatar';
 import RoomAvatarCollage from '../../components/ui/RoomAvatarCollage.vue';
@@ -14,10 +14,20 @@ import { cleanRoomPreview, roomDisplayName } from '../../utils/roomDisplay';
  * 圆形头像（群聊为组合头像）→ 名称 + 置顶标记 + 群角标 → 时间；下一行 摘要 + 未读红点。
  * 「单」字胶囊按设计稿要点 3 移除，只保留群聊角标。
  */
+/** 组织树富化后的成员：角色字段由 `useTeamAgentsWithDepartmentPath()` 挂上（与 PC 同源）。 */
+type AgentWithRole = AgentInfo & { isMainBot?: boolean; isDepartmentLeader?: boolean };
+
 const props = defineProps<{
   room: RoomState;
-  /** 当前团队的成员表（用来把 `room.agents` 的 id 还原成头像/状态）。 */
-  agents: AgentInfo[];
+  /**
+   * 当前团队的成员表（用来把 `room.agents` 的 id 还原成头像/状态）。
+   *
+   * #553：角色星标要靠 `isMainBot` / `isDepartmentLeader`，这两个字段**不是后端返回的**，
+   * 而是 `realtime/selectors.ts` 的 `useTeamAgentsWithDepartmentPath()` 用组织树算出来挂上去的
+   * ——PC 侧 `RoomListSection` 的 `agents` prop 就是那个富化结果。所以这里收富化后的类型，
+   * 数据源必须由页面用同一个 selector 提供（`MobileRoomListPage` 已改），否则星标恒不出现。
+   */
+  agents: AgentWithRole[];
   /** 刚从聊天页返回时高亮该行（对应设计稿里首行的选中底色）。 */
   active: boolean;
 }>();
@@ -27,7 +37,7 @@ const emit = defineEmits<{ (event: 'open', room: RoomState): void }>();
 const { t } = useI18n();
 
 const agentById = computed(() => {
-  const map = new Map<number, AgentInfo>();
+  const map = new Map<number, AgentWithRole>();
   for (const agent of props.agents) {
     if (typeof agent.id === 'number') {
       map.set(agent.id, agent);
@@ -36,8 +46,8 @@ const agentById = computed(() => {
   return map;
 });
 
-const members = computed<AgentInfo[]>(() => {
-  const list: AgentInfo[] = [];
+const members = computed<AgentWithRole[]>(() => {
+  const list: AgentWithRole[] = [];
   for (const id of props.room.agents ?? []) {
     if (id <= 0) {
       continue;
@@ -101,6 +111,68 @@ const statusLabel = computed(() => {
 const title = computed(() => roomDisplayName(props.room));
 
 const pinned = computed(() => props.room.pin_order !== null && props.room.pin_order !== undefined);
+
+/**
+ * #553：私聊房间的角色星标，口径与 PC `RoomListSection.privateRoomRoleBadge()` **完全一致** ——
+ * 只认单聊房（`room_type === 'private'` 且恰好 1 名成员）、按这名成员的角色分两种：
+ * 主 Bot（金色星，`agent.mainBot`）/ 部门主管（银色星，`agent.deptMainBot`）；
+ * 群聊与普通成员都不显示。判据字段来自组织树富化（见 props.agents 注释），不是后端返回值。
+ */
+type RoleBadge = { kind: 'main-bot' | 'leader'; label: string };
+
+const roleBadge = computed<RoleBadge | null>(() => {
+  if (props.room.room_type !== 'private' || members.value.length !== 1) {
+    return null;
+  }
+  const agent = members.value[0];
+  if (!agent) {
+    return null;
+  }
+  if (agent.isMainBot) {
+    return { kind: 'main-bot', label: t('agent.mainBot') };
+  }
+  if (agent.isDepartmentLeader) {
+    return { kind: 'leader', label: t('agent.deptMainBot') };
+  }
+  return null;
+});
+
+/** 气泡自动收起时长：手机上没有「移开鼠标」这个动作，必须有超时兜底，否则会一直挂在行上。 */
+const ROLE_TIP_AUTO_HIDE_MS = 3000;
+
+const roleTipOpen = ref(false);
+let roleTipTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearRoleTipTimer(): void {
+  if (roleTipTimer !== null) {
+    clearTimeout(roleTipTimer);
+    roleTipTimer = null;
+  }
+}
+
+/**
+ * 星标说明在手机上的呈现方式（本单的设计决策，PC 那套 hover 照搬必然不可见）：
+ * - **点按星标 → 显示气泡**，`@click.stop` 拦住冒泡，不会顺带打开房间（星标只是标记，不是入口）；
+ * - 再点一次立即收起；不点则 `ROLE_TIP_AUTO_HIDE_MS` 后自动收起；
+ * - 键盘可达：`role="button"` + Enter/Space 切换（与 PC 的 `aria-label` 语义对齐，`aria-expanded` 反映状态）；
+ * - 气泡是行内绝对定位（不占位、不推挤行高），星标本身 14×14，靠 `::after` 把命中区撑到 30×30，
+ *   但**不改视觉尺寸**（与 PC 同尺寸，避免手机上把星标放大成一块色斑）。
+ *
+ * 为什么不是长按：长按落在 `<button>` 上会与「长按选中文字 / 系统菜单」抢手势，且长按期间行会一直
+ * 处于 `:active` 高亮态，读起来像「按住了要打开」。点按是手机上最不容易误解的显式动作。
+ */
+function toggleRoleTip(): void {
+  clearRoleTipTimer();
+  roleTipOpen.value = !roleTipOpen.value;
+  if (roleTipOpen.value) {
+    roleTipTimer = setTimeout(() => {
+      roleTipOpen.value = false;
+      roleTipTimer = null;
+    }, ROLE_TIP_AUTO_HIDE_MS);
+  }
+}
+
+onBeforeUnmount(clearRoleTipTimer);
 
 // 私聊去掉「发送者: 」前缀（头像已表明是谁）；群聊保留（多成员要知道谁说的）。
 const preview = computed(() => cleanRoomPreview(
@@ -176,6 +248,50 @@ function avatarUrl(agent: AgentInfo): string {
     <span class="mx-row__body">
       <span class="mx-row__head">
         <span class="mx-row__name">{{ title }}</span>
+        <!-- #553 角色星标：与 PC 同一枚五角星（同一 path、同一金/银渐变、同一右上高光），
+             只把「说明」的触发方式从 hover 换成本端的点按 —— 手机没有 hover，
+             PC 的 `.room-tag-role:hover .room-tag-role__tip` 在触摸设备上永远不会出现。 -->
+        <span
+          v-if="roleBadge"
+          class="mx-row__role"
+          :class="`mx-row__role--${roleBadge.kind}`"
+          role="button"
+          tabindex="0"
+          :aria-label="roleBadge.label"
+          :aria-expanded="roleTipOpen ? 'true' : 'false'"
+          data-testid="mx-room-role-badge"
+          @click.stop="toggleRoleTip"
+          @keydown.enter.stop.prevent="toggleRoleTip"
+          @keydown.space.stop.prevent="toggleRoleTip"
+        >
+          <svg class="mx-row__role__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <defs>
+              <linearGradient
+                :id="`mx-room-star-${room.room_id}`"
+                x1="0%"
+                y1="0%"
+                x2="100%"
+                y2="100%"
+              >
+                <template v-if="roleBadge.kind === 'main-bot'">
+                  <stop offset="0%" stop-color="#fbbf24" />
+                  <stop offset="100%" stop-color="#d97706" />
+                </template>
+                <template v-else>
+                  <stop offset="0%" stop-color="#94a3b8" />
+                  <stop offset="100%" stop-color="#64748b" />
+                </template>
+              </linearGradient>
+            </defs>
+            <path
+              d="M12 2.4l2.8 5.7 6.3.9-4.5 4.4 1.1 6.3L12 16.7l-5.7 3 1.1-6.3L2.9 9l6.3-.9L12 2.4Z"
+              :fill="`url(#mx-room-star-${room.room_id})`"
+            />
+            <!-- 右上角小星芒高光点，与 PC 同位置同半径，不遮挡星体本身 -->
+            <circle cx="17.8" cy="5.2" r="1.15" fill="#ffffff" opacity="0.85" />
+          </svg>
+          <span class="mx-row__role__tip" :class="{ 'is-open': roleTipOpen }">{{ roleBadge.label }}</span>
+        </span>
         <!-- 置顶图标与 PC 列表（`RoomListSection` 的 `.room-pin-mark`）用同一枚图钉，
              不再各画一套（之前的手机版是自绘的细针，形状对不上）。 -->
         <svg v-if="pinned" class="mx-row__pin" viewBox="0 0 24 24" aria-hidden="true">
@@ -343,10 +459,20 @@ function avatarUrl(agent: AgentInfo): string {
   min-width: 0;
 }
 
+/* #553：行内横向间距改「统一左间距制」，与 PC `38a16bfd` 的 `.room-title` 同一套逻辑 ——
+ * `gap` 归零，**每个相邻元素各自声明 `margin-left`**，不再出现「gap 定基准 + 负 margin 回收」
+ * 那种两套规则混搭（PC 旧实现是 `gap: 5px` 配 `.room-pin-cluster { margin-left: -6px }`）。
+ *
+ * 取值说明：本行所有非末位元素统一 5px（= 旧 `gap: 5px` 的实测间距，**视觉零变化**），
+ * 末位的 `.mx-row__time` 保持 `margin-left: auto` 右顶（它是行尾对齐，不是「相邻元素间距」，
+ * 若也写成固定左间距，时间戳就不在右侧同一列了）。
+ * PC 那边是 4px / 5px / 2px 三个值，是因为 PC 的图钉外面还套着 16px 的方形热区盒子，
+ * 本端的图钉是裸图标（13px），套同一个盒子再去减内空白只会又回到「靠负 margin 抵账」。
+ * 目标要的是「规则一致、可解释」，不是「像素与 PC 相同」。 */
 .mx-row__head {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 0;
   min-width: 0;
 }
 
@@ -360,19 +486,93 @@ function avatarUrl(agent: AgentInfo): string {
   white-space: nowrap;
 }
 
-/* #538：与 PC `.room-pin-mark svg` 同为 45°（正视图钉像「向上箭头」，转成斜插进桌面的样子
+/* #553 角色星标：14×14 盒 + 13px 星体（与 PC `.room-tag-role` / `.room-tag-role__icon` 同尺寸，
+ * 不因手机字号大就放大成一块色斑）。命中区靠 `::after` 撑到 30×30，视觉尺寸不变。
+ *
+ * 30px 而不是 HIG 的 44px：44px 会横跨到左边房间名与右边图钉（星标中心到图钉中心仅 ~22px），
+ * 变成「点名字也弹说明 / 点图钉区域也弹说明」的误触。星标只是补充信息，点不中不损失功能，
+ * 取 30px 让它在两个邻居之间独占一块、互不覆盖。 */
+.mx-row__role {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 5px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.mx-row__role::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 30px;
+  height: 30px;
+  transform: translate(-50%, -50%);
+}
+
+.mx-row__role__icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* 说明气泡：绝对定位、不占布局（不推挤行高与下方摘要），由 `is-open` 显式控制 ——
+ * **不写 `:hover`**：本端要的就是「点按能出来」，hover 在触摸设备上是死规则。
+ * 向右对齐星标右边缘（`right: 0`）而不是居中：星标紧跟房间名，名字很长时星标会被推到屏幕右侧，
+ * 居中展开会把气泡顶出视口；向左展开最坏情况（名字仅 1 字）气泡左边缘 ~50px > 0，两侧都不溢出。 */
+.mx-row__role__tip {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 12;
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.mx-row__role__tip.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.mx-row__role--main-bot.is-open .mx-row__role__icon,
+.mx-row__role--leader.is-open .mx-row__role__icon {
+  filter: brightness(1.12);
+}
+
+/* #553：与 PC `.room-pin-mark svg` 同为 45°（正视图钉像「向上箭头」，转成斜插进桌面的样子
    才读得出「被钉住了」；PC 那侧的完整理由写在 `RoomListSection.vue` 的 `.room-pin-mark` 注释里）。
-   尺寸/颜色沿用本端：13px / `--text-tertiary`（PC 是 12px / `--text-secondary`，本单只对齐倾角）。 */
+   尺寸/颜色沿用本端：13px / `--text-tertiary`（PC 是 12px / `--text-secondary`，本单只对齐倾角）。
+   间距改统一左间距制：5px（= 旧 `.mx-row__head { gap: 5px }` 的实测值，视觉不变）。 */
 .mx-row__pin {
   flex: 0 0 auto;
   width: 13px;
   height: 13px;
+  margin-left: 5px;
   color: var(--text-tertiary);
   transform: rotate(45deg);
 }
 
 .mx-row__group-badge {
   flex: 0 0 auto;
+  margin-left: 5px;
   padding: 1px 6px;
   border-radius: 7px;
   background: var(--surface-chip);

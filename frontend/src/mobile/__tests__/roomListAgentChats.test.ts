@@ -27,6 +27,9 @@ const STORAGE_KEY = 'console-show-agent-chats';
 
 vi.mock('../../realtime/runtimeActions', () => ({
   loadTeamRooms: vi.fn(async () => []),
+  // #553：列表页为了让角色星标拿到 `isMainBot` / `isDepartmentLeader`，会在 teamId 变化时拉一次组织树。
+  // 本文件只关心「隐藏 Agent 间对话」的行为，组织树给空实现即可（不影响被断言的那些判据）。
+  loadDeptTree: vi.fn(async () => null),
 }));
 
 vi.mock('../composables/useMobileRuntime', async () => {
