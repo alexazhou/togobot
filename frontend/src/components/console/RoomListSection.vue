@@ -905,15 +905,15 @@ function handleMovePin(room: RoomState, delta: number): void {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  margin: 0 -1px;
+  width: 14px;
+  height: 14px;
+  margin: 0 -1px 0 -2px;
   cursor: default;
 }
 
 .room-tag-role__icon {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
 }
 
 .room-tag-role__tip {
@@ -975,7 +975,7 @@ function handleMovePin(room: RoomState, delta: number): void {
 .room-pin-mark svg {
   width: 12px;
   height: 12px;
-  transform: rotate(45deg);
+  transform: translateY(1px) rotate(45deg);
 }
 
 /* 已置顶房间的置顶区：收起态只有上面那枚图钉，hover / 键盘聚焦时换成三个操作。
@@ -1087,7 +1087,7 @@ function handleMovePin(room: RoomState, delta: number): void {
   width: 12px;
   height: 12px;
   /* 与已置顶的标记同一姿态，钉上前后的图标不换形。 */
-  transform: rotate(45deg);
+  transform: translateY(1px) rotate(45deg);
 }
 
 .room-card:hover .room-pin-toggle,
