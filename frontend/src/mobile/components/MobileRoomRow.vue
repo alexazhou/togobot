@@ -274,11 +274,20 @@ function avatarUrl(agent: AgentInfo): string {
   color: var(--text-secondary);
 }
 
-/* 状态点：#538 起来与 PC `.room-avatar-status` 对齐规格。
+/* 状态点规格沿革（读这段再改尺寸）：
  *
- * **尺寸 7px + 2.5px 光环**（改前是本端自己定的 13px + 2px 行底色描边）：Operator 明确要求
- * 「点位、大小、颜色语义（7px + 2.5px 光环 + active 脉冲）也要对齐 PC」，所以描边不再是
- * `border`（会把 7px 吃成 3px 芯），改用 PC 那套外扩 `box-shadow` 光环。
+ * ① #538：与 PC `.room-avatar-status` 对齐 → **7px + 2.5px 光环**，描边不用 `border`
+ *    （会把 7px 吃成 3px 芯），改用 PC 那套外扩 `box-shadow` 光环。
+ * ② #545（Operator 2026-12-13 报「绿点太小看不清」）：**口径变更 —— 手机端放大到
+ *    12px + 3px 光环**。这是有意偏离 PC：放大后与 PC 不再逐像素一致是预期结果，
+ *    PC 端仍是 7px / 2.5px，**不要**拿「与 PC 对齐」把这处改回去。
+ *
+ * 取 12px 的理由：
+ *  • 相对 58px 头像 = 20.7%，与 WhatsApp（12/49）、Telegram 一类在线指示点的比例同级；
+ *    7px 只有 12%，在 393pt 视口上约 1.85mm，正是「看不清」的成因；
+ *  • 偶数尺寸在 DPR 2 / 3 下正好落在物理整像素（24px / 36px），边缘不糊；
+ *  • 光环由 2.5px 提到 3px：点放大后若光环不变，环相对点变细（比例失衡），
+ *    3px / 12px = 1:4，与 PC 的 2.5px / 7px ≈ 1:2.8 仍是同一类「细环」语言，但不再发虚。
  *
  * 点位**保留本端的头像右下角贴边（absolute）**，没有复制 PC 的流内定位：PC 的
  * `.room-avatar-status` 在 `.room-avatar-slot` 里是**流式子元素**（`position` 未声明），
@@ -288,15 +297,17 @@ function avatarUrl(agent: AgentInfo): string {
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 7px;
-  height: 7px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
 }
 
-/* 与 PC 完全同参：绿 + 24% 绿光环 + `room-avatar-pulse` 1.6s（opacity 1→0.65 / scale 1→0.86）。 */
+/* 绿 + 24% 绿光环 + `room-avatar-pulse` 同参数 1.6s（opacity 1→0.65 / scale 1→0.86）。
+ * 关键帧参数未随尺寸改：缩放百分比不变，12px 下绝对位移由 0.98px 增至 1.68px，
+ * 脉冲的可感知度随之略强，属放大后的预期效果。 */
 .mx-row__dot--active {
   background: var(--state-success);
-  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--state-success) 24%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--state-success) 24%, transparent);
   animation: mx-row-dot-pulse 1.6s ease-in-out infinite;
 }
 
@@ -315,7 +326,7 @@ function avatarUrl(agent: AgentInfo): string {
 
 .mx-row__dot--failed {
   background: var(--state-danger);
-  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--state-danger) 24%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--state-danger) 24%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
