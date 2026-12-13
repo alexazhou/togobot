@@ -32,15 +32,20 @@ TOOLS = SRC / "service" / "funcToolService" / "tools.py"
 # 这样常量值改了也不会让判据假绿）。
 EXPECTED_CODES = {
     # #453：`room ls --member` 的成员名解析不到 ⇒ 29 → 30（成员名未命中，指路 `agent ls`）
-    "NOT_FOUND": 30,  # 任务/事件 6 + 成员 11 + 部门 4 + 房间 6 + 角色模板 3
-    "PERMISSION_DENIED": 9,  # 跨团队 5 + SYSTEM 只读 4
+    # #557：+1（`taskService.move_task_folder` 的「任务目录不存在」）⇒ 30 → 31
+    "NOT_FOUND": 31,  # 任务/事件 6 + 成员 11 + 部门 4 + 房间 6 + 角色模板 3 + 目录 1
+    # #557：+1（`move_task_folder` 的「任务目录不属于当前团队」）⇒ 9 → 10
+    "PERMISSION_DENIED": 10,  # 跨团队 6 + SYSTEM 只读 4
     # #464：+1（`tag=CONTROL` 但上下文无 agent_id —— 显式失败，不退化成「列出全部控制房」）
     # #467：−1（该报错点随「`tag=CONTROL` 自动锁定」一起删除 ⇒ 回到 24；
     #        缺身份不再是 `get_room_info` 的失败条件，见 #467 判据 B）
-    "MISSING_CONTEXT": 24,
+    # #557：+1（`list_task_folders` 缺团队上下文）⇒ 24 → 25
+    "MISSING_CONTEXT": 25,
     # #453：+2（`--match` 非法值、`--member-id` 非正整数）
     # #464：+1（非法 tag）⇒ 5 → 6
-    "INVALID_TOOL_ARGS": 6,  # 角色模板 type 非法 + driver 非法 + 优先级非法 + match / member_ids / tag 非法
+    # #557：+2（`update_task` 的「目录变更与其它变更互斥」「folder_id 与 clear_folder 互斥」）
+    #        ⇒ 6 → 8
+    "INVALID_TOOL_ARGS": 8,  # 角色模板 type 非法 + driver 非法 + 优先级非法 + match / member_ids / tag 非法 + 目录互斥 2
     "INVALID_STATE": 1,  # 房间成员不足 2 人
     # #453：新增码。成员名多命中 ⇒ 换通道（`--member-id`），与 `NOT_FOUND`（去找名字）
     # 是两种不同的自纠动作，所以独立成码（改善文档 §5 / #376「一码一动作」口径）。

@@ -276,6 +276,15 @@
           "type": "string"
         }
       },
+      "folder_id": {
+        "description": "任务所属目录 ID（可选，用 list_task_folders 查）。不传时若 parent_id 指向的父任务已归属某个目录，则**继承父任务目录**；否则进「未归类」",
+        "schema": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
       "hold_on_create": {
         "description": "创建即搁置：true 时任务初始状态为 ON_HOLD（note 即搁置原因），优先于依赖推导；恢复（action=\"resume\"）时按依赖与认领情况回到 PENDING / TODO",
         "schema": {
@@ -937,6 +946,11 @@
     "required": [
       "task_id"
     ]
+  },
+  "list_task_folders": {
+    "description": "列出当前团队的任务目录（含层级路径），用于把任务归到目录（#557）。",
+    "parameters": {},
+    "required": []
   },
   "list_tasks": {
     "description": "查询协作任务列表。默认看「当前持棒待办」；返回按最新在前，total > count 表示被截断；每项含 assignee_name / reviewer_name / current_owner_name。",
@@ -1742,6 +1756,12 @@
           ]
         }
       },
+      "clear_folder": {
+        "description": "移回「未归类」（与 folder_id 二选一）。`folder_id`/`clear_folder` 不能与 action / 节点编排 / depends_on 同时给。",
+        "schema": {
+          "type": "boolean"
+        }
+      },
       "depends_on": {
         "description": "修改任务依赖（**三态，务必区分**）：①**省略本参数 = 不改依赖**；②**显式传 [] = 清空依赖**；③传 [1, 2] = 整体替换为新依赖列表（不是增量追加）。只有**任务创建人**能改。拒绝条件（错误码全部 `task_depends_on_*` 前缀）：目标任务不存在/不属于本团队（task_depends_on_invalid_target）、成环（task_depends_on_cycle）、任务已 DONE/CANCELLED（task_depends_on_terminal）、非创建人（task_depends_on_not_creator）、形态非法（task_depends_on_invalid_input）。状态联动：依赖全部完成或已清空且任务为 PENDING ⇒ 自动转 TODO；给 TODO 任务加未完成依赖 ⇒ 回到 PENDING；已 IN_PROGRESS/WAIT_REVIEW/REVIEWING 的任务状态不变。",
         "schema": {
@@ -1750,6 +1770,15 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        }
+      },
+      "folder_id": {
+        "description": "把任务归到某个目录（用 list_task_folders 查 ID）。**只改目录，不碰状态机**；目录必须属于本团队。",
+        "schema": {
+          "type": [
+            "integer",
             "null"
           ]
         }

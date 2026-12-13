@@ -46,7 +46,7 @@ BOTH_TOOLS = (
     "create_agent", "update_agent",
     "create_room", "update_room", "delete_room",
     "create_role_template", "update_role_template", "delete_role_template",
-    "create_task", "update_task", "get_task_detail", "list_tasks",
+    "create_task", "update_task", "get_task_detail", "list_tasks", "list_task_folders",
     "upload_resource", "list_resources", "get_resource", "download_resource", "delete_resource",
     "save_mcp_server", "delete_mcp_server", "list_mcp_servers", "set_mcp_server_enabled",
 )
@@ -79,7 +79,8 @@ def test_cc6_help_is_far_smaller_than_the_both_tool_schemas():
     )
 
     # #434：28 → 33（团队资源五工具进 BOTH 组）⇒ 54 工具 = 33 BOTH + 3 CONSOLE_ONLY + 18 TOOL_ONLY
-    assert len(BOTH_TOOLS) == 33, "被收敛工具集合必须仍是 33 项（#434：54 = 33 BOTH + 3 CONSOLE_ONLY + 18 TOOL_ONLY）"
+    # #557：33 → 34（`list_task_folders`）⇒ 55 工具 = 34 BOTH + 3 CONSOLE_ONLY + 18 TOOL_ONLY
+    assert len(BOTH_TOOLS) == 34, "被收敛工具集合必须仍是 34 项（#557：55 = 34 BOTH + 3 CONSOLE_ONLY + 18 TOOL_ONLY）"
     assert ratio > 0.5, f"净省必须超过 draft 声称的 50%，实测 {ratio:.1%}"
 
 
