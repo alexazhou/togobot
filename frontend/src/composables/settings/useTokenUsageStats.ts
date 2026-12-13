@@ -17,6 +17,12 @@ import {
   type DateRange,
   type TokenUsageRangePreset,
 } from '../../utils/tokenUsage/format';
+import {
+  findUnattributable,
+  inferredRowCount,
+  modelStatusTag,
+  rankedModelItems,
+} from '../../utils/tokenUsage/modelAttribution';
 
 export type TokenUsageDimension = 'day' | 'team' | 'agent' | 'model';
 
@@ -84,6 +90,22 @@ export function useTokenUsageStats(options: {
   const dimensionItems = computed<TokenUsageItem[]>(() => dimensionData.value?.items ?? []);
   const total = computed(() => dimensionData.value?.total ?? ZERO_BUCKET);
 
+  const isModelDimension = computed(() => dimension.value === 'model');
+
+  /**
+   * 参与名次的格子（#548）。`unattributable` 是「无法归属的历史行」的合计，**不是模型**：
+   * 留在名次里就会看起来像某个模型、还会被排名，所以从排行序列里摘出去、单独展示。
+   * 其它维度没有这个状态，滤掉是空操作（也就不用分支到两份渲染逻辑）。
+   */
+  const rankedItems = computed<TokenUsageItem[]>(() => (
+    isModelDimension.value ? rankedModelItems(dimensionItems.value) : dimensionItems.value
+  ));
+
+  /** 单列的「不可归属（历史）」条目；非模型维度恒为 `null`。 */
+  const unattributableItem = computed<TokenUsageItem | null>(() => (
+    isModelDimension.value ? findUnattributable(dimensionItems.value) : null
+  ));
+
   const trendItems = computed<TokenUsageItem[]>(() => {
     const source = dimension.value === 'day' ? dimensionData.value : trendData.value;
     const items = source?.items ?? [];
@@ -109,7 +131,8 @@ export function useTokenUsageStats(options: {
   ));
 
   const maxRankValue = computed(() => (
-    dimensionItems.value.reduce((acc, item) => Math.max(acc, item.total_tokens), 0)
+    // 用「参与名次」的格子算比例尺：不可归属的合计往往最大，拿它当分母会把所有模型条压扁。
+    rankedItems.value.reduce((acc, item) => Math.max(acc, item.total_tokens), 0)
   ));
 
   const activeRangeText = computed(() => t('settings.tokenUsage.range.captured', {
@@ -280,6 +303,45 @@ export function useTokenUsageStats(options: {
     return t('common.none');
   }
 
+  /**
+   * 该格要挂的归属标记（`inferred` / `mixed` / `unresolved`），没有就返回 `null`。
+   * 只在模型维度生效：其它维度的 `legacy_count` 是「桶里有多少行模型不精确」，语义不同。
+   */
+  function statusTag(item: TokenUsageItem): 'inferred' | 'mixed' | 'unresolved' | null {
+    return isModelDimension.value ? modelStatusTag(item.status) : null;
+  }
+
+  /** 该格里有多少行是推算的；`null` = 不需要显示这条说明。 */
+  function inferredCount(item: TokenUsageItem): number | null {
+    return isModelDimension.value ? inferredRowCount(item) : null;
+  }
+
+  /** 标记文案（`推算` / `含推算` / `无法解析`）；空串 = 不渲染标记。 */
+  function statusTagText(item: TokenUsageItem): string {
+    const tag = statusTag(item);
+    return tag ? t(`settings.tokenUsage.modelStatus.${tag}`) : '';
+  }
+
+  /** 标记的悬浮说明：推算类说「按当前配置推算」，解析失败说「槽位已删/映射不到」。 */
+  function statusTagTitle(item: TokenUsageItem): string {
+    const tag = statusTag(item);
+    if (!tag) {
+      return '';
+    }
+    return t(tag === 'unresolved'
+      ? 'settings.tokenUsage.modelStatus.unresolvedTitle'
+      : 'settings.tokenUsage.modelStatus.inferredTitle');
+  }
+
+  /** 「其中 N 次为推算」；空串 = 不需要渲染。 */
+  function inferredNote(item: TokenUsageItem): string {
+    const legacy = inferredCount(item);
+    if (legacy === null) {
+      return '';
+    }
+    return t('settings.tokenUsage.modelStatus.inferredNote', { count: exact(legacy) });
+  }
+
   function rankBarWidth(item: TokenUsageItem): string {
     if (maxRankValue.value <= 0) {
       return '0%';
@@ -312,6 +374,9 @@ export function useTokenUsageStats(options: {
     rangeError,
     rangeErrorText,
     dimensionItems,
+    isModelDimension,
+    rankedItems,
+    unattributableItem,
     total,
     trendItems,
     consistency,
@@ -335,6 +400,11 @@ export function useTokenUsageStats(options: {
     drill,
     clearFilters,
     itemLabel,
+    statusTag,
+    statusTagText,
+    statusTagTitle,
+    inferredCount,
+    inferredNote,
     rankBarWidth,
     exact,
     compact,

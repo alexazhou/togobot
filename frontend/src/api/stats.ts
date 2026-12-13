@@ -14,10 +14,36 @@ export interface TokenUsageBucket {
   legacy_count: number;
 }
 
+/**
+ * 「按模型」格子的归属质量（#548，**仅在 `group_by=model` 时出现**）：
+ * - `exact`：该格每一行都带精确模型名；
+ * - `inferred`：全部来自历史行按**当前**配置的槽位映射推算（不是当时真实模型）；
+ * - `mixed`：精确与推算混在同一格（用 `legacy_count` 说明其中多少次是推算）；
+ * - `unresolved`：槽位已删/映射为空/映射到的 provider 不存在，只能标「无法解析」；
+ * - `unattributable`：成员已删除且行内无模型记录，无法归属到任何模型。
+ */
+export type TokenUsageModelStatus = 'exact' | 'inferred' | 'mixed' | 'unresolved' | 'unattributable';
+
+export const TOKEN_USAGE_MODEL_STATUSES: readonly TokenUsageModelStatus[] = [
+  'exact',
+  'inferred',
+  'mixed',
+  'unresolved',
+  'unattributable',
+];
+
+function toModelStatus(value: unknown): TokenUsageModelStatus | undefined {
+  return typeof value === 'string' && (TOKEN_USAGE_MODEL_STATUSES as readonly string[]).includes(value)
+    ? (value as TokenUsageModelStatus)
+    : undefined;
+}
+
 /** 排行/趋势里的一行；`key` 是维度取值（day 为 `YYYY-MM-DD`，team/agent 为 id，model 为标识）。 */
 export interface TokenUsageItem extends TokenUsageBucket {
   key: string | number | null;
   label: string;
+  /** 只有 `group_by=model` 的响应带这个字段；其它维度没有「归属质量」这层语义。 */
+  status?: TokenUsageModelStatus;
 }
 
 /** 区间内被跳过的行：`usage` 缺失 / 非法 / 没有可解析的 token 字段（三分类由后端给）。 */
@@ -102,6 +128,8 @@ export async function getTokenUsage(query: TokenUsageQuery): Promise<TokenUsageR
       total_tokens: toNumber(item.total_tokens),
       count: toNumber(item.count),
       legacy_count: toNumber(item.legacy_count),
+      // 未知取值一律当「没有 status」处理（不猜、不把它误当精确值标记出来）。
+      status: toModelStatus(item.status),
     })),
     skipped: {
       rows: toNumber(rawSkipped.rows),
