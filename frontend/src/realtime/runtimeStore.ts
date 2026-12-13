@@ -586,7 +586,24 @@ function resolveLastKnownSeq(roomId: number): number | undefined {
 
 export function applyRealtimeEvent(event: FrontendRealtimeEvent): void {
   if (event.type === 'message') {
-    const nextMessage: MessageInfo = event.message;
+    /**
+     * #546：实时消息的 `sender_display_name` 要与**历史路径**同口径。
+     *
+     * `room_messages` 表里没有这一列（名字是读时派生的）：HTTP 历史走 `normalizeMessage` →
+     * `resolveMessageSenderDisplayName`，能拿到 `OPERATOR` / `SYSTEM` / 成员展示名；
+     * 而 WS 实时路径的字段来自后端广播，operator 与系统消息没有人给它赋值 ⇒ 空串。
+     * 于是同一条 operator 消息，「刷新后显示 OPERATOR、实时收到时显示空」——手机端就渲染成 `—`。
+     *
+     * 这里在**进 store 之前**补一次（两条路径进 store 的 `MessageInfo` 从此一致），
+     * 不碰后端：能派生的名字本来就不该由后端持久化。
+     */
+    const incoming: MessageInfo = event.message;
+    const nextMessage: MessageInfo = incoming.sender_display_name
+      ? incoming
+      : {
+        ...incoming,
+        sender_display_name: resolveMessageSenderDisplayName(event.teamId, incoming.sender_id),
+      };
 
     updateTeamRooms(event.teamId, (rooms) =>
       rooms.map((room) => {
