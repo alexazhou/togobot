@@ -9,8 +9,9 @@ import TokenUsageTrendChart from '../tokenUsage/TokenUsageTrendChart.vue';
 /**
  * #544：手机端趋势图的读数（tooltip）。
  *
- * 手机没有 hover，原实现只靠 `:hover` / `:focus-visible`，手指点击两样都不成立 ——
- * 于是「要么永远看不到读数，要么（sticky hover）看到一个被卡片裁掉一半的读数」。
+ * 手机没有 hover，原实现只靠 `:hover` / `:focus-visible`，手指点击 `:focus-visible` 不成立；
+ * 但触屏点击会带出 sticky `:hover`，读数**其实弹出来了** —— 真实病是**位置越界被卡片裁掉一半、
+ * 而且点不掉**（BASE 实测 7 列全部上溢 54.9px、第 5 列还右溢 12.4px），不是「读不到」。
  * 判据钉在两条可观察行为上：
  * 1. 触屏点某一列 ⇒ 那一列 `is-active`（CSS 里 `is-active` 才显示读数），再点同一列收起；
  * 2. 鼠标指针 ⇒ 一概不激活（PC 走 CSS hover，本单不动它）；
