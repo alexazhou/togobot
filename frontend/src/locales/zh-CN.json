@@ -302,6 +302,7 @@
     "finishActionRoomLabel": "房间【{room}】",
     "backupLabel": "备选Agent",
     "departmentLeader": "主管",
+    "mainBot": "主 Bot",
     "cardSubtitle": "智能体",
     "searchPlaceholder": "搜索Agent",
     "agentLoadFailed": "Agent 加载失败",

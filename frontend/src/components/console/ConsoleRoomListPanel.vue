@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { filterAndSortRooms, useRoomPinActions } from '../../composables/useRoomListFilter';
-import { useTeamAgents, useTeamRooms } from '../../realtime/selectors';
+import { useTeamAgentsWithDepartmentPath, useTeamRooms } from '../../realtime/selectors';
 import RoomListSection from './RoomListSection.vue';
 
 const emit = defineEmits<{
@@ -22,7 +22,7 @@ const props = defineProps<{
 
 const { t } = useI18n();
 const rooms = useTeamRooms(() => props.teamId);
-const agents = useTeamAgents(() => props.teamId);
+const agents = useTeamAgentsWithDepartmentPath(() => props.teamId);
 const createDisabled = computed(() => props.loading || !agents.value.length);
 const sortedRooms = computed(() =>
   filterAndSortRooms(rooms.value, agents.value, {

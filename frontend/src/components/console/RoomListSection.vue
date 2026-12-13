@@ -12,7 +12,7 @@ import RoomAvatarCollage from '../ui/RoomAvatarCollage.vue';
 const props = defineProps<{
   loading: boolean;
   rooms: RoomState[];
-  agents?: AgentInfo[];
+  agents?: Array<AgentInfo & { isDepartmentLeader?: boolean; isMainBot?: boolean }>;
   currentRoomId: number | null;
   createDisabled?: boolean;
   embedded?: boolean;
@@ -182,6 +182,20 @@ function privateRoomAgent(room: RoomState): AgentInfo | null {
   return members.length === 1 ? members[0] : null;
 }
 
+function privateRoomRoleBadge(room: RoomState): { kind: 'main-bot' | 'leader'; label: string } | null {
+  const agent = privateRoomAgent(room) as (AgentInfo & { isDepartmentLeader?: boolean; isMainBot?: boolean }) | null;
+  if (!agent) {
+    return null;
+  }
+  if (agent.isMainBot) {
+    return { kind: 'main-bot', label: t('agent.mainBot') };
+  }
+  if (agent.isDepartmentLeader) {
+    return { kind: 'leader', label: t('agent.departmentLeader') };
+  }
+  return null;
+}
+
 function groupRoomAvatars(room: RoomState): AgentInfo[] {
   return roomMemberAgents(room).slice(0, 4);
 }
@@ -315,6 +329,12 @@ function handleMovePin(room: RoomState, delta: number): void {
                 <div class="room-head">
                   <div class="room-title">
                     <strong>{{ i18nText(room.i18n, 'display_name', room.room_name) }}</strong>
+                    <span
+                      v-if="privateRoomRoleBadge(room)"
+                      class="room-tag room-tag-role"
+                      :class="`room-tag-${privateRoomRoleBadge(room)!.kind}`"
+                      data-testid="room-role-badge"
+                    >{{ privateRoomRoleBadge(room)!.label }}</span>
                     <!-- #475：置顶入口与标记合并成一个 cluster，紧跟在房间名后面 —— 图钉是这个名字
                          的状态标记，放在行尾（时间戳旁边）会被读成另一条信息。状态圆点排在图钉之后：
                          图钉答「这个名字被钉住了吗」，圆点答「这个房间现在跑得怎么样」，先身份后状态。
@@ -830,12 +850,34 @@ function handleMovePin(room: RoomState, delta: number): void {
   height: 18px;
   padding: 0 7px;
   border-radius: 6px;
-  font-size: 0.66rem;
+  font-size: 0.68rem;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
 }
 
 .room-tag-dept {
+  border: 1px solid color-mix(in srgb, var(--state-success) 24%, var(--border-default) 76%);
+  background: color-mix(in srgb, var(--state-success) 12%, var(--surface-panel) 88%);
+  color: color-mix(in srgb, var(--state-success) 84%, var(--text-primary) 16%);
+}
+
+.room-tag-role {
+  flex-shrink: 0;
+  height: 17px;
+  padding: 0 4px;
+  margin: 0 -2px;
+  border-radius: 4px;
+  font-size: 0.68rem;
+}
+
+.room-tag-main-bot {
+  border: 1px solid color-mix(in srgb, var(--state-info) 26%, var(--border-default) 74%);
+  background: color-mix(in srgb, var(--state-info) 12%, var(--surface-panel) 88%);
+  color: color-mix(in srgb, var(--state-info) 86%, var(--text-primary) 14%);
+}
+
+.room-tag-leader {
   border: 1px solid color-mix(in srgb, var(--state-success) 24%, var(--border-default) 76%);
   background: color-mix(in srgb, var(--state-success) 12%, var(--surface-panel) 88%);
   color: color-mix(in srgb, var(--state-success) 84%, var(--text-primary) 16%);

@@ -62,6 +62,10 @@ export function findDepartmentPathByDept(
   );
 }
 
+export function isTeamMainBot(tree: DeptTreeNode | null, agentId: number): boolean {
+  return Boolean(tree && tree.manager_id === agentId);
+}
+
 export function isDepartmentLeader(tree: DeptTreeNode | null, agentId: number): boolean {
   if (!tree) {
     return false;
