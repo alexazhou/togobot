@@ -3,13 +3,15 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { useTeamRooms } from '../../realtime/selectors';
+import { filterTeamRooms, useShowAgentChatsPreference } from '../../composables/useRoomListFilter';
 import { useMobileRuntime } from '../composables/useMobileRuntime';
 
 /**
  * 手机端底部 tab（#492 标准 4）：按设计稿 3 个 tab（Chats / Tasks / Settings）。
  *
- * 未读总数角标只挂在 Chats 上：它是「所有房间未读之和」，与列表里的逐行红点同源
- * （`useTeamRooms` 读 runtimeStore，WS 推来的未读会即时反应），不是另算一套。
+ * 未读总数角标只挂在 Chats 上：它是「可见房间未读之和」，与列表里的逐行红点同源
+ * （`useTeamRooms` 读 runtimeStore，WS 推来的未读会即时反应），隐藏 Agent 间对话时
+ * 同步剔除被隐藏房间的未读数，避免列表无未读但角标长期 99+。
  */
 defineProps<{ active: 'rooms' | 'tasks' | 'settings' }>();
 
@@ -18,7 +20,13 @@ const { t } = useI18n();
 const { teamId } = useMobileRuntime();
 
 const rooms = useTeamRooms(teamId);
-const unreadTotal = computed(() => rooms.value.reduce((sum, room) => sum + (room.unread > 0 ? room.unread : 0), 0));
+const { showAgentChats } = useShowAgentChatsPreference(rooms);
+const unreadTotal = computed(() =>
+  filterTeamRooms(rooms.value, { showAgentChats: showAgentChats.value }).reduce(
+    (sum, room) => sum + (room.unread > 0 ? room.unread : 0),
+    0,
+  ),
+);
 
 type TabKey = 'rooms' | 'tasks' | 'settings';
 

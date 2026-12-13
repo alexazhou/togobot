@@ -18,23 +18,27 @@ export function filterOnboardAgents(agents: AgentInfo[]): AgentInfo[] {
   );
 }
 
+const showAgentChatsStorage = useLocalStorageState<boolean>(SHOW_AGENT_CHATS_STORAGE_KEY, {
+  parse: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
+});
+const sharedShowAgentChats = ref<boolean>(showAgentChatsStorage.read() ?? true);
+
 export function useShowAgentChatsPreference(rooms: MaybeRefOrGetter<RoomState[]>) {
-  const storage = useLocalStorageState<boolean>(SHOW_AGENT_CHATS_STORAGE_KEY, {
-    parse: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
-  });
-  const showAgentChats = ref(storage.read() ?? true);
+  // 每次挂载调用时与 localStorage 同步一次，确保跨端/测试直接改写 storage 后能读到最新值，
+  // 同时同页面内多个组件共享同一份 ref 以便实时联动。
+  sharedShowAgentChats.value = showAgentChatsStorage.read() ?? true;
 
   const hiddenAgentChatCount = computed(() =>
     toValue(rooms).filter((room) => !isHumanParticipatingRoom(room)).length,
   );
 
   function toggleAgentChats(): void {
-    showAgentChats.value = !showAgentChats.value;
-    storage.write(showAgentChats.value);
+    sharedShowAgentChats.value = !sharedShowAgentChats.value;
+    showAgentChatsStorage.write(sharedShowAgentChats.value);
   }
 
   return {
-    showAgentChats,
+    showAgentChats: sharedShowAgentChats,
     hiddenAgentChatCount,
     toggleAgentChats,
   };

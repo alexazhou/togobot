@@ -282,4 +282,30 @@ describe('#513 开关行为：开启隐藏 / 关闭恢复', () => {
     // 未读数没被这次过滤改写：human-a 仍带 2。
     expect(after.join(' ')).toContain('2');
   });
+
+  it('隐藏 Agent 间对话时，底部消息 tab 角标不再计入隐藏房间的未读数，且与开关实时同步', async () => {
+    clearRuntimeStore();
+    seedTeamAgents(TEAM_ID, [makeAgent(3, '小马哥'), makeAgent(4, '阿张'), makeAgent(5, '小美')]);
+    seedTeamRooms(TEAM_ID, [
+      { ...humanRoomA, unread: 2 },
+      { ...agentRoomX, unread: 120 },
+    ]);
+
+    const { wrapper: page } = mountPage();
+    const { wrapper: bar } = mountBar();
+    await nextTick();
+
+    // 默认不隐藏：2 + 120 = 122 → 显示 99+
+    expect(bar.find('.mx-tabbar__badge').text()).toBe('99+');
+
+    // 点列表页顶部开关隐藏 Agent 间对话：仅剩 humanRoomA 的 2 条未读
+    await toggleButton(page).trigger('click');
+    await nextTick();
+    expect(bar.find('.mx-tabbar__badge').text()).toBe('2');
+
+    // 再点一次恢复显示：回到 99+
+    await toggleButton(page).trigger('click');
+    await nextTick();
+    expect(bar.find('.mx-tabbar__badge').text()).toBe('99+');
+  });
 });
