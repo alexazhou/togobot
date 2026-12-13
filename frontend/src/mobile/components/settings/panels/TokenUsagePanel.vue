@@ -69,6 +69,7 @@ const {
   clearFilters,
   itemLabel,
   statusTag,
+  statusTagClass,
   statusTagText,
   statusTagTitle,
   inferredNote,
@@ -206,7 +207,7 @@ function selectDimension(next: Dimension): void {
                 <span
                   v-if="statusTag(item)"
                   class="mx-rank__tag"
-                  :class="`mx-rank__tag--${statusTag(item)}`"
+                  :class="`mx-rank__tag--${statusTagClass(item)}`"
                   :title="statusTagTitle(item)"
                   data-test="model-status-tag"
                 >{{ statusTagText(item) }}</span>
