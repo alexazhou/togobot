@@ -106,6 +106,7 @@ function task(overrides: Partial<AgentTask> = {}): AgentTask {
     status: 'IN_PROGRESS',
     priority: 'HIGH',
     parent_id: null,
+    folder_id: null,
     depends_on: [],
     room_id: null,
     created_at: '2026-12-09 01:00:00',

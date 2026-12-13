@@ -249,6 +249,8 @@ export interface AgentTask {
   status: AgentTaskStatus;
   priority: AgentTaskPriority;
   parent_id: number | null;
+  /** 所属任务目录；`null` = 「未归类」（存量任务与未指定目录的新任务都是 null）。 */
+  folder_id: number | null;
   depends_on: number[];
   room_id: number | null;
   created_at: string | null;
@@ -263,6 +265,22 @@ export interface AgentTask {
   current_owner_id?: number | null;
   current_owner_name?: string | null;
   stages?: AgentTaskStage[];
+}
+
+/**
+ * 任务目录（`task_folders` 表的前端投影）。
+ *
+ * 目录以 Team 为隔离边界；`parent_id` 为 `null` 表示根级目录。
+ * 后端返回**平铺列表**（不嵌套 children），树形结构由前端纯函数
+ * `utils/taskBoard.ts` 的 `buildFolderForest` 构建；同级按 `id` 升序。
+ */
+export interface TaskFolder {
+  id: number;
+  team_id: number;
+  name: string;
+  parent_id: number | null;
+  created_at: string | null;
+  updated_at: string | null;
 }
 
 export interface RoomInfo {

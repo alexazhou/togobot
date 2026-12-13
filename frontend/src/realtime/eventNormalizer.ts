@@ -244,6 +244,11 @@ function normalizeAgentTask(value: unknown): AgentTask | null {
     status: (String(raw.status ?? '').trim().toUpperCase() || 'TODO') as AgentTask['status'],
     priority: (String(raw.priority ?? '').trim().toUpperCase() || 'NORMAL') as AgentTask['priority'],
     parent_id: typeof raw.parent_id === 'number' ? raw.parent_id : null,
+    // #558：`task_changed` / `task_created` 也带目录归属，缺省落成 null（=「未归类」），
+    // 否则实时推送会把卡片已有的归类信息冲成 undefined。
+    folder_id: typeof raw.folder_id === 'number' && Number.isFinite(raw.folder_id)
+      ? raw.folder_id
+      : null,
     depends_on: Array.isArray(raw.depends_on)
       ? raw.depends_on
         .map((item) => Number(item))

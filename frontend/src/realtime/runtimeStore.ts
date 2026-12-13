@@ -16,6 +16,7 @@ import type {
   MessageInfo,
   RoleTemplateSummary,
   RoomState,
+  TaskFolder,
 } from '../types';
 import { displayName, formatPreview } from '../utils';
 import type { FrontendRealtimeEvent } from './eventNormalizer';
@@ -49,6 +50,13 @@ const agentExecEnvState = ref<Record<number, { execEnv: AgentExecEnv; currentCon
 const agentContextUsageState = ref<Record<number, AgentContextUsage>>({});
 const teamDeptTreeState = ref<Record<number, DeptTreeNode | null>>({});
 const teamTasksState = ref<Record<number, AgentTask[]>>({});
+/**
+ * #558：任务目录缓存（按 team 隔离，平铺列表，树形由 `utils/taskBoard.ts` 派生）。
+ *
+ * 只存后端给的事实（id / name / parent_id），**不存派生的 children 与计数**——
+ * 切目录、改筛选都走纯函数零延迟，避免缓存里出现第二份口径。
+ */
+const teamTaskFoldersState = ref<Record<number, TaskFolder[]>>({});
 const roleTemplatesState = ref<RoleTemplateSummary[]>([]);
 const MAX_AGENT_ACTIVITY_ITEMS = 100;
 export const ROOM_MESSAGES_PAGE_SIZE = 20;
@@ -476,6 +484,57 @@ export function setTeamTasks(teamId: number, tasks: AgentTask[]): void {
   };
 }
 
+// ─── 任务目录缓存（#558） ───────────────────────────────────────
+
+export function getTeamTaskFolders(teamId: number | null): TaskFolder[] {
+  if (teamId === null) {
+    return [];
+  }
+  return teamTaskFoldersState.value[teamId] ?? [];
+}
+
+export function setTeamTaskFolders(teamId: number, folders: TaskFolder[]): void {
+  teamTaskFoldersState.value = {
+    ...teamTaskFoldersState.value,
+    [teamId]: folders,
+  };
+}
+
+/** 目录新增/改名/移动：按 id 覆盖；不存在则追加。 */
+export function upsertTeamTaskFolder(teamId: number, folder: TaskFolder): void {
+  setTeamTaskFolders(teamId, (() => {
+    const current = teamTaskFoldersState.value[teamId] ?? [];
+    const index = current.findIndex((item) => item.id === folder.id);
+    if (index < 0) {
+      return [...current, folder];
+    }
+    const next = [...current];
+    next[index] = folder;
+    return next;
+  })());
+}
+
+/**
+ * 目录删除：移除该目录，并把其直接子目录挂到被删目录的父级（保持子树可见）。
+ *
+ * 后端删除是整棵子树级联（子目录与任务一起没了），正常不会走到"挂父级"这条分支；
+ * 但 WS 载荷若只带被删目录 id（或前端本地先收到删除事件），把子目录直接丢掉会让
+ * 目录树凭空少一截——**宁可多留一层，也不要静默丢目录**。
+ */
+export function removeTeamTaskFolder(teamId: number, folderId: number): void {
+  const current = teamTaskFoldersState.value[teamId] ?? [];
+  const removed = current.find((item) => item.id === folderId);
+  const nextParentId = removed ? removed.parent_id : null;
+  setTeamTaskFolders(
+    teamId,
+    current
+      .filter((item) => item.id !== folderId)
+      .map((item) => (item.parent_id === folderId
+        ? { ...item, parent_id: nextParentId }
+        : item)),
+  );
+}
+
 // ─── 任务事件时间线缓存（方案 B） ───────────────────────────────
 // 按 taskId 索引，同一任务可能在 Agent 侧栏与 Console 任务树同时打开，
 // 共享一份数据可避免重复请求与两套合并逻辑。
@@ -816,6 +875,7 @@ export function clearRuntimeStore(): void {
   agentContextUsageState.value = {};
   teamDeptTreeState.value = {};
   teamTasksState.value = {};
+  teamTaskFoldersState.value = {};
   taskEventsState.value = {};
   taskEventsTotalState.value = {};
   roleTemplatesState.value = [];

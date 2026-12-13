@@ -80,6 +80,7 @@ export type RawAgentTask = Partial<AgentTask> & {
   status?: unknown;
   priority?: unknown;
   parent_id?: unknown;
+  folder_id?: unknown;
   depends_on?: unknown;
   room_id?: unknown;
   created_at?: unknown;
@@ -93,6 +94,15 @@ export type RawAgentTask = Partial<AgentTask> & {
   current_owner_id?: unknown;
   current_owner_name?: unknown;
   stages?: unknown;
+};
+
+export type RawTaskFolder = {
+  id?: unknown;
+  team_id?: unknown;
+  name?: unknown;
+  parent_id?: unknown;
+  created_at?: unknown;
+  updated_at?: unknown;
 };
 
 export type RawAgentTaskEvent = {
