@@ -52,6 +52,16 @@ function styleBlockOf(file: string): string {
   return matched ? matched[1] : '';
 }
 
+/** 模板里「上移 / 下移」两个按钮的内联 svg 开标签。 */
+function SECTION_TEMPLATE_ARROWS(): string[] {
+  const raw = read(SECTION_FILE);
+  return ['room-pin-move-up', 'room-pin-move-down'].map((testid) => {
+    const start = raw.indexOf(`data-testid="${testid}"`);
+    const svgStart = raw.indexOf('<svg', start);
+    return raw.slice(svgStart, raw.indexOf('>', svgStart) + 1);
+  });
+}
+
 function declarationsOf(css: string, selector: string): string {
   const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const rules: Array<{ selectors: string[]; body: string }> = [];
@@ -137,6 +147,17 @@ describe('#555 图钉图标独立文件：静态口径', () => {
     expect(cssNoComment).not.toMatch(/\.room-pin-mark\s+svg\s*\{/);
     expect(cssNoComment).not.toMatch(/\.room-pin-toggle\s+svg\s*\{/);
     expect(cssNoComment).not.toMatch(/\.room-pin-action\s+svg\s*\{/);
+  });
+
+  it('上移 / 下移内联 svg 必须有显式尺寸（否则按 300×150 布局，箭头被展开条裁掉）', () => {
+    const arrowSvgs = SECTION_TEMPLATE_ARROWS();
+    expect(arrowSvgs.length, '上移 / 下移各一枚箭头 svg').toBe(2);
+    for (const svg of arrowSvgs) {
+      expect(svg).toMatch(/class="room-pin-arrow"/);
+    }
+    const arrow = declarationsOf(SECTION_CSS, '.room-pin-arrow');
+    expect(arrow).toMatch(/width:\s*13px/);
+    expect(arrow).toMatch(/height:\s*13px/);
   });
 
   it('容器按图形收起：#555 之后 mark 不再是 16px 宽（图形墨迹 9px + 少量余量）', () => {

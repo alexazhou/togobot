@@ -447,7 +447,7 @@ function handleMovePin(room: RoomState, delta: number): void {
                           @keydown.enter.stop.prevent="canMoveUp(room) && handleMovePin(room, -1)"
                           @keydown.space.stop.prevent="canMoveUp(room) && handleMovePin(room, -1)"
                         >
-                          <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <svg class="room-pin-arrow" viewBox="0 0 24 24" aria-hidden="true">
                             <path fill="currentColor" d="M12 4l7 8.5h-4.4V20H9.4v-7.5H5L12 4Z" />
                           </svg>
                         </span>
@@ -464,7 +464,7 @@ function handleMovePin(room: RoomState, delta: number): void {
                           @keydown.enter.stop.prevent="canMoveDown(room) && handleMovePin(room, 1)"
                           @keydown.space.stop.prevent="canMoveDown(room) && handleMovePin(room, 1)"
                         >
-                          <svg viewBox="0 0 24 24" aria-hidden="true">
+                          <svg class="room-pin-arrow" viewBox="0 0 24 24" aria-hidden="true">
                             <path fill="currentColor" d="M12 20l-7-8.5h4.4V4h5.2v7.5H19L12 20Z" />
                           </svg>
                         </span>
@@ -1089,7 +1089,15 @@ function handleMovePin(room: RoomState, delta: number): void {
   transition: color 120ms ease, background 120ms ease;
 }
 
-/* #555：内部 svg 尺寸由 `.room-pin-glyph--stack`（13×13 两层叠加）承担，这里不再选 `svg`。 */
+/* 「取消置顶」的尺寸由 `.room-pin-glyph--stack`（13×13 两层叠加）承担；
+   上移 / 下移仍是模板内联 svg，必须显式给尺寸 —— 无 width/height 的 svg 会按默认 300×150 布局，
+   箭头画在中心（x≈150px），被 `.room-pin-actions` 的 64px overflow 裁掉，看起来就是「按钮没了」。 */
+.room-pin-arrow {
+  display: block;
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+}
 
 .room-pin-action:hover,
 .room-pin-action:focus-visible {
