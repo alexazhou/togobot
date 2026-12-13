@@ -231,8 +231,14 @@ describe('#553 统一左间距制（静态口径）', () => {
     }
   });
 
-  it('时间戳仍是 margin-left: auto（行尾右顶，不属于「相邻元素间距」）', () => {
-    expect(declarationsOf('.mx-row__time')).toMatch(/margin-left:\s*auto/);
+  it('#554：行尾吸右改由弹性占位承担，时间戳不再用 auto margin（auto 在长名行会被压到 0）', () => {
+    const gapRule = declarationsOf('.mx-row__time-gap');
+    expect(gapRule, '.mx-row__time-gap 必须是可伸缩占位').toMatch(/flex:\s*1 1 auto/);
+    expect(gapRule, '.mx-row__time-gap 的最小间距必须与旧 gap 等量').toMatch(/min-width:\s*5px/);
+    const timeRule = declarationsOf('.mx-row__time');
+    expect(timeRule).toMatch(/margin-left:\s*0/);
+    // 反向对照：#553 的 auto 写法是 #554 缺陷的成因，不许回来
+    expect(timeRule, 'auto margin 会让长名行的间距被压到 0（#554）').not.toMatch(/margin-left:\s*auto/);
   });
 
   it('星标尺寸与 PC 同规格：14×14 盒 / 13px 星体 / 命中区 30×30', () => {
