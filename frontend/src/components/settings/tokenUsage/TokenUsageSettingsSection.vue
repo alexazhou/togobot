@@ -69,6 +69,7 @@ const {
   clearFilters,
   itemLabel,
   statusTag,
+  statusTagClass,
   statusTagText,
   statusTagTitle,
   inferredNote,
@@ -273,7 +274,7 @@ const extremeRows = computed(() => {
                   <span
                     v-if="statusTag(item)"
                     class="tu-rank__tag"
-                    :class="`tu-rank__tag--${statusTag(item)}`"
+                    :class="`tu-rank__tag--${statusTagClass(item)}`"
                     :title="statusTagTitle(item)"
                     data-test="model-status-tag"
                   >{{ statusTagText(item) }}</span>

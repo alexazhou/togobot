@@ -1145,12 +1145,14 @@
       "modelStatus": {
         "inferred": "推算",
         "mixed": "含推算",
+        "mixedMostly": "以推算为主",
         "unresolved": "无法解析",
         "inferredTitle": "历史记录缺模型字段，这里的模型是按当前配置的槽位映射推算出来的，不等于当时的真实模型",
-        "inferredNote": "其中 {count} 次为推算",
+        "inferredNote": "其中 {count} 次为推算（{percent}%）",
+        "inferredNoteAll": "全部 {count} 次为推算",
         "unresolvedTitle": "历史槽位已删除或映射不到有效模型，无法确定真实模型",
-        "unattributableNote": "成员已删除且记录里没有模型信息，无法归属到任何模型；已从上方模型名次中单列，不参与排名。",
-        "legend": "「推算」= 历史记录缺模型字段，按当前配置推算，不等同当时真实模型。"
+        "unattributableNote": "这些历史行的成员记录已缺失，无法归属到任何模型；已从上方模型名次中单列，不参与排名。",
+        "legend": "「推算」= 历史记录缺模型字段，按当前配置推算，不等同当时真实模型；「以推算为主」= 该格大部分调用是推算值。"
       },
       "chart": {
         "title": "按天趋势（跟随当前过滤）",

@@ -19,9 +19,11 @@ import {
 } from '../../utils/tokenUsage/format';
 import {
   findUnattributable,
+  inferenceRatio,
   inferredRowCount,
-  modelStatusTag,
+  modelStatusBadge,
   rankedModelItems,
+  type ModelStatusBadge,
 } from '../../utils/tokenUsage/modelAttribution';
 
 export type TokenUsageDimension = 'day' | 'team' | 'agent' | 'model';
@@ -304,11 +306,23 @@ export function useTokenUsageStats(options: {
   }
 
   /**
-   * 该格要挂的归属标记（`inferred` / `mixed` / `unresolved`），没有就返回 `null`。
+   * 该格要挂的归属标记（#549 起细分）：`inferred` / `mixed` / `mixedMostly` / `unresolved`，
+   * 没有就返回 `null`。`mixed` 按推算占比再分成「含推算」与「以推算为主」—— 推算占绝大多数时
+   * 只说「含推算」会让人以为精确占多数。
+   *
    * 只在模型维度生效：其它维度的 `legacy_count` 是「桶里有多少行模型不精确」，语义不同。
    */
-  function statusTag(item: TokenUsageItem): 'inferred' | 'mixed' | 'unresolved' | null {
-    return isModelDimension.value ? modelStatusTag(item.status) : null;
+  function statusTag(item: TokenUsageItem): ModelStatusBadge | null {
+    return isModelDimension.value ? modelStatusBadge(item) : null;
+  }
+
+  /** 标记的 CSS 类后缀：`mixedMostly` 复用 `mixed` 的样式（同一族告警色，不新增一套配色）。 */
+  function statusTagClass(item: TokenUsageItem): string {
+    const tag = statusTag(item);
+    if (tag === null) {
+      return '';
+    }
+    return tag === 'mixedMostly' ? 'mixed' : tag;
   }
 
   /** 该格里有多少行是推算的；`null` = 不需要显示这条说明。 */
@@ -316,7 +330,7 @@ export function useTokenUsageStats(options: {
     return isModelDimension.value ? inferredRowCount(item) : null;
   }
 
-  /** 标记文案（`推算` / `含推算` / `无法解析`）；空串 = 不渲染标记。 */
+  /** 标记文案（`推算` / `以推算为主` / `含推算` / `无法解析`）；空串 = 不渲染标记。 */
   function statusTagText(item: TokenUsageItem): string {
     const tag = statusTag(item);
     return tag ? t(`settings.tokenUsage.modelStatus.${tag}`) : '';
@@ -333,13 +347,22 @@ export function useTokenUsageStats(options: {
       : 'settings.tokenUsage.modelStatus.inferredTitle');
   }
 
-  /** 「其中 N 次为推算」；空串 = 不需要渲染。 */
+  /**
+   * 推算说明：`inferred`（全推算）说「全部 N 次为推算」；`mixed` 说「其中 N 次为推算（X%）」。
+   * 百分比不是花活：80.2% 与「其中 60,922 次」放一起，才能一眼看出「绝大部分是推算」。
+   * 空串 = 不需要渲染。
+   */
   function inferredNote(item: TokenUsageItem): string {
     const legacy = inferredCount(item);
     if (legacy === null) {
       return '';
     }
-    return t('settings.tokenUsage.modelStatus.inferredNote', { count: exact(legacy) });
+    if (item.status === 'inferred') {
+      return t('settings.tokenUsage.modelStatus.inferredNoteAll', { count: exact(legacy) });
+    }
+    const ratio = inferenceRatio(item);
+    const percent = ratio === null ? '' : (ratio * 100).toFixed(1);
+    return t('settings.tokenUsage.modelStatus.inferredNote', { count: exact(legacy), percent });
   }
 
   function rankBarWidth(item: TokenUsageItem): string {
@@ -401,6 +424,7 @@ export function useTokenUsageStats(options: {
     clearFilters,
     itemLabel,
     statusTag,
+    statusTagClass,
     statusTagText,
     statusTagTitle,
     inferredCount,

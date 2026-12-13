@@ -1145,12 +1145,14 @@
       "modelStatus": {
         "inferred": "Inferred",
         "mixed": "Partly inferred",
+        "mixedMostly": "Mostly inferred",
         "unresolved": "Unresolved",
         "inferredTitle": "Historical rows have no model field: the model here is inferred from the current slot mapping, not the model actually used at the time",
-        "inferredNote": "{count} calls inferred",
+        "inferredNote": "{count} calls inferred ({percent}%)",
+        "inferredNoteAll": "All {count} calls inferred",
         "unresolvedTitle": "The historical slot was deleted or maps to no valid model, so the real model is unknown",
-        "unattributableNote": "Member deleted and no model recorded, so these rows cannot be attributed to any model; they are listed separately and excluded from the model ranking.",
-        "legend": "\"Inferred\" = historical rows have no model field; the value is inferred from the current slot mapping, not the model used at the time."
+        "unattributableNote": "The member record is missing for these historical rows, so they cannot be attributed to any model; they are listed separately and excluded from the model ranking.",
+        "legend": "\"Inferred\" = historical rows have no model field; the value is inferred from the current slot mapping, not the model used at the time. \"Mostly inferred\" = most calls in that row are inferred."
       },
       "chart": {
         "title": "Daily trend (follows current filters)",

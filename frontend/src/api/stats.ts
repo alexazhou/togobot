@@ -20,7 +20,9 @@ export interface TokenUsageBucket {
  * - `inferred`：全部来自历史行按**当前**配置的槽位映射推算（不是当时真实模型）；
  * - `mixed`：精确与推算混在同一格（用 `legacy_count` 说明其中多少次是推算）；
  * - `unresolved`：槽位已删/映射为空/映射到的 provider 不存在，只能标「无法解析」；
- * - `unattributable`：成员已删除且行内无模型记录，无法归属到任何模型。
+ * - `unattributable`：**成员记录已缺失**，无法归属到任何模型。注意 #549 起当前库这一桶已为空
+ *   （「`agents.model` 为空」的历史行按默认 primary 归入 `inferred`），前端**不得**为它渲染空壳块。
+ *   旧文案「成员已删除」在当前库 0 命中，已废弃。
  */
 export type TokenUsageModelStatus = 'exact' | 'inferred' | 'mixed' | 'unresolved' | 'unattributable';
 
