@@ -57,6 +57,23 @@ WECHAT_ANDROID_UA = (
     "(KHTML, like Gecko) Version/4.0 Chrome/111.0.0.0 Mobile Safari/537.36 "
     "MicroMessenger/8.0.42.2460(0x28002A3D) WeChat/arm64"
 )
+# 鸿蒙系三条样本：均取自华为官方《User-Agent 开发指导》的默认 UA 结构
+#   Mozilla/5.0 ({DeviceType}; {OSName} {OSVersion}) … ArkWeb/{ver} {DeviceCompat}
+# 手机 DeviceType=Phone + DeviceCompat=Mobile（官方举例原文，ArkWeb 前是两个空格）；
+# 平板 DeviceType=Tablet、2in1 设备 DeviceType=PC，两者 DeviceCompat 均为空。
+# 来源：https://github.com/openharmony-rs/openharmony-docs/blob/e42bd18a89ff75e48e3effdf3d58748376c2caec/zh-cn/application-dev/web/web-default-userAgent.md
+HARMONY_PHONE_UA = (
+    "Mozilla/5.0 (Phone; OpenHarmony 5.0) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/114.0.0.0 Safari/537.36  ArkWeb/4.1.6.1 Mobile"
+)
+HARMONY_TABLET_UA = (
+    "Mozilla/5.0 (Tablet; OpenHarmony 5.0) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/114.0.0.0 Safari/537.36  ArkWeb/4.1.6.1"
+)
+HARMONY_2IN1_UA = (
+    "Mozilla/5.0 (PC; OpenHarmony 5.0) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/114.0.0.0 Safari/537.36  ArkWeb/4.1.6.1"
+)
 WINDOWS_PHONE_UA = (
     "Mozilla/5.0 (Windows Phone 10.0; Android 6.0.1; Microsoft; Lumia 950) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/52.0.2743.116 Mobile Safari/537.36 Edge/15.15063"
@@ -93,6 +110,7 @@ class TestResolveDeviceTargetByUserAgent:
             OPERA_MINI_UA,
             BLACKBERRY_UA,
             IE_MOBILE_UA,
+            HARMONY_PHONE_UA,
         ],
         ids=[
             "iphone",
@@ -104,32 +122,42 @@ class TestResolveDeviceTargetByUserAgent:
             "opera-mini",
             "blackberry",
             "ie-mobile",
+            "harmony-phone",
         ],
     )
     def test_mobile_user_agents_resolve_to_mobile(self, ua):
         assert resolve_device_target(ua) == "mobile"
 
-    def test_harmony_arkweb_ua_is_not_covered_by_documented_regex(self):
-        """已知口径边界（**不是**实现缺陷，按文档字面实现的结果，已上报 PM）：
+    def test_harmony_platform_name_alone_is_not_mobile(self):
+        """PM 2026-12-13 11:18 口径：只出现平台名（HarmonyOS/OpenHarmony/ArkWeb）、
+        没有 `Mobile`/`Phone` 词元的，不判手机。
 
-        文档 §3.1 第 3 级写的是匹配 `HarmonyOS.*Phone`。而纯 HarmonyOS NEXT 的
-        ArkWeb 手机 UA 是「`(Phone; OpenHarmony 5.0) ... ArkWeb/4.1.6.1 Mobile`」——
-        `Phone` 出现在 `HarmonyOS`/`OpenHarmony` **之前**，且没有 `Mobile Safari`，
-        所以按文档字面这条 UA 会被判成 `pc`。
-
-        这条用例锁定的是「当前实现 = 文档字面」，不是「这就是对的」：是否把
-        `OpenHarmony` / `ArkWeb` 手机形态纳入手机端，属于口径变更，需 Operator 在
-        文档里定，实现侧不擅自扩。
+        这不是「文档字面」的兜底，而是刻意的边界：华为平板的 UA 是
+        `(Tablet; OpenHarmony 5.0) … ArkWeb/…`（DeviceCompat 为空），必须落在 PC，
+        与文档 §3.4「平板默认 PC」一致。
         """
-        assert resolve_device_target(HARMONY_PHONE_UA) == "pc"
+        only_platform = (
+            "Mozilla/5.0 (Tablet; OpenHarmony 5.0) AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/114.0.0.0 Safari/537.36  ArkWeb/4.1.6.1"
+        )
+        assert resolve_device_target(only_platform) == "pc"
+
+    def test_harmony_mobile_token_without_platform_is_not_enough(self):
+        """反向：只有 `Mobile` 词元、没有平台名时，不能靠鸿蒙这条规则判定
+        （它本来就会被 `Mobile Safari` 等其它规则覆盖，这里保证规则没有串味）。"""
+        assert resolve_device_target("Something/1.0 Mobile") == "pc"
 
     @pytest.mark.parametrize(
         "ua",
-        [IPAD_SAFARI_UA, ANDROID_TABLET_UA, IPADOS_DESKTOP_MODE_UA],
-        ids=["ipad", "android-tablet", "ipados-desktop-mode"],
+        [IPAD_SAFARI_UA, ANDROID_TABLET_UA, IPADOS_DESKTOP_MODE_UA, HARMONY_TABLET_UA, HARMONY_2IN1_UA],
+        ids=["ipad", "android-tablet", "ipados-desktop-mode", "harmony-tablet", "harmony-2in1"],
     )
     def test_tablets_stay_on_pc(self, ua):
-        """文档 §3.4：平板默认走 PC（大屏更适合工作台），用户可手动切手机。"""
+        """文档 §3.4：平板默认走 PC（大屏更适合工作台），用户可手动切手机。
+
+        华为平板 / 2in1 的 UA 依据官方默认 UA 结构：`(Tablet; OpenHarmony …)` /
+        `(PC; OpenHarmony …)`，DeviceCompat 为空 ⇒ 不带 `Mobile`/`Phone`。
+        """
         assert resolve_device_target(ua) == "pc"
 
 

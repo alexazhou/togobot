@@ -42,11 +42,33 @@ _MOBILE_UA_PATTERN = re.compile(
             r"BlackBerry",
             r"IEMobile",
             r"Opera Mini",
-            r"HarmonyOS.*Phone",
         )
     ),
     re.IGNORECASE,
 )
+
+# 鸿蒙系（HarmonyOS / OpenHarmony / ArkWeb）：**平台名与 `Mobile`/`Phone` 必须同时出现**
+# 才判手机，只出现平台名不判（#543 PM 2026-12-13 11:18 口径）。
+#
+# 依据华为官方《User-Agent 开发指导》的默认 UA 结构：
+#   Mozilla/5.0 ({DeviceType}; {OSName} {OSVersion}) … ArkWeb/{ver} {DeviceCompat} {扩展区}
+#   - 手机：DeviceType=`Phone`、DeviceCompat=`Mobile`，例
+#     `Mozilla/5.0 (Phone; OpenHarmony 5.0) … Chrome/114.0.0.0 Safari/537.36  ArkWeb/4.1.6.1 Mobile`
+#   - 平板：DeviceType=`Tablet`、DeviceCompat 为空；2in1：DeviceType=`PC`、DeviceCompat 为空
+# ⇒ 平板/PC 的 UA 不带 `Mobile`，也不带 `Phone`，因此不会被这条规则判成手机。
+# 来源：https://github.com/openharmony-rs/openharmony-docs/blob/e42bd18a89ff75e48e3effdf3d58748376c2caec/zh-cn/application-dev/web/web-default-userAgent.md
+_HARMONY_PLATFORM_PATTERN = re.compile(r"HarmonyOS|OpenHarmony|ArkWeb", re.IGNORECASE)
+_HARMONY_MOBILE_TOKEN_PATTERN = re.compile(r"Mobile|Phone", re.IGNORECASE)
+
+
+def _looks_like_mobile_ua(user_agent: str) -> bool:
+    """UA 是否属于手机端（文档 §3.1 第 3 级判定）。"""
+    if _MOBILE_UA_PATTERN.search(user_agent):
+        return True
+    return bool(
+        _HARMONY_PLATFORM_PATTERN.search(user_agent)
+        and _HARMONY_MOBILE_TOKEN_PATTERN.search(user_agent)
+    )
 
 
 def parse_view_override(query_view: str | None) -> ViewOverride | None:
@@ -91,7 +113,7 @@ def resolve_device_target(
     if hint == "?0":
         return "pc"
 
-    if _MOBILE_UA_PATTERN.search(user_agent or ""):
+    if _looks_like_mobile_ua(user_agent or ""):
         return "mobile"
     return "pc"
 
