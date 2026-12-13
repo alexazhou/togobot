@@ -46,6 +46,7 @@ _WS_TOPICS = [
     MessageBusTopic.TASK_CREATED,
     MessageBusTopic.TASK_CHANGED,
     MessageBusTopic.TASK_EVENT_APPENDED,
+    MessageBusTopic.TASK_FOLDER_CHANGED,
 ]
 
 
@@ -239,6 +240,10 @@ class EventsWsHandler(tornado.websocket.WebSocketHandler):
             payload["event"] = "task_created"
         if msg.topic == MessageBusTopic.TASK_CHANGED:
             payload["event"] = "task_changed"
+        if msg.topic == MessageBusTopic.TASK_FOLDER_CHANGED:
+            # 目录树变动（#557）：payload 已带 team_id / action / folder / deleted_*，
+            # 前端据此增量更新本地树，不必整棵重拉。
+            payload["event"] = "task_folder_changed"
         if msg.topic == MessageBusTopic.TASK_EVENT_APPENDED:
             # 业务事件在 payload 里叫 `task_event`（publish 时已这样命名），
             # 与这里的「消息类型」`event` 错开，避免互相覆盖。
