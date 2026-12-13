@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef } from 'vue';
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import ChatImagePreviewStrip from '../../../components/chat/ChatImagePreviewStrip.vue';
 import type { PendingImageItem } from '../../../composables/useChatImageAttachments';
@@ -151,15 +151,28 @@ async function syncHeight(): Promise<void> {
   element.style.height = `${Math.min(element.scrollHeight, max)}px`;
 }
 
+/**
+ * #546：草稿被**外部**改动时也要重算高度。
+ *
+ * 用户键入走 `@input` → `syncHeight()`，但「发送成功」是父组件在 `await postRoomMessage`
+ * 之后把 `draft` 置空的——那一刻没有任何 input 事件，textarea 的内联 `height` 就停在发送前
+ * 那一档：发过一条三行消息后，空输入框仍是三行高（截图里的形态）。
+ *
+ * 用 watch 而不是在 `submit()` 里补一次：`submit()` 是同步的，那时草稿还没被清空，
+ * 再算一遍反而会把高度又设回高值。watch 盯的是「值真的变了」这一刻，成功清空、@提及插入、
+ * 以及未来任何外部清空都覆盖，且与 `@input` 重复触发时结果幂等（同一 tick 内算出同一高度）。
+ */
+watch(draft, () => {
+  void syncHeight();
+});
+
 function submit(): void {
   if (!canSend.value) {
     return;
   }
   emit('submit');
   void syncHeight();
-}
-
-function onKeydown(event: KeyboardEvent): void {
+}function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter' || event.shiftKey) {
     return;
   }

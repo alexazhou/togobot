@@ -4,6 +4,7 @@ import MarkdownContent from '../../../components/ui/MarkdownContent.vue';
 import ChatImageGrid from '../../../components/chat/ChatImageGrid.vue';
 import { getAgentAvatarUrl } from '../../../avatar';
 import { bubbleSide, formatTime } from '../../../utils';
+import { resolveSenderDisplayName } from './senderDisplayName';
 import type { MessageInfo } from '../../../types';
 
 /**
@@ -54,7 +55,17 @@ const emit = defineEmits<{
 const attachments = computed(() => props.message.attachments ?? []);
 
 const side = computed(() => bubbleSide(props.message.sender_id));
-const senderName = computed(() => props.message.sender_display_name || '—');
+/**
+ * #546：名字按 `sender_id` 解析，**不再拿破折号兜底**。
+ *
+ * `sender_display_name` 是读时派生的字段，实时路径（WS）下 operator / 系统消息那个字段是空的，
+ * 原来 `|| '—'` 就把它渲染成一个没有信息量的破折号。现在与 PC `resolveSenderDisplayName` 同口径：
+ * 有名字用名字；没有就按身份类型给可读值（`-1`→OPERATOR、`-2`→SYSTEM、查不到→发送者 id）。
+ */
+const senderName = computed(() => resolveSenderDisplayName(
+  props.message.sender_id,
+  props.message.sender_display_name,
+));
 const timeText = computed(() => formatTime(props.message.time));
 /** #535：头像优先用「内部名」（与 PC 同口径），拿不到才退回展示名。 */
 const avatarUrl = computed(() => getAgentAvatarUrl(props.avatarName || senderName.value));
