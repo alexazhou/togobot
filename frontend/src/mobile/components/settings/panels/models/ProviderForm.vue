@@ -2,29 +2,31 @@
 /**
  * 设置面板 ·「模型服务」→ Provider 编辑表单（#512，对齐 PC `ProviderEditorDialog.vue`）。
  *
- * PC 是模态对话框，手机端换成**面板内的下一层视图**（与 P1 的 skills 详情同一策略：
- * 手机上「整页推进」比浮层更好按，返回路径也只有一条）。
+ * 字段、类型下拉、URL 行、必填校验与提交对象组装**不再由本文件实现**，而是复用跨端
+ * `composables/settings/useProviderFormState.ts`（PC 用的是同一个）：
+ * - `canSave = name.trim() && api_key.trim()`；
+ * - `urls` 只载入有值行、保存时空 URL 不入库；
+ * - `models: []` 交父组件合并（PC 同约定）；
+ * - `type` 选项来自后端预设且 `other` 始终可选；预设 URL 只作 placeholder，不自动填充。
  *
- * 字段与 PC 逐项同构：
- * - `type`：下拉，选项来自后端 `getProviderPresets()`，缺省 `other`；
- * - `name`：**编辑态只读**（PC 的 `:readonly="!isCreating"`；名字是 provider 的身份，
- *   默认模型槽位里存的是 `模型名@provider名`，改名会让已有引用失配 —— 所以 PC 也不让改）；
- * - `enable`：开关；
- * - `api_key`：密码框 + 显隐切换；
- * - `urls`：`协议 → URL` 的多行列表，可增删；空 URL 不入库（PC 同）；
- * - `models`：**本表单不碰**，由父组件在合并时保留（PC 的 `models: [] // to be merged by parent`）。
- *
- * `canSave = name.trim() && api_key.trim()`，与 PC 一致。
+ * 形态差异保留在两侧外壳里：PC 是模态对话框（含 `PasswordInput` / `CustomSelect`），
+ * 手机端是面板内的下一层视图（`SettingsCheckPicker` / `SettingsToggle`）。
+ * 编辑态名字只读的理由同 PC：默认模型槽位里存的是 `模型名@provider名`，改名会让已有引用失配。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { LlmProviderConfig } from '../../../../../types';
+import {
+  PROVIDER_URL_PROTOCOLS,
+  useProviderFormState,
+  type ProviderPresets,
+} from '../../../../../composables/settings/useProviderFormState';
 import SettingsCheckPicker from '../../SettingsCheckPicker.vue';
 import SettingsToggle from '../../SettingsToggle.vue';
 
 const props = defineProps<{
   /** `getProviderPresets()` 的返回；加载失败时为空对象，此时仍可选 `other`。 */
-  presets: Record<string, { label: string; [key: string]: string }>;
+  presets: ProviderPresets;
   /** 编辑态传入被编辑的 provider；新建传 null。 */
   initial: LlmProviderConfig | null;
 }>();
@@ -36,84 +38,46 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const isCreating = computed(() => props.initial === null);
-
-const URL_PROTOCOLS = ['openai', 'anthropic'];
-
-/** 预设下拉选项；保证 `other` 始终存在（后端预设缺失时也不至于无值可选）。 */
-const typeOptions = computed(() => {
-  const list = Object.entries(props.presets).map(([value, preset]) => ({
-    value,
-    label: preset.label || value,
-  }));
-  if (!list.some((item) => item.value === 'other')) {
-    list.push({ value: 'other', label: t('settings.models.typeOther') });
-  }
-  return list;
+const {
+  fields: form,
+  urlsForm,
+  isCreating,
+  canSave,
+  typeOptions,
+  presetUrls,
+  load,
+  addUrlRow,
+  removeUrlRow,
+  buildProvider,
+} = useProviderFormState({
+  initial: () => props.initial,
+  presets: () => props.presets,
+  t: (key, params) => t(key, params ?? {}),
 });
 
-const form = ref({
-  name: props.initial?.name ?? '',
-  enable: props.initial?.enable ?? true,
-  type: props.initial?.type ?? 'other',
-  api_key: props.initial?.api_key ?? '',
-});
+/** 协议下拉的候选（与 PC `URL_PROTOCOL_TYPES` 同源）。 */
+const URL_PROTOCOLS = PROVIDER_URL_PROTOCOLS;
 
 const apiKeyVisible = ref(false);
 type SubView = 'main' | 'type' | { kind: 'urlProto'; index: number };
 const subView = ref<SubView>('main');
 
+// 手机端「进入即编辑」：父组件切换编辑对象时重置表单。
+// 必须写在 `subView` 声明之后（`immediate` 会立刻执行，提前引用会撞 TDZ）。
+watch(() => props.initial, (initial) => {
+  load(initial);
+  subView.value = 'main';
+}, { immediate: true });
+
 const selectedTypeLabel = computed(
   () => typeOptions.value.find((o) => o.value === form.value.type)?.label || form.value.type,
 );
-
-/** 编辑态只取有值的 url 行（PC 同：`if (v) push`）。 */
-const urlsForm = ref<{ type: string; url: string }[]>(
-  Object.entries(props.initial?.urls ?? {})
-    .filter(([, url]) => !!url)
-    .map(([type, url]) => ({ type, url })),
-);
-
-const canSave = computed(
-  () => form.value.name.trim().length > 0 && form.value.api_key.trim().length > 0,
-);
-
-/** 当前类型对应的预设 URL，用作输入框 placeholder 提示（不自动填充，PC 同）。 */
-const presetUrls = computed<Record<string, string>>(() => {
-  const preset = props.presets[form.value.type];
-  if (!preset) {
-    return {};
-  }
-  return Object.fromEntries(Object.entries(preset).filter(([key]) => key !== 'label'));
-});
-
-function addUrlRow(): void {
-  urlsForm.value.push({ type: 'openai', url: '' });
-}
-
-function removeUrlRow(index: number): void {
-  urlsForm.value.splice(index, 1);
-}
 
 function handleSave(): void {
   if (!canSave.value) {
     return;
   }
-  const urls: Record<string, string> = {};
-  for (const item of urlsForm.value) {
-    if (item.url.trim()) {
-      urls[item.type] = item.url.trim();
-    }
-  }
-  emit('save', {
-    name: form.value.name.trim(),
-    enable: form.value.enable,
-    type: form.value.type,
-    api_key: form.value.api_key.trim(),
-    urls,
-    // 父组件用被编辑对象的 models 覆盖；新建时就是空数组
-    models: [],
-  });
+  emit('save', buildProvider());
 }
 
 function handleBack(): boolean {
@@ -228,7 +192,7 @@ defineExpose({ handleBack });
           </button>
         </div>
       </div>
-      <button type="button" class="mx-text-action-row" data-test="add-url" @click="addUrlRow">
+      <button type="button" class="mx-text-action-row" data-test="add-url" @click="addUrlRow()">
         {{ t('settings.models.addUrl') }}
       </button>
     </div>

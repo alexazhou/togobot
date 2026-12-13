@@ -2,23 +2,21 @@
 /**
  * 设置面板 ·「模型服务」→ 模型编辑表单（#512，对齐 PC `ModelEditorDialog.vue`）。
  *
- * 与 PC 逐项同构的字段：`name`（必填）/ `protocol`（必填，自由填）/ `input`（多选，
- * `text` 恒真不可取消）/ `context_config` 四项 / `extra_headers` / `extra_params`（JSON）。
- *
- * 三处必须小心的语义（都照 PC 抄，别自己发明）：
+ * 表单状态与三条关键语义**不再由本文件实现**，而是复用跨端
+ * `composables/settings/useModelFormState.ts`（PC 用的是同一个）：
  * 1. **未暴露字段原样带回**：`enabled` / `temperature` / `thinking_default` 编辑器不暴露，
- *    但保存时必须留着 —— 所以提交对象先 `...initial` 再覆盖表单字段
- *    （PC 的 `...(editingModel.value ?? {})`）。
- * 2. `input` 提交前 `Set` 去重并**强制补 `text`**（PC 同）。
- * 3. `extra_params` 是 JSON 文本，非法 JSON 要**拦住并提示**，不能静默存空。
+ *    但保存时必须先铺开被编辑对象再覆盖表单字段；
+ * 2. `input` 提交前 `Set` 去重并**强制补 `text`**；
+ * 3. `extra_params` 非法 JSON 要**拦住并提示**，不能静默存空。
  *
- * 形态差异：PC 把 context / headers / extraParams 各做成一个内嵌子块（各自带模态），
- * 手机端全部内联进同一个表单，`context` 与 `extra` 收进「高级」折叠区 —— 393px 上
- * 三层嵌套浮层不可用，字段集合保持一致。
+ * 形态差异保留在两侧外壳里：PC 把 context / headers / extraParams 各做成一个内嵌子块
+ * （各自带模态），手机端全部内联进同一个表单，`context` 与 `extra` 收进「高级」折叠区
+ * ——393px 上三层嵌套浮层不可用，字段集合保持一致。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { LlmModelConfig } from '../../../../../types';
+import { useModelFormState } from '../../../../../composables/settings/useModelFormState';
 import SettingsSection from '../../SettingsSection.vue';
 
 const props = defineProps<{
@@ -38,6 +36,23 @@ const PROTOCOL_OPTIONS = [
   { value: 'anthropic', label: 'Anthropic' },
 ] as const;
 
+const {
+  fields: form,
+  headerRows,
+  errorMessage: formError,
+  isCreating,
+  canSave,
+  load,
+  toggleInput,
+  addHeaderRow,
+  removeHeaderRow,
+  validateExtraParams,
+  buildModel,
+} = useModelFormState({
+  initial: () => props.initial,
+  t: (key, params) => t(key, params ?? {}),
+});
+
 const protocolChoices = computed<{ value: string; label: string }[]>(() => {
   const current = form.value.protocol.trim();
   const base: { value: string; label: string }[] = PROTOCOL_OPTIONS.map((item) => ({ ...item }));
@@ -54,111 +69,24 @@ const INPUT_TYPES = [
   { value: 'video', label: t('settings.models.modalities.video') },
 ];
 
-const isCreating = computed(() => props.initial === null);
-
-/** 数字字段用 `number | string | null`：`type=number` 清空时 v-model 会给空串。 */
-type NumberInput = number | string | null;
-
-const form = ref<{
-  name: string;
-  protocol: string;
-  input: string[];
-  context_window_tokens: NumberInput;
-  reserve_output_tokens: NumberInput;
-  compact_trigger_ratio: NumberInput;
-  compact_summary_max_tokens: NumberInput;
-  extra_headers: Record<string, string>;
-  extra_params: string;
-}>({
-  name: props.initial?.name ?? '',
-  protocol: props.initial?.protocol ?? 'openai',
-  input: props.initial?.input?.length ? [...props.initial.input] : ['text'],
-  context_window_tokens: props.initial?.context_config?.context_window_tokens ?? null,
-  reserve_output_tokens: props.initial?.context_config?.reserve_output_tokens ?? null,
-  compact_trigger_ratio: props.initial?.context_config?.compact_trigger_ratio ?? null,
-  compact_summary_max_tokens: props.initial?.context_config?.compact_summary_max_tokens ?? null,
-  extra_headers: { ...(props.initial?.extra_headers ?? {}) } as Record<string, string>,
-  extra_params: props.initial?.extra_params && Object.keys(props.initial.extra_params).length
-    ? JSON.stringify(props.initial.extra_params, null, 2)
-    : '',
-});
-
-/** headers 的行编辑副本；空 key 的行保存时丢弃。 */
-const headerRows = ref<{ key: string; value: string }[]>(
-  Object.entries(props.initial?.extra_headers ?? {}).map(([key, value]) => ({
-    key,
-    value: String(value),
-  })),
-);
-
 type FormSubView = 'main' | 'protocol' | 'advanced';
 const subView = ref<FormSubView>('main');
-const formError = ref('');
+
+// 手机端是「进入即编辑」：`initial` 变化（父组件切换编辑对象）时重置表单。
+// 注意必须写在 `subView` 声明之后——watch 带 `immediate` 会立刻执行，提前引用会撞 TDZ。
+watch(() => props.initial, (initial) => {
+  load(initial);
+  subView.value = 'main';
+}, { immediate: true });
 
 const currentProtocolLabel = computed(() => {
   const found = protocolChoices.value.find((item) => item.value === form.value.protocol);
   return found ? found.label : form.value.protocol || 'OpenAI';
 });
 
-const canSave = computed(
-  () => form.value.name.trim().length > 0 && form.value.protocol.trim().length > 0,
-);
-
-/** `text` 是基线能力，PC 也不允许取消。 */
-function toggleInput(type: string): void {
-  if (type === 'text') {
-    return;
-  }
-  const index = form.value.input.indexOf(type);
-  if (index >= 0) {
-    form.value.input.splice(index, 1);
-  } else {
-    form.value.input.push(type);
-  }
-}
-
-function addHeaderRow(): void {
-  headerRows.value.push({ key: '', value: '' });
-}
-
-function removeHeaderRow(index: number): void {
-  headerRows.value.splice(index, 1);
-}
-
-/** 空串 → null（PC 的清空语义），非法数字也按 null 处理并提示。 */
-function toNumber(raw: string): number | null {
-  const text = String(raw ?? '').trim();
-  if (!text) {
-    return null;
-  }
-  const value = Number(text);
-  return Number.isFinite(value) ? value : null;
-}
-
-function parseExtraParams(text: string): Record<string, unknown> {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return {};
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    // 不把 `JSON.parse` 的英文原文抛给用户（PC 也是统一换成这句话）
-    throw new Error(t('settings.models.extraParamsInvalid'));
-  }
-  if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
-    throw new Error(t('settings.models.extraParamsInvalid'));
-  }
-  return parsed as Record<string, unknown>;
-}
-
+/** 「高级」页返回主表前先校验 `extra_params`，非法就留在原页并给提示。 */
 function finishAdvanced(): void {
-  formError.value = '';
-  try {
-    parseExtraParams(form.value.extra_params);
-  } catch (error) {
-    formError.value = error instanceof Error ? error.message : String(error);
+  if (!validateExtraParams()) {
     return;
   }
   subView.value = 'main';
@@ -168,30 +96,8 @@ function handleSave(): void {
   if (!canSave.value) {
     return;
   }
-  formError.value = '';
   try {
-    const headers: Record<string, string> = {};
-    for (const row of headerRows.value) {
-      if (row.key.trim()) {
-        headers[row.key.trim()] = row.value;
-      }
-    }
-    const model: LlmModelConfig = {
-      // 保留编辑器没暴露的字段（enabled / temperature / thinking_default …）
-      ...(props.initial ?? {}),
-      name: form.value.name.trim(),
-      protocol: form.value.protocol.trim(),
-      input: Array.from(new Set([...form.value.input, 'text'])),
-      context_config: {
-        context_window_tokens: toNumber(String(form.value.context_window_tokens ?? '')),
-        reserve_output_tokens: toNumber(String(form.value.reserve_output_tokens ?? '')),
-        compact_trigger_ratio: toNumber(String(form.value.compact_trigger_ratio ?? '')),
-        compact_summary_max_tokens: toNumber(String(form.value.compact_summary_max_tokens ?? '')),
-      },
-      extra_headers: headers,
-      extra_params: parseExtraParams(form.value.extra_params),
-    };
-    emit('save', model);
+    emit('save', buildModel());
   } catch (error) {
     formError.value = error instanceof Error && error.message
       ? error.message
@@ -270,7 +176,7 @@ defineExpose({ handleBack });
               {{ t('common.delete') }}
             </button>
           </div>
-          <button type="button" class="mx-cell-action mx-cell-action--primary" @click="addHeaderRow">
+          <button type="button" class="mx-cell-action mx-cell-action--primary" @click="addHeaderRow()">
             {{ t('settings.models.addHeader') }}
           </button>
         </div>

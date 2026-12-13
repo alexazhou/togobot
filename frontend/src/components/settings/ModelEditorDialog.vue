@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { LlmModelConfig, LlmContextConfig } from '../../types';
+import type { LlmContextConfig, LlmModelConfig } from '../../types';
+import { useModelFormState } from '../../composables/settings/useModelFormState';
 import ContextConfigSection from './ContextConfigSection.vue';
 import ExtraParamsConfigSection from './ExtraParamsConfigSection.vue';
 import KeyValueMapEditorModal from './KeyValueMapEditorModal.vue';
 import CollapsibleCard from '../ui/CollapsibleCard.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 import FormField from '../ui/FormField.vue';
-
-type EditorMode = 'create' | 'edit';
 
 const emit = defineEmits<{
   save: [model: LlmModelConfig];
@@ -18,12 +17,31 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 const visible = ref(false);
-const mode = ref<EditorMode>('create');
-// 正在编辑的原对象：表单只覆盖它暴露的字段，其余字段原样带回去。
-// 保存走的是「父组件整体替换」（`ModelsSettingsSection.handleModelSave` 里
-// `models[idx] = model`），所以这里丢掉任何字段都等于把它从配置里抹掉——
-// `enabled` / `temperature` 这类表单不暴露的字段曾在一次「编辑→确认」后被静默改写。
+/**
+ * 正在编辑的原对象：表单只覆盖它暴露的字段，其余字段原样带回去。
+ * 「先铺开原对象再覆盖表单字段」的唯一实现点在 `useModelFormState.buildModel()`——
+ * 保存走的是「父组件整体替换」（`ModelsSettingsSection.handleModelSave` 里
+ * `models[idx] = model`），丢掉任何字段都等于把它从配置里抹掉：`enabled` /
+ * `temperature` 这类表单不暴露的字段曾在一次「编辑→确认」后被静默改写。
+ */
 const editingModel = ref<LlmModelConfig | null>(null);
+
+const {
+  fields: form,
+  isCreating,
+  canSave,
+  contextConfig: contextConfigForComponent,
+  headers,
+  load,
+  toggleInput,
+  applyHeaders,
+  applyContextConfig,
+  setExtraParams,
+  buildModel,
+} = useModelFormState({
+  initial: () => editingModel.value,
+  t: (key, params) => t(key, params ?? {}),
+});
 
 const INPUT_OPTIONS = [
   { value: 'text', label: 'Text (T)' },
@@ -32,60 +50,22 @@ const INPUT_OPTIONS = [
   { value: 'video', label: 'Video (V)' },
 ] as const;
 
-const form = ref({
-  name: '',
-  protocol: 'openai',
-  input: ['text'] as string[],
-  context_window_tokens: null as number | null,
-  reserve_output_tokens: null as number | null,
-  compact_trigger_ratio: null as number | null,
-  compact_summary_max_tokens: null as number | null,
-  extra_headers: {} as Record<string, string>,
-  extra_params: '',
-});
-
-function toggleInput(type: string): void {
-  // text 是基线能力，不可取消
-  if (type === 'text') return;
-  const idx = form.value.input.indexOf(type);
-  if (idx >= 0) {
-    form.value.input.splice(idx, 1);
-  } else {
-    form.value.input.push(type);
-  }
-}
-
-const isCreating = computed(() => mode.value === 'create');
 const dialogTitle = computed(() => (
   isCreating.value ? t('settings.models.newModelTitle', 'New Model') : (form.value.name || t('settings.models.detailFallback'))
 ));
 const dialogEyebrow = computed(() => (isCreating.value ? 'New Model' : 'Model Detail'));
 const advancedOpen = ref(false);
 
-const canSave = computed(() => {
-  return form.value.name.trim().length > 0 && form.value.protocol.trim().length > 0;
-});
-
-const contextConfigForComponent = computed<LlmContextConfig>(() => ({
-  context_window_tokens: form.value.context_window_tokens,
-  reserve_output_tokens: form.value.reserve_output_tokens,
-  compact_trigger_ratio: form.value.compact_trigger_ratio,
-  compact_summary_max_tokens: form.value.compact_summary_max_tokens,
-}));
-
 function handleContextConfigSave(config: LlmContextConfig): void {
-  form.value.context_window_tokens = config.context_window_tokens ?? null;
-  form.value.reserve_output_tokens = config.reserve_output_tokens ?? null;
-  form.value.compact_trigger_ratio = config.compact_trigger_ratio ?? null;
-  form.value.compact_summary_max_tokens = config.compact_summary_max_tokens ?? null;
+  applyContextConfig(config);
 }
 
-function handleHeadersConfigSave(headers: Record<string, string>): void {
-  form.value.extra_headers = cloneHeaders(headers);
+function handleHeadersConfigSave(next: Record<string, string>): void {
+  applyHeaders(next);
 }
 
 function handleExtraParamsSave(paramsText: string): void {
-  form.value.extra_params = paramsText;
+  setExtraParams(paramsText);
 }
 
 function closeDialog(): void {
@@ -93,85 +73,26 @@ function closeDialog(): void {
 }
 
 function openCreate(): void {
-  mode.value = 'create';
   editingModel.value = null;
-  form.value = {
-    name: '',
-    protocol: 'openai',
-    input: ['text'],
-    context_window_tokens: null,
-    reserve_output_tokens: null,
-    compact_trigger_ratio: null,
-    compact_summary_max_tokens: null,
-    extra_headers: {},
-    extra_params: '',
-  };
+  load(null);
   advancedOpen.value = false;
   visible.value = true;
 }
 
 function openEdit(model: LlmModelConfig): void {
-  mode.value = 'edit';
   editingModel.value = model;
-  form.value = {
-    name: model.name,
-    protocol: model.protocol || 'openai',
-    input: model.input && model.input.length > 0 ? [...model.input] : ['text'],
-    context_window_tokens: model.context_config?.context_window_tokens ?? null,
-    reserve_output_tokens: model.context_config?.reserve_output_tokens ?? null,
-    compact_trigger_ratio: model.context_config?.compact_trigger_ratio ?? null,
-    compact_summary_max_tokens: model.context_config?.compact_summary_max_tokens ?? null,
-    extra_headers: cloneHeaders(model.extra_headers),
-    extra_params: serializeProviderParams(model.extra_params),
-  };
+  load(model);
   advancedOpen.value = false;
   visible.value = true;
 }
 
-function cloneHeaders(headers: Record<string, string> | undefined | null): Record<string, string> {
-  return { ...(headers ?? {}) };
-}
-
-function serializeProviderParams(params: Record<string, unknown> | undefined | null): string {
-  if (!params || Object.keys(params).length === 0) return '';
-  return JSON.stringify(params, null, 2);
-}
-
-function parseProviderParams(text: string): Record<string, unknown> {
-  const trimmed = text.trim();
-  if (!trimmed) return {};
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
-      throw new Error();
-    }
-    return parsed;
-  } catch {
-    throw new Error(t('settings.models.extraParamsInvalid'));
-  }
-}
-
 function handleSave(): void {
-  if (!canSave.value) return;
+  if (!canSave.value) {
+    return;
+  }
 
   try {
-    const model: LlmModelConfig = {
-      // 先铺开编辑前的对象：保留表单没暴露的字段（enabled / temperature /
-      // thinking_default ……）。下面的表单字段随后覆盖，保证「表单说了算」。
-      ...(editingModel.value ?? {}),
-      name: form.value.name.trim(),
-      protocol: form.value.protocol.trim(),
-      input: Array.from(new Set([...form.value.input, 'text'])),
-      context_config: {
-        context_window_tokens: form.value.context_window_tokens,
-        reserve_output_tokens: form.value.reserve_output_tokens,
-        compact_trigger_ratio: form.value.compact_trigger_ratio,
-        compact_summary_max_tokens: form.value.compact_summary_max_tokens,
-      },
-      extra_headers: cloneHeaders(form.value.extra_headers),
-      extra_params: parseProviderParams(form.value.extra_params),
-    };
-    emit('save', model);
+    emit('save', buildModel());
     closeDialog();
   } catch (error) {
     alert(error instanceof Error ? error.message : 'Invalid parameters');
@@ -249,7 +170,7 @@ defineExpose({ openCreate, openEdit });
             />
 
             <KeyValueMapEditorModal
-              :entries="form.extra_headers"
+              :entries="headers"
               :title="t('settings.headersConfig.title')"
               :eyebrow="t('settings.headersConfig.eyebrow')"
               :empty-text="t('settings.headersConfig.empty')"

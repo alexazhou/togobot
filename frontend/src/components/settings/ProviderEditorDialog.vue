@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { LlmProviderConfig } from '../../types';
 import { getProviderPresets } from '../../api';
+import { useProviderFormState, type ProviderPresets } from '../../composables/settings/useProviderFormState';
 import ToggleSwitch from '../ui/ToggleSwitch.vue';
 import CustomSelect from '../ui/CustomSelect.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
@@ -10,12 +11,7 @@ import FormField from '../ui/FormField.vue';
 import PasswordInput from '../ui/PasswordInput.vue';
 import BaseUrlSection from './BaseUrlSection.vue';
 
-type EditorMode = 'create' | 'edit';
-
-const providerPresets = ref<Record<string, { label: string; [key: string]: string }>>({});
-const SERVICE_TYPES = computed(() =>
-  Object.entries(providerPresets.value).map(([value, v]) => ({ value, label: v.label }))
-);
+const providerPresets = ref<ProviderPresets>({});
 const URL_PROTOCOL_TYPES = [
   { value: 'openai', label: 'OpenAI' },
   { value: 'anthropic', label: 'Anthropic' },
@@ -28,9 +24,8 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 const visible = ref(false);
-const mode = ref<EditorMode>('create');
-
-const urlsForm = ref<{ type: string; url: string }[]>([]);
+/** 编辑态的原对象；`null` = 新建（`useProviderFormState` 据此判定 `isCreating`）。 */
+const editingProvider = ref<LlmProviderConfig | null>(null);
 
 onMounted(async () => {
   await loadPresets();
@@ -44,90 +39,61 @@ async function loadPresets() {
   }
 }
 
-const form = ref({
-  name: '',
-  enable: true,
-  type: 'other',
-  api_key: '',
+/**
+ * 字段、类型选项、URL 行、必填校验与提交对象组装全部来自跨端
+ * `useProviderFormState`（手机 `ProviderForm` 用的是同一个）；本弹窗只剩桌面端外壳。
+ */
+const {
+  fields: form,
+  urlsForm,
+  isCreating,
+  canSave,
+  typeOptions: SERVICE_TYPES,
+  presetUrls: currentTypePresetUrls,
+  load,
+  addUrlRow,
+  buildProvider,
+} = useProviderFormState({
+  initial: () => editingProvider.value,
+  presets: () => providerPresets.value,
+  t: (key, params) => t(key, params ?? {}),
 });
 
 function handleTypeChange() {
   // 不自动填充 URL，留空时后端会自动使用预设 URL
 }
 
-const isCreating = computed(() => mode.value === 'create');
 const dialogTitle = computed(() => (
   isCreating.value ? t('settings.models.newProviderTitle', 'New Provider') : (form.value.name || t('settings.models.detailFallback'))
 ));
 const dialogEyebrow = computed(() => (isCreating.value ? 'New Provider' : 'Provider Detail'));
-
-const canSave = computed(() => {
-  return form.value.name.trim().length > 0 && form.value.api_key.trim().length > 0;
-});
-
-const currentTypePresetUrls = computed(() => {
-  const preset = providerPresets.value[form.value.type];
-  if (!preset) return {};
-  return Object.fromEntries(
-    Object.entries(preset).filter(([k]) => k !== 'label')
-  );
-});
 
 function closeDialog(): void {
   visible.value = false;
 }
 
 function openCreate(): void {
-  mode.value = 'create';
-  urlsForm.value = [{ type: 'openai', url: '' }];
-  form.value = {
-    name: '',
-    enable: true,
-    type: 'other',
-    api_key: '',
-  };
+  editingProvider.value = null;
+  load(null);
+  addUrlRow('openai', '');
   visible.value = true;
   void loadPresets();
 }
 
 function openEdit(provider: LlmProviderConfig): void {
-  mode.value = 'edit';
-
-  urlsForm.value = [];
-  if (provider.urls) {
-    for (const [k, v] of Object.entries(provider.urls)) {
-      if (v) urlsForm.value.push({ type: k, url: v });
-    }
-  }
-
-  form.value = {
-    name: provider.name,
-    enable: provider.enable ?? true,
-    type: provider.type || 'other',
-    api_key: provider.api_key || '',
-  };
+  editingProvider.value = provider;
+  load(provider);
   visible.value = true;
   void loadPresets();
 }
 
 function handleSave(): void {
-  if (!canSave.value) return;
+  if (!canSave.value) {
+    return;
+  }
 
   try {
-    const urlsToSave: Record<string, string> = {};
-    urlsForm.value.forEach(item => {
-      if (item.url.trim()) urlsToSave[item.type] = item.url.trim();
-    });
-
-    const provider: LlmProviderConfig = {
-      name: form.value.name.trim(),
-      enable: form.value.enable,
-      type: form.value.type as any,
-      api_key: form.value.api_key.trim(),
-      urls: urlsToSave,
-      models: [], // to be merged by parent
-    };
-    emit('save', provider);
+    emit('save', buildProvider());
     closeDialog();
   } catch (error) {
     alert(error instanceof Error ? error.message : 'Invalid parameters');
