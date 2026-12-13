@@ -91,10 +91,10 @@ function declarationsOf(selector: string): string {
 }
 
 describe('#554 长名行行尾间距：结构口径', () => {
-  it('弹性占位存在，且「吸收剩余 + 最小 5px」两个条件都在', () => {
+  it('弹性占位存在，且「吸收剩余 + 最小 4px」两个条件都在', () => {
     const gapRule = declarationsOf('.mx-row__time-gap');
     expect(gapRule, '占位必须能吸收剩余空间（否则时间戳不再右顶）').toMatch(/flex:\s*1 1 auto/);
-    expect(gapRule, '占位必须能缩到 5px 为止（否则长名行的间距仍会被压到 0）').toMatch(/min-width:\s*5px/);
+    expect(gapRule, '占位必须能缩到 4px 为止（否则长名行的间距仍会被压到 0）').toMatch(/min-width:\s*4px/);
   });
 
   it('时间戳不再用 auto margin（#554 缺陷的成因，不许回来）', () => {
@@ -109,11 +109,11 @@ describe('#554 长名行行尾间距：结构口径', () => {
     expect(headRule).not.toMatch(/gap:\s*5px/);
   });
 
-  it('5px 这个值与 #553 的既有间距同源（不是新造的口径）', () => {
+  it('4px 这个值与统一左间距同源（不是新造的口径）', () => {
     for (const selector of ['.mx-row__role', '.mx-row__pin', '.mx-row__group-badge']) {
-      expect(declarationsOf(selector)).toMatch(/margin-left:\s*5px/);
+      expect(declarationsOf(selector)).toMatch(/margin-left:\s*4px/);
     }
-    expect(declarationsOf('.mx-row__time-gap')).toMatch(/min-width:\s*5px/);
+    expect(declarationsOf('.mx-row__time-gap')).toMatch(/min-width:\s*4px/);
   });
 });
 

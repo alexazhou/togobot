@@ -687,7 +687,7 @@ function handleMovePin(room: RoomState, delta: number): void {
   width: 7px;
   height: 7px;
   flex: 0 0 7px;
-  margin-left: 5px;
+  margin-left: 4px;
   border-radius: 999px;
   pointer-events: none;
 }
@@ -895,7 +895,7 @@ function handleMovePin(room: RoomState, delta: number): void {
 }
 
 .room-tag-dept {
-  margin-left: 5px;
+  margin-left: 4px;
   border: 1px solid color-mix(in srgb, var(--state-success) 24%, var(--border-default) 76%);
   background: color-mix(in srgb, var(--state-success) 12%, var(--surface-panel) 88%);
   color: color-mix(in srgb, var(--state-success) 84%, var(--text-primary) 16%);

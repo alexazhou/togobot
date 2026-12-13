@@ -505,7 +505,7 @@ function avatarUrl(agent: AgentInfo): string {
   justify-content: center;
   width: 14px;
   height: 14px;
-  margin-left: 5px;
+  margin-left: 4px;
   border-radius: 4px;
   cursor: pointer;
 }
@@ -570,14 +570,15 @@ function avatarUrl(agent: AgentInfo): string {
   flex: 0 0 auto;
   width: 13px;
   height: 13px;
-  margin-left: 5px;
+  margin-top: 2px;
+  margin-left: 4px;
   color: var(--text-tertiary);
   transform: rotate(45deg);
 }
 
 .mx-row__group-badge {
   flex: 0 0 auto;
-  margin-left: 5px;
+  margin-left: 4px;
   padding: 1px 6px;
   border-radius: 7px;
   background: var(--surface-chip);
@@ -601,7 +602,7 @@ function avatarUrl(agent: AgentInfo): string {
  *   且不依赖 `:has` 的浏览器支持。 */
 .mx-row__time-gap {
   flex: 1 1 auto;
-  min-width: 5px;
+  min-width: 4px;
 }
 
 /* #554：时间戳不再靠 auto margin 吸右 —— 吸右交给上面的占位元素，

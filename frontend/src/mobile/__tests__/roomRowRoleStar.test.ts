@@ -226,7 +226,7 @@ describe('#553 统一左间距制（静态口径）', () => {
 
   it('每个行内元素各自声明 margin-left，没有负 margin 抵账', () => {
     for (const selector of ['.mx-row__role', '.mx-row__pin', '.mx-row__group-badge']) {
-      expect(declarationsOf(selector), `${selector} 缺少 margin-left`).toMatch(/margin-left:\s*5px/);
+      expect(declarationsOf(selector), `${selector} 缺少 margin-left`).toMatch(/margin-left:\s*4px/);
       expect(declarationsOf(selector), `${selector} 不该再出现负 margin`).not.toMatch(/margin(-left|-right)?:\s*-/);
     }
   });
@@ -234,7 +234,7 @@ describe('#553 统一左间距制（静态口径）', () => {
   it('#554：行尾吸右改由弹性占位承担，时间戳不再用 auto margin（auto 在长名行会被压到 0）', () => {
     const gapRule = declarationsOf('.mx-row__time-gap');
     expect(gapRule, '.mx-row__time-gap 必须是可伸缩占位').toMatch(/flex:\s*1 1 auto/);
-    expect(gapRule, '.mx-row__time-gap 的最小间距必须与旧 gap 等量').toMatch(/min-width:\s*5px/);
+    expect(gapRule, '.mx-row__time-gap 的最小间距与统一左间距一致').toMatch(/min-width:\s*4px/);
     const timeRule = declarationsOf('.mx-row__time');
     expect(timeRule).toMatch(/margin-left:\s*0/);
     // 反向对照：#553 的 auto 写法是 #554 缺陷的成因，不许回来
