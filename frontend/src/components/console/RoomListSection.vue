@@ -687,6 +687,7 @@ function handleMovePin(room: RoomState, delta: number): void {
   width: 7px;
   height: 7px;
   flex: 0 0 7px;
+  margin-left: 5px;
   border-radius: 999px;
   pointer-events: none;
 }
@@ -817,7 +818,7 @@ function handleMovePin(room: RoomState, delta: number): void {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  gap: 5px;
+  gap: 0;
   min-width: 0;
 }
 
@@ -894,6 +895,7 @@ function handleMovePin(room: RoomState, delta: number): void {
 }
 
 .room-tag-dept {
+  margin-left: 5px;
   border: 1px solid color-mix(in srgb, var(--state-success) 24%, var(--border-default) 76%);
   background: color-mix(in srgb, var(--state-success) 12%, var(--surface-panel) 88%);
   color: color-mix(in srgb, var(--state-success) 84%, var(--text-primary) 16%);
@@ -907,7 +909,7 @@ function handleMovePin(room: RoomState, delta: number): void {
   flex-shrink: 0;
   width: 14px;
   height: 14px;
-  margin: 0 -1px 0 -2px;
+  margin-left: 4px;
   cursor: default;
 }
 
@@ -966,33 +968,27 @@ function handleMovePin(room: RoomState, delta: number): void {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 18px;
+  width: 16px;
   height: 18px;
   color: var(--text-secondary);
+  transform: translateY(1px);
   transition: opacity 120ms ease;
 }
 
 .room-pin-mark svg {
   width: 12px;
   height: 12px;
-  transform: translateY(1px) rotate(45deg);
+  transform: rotate(45deg);
 }
 
-/* 已置顶房间的置顶区：收起态只有上面那枚图钉，hover / 键盘聚焦时换成三个操作。
-   热区就是 cluster 本身，所以「hover 到标记上」与「hover 到操作条上」是同一块区域，
-   展开后鼠标不会因为元素位移而掉出去（除非真的移开一整条）。 */
+/* 已置顶房间的置顶区：只设左边距、右边距为 0，与其余图标同一套左间距规则。 */
 .room-pin-cluster {
   position: relative;
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
   height: 20px;
-  /* 图标本体 12px，热区 18~20px，盒子两侧各余 3~4px 空白；再叠上 `.room-title` 的
-     5px gap，视觉间距就变成 8~9px 了。往回缩 6px 抵掉这段 padding，让图钉真正贴着名字。 */
-  margin-left: -6px;
-  /* 右侧同理：标记盒子里 12px 图标居中留出的 3px 空白 + `.room-title` 的 5px gap，
-     会让图钉和后面那颗状态圆点隔出 8px，比「名字→图钉」「名字→圆点」都宽。往回缩 3px 拉平。 */
-  margin-right: -3px;
+  margin-left: 2px;
   border-radius: 6px;
   outline: none;
 }
@@ -1062,10 +1058,7 @@ function handleMovePin(room: RoomState, delta: number): void {
   pointer-events: none;
 }
 
-/* 未置顶房间的「置顶」入口：#465 行为不变 —— 指针进入卡片或键盘聚焦时出现。
-   但它夹在房间名和状态圆点之间，静止时必须不占位：宽度 0、负 margin 抵掉 `.room-title` 的 gap，
-   圆点才会贴着名字。hover / 聚焦时展开成热区，圆点平滑右移，而不是被永久推开 18px。
-   展开后的 18px 与已置顶的标记同宽同偏移，钉上 / 取消置顶时图标不左右跳。 */
+/* 未置顶房间的「置顶」入口：静止时宽度与左边距均为 0，完全不占位；hover 时再展开。 */
 .room-pin-toggle {
   display: inline-flex;
   align-items: center;
@@ -1073,13 +1066,14 @@ function handleMovePin(room: RoomState, delta: number): void {
   flex: 0 0 auto;
   width: 0;
   height: 20px;
-  margin-left: -6px;
+  margin-left: 0;
   overflow: hidden;
   border-radius: 6px;
   color: var(--text-secondary);
   opacity: 0;
   cursor: pointer;
-  transition: width 140ms ease, margin-right 140ms ease, opacity 120ms ease, color 120ms ease,
+  transform: translateY(1px);
+  transition: width 140ms ease, margin-left 140ms ease, opacity 120ms ease, color 120ms ease,
     background 120ms ease;
 }
 
@@ -1087,15 +1081,14 @@ function handleMovePin(room: RoomState, delta: number): void {
   width: 12px;
   height: 12px;
   /* 与已置顶的标记同一姿态，钉上前后的图标不换形。 */
-  transform: translateY(1px) rotate(45deg);
+  transform: rotate(45deg);
 }
 
 .room-card:hover .room-pin-toggle,
 .room-card:focus-visible .room-pin-toggle,
 .room-pin-toggle:focus-visible {
-  width: 18px;
-  /* 与已置顶的标记同一套左右间距：展开后图钉到圆点也是 5px，不随状态变宽变窄。 */
-  margin-right: -3px;
+  width: 16px;
+  margin-left: 2px;
   opacity: 1;
 }
 
