@@ -9,10 +9,13 @@ import type {
   AgentTaskEvent,
   MessageInfo,
   RoomState,
+  TaskFolder,
 } from '../types';
 import { normalizeAgentTaskEvent, normalizeContextUsage, normalizeTaskStages } from '../api';
 import type { RawAgentTaskEvent } from '../api';
 import { normalizeMessageAttachments } from '../api/normalizers/attachment';
+import { normalizeTaskFolder } from '../api/normalizers/taskFolder';
+import type { RawTaskFolder } from '../api/types/raw';
 
 /**
  * 读游标归一化：只保留 value 可转成有限数字的条目，key 统一转成字符串。
@@ -139,6 +142,22 @@ export type FrontendRealtimeEvent =
     oldStatus?: string;
   }
   | {
+    /**
+     * #558：任务目录变动（新增 / 改名或移动 / 删除）。
+     *
+     * 删除事件由后端带上被删目录 id 与被一并删掉的任务 id（step2 §3「删除事件携带
+     * 被删目录 ID 与任务 ID 列表，供前端直接清理本地缓存」），前端据此直接清缓存，
+     * 不需要重拉整棵目录树。
+     */
+    type: 'task_folder_changed';
+    teamId: number;
+    action: 'created' | 'updated' | 'deleted';
+    /** `created` / `updated` 时是被写回后的目录；`deleted` 时为 null。 */
+    folder: TaskFolder | null;
+    deletedFolderIds: number[];
+    deletedTaskIds: number[];
+  }
+  | {
     /** 方案 B：任务事件追加（创建 / 流转 / 评论 / 系统推进都会推）。 */
     type: 'task_event_appended';
     teamId: number;
@@ -147,6 +166,21 @@ export type FrontendRealtimeEvent =
   };
 
 type RawRecord = Record<string, unknown>;
+
+/** 正整数 id 列表（WS 载荷不可信：非数字/<=0 的项直接丢弃）。 */
+function idList(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const seen = new Set<number>();
+  for (const item of value) {
+    const id = Number(item);
+    if (Number.isFinite(id) && id > 0) {
+      seen.add(id);
+    }
+  }
+  return [...seen];
+}
 
 interface RawGtAgentIdentity {
   teamId: number;
@@ -497,6 +531,47 @@ export function normalizeWsEventPayload(payload: unknown): FrontendRealtimeEvent
       teamId: task.team_id,
       task,
       oldStatus: typeof raw.old_status === 'string' ? raw.old_status : undefined,
+    };
+  }
+
+  // #558：目录变动。删除事件必须至少带一个被删目录 id，否则前端无从清理
+  // （宁可丢掉这条事件让下次刷新兜底，也不要拿半个载荷去动缓存）。
+  if (eventType === 'task_folder_changed') {
+    const teamId = Number(raw.team_id ?? 0);
+    if (!Number.isFinite(teamId) || teamId <= 0) {
+      return null;
+    }
+    const action = String(raw.action ?? '').trim().toLowerCase();
+    if (action !== 'created' && action !== 'updated' && action !== 'deleted') {
+      return null;
+    }
+    const deletedFolderIds = idList(raw.deleted_folder_ids);
+    const deletedTaskIds = idList(raw.deleted_task_ids);
+    if (action === 'deleted') {
+      if (deletedFolderIds.length === 0) {
+        return null;
+      }
+      return {
+        type: 'task_folder_changed',
+        teamId,
+        action,
+        folder: null,
+        deletedFolderIds,
+        deletedTaskIds,
+      };
+    }
+    const folder = normalizeTaskFolder((raw.folder ?? null) as RawTaskFolder | null);
+    if (!folder) {
+      // 新增/改名没有目录对象就没法消费：丢掉这条，等列表接口兜底。
+      return null;
+    }
+    return {
+      type: 'task_folder_changed',
+      teamId,
+      action,
+      folder,
+      deletedFolderIds,
+      deletedTaskIds,
     };
   }
 

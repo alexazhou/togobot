@@ -832,6 +832,25 @@ export function applyRealtimeEvent(event: FrontendRealtimeEvent): void {
     return;
   }
 
+  if (event.type === 'task_folder_changed') {
+    if (event.action === 'deleted') {
+      // 后端删除是整棵子树级联：`deleted_folder_ids` 里父与后代都在，
+      // 逐个移除即可（`removeTeamTaskFolder` 会把未删的子目录挂到父级，这里最终都删掉）。
+      for (const folderId of event.deletedFolderIds) {
+        removeTeamTaskFolder(event.teamId, folderId);
+      }
+      if (event.deletedTaskIds.length > 0) {
+        const dropped = new Set(event.deletedTaskIds);
+        updateTeamTasks(event.teamId, (tasks) => tasks.filter((task) => !dropped.has(task.id)));
+      }
+      return;
+    }
+    if (event.folder) {
+      upsertTeamTaskFolder(event.teamId, event.folder);
+    }
+    return;
+  }
+
   if (event.type === 'task_event_appended') {
     upsertAgentTask(event.teamId, event.task);
     appendTaskEvent(event.task.id, event.event);

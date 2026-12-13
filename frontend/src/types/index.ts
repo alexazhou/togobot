@@ -283,6 +283,21 @@ export interface TaskFolder {
   updated_at: string | null;
 }
 
+/**
+ * 单个目录的任务计数（父子**子树聚合**口径，来自 `GET /teams/<id>/task_folders/counts.json`）。
+ *
+ * 为什么不让前端算：`GET /teams/<id>/tasks.json` 有 limit（默认 500 / 上限 1000），
+ * 团队任务积累到上千条时前端手里的数组会被截断，用它算计数会偏小——
+ * 而删除确认框写「将一并删除 N 条任务」时，数字偏小是**会删掉用户没预期的东西**。
+ */
+export interface TaskFolderTaskCounts {
+  folder_id: number;
+  /** 该目录及其全部子目录下的任务总数（**含** DONE / CANCELLED）。 */
+  task_count: number;
+  /** 同范围内活跃任务数（排除 DONE / CANCELLED），用于侧边栏徽标。 */
+  active_count: number;
+}
+
 export interface RoomInfo {
   room_id: number;
   room_name: string;
