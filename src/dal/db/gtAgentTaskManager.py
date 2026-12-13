@@ -280,6 +280,55 @@ async def delete_tasks_by_team(team_id: int) -> int:
     )
 
 
+async def get_task_ids_by_folder_ids(team_id: int, folder_ids: list[int]) -> list[int]:
+    """返回某团队下这些目录里的全部任务 ID（#557，删除目录前收集待删任务用）。
+
+    带 `team_id` 是防线：即便调用方传错目录（跨团队），也不会捞到别人的任务。
+    """
+    if not folder_ids:
+        return []
+    rows = await (
+        GtAgentTask
+        .select(GtAgentTask.id)
+        .where(
+            (GtAgentTask.team_id == team_id)
+            & (GtAgentTask.folder_id.in_(folder_ids))  # type: ignore[attr-defined]
+        )
+        .order_by(GtAgentTask.id.asc())  # type: ignore[attr-defined]
+        .aio_execute()
+    )
+    return [int(row.id) for row in rows]
+
+
+async def delete_tasks_by_ids(task_ids: list[int]) -> int:
+    """按 ID 批量删除任务（#557；级联编排在 service 层的事务里）。"""
+    if not task_ids:
+        return 0
+    return await (
+        GtAgentTask
+        .delete()
+        .where(GtAgentTask.id.in_(task_ids))  # type: ignore[attr-defined]
+        .aio_execute()
+    )
+
+
+async def detach_children_of_tasks(parent_task_ids: list[int]) -> int:
+    """把 `parent_id` 指向这些任务的**外部**子任务解挂（置 NULL，#557）。
+
+    删除目录会连带删除该目录下的任务；若有子任务不在这批里（被归到别的目录或未归类），
+    直接删主任务会让它们指向一个不存在的父任务（`get_task` 里父子关系会静默断链）。
+    这里把 `parent_id` 置 NULL，让它们变成顶层任务 —— 与「父任务被删」的产品语义一致。
+    """
+    if not parent_task_ids:
+        return 0
+    return await (
+        GtAgentTask
+        .update(parent_id=None, updated_at=datetime.datetime.now())
+        .where(GtAgentTask.parent_id.in_(parent_task_ids))  # type: ignore[attr-defined]
+        .aio_execute()
+    )
+
+
 async def update_task(task: GtAgentTask, fields: list) -> GtAgentTask:
     """更新指定字段，同时刷新 updated_at。"""
     task.updated_at = datetime.datetime.now()

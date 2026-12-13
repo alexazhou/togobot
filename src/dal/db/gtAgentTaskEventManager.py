@@ -127,6 +127,31 @@ async def get_latest_event_with_content_by_to_status(
     )
 
 
+async def delete_events_by_task_ids(task_ids: list[int]) -> int:
+    """删除若干任务的全部事件（#557 删除目录时级联清理；避免留下孤立时间线）。"""
+    if not task_ids:
+        return 0
+    return await (
+        GtAgentTaskEvent
+        .delete()
+        .where(GtAgentTaskEvent.task_id.in_(task_ids))  # type: ignore[attr-defined]
+        .aio_execute()
+    )
+
+
+async def delete_events_by_team(team_id: int) -> int:
+    """删除某团队下所有任务的事件（团队删除时的配套清理）。"""
+    from model.dbModel.gtAgentTask import GtAgentTask
+
+    subquery = GtAgentTask.select(GtAgentTask.id).where(GtAgentTask.team_id == team_id)
+    return await (
+        GtAgentTaskEvent
+        .delete()
+        .where(GtAgentTaskEvent.task_id.in_(subquery))  # type: ignore[attr-defined]
+        .aio_execute()
+    )
+
+
 async def count_events(task_id: int) -> int:
     """统计某任务的事件**总数**（跨页；不受 `limit` / `before_id` 影响）。"""
     return await (
