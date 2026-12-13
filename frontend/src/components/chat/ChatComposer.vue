@@ -5,7 +5,7 @@ import { isDropInsideRect } from '../../utils/dropHitTest';
 import { buildDropText, insertDroppedText } from '../../utils/dropText';
 import { isTauri } from '../../utils/platform';
 import type { PendingImageItem } from '../../composables/useChatImageAttachments';
-import { isImagePath, pickClipboardImages, pickImageFiles } from '../../utils/imageInput';
+import { handleClipboardImagePaste, isImagePath, pickImageFiles, readTauriClipboardImage } from '../../utils/imageInput';
 import ChatImagePreviewStrip from './ChatImagePreviewStrip.vue';
 
 /**
@@ -105,27 +105,49 @@ function insertDroppedItems(items: readonly string[]): void {
   });
 }
 
+let pasteEventSeen = false;
+let pasteFallbackTimer: number | null = null;
+
 /**
  * #527：粘贴图片。**只在剪贴板没有纯文本时** `preventDefault`——
  * 设计要求「文本 + 图片同时存在时，文本照常插入光标处、图片进预览条」，
  * 所以有文本时放行默认粘贴，只旁路取走图片文件。
  */
 function handlePaste(event: ClipboardEvent): void {
-  const clipboard = event.clipboardData;
-  if (!clipboard) {
-    return;
+  pasteEventSeen = true;
+  if (pasteFallbackTimer !== null) {
+    window.clearTimeout(pasteFallbackTimer);
+    pasteFallbackTimer = null;
   }
-  const files = pickClipboardImages(clipboard);
-  if (files.length === 0) {
-    return;
-  }
+  handleClipboardImagePaste(event, (files) => emit('addImages', files));
+}
 
-  emit('addImages', files);
-  const hasPlainText = (clipboard.getData('text/plain') ?? '').length > 0;
-  if (!hasPlainText) {
-    // 纯图片粘贴：不让 textarea 产生多余换行/占位。
-    event.preventDefault();
+function handleTextareaKeydown(event: KeyboardEvent): void {
+  if (!isTauri()) {
+    return;
   }
+  const isPasteShortcut = (event.metaKey || event.ctrlKey)
+    && !event.altKey
+    && !event.shiftKey
+    && event.key.toLowerCase() === 'v';
+  if (!isPasteShortcut) {
+    return;
+  }
+  pasteEventSeen = false;
+  if (pasteFallbackTimer !== null) {
+    window.clearTimeout(pasteFallbackTimer);
+  }
+  pasteFallbackTimer = window.setTimeout(() => {
+    pasteFallbackTimer = null;
+    if (pasteEventSeen) {
+      return;
+    }
+    void readTauriClipboardImage().then((file) => {
+      if (file) {
+        emit('addImages', [file]);
+      }
+    });
+  }, 60);
 }
 
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -225,6 +247,10 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  if (pasteFallbackTimer !== null) {
+    window.clearTimeout(pasteFallbackTimer);
+    pasteFallbackTimer = null;
+  }
   stopDragDropListener?.();
   stopDragDropListener = null;
 });
@@ -282,6 +308,7 @@ function handleEnterKey(e: KeyboardEvent): void {
         rows="2"
         @input="handleInput"
         @paste="handlePaste"
+        @keydown="handleTextareaKeydown"
         @dragover="handleDragOver"
         @dragleave="handleDragLeave"
         @drop="handleDrop"

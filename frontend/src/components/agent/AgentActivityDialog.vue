@@ -20,7 +20,7 @@ import {
   uploadImagesForSend,
   useChatImageAttachments,
 } from '../../composables/useChatImageAttachments';
-import { pickClipboardImages, pickImageFiles } from '../../utils/imageInput';
+import { handleClipboardImagePaste, pickImageFiles } from '../../utils/imageInput';
 import type { AgentDetail, AgentStatus } from '../../types';
 
 const { t } = useI18n();
@@ -239,14 +239,7 @@ const canSendSupervise = computed(() => (
 ));
 
 function handleSupervisePaste(event: ClipboardEvent): void {
-  const files = pickClipboardImages(event.clipboardData);
-  if (files.length === 0) {
-    return;
-  }
-  superviseImages.addFiles(files);
-  if ((event.clipboardData?.getData('text/plain') ?? '').length === 0) {
-    event.preventDefault();
-  }
+  handleClipboardImagePaste(event, (files) => superviseImages.addFiles(files));
 }
 
 function handleSuperviseDragOver(event: DragEvent): void {

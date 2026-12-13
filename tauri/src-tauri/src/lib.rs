@@ -98,6 +98,22 @@ pub(crate) fn on_backend_ready(app: &tauri::AppHandle) {
 
 /// 前端调试日志开关：启动时带 `TOGOSPACE_FRONTEND_DEBUG=1` 即在页面脚本执行前注入标记。
 const FRONTEND_DEBUG_ENV: &str = "TOGOSPACE_FRONTEND_DEBUG";
+/// 外部已运行后端开关：设置后跳过内置 Python 后端启动，直接连接该地址。
+const EXTERNAL_BACKEND_URL_ENV: &str = "TOGOSPACE_EXTERNAL_BACKEND_URL";
+const EXTERNAL_BACKEND_TOKEN_ENV: &str = "TOGOSPACE_EXTERNAL_BACKEND_TOKEN";
+
+fn external_backend_url() -> Option<String> {
+    std::env::var(EXTERNAL_BACKEND_URL_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn external_backend_token() -> String {
+    std::env::var(EXTERNAL_BACKEND_TOKEN_ENV)
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default()
+}
 
 fn frontend_debug_enabled() -> bool {
     std::env::var(FRONTEND_DEBUG_ENV)
@@ -226,6 +242,12 @@ fn maybe_start_backend_after_splash_load(app: &tauri::AppHandle) {
         return;
     }
 
+    if let Some(url) = external_backend_url() {
+        logger::log("shell", format!("using external backend: {}", url));
+        on_backend_ready(app);
+        return;
+    }
+
     if !matches!(backend::snapshot(), BackendState::NotStarted) {
         return;
     }
@@ -345,6 +367,82 @@ fn sync_titlebar_theme(
     }
 }
 
+#[derive(serde::Serialize)]
+struct ClipboardImagePayload {
+    bytes: Vec<u8>,
+    mime_type: String,
+    file_name: String,
+}
+
+#[tauri::command]
+async fn read_clipboard_image() -> Option<ClipboardImagePayload> {
+    tokio::task::spawn_blocking(|| {
+        sys::platform::read_clipboard_image().map(|(bytes, mime_type, file_name)| {
+            ClipboardImagePayload {
+                bytes,
+                mime_type,
+                file_name,
+            }
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[cfg(target_os = "macos")]
+fn setup_macos_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+
+    let app_menu = Submenu::with_items(
+        app,
+        "Togobot",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::show_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::quit(app, None)?,
+        ],
+    )?;
+
+    let edit_menu = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+
+    let window_menu = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::close_window(app, None)?,
+        ],
+    )?;
+
+    let menu = Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])?;
+    app.set_menu(menu)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -371,6 +469,7 @@ pub fn run() {
             exit_app,
             log_to_rust,
             sync_titlebar_theme,
+            read_clipboard_image,
         ])
         .on_page_load(|webview, payload| {
             if webview.label() != "splashscreen" {
@@ -420,38 +519,51 @@ pub fn run() {
                 );
             }
 
-            let mut desktop = config::load_or_create(&storage_root).map_err(to_box_error)?;
-            let selected_port = config::choose_port(desktop.port).map_err(to_box_error)?;
-            if selected_port != desktop.port {
+            if let Some(external_url) = external_backend_url() {
+                logger::log(
+                    "shell",
+                    format!("external backend mode enabled, url={}", external_url),
+                );
+                backend::mark_external_ready();
+                app.manage(BackendUrl::from_url(&external_url));
+                app.manage(AuthToken(external_backend_token()));
+            } else {
+                let mut desktop = config::load_or_create(&storage_root).map_err(to_box_error)?;
+                let selected_port = config::choose_port(desktop.port).map_err(to_box_error)?;
+                if selected_port != desktop.port {
+                    logger::log(
+                        "shell",
+                        format!(
+                            "port {} occupied, falling back to {}",
+                            desktop.port, selected_port
+                        ),
+                    );
+                    desktop.port = selected_port;
+                    config::save(&storage_root, &desktop).map_err(to_box_error)?;
+                }
+
+                let backend_url = utils::generate_client_url("127.0.0.1", desktop.port);
                 logger::log(
                     "shell",
                     format!(
-                        "port {} occupied, falling back to {}",
-                        desktop.port, selected_port
+                        "desktop config: port={}, backend_url={}",
+                        desktop.port, backend_url
                     ),
                 );
-                desktop.port = selected_port;
-                config::save(&storage_root, &desktop).map_err(to_box_error)?;
+
+                app.manage(BackendLaunchConfig {
+                    storage_root: storage_root.clone(),
+                    port: desktop.port,
+                    token: desktop.token.clone(),
+                });
+                app.manage(BackendUrl::from_listen_host("127.0.0.1", desktop.port));
+                app.manage(AuthToken(desktop.token));
             }
 
-            let backend_url = utils::generate_client_url("127.0.0.1", desktop.port);
-            logger::log(
-                "shell",
-                format!(
-                    "desktop config: port={}, backend_url={}",
-                    desktop.port, backend_url
-                ),
-            );
-
-            app.manage(BackendLaunchConfig {
-                storage_root: storage_root.clone(),
-                port: desktop.port,
-                token: desktop.token.clone(),
-            });
-            app.manage(BackendUrl::from_listen_host("127.0.0.1", desktop.port));
-            app.manage(AuthToken(desktop.token));
-
             tray::build(app.handle())?;
+
+            #[cfg(target_os = "macos")]
+            setup_macos_menu(app.handle())?;
 
             with_gate(|gate| gate.setup_finished = true);
             maybe_start_backend_after_splash_load(app.handle());

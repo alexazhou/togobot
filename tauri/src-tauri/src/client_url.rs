@@ -10,6 +10,10 @@ impl BackendUrl {
         Self(Mutex::new(utils::generate_client_url(host, port)))
     }
 
+    pub fn from_url(url: &str) -> Self {
+        Self(Mutex::new(utils::normalize_client_url(url)))
+    }
+
     pub fn set_from_listen_url(&self, listen_url: &str) -> String {
         let client_url = utils::normalize_client_url(listen_url);
         if let Ok(mut value) = self.0.lock() {

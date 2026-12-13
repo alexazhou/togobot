@@ -6,6 +6,8 @@
  * 那条通道只给绝对路径、没有 MIME，只能退化为按扩展名判断（见 `isImagePath`）。
  */
 
+import { isTauri } from './platform';
+
 export const IMAGE_MIME_PREFIX = 'image/';
 
 /** 桌面端路径拖入时按扩展名识别图片（拿不到 MIME 时的退路）。 */
@@ -44,4 +46,63 @@ export function pickClipboardImages(clipboard: DataTransfer | null): File[] {
     .filter((item) => item.kind === 'file' && (item.type || '').toLowerCase().startsWith(IMAGE_MIME_PREFIX))
     .map((item) => item.getAsFile())
     .filter((file): file is File => file !== null);
+}
+
+interface TauriClipboardImagePayload {
+  bytes: number[];
+  mime_type: string;
+  file_name: string;
+}
+
+/**
+ * Tauri 桌面端兜底：通过 Rust 命令读取系统剪贴板中的图片（如截图位图或 Finder 复制的图片文件）。
+ */
+export async function readTauriClipboardImage(): Promise<File | null> {
+  if (!isTauri()) {
+    return null;
+  }
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const payload = await invoke<TauriClipboardImagePayload | null>('read_clipboard_image');
+    if (!payload || !payload.bytes?.length) {
+      return null;
+    }
+    return new File([new Uint8Array(payload.bytes)], payload.file_name, {
+      type: payload.mime_type,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 统一处理输入区 `paste` 事件：优先从浏览器 `clipboardData` 取图；
+ * 若拿不到且处于 Tauri 环境（且剪贴板无纯文本），再走 Rust 原生剪贴板兜底。
+ */
+export function handleClipboardImagePaste(
+  event: ClipboardEvent,
+  onImages: (files: File[]) => void,
+): void {
+  const clipboard = event.clipboardData;
+  if (!clipboard) {
+    return;
+  }
+  const files = pickClipboardImages(clipboard);
+  const hasPlainText = (clipboard.getData('text/plain') ?? '').length > 0;
+  if (files.length > 0) {
+    onImages(files);
+    if (!hasPlainText) {
+      // 纯图片粘贴：不让 textarea 产生多余换行/占位。
+      event.preventDefault();
+    }
+    return;
+  }
+
+  if (!hasPlainText && isTauri()) {
+    void readTauriClipboardImage().then((file) => {
+      if (file) {
+        onImages([file]);
+      }
+    });
+  }
 }

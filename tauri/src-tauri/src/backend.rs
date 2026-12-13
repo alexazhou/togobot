@@ -138,6 +138,10 @@ pub fn reset_to_not_started() {
     with_state(|state| *state = BackendState::NotStarted);
 }
 
+pub fn mark_external_ready() {
+    with_state(|state| *state = BackendState::Ready);
+}
+
 /// 尝试 NotStarted → Starting；返回是否由本次调用完成迁移。
 pub fn transition_to_starting() -> bool {
     with_state(|state| {
