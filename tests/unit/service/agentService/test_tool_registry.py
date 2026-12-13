@@ -408,6 +408,9 @@ EXPECTED_TOOL_CATEGORIES = {
     "list_mcp_servers": ToolCategory.BASIC,
     "list_role_templates": ToolCategory.ADMIN,
     "list_task_events": ToolCategory.BASIC,
+    # #557：目录列表是只读查询，归 BASIC（与 `list_tasks` 同口径）；目录写操作
+    # 由 HTTP 接口承担，没有对应的 Agent 工具。
+    "list_task_folders": ToolCategory.BASIC,
     "list_tasks": ToolCategory.BASIC,
     # #434 团队资源：查询归 BASIC，写入/删除归 WRITE（与 `list_*` 系工具同口径）。
     "list_resources": ToolCategory.BASIC,

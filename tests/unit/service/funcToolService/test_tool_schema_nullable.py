@@ -71,6 +71,9 @@ NON_OPTIONAL_BUT_DEFAULTED: list[tuple[str, str]] = [
     # #417：创建即搁置（取代 `status="ON_HOLD"`），`bool=False` 且有默认值
     ("create_task", "hold_on_create"),
     ("update_task", "note"),
+    # #557：`clear_folder: bool = False` 与 `folder_id` 二选一（`null` 必须被拦，
+    # 否则「没给」与「给错」分不开）。
+    ("update_task", "clear_folder"),
     ("get_task_detail", "event_limit"),
     ("list_task_events", "limit"),
     ("list_tasks", "open_only"),
@@ -135,6 +138,9 @@ OPTIONAL_WITH_DEFAULT: list[tuple[str, str]] = [
     ("create_container", "image"),
     ("create_container", "note"),
     ("create_task", "depends_on"),
+    # #557：`folder_id: Optional[int] = None` —— 省略 = 不动目录（创建时 = 进「未归类」，
+    # 或继承父任务目录），`null` 亦同；两义性由 `constants` 外的服务层兜住。
+    ("create_task", "folder_id"),
     ("create_task", "parent_id"),
     ("create_task", "room_id"),
     ("delete_container", "container_id"),
@@ -164,6 +170,9 @@ OPTIONAL_WITH_DEFAULT: list[tuple[str, str]] = [
     ("list_tasks", "status"),
     ("list_tasks", "title_keyword"),
     ("list_tasks", "view"),
+    # #557：`update_task.folder_id`（搬任务到某目录）。与 `clear_folder` 二选一，
+    # 都不给 = 不动目录。
+    ("update_task", "folder_id"),
     # #202：`mcp_call` 的 3 个 `Optional[...] = None` 参数（`action` 有默认值但注解
     # 不含 None，属另一张表）。
     #
@@ -574,7 +583,8 @@ def test_field_lists_match_signatures() -> None:
     # #417：-2（`list_tasks.include_upcoming` / `list_tasks.mine` 随 v2 兼容层删除）
     #       +1（`create_task.hold_on_create` 取代 `status="ON_HOLD"`）⇒ 22 → 21。
     # #434：+3（`download_resource.overwrite` / `list_resources.limit` / `.offset`）⇒ 24。
-    assert len(NON_OPTIONAL_BUT_DEFAULTED) == 24
+    # #557：+1（`update_task.clear_folder: bool = False`）⇒ 24 → 25。
+    assert len(NON_OPTIONAL_BUT_DEFAULTED) == 25
     # #314：88 - 3（`mcp_call` 的 args/extra/tool）+ 6（`openapi_call` / `graphql_call`
     # 各 3 个同名字段）= 91。
     # #315 P0（变化 a）：`save_*` 拆分后 Optional+默认参数 91 → 99。
@@ -584,7 +594,8 @@ def test_field_lists_match_signatures() -> None:
     # #434：+7（团队资源 upload 2 / list 4 / download 1）⇒ 92 → 99。
     # #453：+2（`get_room_info.member_names` / `.member_ids`）⇒ 99 → 101。
     # #464：+1（`get_room_info.tag`）⇒ 101 → 102。
-    assert len(OPTIONAL_WITH_DEFAULT) == 102
+    # #557：+2（`create_task.folder_id` / `update_task.folder_id`）⇒ 102 → 104。
+    assert len(OPTIONAL_WITH_DEFAULT) == 104
 
 
 def test_field_lists_cover_every_optional_param() -> None:
@@ -976,7 +987,19 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 #: `54d775b1…`（与上一条常量逐字相同，探针可复现基点），交付树得 `e02009db…`；
 #: 两侧 flatten 后逐键比对 = 内容变更 1 项 `get_room_info.params.tag` / 新增 `[]` / 删除 `[]`。
 #: 工具数 54 / 参数数 173 / `required` 全部不变；结构化快照 diff 同样只有这一句。
-BASELINE_TEXT_DIGEST = "e02009dbcd3f5d51bd57da819f7c03b00eafbaac601c66a2b935ee48fe2ebc97"
+#: #557：digest 变更（`e02009db…` → `c0b00979…`）—— 新增 1 个模型可见工具
+#: （`list_task_folders`，0 参数）与 3 个参数（`create_task.folder_id` /
+#: `update_task.folder_id` / `update_task.clear_folder`）。**这是「模型接口确实该变」**：
+#: 不会 `list_task_folders` 就查不到目录 ID，`folder_id` 的参数说明是模型据以决定
+#: 「继承父任务目录」还是「进未归类」的唯一依据。
+#: **增量已实测为恰好 5 个键**：把 `b1823f28`（= `0.7_dev`，本单基点）整树 `git archive`
+#: 出来后跑同一套 `_text_digest` 口径得 `e02009db…`（与上一条常量**逐字相同** ⇒ 基点可复现，
+#: 未夹带历史漂移），交付树得 `c0b00979…`；两侧 flatten 后逐键比对 =
+#: 新增 `['create_task.params.folder_id', 'list_task_folders.description',
+#: 'list_task_folders.required', 'update_task.params.clear_folder',
+#: 'update_task.params.folder_id']` / 删除 `[]` / 内容变更 `[]`。
+#: 工具数 54 → 55、参数数 173 → 176、`required` 逐项不变（三个新参数都不是必填）。
+BASELINE_TEXT_DIGEST = "c0b009796c728216d18fd085e0bff889b3ed07dce21d2f58c4efac411e03d024"
 
 
 def _text_digest() -> tuple[str, int, int]:
@@ -1029,11 +1052,14 @@ def test_descriptions_and_required_do_not_drift() -> None:
     # #315 P0：45→49 工具 / 146→163 参数（`save_*` 拆分：+8 工具、−4 `overwrite`、
     # +10 项 create_* 必填、+4 项 `*_id` 定位，余为各工具可选参数）。
     # #434：49 → 54 工具 / 155 → 169 参数（团队资源五工具，来历见 BASELINE_TEXT_DIGEST 上方）。
-    assert tools == 54, tools
+    # #557：54 → 55 工具（`list_task_folders`，模型可见参数 0 个）/ 173 → 176 参数
+    # （`create_task.folder_id` + `update_task.folder_id` + `update_task.clear_folder`）。
+    assert tools == 55, tools
     # #453：169 → 172（`room ls` 三个过滤参数；`match` 有枚举默认值，`required` 不在其中，
     # 所以本文件盯的 `BASELINE_TEXT_DIGEST` 不变 —— 变的是参数个数）。
     # #464：172 → 173（`get_room_info.tag`）。它带说明文案，故 digest 也变了（见下方常量）。
-    assert params == 173, params
+    # #557：173 → 176（上面三个新参数的说明文案；`list_task_folders` 无参数，只进工具数）。
+    assert params == 176, params
     assert digest == BASELINE_TEXT_DIGEST, (
         "description 或 required 与基线不一致（摘要变化）。\n"
         "若确为有意变更，请先确认「模型看到的接口说明确实该变」，再更新本文件的 "

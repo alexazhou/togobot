@@ -4,7 +4,7 @@ import os
 import tornado.web
 
 import appPaths
-from controller import roleTemplateController, agentController, roomController, wsController, teamController, deptController, configController, activityController, settingController, systemController, initController, superviseController, thirdPartyController, taskController, mcpController, resourceController, statsController
+from controller import roleTemplateController, agentController, roomController, wsController, teamController, deptController, configController, activityController, settingController, systemController, initController, superviseController, thirdPartyController, taskController, taskFolderController, mcpController, resourceController, statsController
 from util.deviceRouting import (
     COOKIE_MAX_AGE,
     COOKIE_NAME,
@@ -201,6 +201,13 @@ application = tornado.web.Application([
     (r"/agents/(\d+)/error_message.json",           agentController.AgentErrorMessageHandler),
     (r"/tasks/(\d+).json",                          taskController.TaskDetailHandler),
     (r"/tasks/(\d+)/events.json",                   taskController.TaskEventsHandler),
+    (r"/tasks/(\d+)/folder.json",                   taskController.TaskFolderMoveHandler),
+    # Task Folders（任务目录树，#557）
+    (r"/teams/(\d+)/task_folders.json",             taskFolderController.TaskFolderListHandler),
+    (r"/teams/(\d+)/task_folders/counts.json",      taskFolderController.TaskFolderCountsHandler),
+    (r"/teams/(\d+)/task_folders/create.json",      taskFolderController.TaskFolderCreateHandler),
+    (r"/teams/(\d+)/task_folders/(\d+)/modify.json", taskFolderController.TaskFolderModifyHandler),
+    (r"/teams/(\d+)/task_folders/(\d+)/delete.json", taskFolderController.TaskFolderDeleteHandler),
     (r"/agents/(\d+)/resume.json",                  agentController.AgentResumeHandler),
     (r"/agents/(\d+)/stop.json",                    agentController.AgentStopHandler),
     (r"/agents/(\d+)/compact.json",                 agentController.AgentCompactHandler),
