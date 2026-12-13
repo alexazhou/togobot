@@ -191,7 +191,7 @@ function privateRoomRoleBadge(room: RoomState): { kind: 'main-bot' | 'leader'; l
     return { kind: 'main-bot', label: t('agent.mainBot') };
   }
   if (agent.isDepartmentLeader) {
-    return { kind: 'leader', label: t('agent.departmentLeader') };
+    return { kind: 'leader', label: t('agent.deptMainBot') };
   }
   return null;
 }
@@ -331,10 +331,43 @@ function handleMovePin(room: RoomState, delta: number): void {
                     <strong>{{ i18nText(room.i18n, 'display_name', room.room_name) }}</strong>
                     <span
                       v-if="privateRoomRoleBadge(room)"
-                      class="room-tag room-tag-role"
+                      class="room-tag-role"
                       :class="`room-tag-${privateRoomRoleBadge(room)!.kind}`"
+                      :aria-label="privateRoomRoleBadge(room)!.label"
                       data-testid="room-role-badge"
-                    >{{ privateRoomRoleBadge(room)!.label }}</span>
+                    >
+                      <svg
+                        class="room-tag-role__icon"
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                      >
+                        <defs>
+                          <linearGradient
+                            :id="`room-star-grad-${room.room_id}`"
+                            x1="0%"
+                            y1="0%"
+                            x2="100%"
+                            y2="100%"
+                          >
+                            <template v-if="privateRoomRoleBadge(room)!.kind === 'main-bot'">
+                              <stop offset="0%" stop-color="#fbbf24" />
+                              <stop offset="100%" stop-color="#d97706" />
+                            </template>
+                            <template v-else>
+                              <stop offset="0%" stop-color="#94a3b8" />
+                              <stop offset="100%" stop-color="#64748b" />
+                            </template>
+                          </linearGradient>
+                        </defs>
+                        <path
+                          d="M12 2.4l2.8 5.7 6.3.9-4.5 4.4 1.1 6.3L12 16.7l-5.7 3 1.1-6.3L2.9 9l6.3-.9L12 2.4Z"
+                          :fill="`url(#room-star-grad-${room.room_id})`"
+                        />
+                        <!-- 右上角小星芒高光点，不遮挡星体本身 -->
+                        <circle cx="17.8" cy="5.2" r="1.15" fill="#ffffff" opacity="0.85" />
+                      </svg>
+                      <span class="room-tag-role__tip">{{ privateRoomRoleBadge(room)!.label }}</span>
+                    </span>
                     <!-- #475：置顶入口与标记合并成一个 cluster，紧跟在房间名后面 —— 图钉是这个名字
                          的状态标记，放在行尾（时间戳旁边）会被读成另一条信息。状态圆点排在图钉之后：
                          图钉答「这个名字被钉住了吗」，圆点答「这个房间现在跑得怎么样」，先身份后状态。
@@ -586,6 +619,10 @@ function handleMovePin(room: RoomState, delta: number): void {
   cursor: pointer;
 }
 
+.room-card:hover {
+  z-index: 3;
+}
+
 .room-row {
   display: flex;
   align-items: center;
@@ -785,7 +822,7 @@ function handleMovePin(room: RoomState, delta: number): void {
 }
 
 .room-title strong {
-  font-size: 0.88rem;
+  font-size: 0.875rem;
   line-height: 1.15;
   color: var(--text-primary);
   min-width: 0;
@@ -850,8 +887,8 @@ function handleMovePin(room: RoomState, delta: number): void {
   height: 18px;
   padding: 0 7px;
   border-radius: 6px;
-  font-size: 0.68rem;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 400;
   line-height: 1;
   white-space: nowrap;
 }
@@ -863,24 +900,53 @@ function handleMovePin(room: RoomState, delta: number): void {
 }
 
 .room-tag-role {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  height: 17px;
-  padding: 0 4px;
-  margin: 0 -2px;
-  border-radius: 4px;
-  font-size: 0.68rem;
+  width: 16px;
+  height: 16px;
+  margin: 0 -1px;
+  cursor: default;
 }
 
-.room-tag-main-bot {
-  border: 1px solid color-mix(in srgb, var(--state-info) 26%, var(--border-default) 74%);
-  background: color-mix(in srgb, var(--state-info) 12%, var(--surface-panel) 88%);
-  color: color-mix(in srgb, var(--state-info) 86%, var(--text-primary) 14%);
+.room-tag-role__icon {
+  width: 14px;
+  height: 14px;
 }
 
-.room-tag-leader {
-  border: 1px solid color-mix(in srgb, var(--state-success) 24%, var(--border-default) 76%);
-  background: color-mix(in srgb, var(--state-success) 12%, var(--surface-panel) 88%);
-  color: color-mix(in srgb, var(--state-success) 84%, var(--text-primary) 16%);
+.room-tag-role__tip {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  z-index: 12;
+  padding: 3px 7px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(-2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.room-tag-role:hover .room-tag-role__tip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* 金色五角星（主 Bot）与银色五角星（主管）的微光质感 */
+.room-tag-role:hover .room-tag-role__icon {
+  filter: brightness(1.12);
 }
 
 .room-tag-dept__label {

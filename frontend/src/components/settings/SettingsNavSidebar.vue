@@ -123,14 +123,14 @@ const navEntries = computed(() =>
 .nav-link strong {
   display: block;
   color: var(--text-strong);
-  font-size: 0.82rem;
+  font-size: 0.88rem;
 }
 
 .nav-link span {
   display: block;
   margin-top: 2px;
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.76rem;
 }
 
 .nav-link:hover {

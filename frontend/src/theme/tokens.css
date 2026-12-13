@@ -1,7 +1,8 @@
 :root {
-  font-family: "IBM Plex Sans", "Noto Sans SC", sans-serif;
+  font-family: "PingFang SC", -apple-system, BlinkMacSystemFont, "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   font-synthesis: none;
-  text-rendering: optimizeLegibility;
+  /* 1x 非 Retina 屏用 500 (Medium) 避免 14px 黑体多横字笔画粘连；2x Retina 屏下方媒体查询恢复为 700 */
+  --font-weight-strong: 500;
 
   /* Theme schema */
   /* Page-level background and ambient color anchors. */
@@ -313,10 +314,24 @@
   --surface-activity-item-active: #f7fbff;
 }
 
-/* 仅高分屏（Retina >= 2x）启用灰度抗锯齿；1x 非 Retina 屏保留默认亚像素渲染，避免小字发虚 */
+/* 仅高分屏（Retina >= 2x）恢复灰度抗锯齿、optimizeLegibility 与 700 字重，保持原有精致质感；
+   1x 非 Retina 屏保留默认亚像素渲染与 600 字重，避免小字发虚 */
 @media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 2dppx) {
   :root {
+    text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    --font-weight-strong: 600;
   }
+}
+
+strong,
+b,
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-weight: var(--font-weight-strong, 600);
 }

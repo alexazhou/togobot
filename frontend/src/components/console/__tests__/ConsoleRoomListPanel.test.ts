@@ -275,13 +275,13 @@ describe('ConsoleRoomListPanel 主 Bot 与主管标记', () => {
     const mainCard = cardByName(wrapper, '小马哥');
     const mainBadge = mainCard.find('[data-testid="room-role-badge"]');
     expect(mainBadge.exists()).toBe(true);
-    expect(mainBadge.text()).toBe('主 Bot');
+    expect(mainBadge.text()).toBe('主Bot');
     expect(mainBadge.classes()).toContain('room-tag-main-bot');
 
     const leaderCard = cardByName(wrapper, '阿张');
     const leaderBadge = leaderCard.find('[data-testid="room-role-badge"]');
     expect(leaderBadge.exists()).toBe(true);
-    expect(leaderBadge.text()).toBe('主管');
+    expect(leaderBadge.text()).toBe('部门主Bot');
     expect(leaderBadge.classes()).toContain('room-tag-leader');
 
     expect(cardByName(wrapper, '小美').find('[data-testid="room-role-badge"]').exists()).toBe(false);

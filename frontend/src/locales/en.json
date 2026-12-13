@@ -302,6 +302,7 @@
     "finishActionRoomLabel": "Room [{room}]",
     "backupLabel": "Backup Agents",
     "departmentLeader": "Leader",
+    "deptMainBot": "Dept Main Bot",
     "mainBot": "Main Bot",
     "cardSubtitle": "Agent",
     "searchPlaceholder": "Search Agents",
