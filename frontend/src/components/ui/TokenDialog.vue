@@ -2,8 +2,9 @@
 import ModalDialog from './ModalDialog.vue';
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { setToken } from '../../authStore';
+import { clearToken, setToken } from '../../authStore';
 import { showTokenDialog } from '../../appUiState';
+import { isAuthRequiredError } from '../../composables/useAuthSession';
 import { loadTeams } from '../../teamStore';
 import { startRealtimeClient, stopRealtimeClient } from '../../realtime/wsClient';
 
@@ -33,7 +34,8 @@ async function handleConfirm() {
     stopRealtimeClient();
     startRealtimeClient();
   } catch (err) {
-    if (err instanceof Error && err.message === 'Auth required') {
+    if (isAuthRequiredError(err)) {
+      clearToken();
       error.value = t('auth.tokenError');
     } else {
       error.value = t('error.requestFailedTitle');

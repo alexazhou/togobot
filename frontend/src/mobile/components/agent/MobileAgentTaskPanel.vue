@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getAgentTasks } from '../../../api';
+import { useAgentTaskList } from '../../../composables/useAgentTaskList';
 import { formatBackendDateTime } from '../../../utils';
 import type { AgentTask } from '../../../types';
 import SettingsSection from '../settings/SettingsSection.vue';
-import { isClosedTask, taskPriorityLabelKey, taskStatusLabelKey } from './agentCardView';
+import { taskPriorityLabelKey, taskStatusLabelKey } from './agentCardView';
 
 /**
  * 手机端「任务」面板（#514）。
@@ -21,12 +20,18 @@ const props = defineProps<{ agentId: number }>();
 
 const { t } = useI18n();
 
-const tasks = ref<AgentTask[]>([]);
-const loading = ref(false);
-const failed = ref(false);
-
-const openTasks = computed(() => tasks.value.filter((task) => !isClosedTask(task)));
-const closedTasks = computed(() => tasks.value.filter((task) => isClosedTask(task)));
+const {
+  tasks,
+  loading,
+  failed,
+  openTasks,
+  closedTasks,
+  loadTasks: load,
+} = useAgentTaskList({
+  agentId: () => props.agentId,
+  includeClosed: true,
+  onLoadFailedMessage: () => t('agent.tasksLoadFailed'),
+});
 
 function statusLabel(task: AgentTask): string {
   return t(taskStatusLabelKey(task.status));
@@ -39,23 +44,6 @@ function priorityLabel(task: AgentTask): string {
 function updatedLabel(task: AgentTask): string {
   return formatBackendDateTime(task.updated_at) || formatBackendDateTime(task.created_at);
 }
-
-async function load(): Promise<void> {
-  loading.value = true;
-  failed.value = false;
-  tasks.value = [];
-  try {
-    tasks.value = await getAgentTasks(props.agentId, true);
-  } catch (error) {
-    failed.value = true;
-    console.error('[mobile][agent-card] tasks load failed', error);
-  } finally {
-    loading.value = false;
-  }
-}
-
-onMounted(load);
-watch(() => props.agentId, () => void load());
 </script>
 
 <template>

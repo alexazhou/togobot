@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useLocalStorageState } from '../../composables/useLocalStorageState';
+import {
+  filterOnboardAgents,
+  useShowAgentChatsPreference,
+} from '../../composables/useRoomListFilter';
 import { useTeamAgents, useTeamRooms } from '../../realtime/selectors';
 import ConsoleRoomListPanel from './ConsoleRoomListPanel.vue';
-
-const SHOW_AGENT_CHATS_STORAGE_KEY = 'console-show-agent-chats';
 
 const props = defineProps<{
   teamId: number | null;
@@ -21,19 +22,17 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const roomSearch = ref('');
-const showAgentChatsStorage = useLocalStorageState<boolean>(SHOW_AGENT_CHATS_STORAGE_KEY, {
-  parse: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
-});
-const showAgentChats = ref(showAgentChatsStorage.read() ?? true);
 
 const agents = useTeamAgents(() => props.teamId);
 const rooms = useTeamRooms(() => props.teamId);
 
-const visibleAgents = computed(() =>
-  agents.value.filter(
-    (agent) => !agent.special && String(agent.employ_status ?? '').toUpperCase() !== 'OFF_BOARD',
-  ),
-);
+const {
+  showAgentChats,
+  hiddenAgentChatCount,
+  toggleAgentChats,
+} = useShowAgentChatsPreference(rooms);
+
+const visibleAgents = computed(() => filterOnboardAgents(agents.value));
 
 const activeAgentCount = computed(() =>
   visibleAgents.value.filter((agent) => agent.status === 'active').length,
@@ -44,10 +43,6 @@ const failedAgentCount = computed(() =>
 );
 
 const createDisabled = computed(() => props.loading || !agents.value.length);
-
-const hiddenAgentChatCount = computed(() =>
-  rooms.value.filter((room) => !room.agents.includes(-1)).length,
-);
 
 const agentChatToggleTitle = computed(() => {
   const base = showAgentChats.value
@@ -61,11 +56,6 @@ const agentChatToggleTitle = computed(() => {
   }
   return base;
 });
-
-function toggleAgentChats(): void {
-  showAgentChats.value = !showAgentChats.value;
-  showAgentChatsStorage.write(showAgentChats.value);
-}
 </script>
 
 <template>

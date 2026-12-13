@@ -1,22 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  getAvailableSkills,
-  getAvailableTools,
-  getFrontendConfig,
-  updateAgentProperties,
-  type SkillConfig,
-  type ToolConfig,
-} from '../../../api';
 import {
   avatarIndexFromRef,
   avatarUrlByIndex,
   getAgentAvatarUrl,
-  normalizeAvatarRef,
 } from '../../../avatar';
-import type { AgentDetail, AvailableModelOption, ModelSlotOption } from '../../../types';
-import { buildModelPickerOptions } from '../../../utils/modelPickerOptions';
+import { useAgentPropertiesForm } from '../../../composables/useAgentPropertiesForm';
+import type { AgentDetail } from '../../../types';
 import MobileAvatarPicker from '../settings/MobileAvatarPicker.vue';
 import SettingsCheckPicker, { type CheckPickerOption } from '../settings/SettingsCheckPicker.vue';
 import SettingsMultiCheckPicker from '../settings/SettingsMultiCheckPicker.vue';
@@ -34,54 +25,35 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const availableTools = ref<ToolConfig[]>([]);
-const availableSkills = ref<SkillConfig[]>([]);
-const modelSlots = ref<ModelSlotOption[]>([]);
-const availableModels = ref<AvailableModelOption[]>([]);
-
-const selectedModel = ref('');
-const selectedAvatar = ref<string | null>(null);
-const configModeTools = ref<'auto' | 'manual'>('auto');
-const selectedTools = ref<string[]>([]);
-const configModeSkills = ref<'auto' | 'manual'>('auto');
-const selectedSkills = ref<string[]>([]);
+const {
+  availableTools,
+  availableSkills,
+  modelOptions,
+  selectedModel,
+  selectedAvatar,
+  configModeTools,
+  selectedTools,
+  configModeSkills,
+  selectedSkills,
+  saving,
+  saveError,
+  saveSuccess,
+  hasChanges,
+  canSave,
+  toggleTool,
+  toggleSkill,
+  handleRestore,
+  handleSave,
+} = useAgentPropertiesForm({
+  agentId: () => props.agent?.id ?? null,
+  agent: () => props.agent,
+  t: (key, params) => t(key, params ?? {}),
+  onSaved: (updated) => {
+    emit('saved', updated);
+  },
+});
 
 const subview = ref<PropsSubview>(null);
-const saving = ref(false);
-const saveError = ref('');
-const saveSuccess = ref('');
-
-function syncFromAgent(agent: AgentDetail | null): void {
-  saveError.value = '';
-  saveSuccess.value = '';
-  if (!agent) {
-    selectedModel.value = '';
-    selectedAvatar.value = null;
-    configModeTools.value = 'auto';
-    selectedTools.value = [];
-    configModeSkills.value = 'auto';
-    selectedSkills.value = [];
-    return;
-  }
-  selectedModel.value = agent.model || '';
-  selectedAvatar.value = normalizeAvatarRef(agent.avatar);
-  if (agent.allow_tools === null || agent.allow_tools === undefined) {
-    configModeTools.value = 'auto';
-    selectedTools.value = [];
-  } else {
-    configModeTools.value = 'manual';
-    selectedTools.value = [...agent.allow_tools];
-  }
-  if (agent.allow_skills === null || agent.allow_skills === undefined) {
-    configModeSkills.value = 'auto';
-    selectedSkills.value = [];
-  } else {
-    configModeSkills.value = 'manual';
-    selectedSkills.value = [...agent.allow_skills];
-  }
-}
-
-watch(() => props.agent, syncFromAgent, { immediate: true });
 
 const subviewTitle = computed(() => {
   switch (subview.value) {
@@ -114,24 +86,6 @@ function handleBack(): boolean {
 
 defineExpose({ handleBack });
 
-async function loadConfig(): Promise<void> {
-  try {
-    const [tools, skills, frontendConfig] = await Promise.all([
-      getAvailableTools(),
-      getAvailableSkills(),
-      getFrontendConfig(),
-    ]);
-    availableTools.value = tools;
-    availableSkills.value = skills;
-    modelSlots.value = frontendConfig.model_slots;
-    availableModels.value = frontendConfig.available_models ?? [];
-  } catch (error) {
-    console.error('[mobile][agent-props] load config failed', error);
-  }
-}
-
-onMounted(loadConfig);
-
 const templateLabel = computed(() => {
   const id = props.agent?.role_template_id;
   if (typeof id === 'number' && id > 0) {
@@ -154,12 +108,7 @@ const toolsModeLabel = computed(() => t(configModeTools.value === 'auto' ? 'comm
 const skillsModeLabel = computed(() => t(configModeSkills.value === 'auto' ? 'common.auto' : 'common.manual'));
 
 const modelPickerOptions = computed<CheckPickerOption[]>(() =>
-  buildModelPickerOptions({
-    slots: modelSlots.value,
-    availableModels: availableModels.value,
-    currentValue: selectedModel.value,
-    t: (key, params) => t(key, params ?? {}),
-  }).map((opt) => ({
+  modelOptions.value.map((opt) => ({
     value: opt.value,
     label: opt.label,
     group: opt.group,
@@ -170,90 +119,6 @@ const modePickerOptions = computed<CheckPickerOption[]>(() => [
   { value: 'auto', label: t('common.auto') },
   { value: 'manual', label: t('common.manual') },
 ]);
-
-const hasChanges = computed(() => {
-  const agent = props.agent;
-  if (!agent) {
-    return false;
-  }
-  if ((agent.model || '') !== selectedModel.value) {
-    return true;
-  }
-  if (normalizeAvatarRef(agent.avatar) !== selectedAvatar.value) {
-    return true;
-  }
-  const initialAutoTools = agent.allow_tools === null || agent.allow_tools === undefined;
-  const isCurrentlyAutoTools = configModeTools.value === 'auto';
-  if (initialAutoTools !== isCurrentlyAutoTools) {
-    return true;
-  }
-  if (!isCurrentlyAutoTools) {
-    const a = [...(agent.allow_tools || [])].sort().join(',');
-    const b = [...selectedTools.value].sort().join(',');
-    if (a !== b) {
-      return true;
-    }
-  }
-  const initialAutoSkills = agent.allow_skills === null || agent.allow_skills === undefined;
-  const isCurrentlyAutoSkills = configModeSkills.value === 'auto';
-  if (initialAutoSkills !== isCurrentlyAutoSkills) {
-    return true;
-  }
-  if (!isCurrentlyAutoSkills) {
-    const a = [...(agent.allow_skills || [])].sort().join(',');
-    const b = [...selectedSkills.value].sort().join(',');
-    if (a !== b) {
-      return true;
-    }
-  }
-  return false;
-});
-
-const canSave = computed(() => Boolean(props.agent?.id) && !saving.value && hasChanges.value);
-
-function toggleTool(name: string): void {
-  saveSuccess.value = '';
-  saveError.value = '';
-  selectedTools.value = selectedTools.value.includes(name)
-    ? selectedTools.value.filter((item) => item !== name)
-    : [...selectedTools.value, name];
-}
-
-function toggleSkill(name: string): void {
-  saveSuccess.value = '';
-  saveError.value = '';
-  selectedSkills.value = selectedSkills.value.includes(name)
-    ? selectedSkills.value.filter((item) => item !== name)
-    : [...selectedSkills.value, name];
-}
-
-function handleRestore(): void {
-  syncFromAgent(props.agent);
-}
-
-async function handleSave(): Promise<void> {
-  if (!props.agent?.id || !canSave.value) {
-    return;
-  }
-  saving.value = true;
-  saveError.value = '';
-  saveSuccess.value = '';
-  try {
-    const updated = await updateAgentProperties(props.agent.id, {
-      model: selectedModel.value,
-      allow_tools: configModeTools.value === 'auto' ? null : selectedTools.value,
-      allow_skills: configModeSkills.value === 'auto' ? null : selectedSkills.value,
-      avatar: selectedAvatar.value,
-    });
-    saveSuccess.value = t('agent.propertiesSaved');
-    emit('saved', updated);
-  } catch (error) {
-    saveError.value = error instanceof Error ? error.message : t('common.saveFailed');
-    console.error('[mobile][agent-props] save failed', error);
-  } finally {
-    saving.value = false;
-  }
-}
 </script>
 
 <template>

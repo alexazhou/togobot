@@ -1,13 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { escalateMessageToImmediate, postRoomMessage } from '../../api';
 import { useConsoleMessageScroll } from '../../composables/useConsoleMessageScroll';
-import {
-  describeRejectedImages,
-  uploadImagesForSend,
-  useChatImageAttachments,
-} from '../../composables/useChatImageAttachments';
+import { useRoomChatController } from '../../composables/useRoomChatController';
 import { displayName, findDepartmentPath, findDepartmentPathByDept } from '../../utils';
 import ChatPanel from '../chat/ChatPanel.vue';
 import RoomSettingsDialog from './RoomSettingsDialog.vue';
@@ -45,7 +40,6 @@ const emit = defineEmits<{
 
 const messageViewport = useTemplateRef('messageViewport');
 const draft = defineModel<string>('draft', { default: '' });
-const escalatingMessageIds = ref<number[]>([]);
 
 const {
   shouldFollowMessages,
@@ -198,95 +192,26 @@ const controlAgentMeta = computed(() => {
   };
 });
 
-/**
- * #527：待发送图片状态。放在「真正发消息的那一层」——
- * 上传、重试、失败保留草稿都在这里，输入区只是渲染。
- */
-const imageAttachments = useChatImageAttachments();
-const imageDropUnsupportedNotice = ref('');
-
-const canSendMessage = computed(() => (
-  canOperatorCompose.value && imageAttachments.canSend(draft.value)
-));
-
-const imageNotice = computed(() => {
-  if (imageDropUnsupportedNotice.value) {
-    return imageDropUnsupportedNotice.value;
-  }
-  return describeRejectedImages(imageAttachments.rejected.value, t);
+const {
+  imageAttachments,
+  canSendMessage,
+  imageNotice,
+  escalatingMessageIds,
+  handleAddImages,
+  handleRemoveImage,
+  handleRetryImage,
+  handleImageDropUnsupported,
+  handleSubmit,
+  handleEscalateMessage,
+} = useRoomChatController({
+  teamId: () => props.teamId,
+  roomId: () => props.currentRoom?.room_id ?? null,
+  draft,
+  canCompose: canOperatorCompose,
+  t: (key, params) => t(key, params ?? {}),
+  sendFailedMessage: () => '消息发送失败。',
+  onError: (msg) => emit('updateError', msg),
 });
-
-function handleAddImages(files: File[]): void {
-  imageDropUnsupportedNotice.value = '';
-  imageAttachments.addFiles(files);
-}
-
-function handleRemoveImage(localId: string): void {
-  imageAttachments.remove(localId);
-}
-
-function handleRetryImage(localId: string): void {
-  const teamId = props.teamId;
-  if (teamId === null || teamId === undefined) {
-    return;
-  }
-  void imageAttachments.retryUpload(teamId, localId);
-}
-
-function handleImageDropUnsupported(): void {
-  imageDropUnsupportedNotice.value = t('chat.imageDropUnsupported');
-}
-
-async function handleSubmit(): Promise<void> {
-  const content = draft.value.trim();
-  const room = props.currentRoom;
-  const teamId = props.teamId;
-  if (!room || !canOperatorCompose.value) {
-    return;
-  }
-  const hasImages = imageAttachments.items.value.length > 0;
-  if (!content && !hasImages) {
-    return;
-  }
-
-  emit('updateError', '');
-  imageDropUnsupportedNotice.value = '';
-
-  // 先上传（已成功的项有缓存，重试不会重传），失败则**保留草稿与已选图片**。
-  const uploadResult = await uploadImagesForSend(imageAttachments, teamId, t);
-  if (!uploadResult.ok) {
-    emit('updateError', uploadResult.errorMessage);
-    return;
-  }
-
-  try {
-    await postRoomMessage(room.room_id, content, false, uploadResult.resourceIds);
-    draft.value = '';
-    imageAttachments.clear();
-  } catch (error) {
-    // 发消息失败：草稿与图片都留着，用户可直接重试（已上传的图有缓存，不会重复上传）。
-    emit('updateError', '消息发送失败。');
-    console.error(error);
-  }
-}
-
-async function handleEscalateMessage(messageId: number): Promise<void> {
-  if (!props.currentRoom || escalatingMessageIds.value.includes(messageId)) {
-    return;
-  }
-
-  emit('updateError', '');
-  escalatingMessageIds.value = [...escalatingMessageIds.value, messageId];
-
-  try {
-    await escalateMessageToImmediate(props.currentRoom.room_id, messageId);
-  } catch (error) {
-    emit('updateError', t('chat.escalateFailed'));
-    console.error(error);
-  } finally {
-    escalatingMessageIds.value = escalatingMessageIds.value.filter((id) => id !== messageId);
-  }
-}
 
 function openRoomSettings(): void {
   if (!props.currentRoom) {

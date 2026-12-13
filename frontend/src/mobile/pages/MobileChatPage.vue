@@ -19,12 +19,10 @@ import {
 } from '../../realtime/selectors';
 import { loadOlderRoomMessagesState, loadRoomMessagesState } from '../../realtime/runtimeActions';
 import { setActiveRealtimeContext } from '../../realtime/runtimeStore';
-import { postRoomMessage } from '../../api';
 import {
-  describeRejectedImages,
-  uploadImagesForSend,
-  useChatImageAttachments,
-} from '../../composables/useChatImageAttachments';
+  useRoomChatController,
+  useWsReconnectRefresh,
+} from '../../composables/useRoomChatController';
 import { getAgentAvatarUrl } from '../../avatar';
 import { displayName } from '../../utils';
 import { roomDisplayName } from '../../utils/roomDisplay';
@@ -144,27 +142,28 @@ const pageRef = useTemplateRef<HTMLElement>('pageRef');
 const listRef = useTemplateRef<InstanceType<typeof MobileMessageList>>('listRef');
 
 const draft = ref('');
-const sending = ref(false);
-const sendError = ref('');
 
-/**
- * #528：待发送图片状态机（与 PC `ConsoleChatPanel` 同一形态 —— 由「真正发消息的那一层」持有）。
- * 输入区只渲染 `items`，上传/重试/失败保留都在这里。
- */
-const imageAttachments = useChatImageAttachments();
+const {
+  sending,
+  sendError,
+  imageAttachments,
+  canSendMessage,
+  imageNotice,
+  handleAddImages,
+  handleRemoveImage,
+  handleRetryImage,
+  handleSubmit,
+} = useRoomChatController({
+  teamId,
+  roomId: () => props.roomId,
+  draft,
+  t: (key, params) => t(key, params ?? {}),
+  onSent: async () => {
+    await nextTick();
+    await listRef.value?.scrollToBottom(true);
+  },
+});
 
-const canSendMessage = computed(() => imageAttachments.canSend(draft.value));
-
-/** 图片被拒/上传失败的可读提示（产品 §3.2.2：选择/粘贴当下即提示）。 */
-const imageNotice = computed(() => describeRejectedImages(imageAttachments.rejected.value, t));
-
-function handleRetryImage(localId: string): void {
-  const currentTeamId = teamId.value;
-  if (currentTeamId === null) {
-    return;
-  }
-  void imageAttachments.retryUpload(currentTeamId, localId);
-}
 const loadingInitial = ref(false);
 const loadError = ref('');
 
@@ -193,6 +192,10 @@ async function loadInitial(): Promise<void> {
   }
 }
 
+useWsReconnectRefresh(() => teamId.value !== null, () => {
+  void loadInitial();
+});
+
 /** 上翻加载更早一页；`loadOlderRoomMessagesState` 内部已做「没有更多/正在加载」的短路。 */
 async function handleLoadOlder(): Promise<void> {
   const currentTeamId = teamId.value;
@@ -204,40 +207,6 @@ async function handleLoadOlder(): Promise<void> {
   } catch (error) {
     // 历史翻页失败不覆盖主列表（已加载的消息仍然可用），只在控制台留证据。
     console.error('[mobile][chat] load older messages failed', error);
-  }
-}
-
-async function handleSubmit(): Promise<void> {
-  const content = draft.value.trim();
-  const hasImages = imageAttachments.items.value.length > 0;
-  if (sending.value || (!content && !hasImages)) {
-    return;
-  }
-
-  sending.value = true;
-  sendError.value = '';
-
-  try {
-    // 上传在发送时机统一做（设计 §1）：已成功的项有 `uploadedResource` 缓存，
-    // 失败后重试只补传没成功的那几张。
-    const uploadResult = await uploadImagesForSend(imageAttachments, teamId.value, t);
-    if (!uploadResult.ok) {
-      // 上传失败：**草稿与已选图片都留着**，用户直接再按发送就是重试。
-      sendError.value = uploadResult.errorMessage;
-      return;
-    }
-
-    await postRoomMessage(props.roomId, content, false, uploadResult.resourceIds);
-    draft.value = '';
-    imageAttachments.clear();
-    await nextTick();
-    await listRef.value?.scrollToBottom(true);
-  } catch (error) {
-    // 草稿**不清空**：用户再按一次发送就是重试，消息不会因为失败而消失。
-    sendError.value = t('chat.sendFailed');
-    console.error('[mobile][chat] send message failed', error);
-  } finally {
-    sending.value = false;
   }
 }
 
@@ -294,8 +263,6 @@ watch(
 );
 
 onBeforeUnmount(() => {
-  // 预览用的 blob: 地址必须显式释放，#528 §4.1。
-  imageAttachments.dispose();
   // 离开房间后不再把新消息算到这个房间的未读上。
   setActiveRealtimeContext(teamId.value, null);
 });
@@ -385,8 +352,8 @@ watch(
       :can-send="canSendMessage"
       :image-notice="imageNotice"
       @submit="handleSubmit"
-      @add-images="imageAttachments.addFiles"
-      @remove-image="imageAttachments.remove"
+      @add-images="handleAddImages"
+      @remove-image="handleRemoveImage"
       @retry-image="handleRetryImage"
     />
 

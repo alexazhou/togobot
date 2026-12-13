@@ -3,7 +3,6 @@ import '../theme/legacy-aliases.css';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
-import { connectionState } from '../appUiState';
 import AgentActivityDialog from '../components/agent/AgentActivityDialog.vue';
 import ConsoleAgentListPanel from '../components/console/ConsoleAgentListPanel.vue';
 import ConsoleChatPanel from '../components/console/ConsoleChatPanel.vue';
@@ -13,6 +12,7 @@ import ConsoleTaskTreePanel from '../components/console/ConsoleTaskTreePanel.vue
 import CreateRoomDialog from '../components/console/CreateRoomDialog.vue';
 import { useAgentActivityDialogState } from '../composables/useAgentActivityDialogState';
 import { useConsoleRuntimeState } from '../composables/useConsoleRuntimeState';
+import { useWsReconnectRefresh } from '../composables/useRoomChatController';
 import { loadDeptTree, loadRoleTemplates } from '../realtime/runtimeActions';
 import { getAgentControlRoom } from '../api';
 import { useDeptTree, useRoleTemplates } from '../realtime/selectors';
@@ -252,17 +252,9 @@ watch(
   },
 );
 
-watch(
-  () => connectionState.value,
-  (state, previousState) => {
-    if (
-      !currentTeam.value
-      || state !== 'connected'
-      || previousState === 'connected'
-      || previousState === 'connecting'
-    ) {
-      return;
-    }
+useWsReconnectRefresh(
+  () => Boolean(currentTeam.value),
+  () => {
     refreshAll().catch(console.error);
   },
 );

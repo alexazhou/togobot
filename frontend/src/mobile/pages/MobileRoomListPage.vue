@@ -10,28 +10,17 @@ import { useKeyboardViewport } from '../composables/useKeyboardViewport';
 import { useLastOpenedRoom } from '../composables/useLastOpenedRoom';
 import { usePullToRefresh } from '../composables/usePullToRefresh';
 import { useMobileRuntime } from '../composables/useMobileRuntime';
-import { useLocalStorageState } from '../../composables/useLocalStorageState';
+import { filterCreateRoomCandidates } from '../../composables/useCreateRoomForm';
+import {
+  filterAndSortRooms,
+  filterOnboardAgents,
+  useShowAgentChatsPreference,
+} from '../../composables/useRoomListFilter';
 import { useTeamAgents, useTeamRooms } from '../../realtime/selectors';
 import { loadTeamRooms } from '../../realtime/runtimeActions';
-import { sortRoomsForSidebar } from '../../realtime/roomOrdering';
 import { displayName } from '../../utils';
-import { matchesRoomQuery } from '../../utils/roomDisplay';
 import { teams } from '../../teamStore';
 import type { RoomState } from '../../types';
-
-/**
- * 「隐藏 Agent 间对话」开关（#513，对齐 PC）。
- *
- * 三处刻意与 PC **同源**，而不是各写一套：
- * 1. **存储键**：`console-show-agent-chats`，与 `ConsoleSidebarPanel.vue` 是同一个 localStorage 项
- *    （PC 的开关就是纯本地存储，没有后端字段）⇒ 任一端改过，另一端进入页面即读到同一值；
- *    本单不新增后端字段，也不做「跨设备同步」（PC 本来也没有）。
- * 2. **解析规则**：只有 `'true'` / `'false'` 是可用的落盘值，其它一律当没存过（默认显示）——
- *    与 PC 的 `parse` 逐字一致，避免两端对脏值判定不同。
- * 3. **「全机器人房间」口径**：`!room.agents.includes(-1)`，即成员里没有 `-1`（当前用户）的房间。
- *    PC 的 `ConsoleSidebarPanel.hiddenAgentChatCount` 与 `ConsoleRoomListPanel` 的过滤都用这一条。
- */
-const SHOW_AGENT_CHATS_STORAGE_KEY = 'console-show-agent-chats';
 
 /**
  * 手机端会话列表（#492）。
@@ -49,46 +38,21 @@ const { teamId, ready, error, switchTeam } = useMobileRuntime();
 const rooms = useTeamRooms(teamId);
 const agents = useTeamAgents(teamId);
 
-const orderedRooms = computed<RoomState[]>(() => sortRoomsForSidebar(rooms.value, agents.value));
-
-const showAgentChatsStorage = useLocalStorageState<boolean>(SHOW_AGENT_CHATS_STORAGE_KEY, {
-  parse: (raw) => (raw === 'true' ? true : raw === 'false' ? false : null),
-});
-const showAgentChats = ref(showAgentChatsStorage.read() ?? true);
-
-/** 与 PC 同口径：成员里没有 `-1`（当前用户）的房间 = Agent 之间的对话。 */
-const hiddenAgentChatCount = computed(() => rooms.value.filter((room) => !room.agents.includes(-1)).length);
-
-function toggleAgentChats(): void {
-  showAgentChats.value = !showAgentChats.value;
-  showAgentChatsStorage.write(showAgentChats.value);
-}
-
-/**
- * 开关过滤与搜索是**两级**：先按「是否隐藏 Agent 间对话」筛，再按关键词筛。
- * 顺序不能反——搜索的「无匹配」提示只该在用户输了关键词时出现，而「全被隐藏」是开关态的结果。
- */
-const agentChatFilteredRooms = computed<RoomState[]>(() =>
-  showAgentChats.value
-    ? orderedRooms.value
-    : orderedRooms.value.filter((room) => room.agents.includes(-1)),
-);
+const {
+  showAgentChats,
+  hiddenAgentChatCount,
+  toggleAgentChats,
+} = useShowAgentChatsPreference(rooms);
 
 const query = ref('');
 const normalizedQuery = computed(() => query.value.trim().toLowerCase());
 
-/**
- * 搜索：**本地过滤房间名**（口径由小马哥定：不加后端接口）。`/rooms/list.json` 已把当前团队
- * 的全部房间放在 store 里，这里只在内存里过一遍 `i18nText(room.i18n, 'room_name')`。
- * 不搜消息正文——那是另一个量级的检索，需要后端接口，另单。
- */
-const visibleRooms = computed<RoomState[]>(() => {
-  const needle = normalizedQuery.value;
-  if (!needle) {
-    return agentChatFilteredRooms.value;
-  }
-  return agentChatFilteredRooms.value.filter((room) => matchesRoomQuery(room, needle));
-});
+const visibleRooms = computed<RoomState[]>(() =>
+  filterAndSortRooms(rooms.value, agents.value, {
+    searchQuery: query.value,
+    showAgentChats: showAgentChats.value,
+  }),
+);
 
 const searching = computed(() => normalizedQuery.value.length > 0);
 
@@ -118,15 +82,10 @@ const { containerRef, distance, armed, refreshing, threshold } = usePullToRefres
   maxPull: 96,
 });
 
-const teamAgents = computed(() => agents.value.filter((agent) => typeof agent.id === 'number' && agent.id > 0));
+const teamAgents = computed(() => filterCreateRoomCandidates(agents.value, { includeOperator: false }));
 
 const activeAgents = computed(() =>
-  agents.value.filter(
-    (agent) =>
-      !agent.special
-      && String(agent.employ_status ?? '').toUpperCase() !== 'OFF_BOARD'
-      && agent.status === 'active',
-  ),
+  filterOnboardAgents(agents.value).filter((agent) => agent.status === 'active'),
 );
 const activeAgentNames = computed(() => activeAgents.value.map((agent) => displayName(agent)));
 
@@ -187,10 +146,10 @@ function rowActive(room: RoomState): boolean {
       <p v-if="!ready && !error" class="mx-hint">{{ t('room.syncing') }}</p>
       <p v-else-if="error" class="mx-hint mx-hint--error">{{ error }}</p>
       <p v-else-if="visibleRooms.length === 0 && searching" class="mx-hint">{{ t('console.noMatchingRooms') }}</p>
-      <p v-else-if="visibleRooms.length === 0 && !showAgentChats" class="mx-hint">
+      <p v-else-if="visibleRooms.length === 0 && !showAgentChats && hiddenAgentChatCount > 0" class="mx-hint">
         {{ t('mobile.agentChatsAllHidden', { count: hiddenAgentChatCount }) }}
       </p>
-      <p v-else-if="orderedRooms.length === 0" class="mx-hint">{{ t('room.noRooms') }}</p>
+      <p v-else-if="rooms.length === 0" class="mx-hint">{{ t('room.noRooms') }}</p>
 
       <ul v-else class="mx-rooms">
         <li v-for="room in visibleRooms" :key="room.room_id">

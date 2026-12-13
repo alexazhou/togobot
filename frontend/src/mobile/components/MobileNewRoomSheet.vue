@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { createTeamRoom } from '../../api';
+import { filterCreateRoomCandidates, useCreateRoomForm } from '../../composables/useCreateRoomForm';
 import { displayName } from '../../utils';
 import type { AgentInfo } from '../../types';
 import MobileBottomSheet from './MobileBottomSheet.vue';
@@ -28,40 +28,28 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const name = ref('');
-const selectedIds = ref<number[]>([]);
-const submitting = ref(false);
-const errorMessage = ref('');
+const candidates = computed(() =>
+  filterCreateRoomCandidates(props.agents, { includeOperator: false }),
+);
 
-const candidates = computed(() => props.agents.filter((agent) => typeof agent.id === 'number' && agent.id > 0));
-const canSubmit = computed(() => props.teamId !== null && name.value.trim().length > 0 && selectedIds.value.length > 0 && !submitting.value);
-
-function toggleMember(agentId: number): void {
-  const index = selectedIds.value.indexOf(agentId);
-  if (index >= 0) {
-    selectedIds.value.splice(index, 1);
-    return;
-  }
-  selectedIds.value.push(agentId);
-}
+const {
+  roomName: name,
+  selectedMemberIds: selectedIds,
+  submitting,
+  errorMessage,
+  canSubmit,
+  toggleMember,
+  submitCreateRoom,
+} = useCreateRoomForm({
+  teamId: () => props.teamId,
+  minMembers: 1,
+  onCreateFailedMessage: () => t('createRoom.createFailed'),
+});
 
 async function submit(): Promise<void> {
-  if (!canSubmit.value || props.teamId === null) {
-    return;
-  }
-  submitting.value = true;
-  errorMessage.value = '';
-  try {
-    const result = await createTeamRoom(props.teamId, {
-      name: name.value.trim(),
-      agent_ids: [...selectedIds.value],
-    });
-    emit('created', result.room_name);
-  } catch (error) {
-    errorMessage.value = t('createRoom.createFailed');
-    console.error('[mobile][new-room] create failed', error);
-  } finally {
-    submitting.value = false;
+  const createdName = await submitCreateRoom();
+  if (createdName !== null) {
+    emit('created', createdName);
   }
 }
 </script>
@@ -74,6 +62,7 @@ async function submit(): Promise<void> {
           v-model="name"
           class="mx-sheet__input"
           type="text"
+          maxlength="64"
           :placeholder="t('createRoom.namePlaceholder')"
           autocomplete="off"
           enterkeyhint="done"
