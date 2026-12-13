@@ -121,9 +121,13 @@ def _subtree_height(root_id: int, tree: dict[int, GtTaskFolder]) -> int:
     return height(int(root_id), frozenset())
 
 
-def _normalize_name(raw: str) -> str:
-    """名称归一：去首尾空白。空名直接拒绝（前端行内输入留空回车不该建出无名目录）。"""
-    name = (raw or "").strip()
+def _normalize_name(raw: object) -> str:
+    """名称归一：去首尾空白。空名 / 非字符串一律拒绝。
+
+    非字符串（典型：JSON 里传了 `null`）**不做 `str()` 兜底** —— `str(None)` 会变成
+    `"None"` 这种真名字落库，比直接报错难查得多。
+    """
+    name = raw.strip() if isinstance(raw, str) else ""
     if not name:
         raise TogoException("目录名称不能为空", error_code="folder_name_empty")
     return name
@@ -248,7 +252,7 @@ async def modify_folder(
     only: list = []
 
     if name is not UNSET:
-        folder_name = _normalize_name(str(name))
+        folder_name = _normalize_name(name)
         target_parent = folder.parent_id
         _ensure_name_free(
             tree,

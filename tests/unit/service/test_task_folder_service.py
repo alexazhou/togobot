@@ -207,6 +207,23 @@ async def test_empty_name_is_rejected(tree):
 
 
 @pytest.mark.asyncio
+async def test_modify_folder_rejects_non_string_name(tree):
+    """改名传 `null`：按空名拒绝，**不做 `str()` 兜底**。
+
+    若不拒绝，`str(None)` 会得到 `"None"` 这个「看起来正常」的名字落库 —— 前端
+    `modify.json` 的 body 是 `{name?, parent_id?}`，漏传字段与显式 `null` 在 JSON 里
+    无法区分，兜底只会把「少给」静默变成「改名叫 None」。
+    """
+    with pytest.raises(TogoException) as exc:
+        await taskFolderService.modify_folder(TEAM_ID, tree.A, name=None)
+
+    assert exc.value.error_code == "folder_name_empty"
+    folders = await taskFolderService.list_folders(TEAM_ID)
+    names = {folder["id"]: folder["name"] for folder in folders["folders"]}
+    assert names[tree.A] == "A", "拒绝后不得留下任何改名痕迹（尤其是不能变成 \"None\"）"
+
+
+@pytest.mark.asyncio
 async def test_create_under_foreign_team_parent_is_rejected(tree):
     """父目录属于别的团队：按「父目录不存在」处理（不泄露存在性）。"""
     with pytest.raises(TogoException) as exc:
