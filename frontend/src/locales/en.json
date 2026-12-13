@@ -1339,6 +1339,11 @@
       "title": "Model service",
       "configured": "Configured ({model})",
       "notConfigured": "Not configured"
+    },
+    "deviceSwitch": {
+      "toMobile": "Switch to mobile",
+      "toPc": "Switch to desktop",
+      "currentMobile": "Mobile now"
     }
   },
   "teamCreate": {

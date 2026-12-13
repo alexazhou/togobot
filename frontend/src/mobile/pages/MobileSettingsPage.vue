@@ -780,6 +780,16 @@ onMounted(async () => {
             :value-tone="versionFailed ? 'danger' : 'muted'"
             :interactive="false"
           />
+          <!-- #543 手动设备切换（方案 §4.2）：必须是**普通 `<a>` 整页导航**——点击后由后端
+               `/?view=pc` 写 `tg_view` Cookie 再 302 回干净 `/`。这样 PWA standalone（无地址栏）
+               里也能用，且不依赖任何客户端脚本。 -->
+          <SettingsRow
+            href="/?view=pc"
+            icon="system"
+            tone="gray"
+            :label="t('settings.deviceSwitch.toPc')"
+            :value="t('settings.deviceSwitch.currentMobile')"
+          />
         </SettingsSection>
       </template>
     </div>
