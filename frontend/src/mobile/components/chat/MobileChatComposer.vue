@@ -172,7 +172,9 @@ function submit(): void {
   }
   emit('submit');
   void syncHeight();
-}function onKeydown(event: KeyboardEvent): void {
+}
+
+function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter' || event.shiftKey) {
     return;
   }
