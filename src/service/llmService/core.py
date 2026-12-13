@@ -25,6 +25,11 @@ s_status = ServiceStatusInfo(name="llmService")
 
 _INFER_RETRY_DELAYS_SECONDS = (2, 4, 8, 16, 32, 32, 32)
 
+#: 「没配模型」时实际使用的槽位（#549）：`agents.model` 为空 → 推理走 `default_models.primary`。
+#: 统计侧（`service/tokenUsageService.py`）要复现同一条默认规则来推算历史行的模型，
+#: 所以默认值只在这里定义一份，那边直接引用——两处各写一份字面量迟早会漂移。
+DEFAULT_MODEL_SLOT = "primary@system"
+
 # 主模型不支持视觉且图片无 caption 时插入的说明文案（每张图一条）
 VISION_UNAVAILABLE_PROMPT = "你收到了一条图片消息，但当前配置的模型不支持视觉（图片识别），因此无法读取图片内容。请忽略该图片，并告知操作者当前模型无法处理图片，或建议配置视觉模型后再重试。"
 
@@ -108,7 +113,7 @@ def resolve_model(model_name: str | None) -> tuple[LlmProviderConfig, LlmModelCo
     setting = configUtil.get_app_config().setting
 
     if model_name is None or model_name == "":
-        model_name = "primary@system"
+        model_name = DEFAULT_MODEL_SLOT
 
     # 格式校验
     if "@" not in model_name:

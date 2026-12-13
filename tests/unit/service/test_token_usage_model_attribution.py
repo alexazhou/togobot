@@ -33,6 +33,7 @@ from service.tokenUsageService import (
     UsageRow,
     aggregate_token_usage,
     model_status_for,
+    parse_usage_tokens,
 )
 
 SLOT_TO_PRECISE = {
@@ -183,15 +184,80 @@ def test_deleted_agent_without_model_is_unattributable():
     assert item["label"].startswith("不可归属")
 
 
-def test_live_agent_without_configured_model_is_also_unattributable():
-    """agent 还在、但没配模型（`agents.model` 为空）：同样无从归属，不是「某个模型」。"""
+def test_live_agent_without_configured_model_falls_back_to_primary_inferred():
+    """成员还在、但没配模型（`agents.model` 为空）：按 `resolve_model("")` 的默认规则归到
+    primary 指向的具体模型，**只能标推算**（#549）。
+
+    判据要卡住两件事：
+    1. 不许再落 `__unattributable__`（当前库 0 行孤儿，那格本来就是错标）；
+    2. 不许标成 `exact`——当年 primary 指向谁没有记录，是推算的推算。
+    """
     rows = [_row(agent=_agent(model=""), usage='{"total_tokens": 4}')]
+    by_key = _by_key(_aggregate(rows, resolver=ModelKeyResolver(slot_lookup=_lookup)))
+
+    assert set(by_key) == {"deepseek-v4.1-flash@aigateway"}, by_key
+    item = by_key["deepseek-v4.1-flash@aigateway"]
+    assert item["total_tokens"] == 4
+    assert item["status"] == MODEL_STATUS_INFERRED
+    assert item["legacy_count"] == 1
+
+
+def test_live_agent_without_model_merges_into_primary_agents_bucket():
+    """空 model 与显式 `primary@system` 是同一批「落在 primary」的行：必须合成一格。"""
+    rows = [
+        _row(agent=_agent(1, model="primary@system"), usage='{"total_tokens": 10}', seq=1),
+        _row(agent=_agent(2, model=""), usage='{"total_tokens": 6}', seq=2),
+    ]
+    items = _aggregate(rows, resolver=ModelKeyResolver(slot_lookup=_lookup))["items"]
+
+    assert len(items) == 1, items
+    assert items[0]["key"] == "deepseek-v4.1-flash@aigateway"
+    assert items[0]["count"] == 2
+    assert items[0]["legacy_count"] == 2
+    assert items[0]["status"] == MODEL_STATUS_INFERRED
+
+
+def test_live_agent_without_model_and_unreadable_config_is_unresolved():
+    """空 model 落到默认槽位后同样可能解析不出来：这时标「无法解析」，不许退回不可归属。"""
+    rows = [_row(agent=_agent(model=""), usage='{"total_tokens": 4}')]
+    by_key = _by_key(_aggregate(rows))  # 默认解析器：无配置可读
+
+    assert set(by_key) == {f"{UNRESOLVED_MODEL_PREFIX}primary@system"}, by_key
+    assert by_key[f"{UNRESOLVED_MODEL_PREFIX}primary@system"]["status"] == MODEL_STATUS_UNRESOLVED
+    assert by_key[f"{UNRESOLVED_MODEL_PREFIX}primary@system"]["total_tokens"] == 4
+
+
+@pytest.mark.parametrize("empty_model", ["", "   "], ids=["empty", "blank"])
+def test_blank_usage_model_is_normalized_to_none_at_parse_layer(empty_model):
+    """行内 `usage.model` 是空串/空白 = 「没记下模型」，必须在解析层就归一成 `None`。
+
+    这条卡的是**解析层**：若哪天有人把 `parse_usage_tokens` 的 `strip` 归一去掉，
+    空串会一路带着「不是 None」的身份走到 `legacy_count` 判定里 ⇒ 既宣称没有精确模型、
+    又标 `exact`（两个信号打架）。所以断言落点必须在 `ParsedUsage.model` 与最终 `status` 两处。
+    """
+    parsed, skip_reason = parse_usage_tokens(f'{{"total_tokens": 8, "model": "{empty_model}"}}')
+    assert skip_reason is None
+    assert parsed is not None and parsed.model is None
+
+    rows = [_row(agent=_agent(model="primary@system"), usage=f'{{"total_tokens": 8, "model": "{empty_model}"}}')]
     item = _by_key(_aggregate(rows, resolver=ModelKeyResolver(slot_lookup=_lookup)))[
-        UNATTRIBUTABLE_MODEL_KEY
+        "deepseek-v4.1-flash@aigateway"
     ]
 
-    assert item["status"] == MODEL_STATUS_UNATTRIBUTABLE
-    assert item["total_tokens"] == 4
+    assert item["status"] == MODEL_STATUS_INFERRED
+    assert item["legacy_count"] == 1
+
+
+def test_no_empty_shell_bucket_when_all_rows_are_attributable():
+    """归并后「不可归属」桶若一条行都没有，就不许出现 0 token 的空壳格（#549 第 3 条）。"""
+    rows = [
+        _row(agent=_agent(1, model=""), usage='{"total_tokens": 4}', seq=1),
+        _row(agent=_agent(2, model="primary@system"), usage='{"total_tokens": 6}', seq=2),
+    ]
+    result = _aggregate(rows, resolver=ModelKeyResolver(slot_lookup=_lookup))
+
+    assert UNATTRIBUTABLE_MODEL_KEY not in _by_key(result), result["items"]
+    assert all(item["count"] > 0 for item in result["items"]), result["items"]
 
 
 # ---------------------------------------------------------------------------
