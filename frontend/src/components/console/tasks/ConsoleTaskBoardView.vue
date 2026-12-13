@@ -128,9 +128,14 @@ const systemCounts = computed<{ all: number | null; unfiled: number | null }>(()
   return { all: fallback.all, unfiled: fallback.unfiled };
 });
 
-const systemCountsDegraded = computed(() => (
-  systemCountsSource.value === 'fallback' && hasLoaded.value
-));
+/**
+ * 数字是不是「客户端估算」。
+ *
+ * 判据是**来源**而不是「值看起来对不对」：只有 `counts.json` 的顶层 all/unfiled 真的给到了
+ * （`systemCountsSource === 'server'`）才算服务端口径；请求失败（`unknown`）与后端没给字段
+ * （`fallback`）都只能拿已加载任务自算，必须标注，否则就是拿估算冒充全量。
+ */
+const systemCountsDegraded = computed(() => systemCountsSource.value !== 'server');
 
 const selectedTask = computed<AgentTask | null>(() => (
   selectedTaskId.value === null
