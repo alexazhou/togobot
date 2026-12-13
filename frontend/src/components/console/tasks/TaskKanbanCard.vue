@@ -1,0 +1,307 @@
+<script setup lang="ts">
+/**
+ * #558 T7：看板卡片。
+ *
+ * 视觉语言整体沿用 `AgentTaskCard.vue` 的 token 与徽标配色（step3 §3.3「复用说明」），
+ * 只按看板列宽重排：标题 2 行截断 + 右上优先级、元信息行（#id / 处理人 / 验收人）、
+ * 细分状态徽标、父子角标（主任务 `子任务 2/3`，子任务 `父 #120`）。
+ *
+ * 拖拽：`draggable` 只写 `dataTransfer`，**不在这里发请求**——落点（T6 侧边栏）
+ * 负责 emit，容器组件负责调 API（分层：卡片只做展示 + 交互表达）。
+ */
+import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
+import type { AgentTask } from '../../../types';
+import type { ChildProgress } from '../../../utils/taskBoard';
+
+const props = withDefaults(defineProps<{
+  task: AgentTask;
+  /** agent_id → 显示名（容器统一查 store，卡片不碰 store）。 */
+  agentLabels: Record<number, string>;
+  /** 主任务的子任务进度（没有子任务时传 null/undefined，不显示角标）。 */
+  childProgress?: ChildProgress | null;
+  /** 「检查中」列突出当前验收人（step1 §4.4）。 */
+  emphasizeReviewer?: boolean;
+}>(), {
+  childProgress: null,
+  emphasizeReviewer: false,
+});
+
+const emit = defineEmits<{
+  open: [task: AgentTask];
+}>();
+
+const { t } = useI18n();
+
+const isDone = computed(() => props.task.status === 'DONE');
+const isCancelled = computed(() => props.task.status === 'CANCELLED');
+
+const assigneeLabel = computed(() => props.agentLabels[props.task.assignee_id] ?? `#${props.task.assignee_id}`);
+
+/** 当前持棒人（进行中/检查中时通常就是正在干活的人）。 */
+const currentOwnerLabel = computed(() => {
+  const ownerId = props.task.current_owner_id;
+  if (ownerId === null || ownerId === undefined) {
+    return '';
+  }
+  return props.agentLabels[ownerId] ?? `#${ownerId}`;
+});
+
+const reviewerLabel = computed(() => {
+  const reviewerId = props.task.reviewer_id;
+  if (reviewerId === null || reviewerId === undefined) {
+    return '';
+  }
+  return props.agentLabels[reviewerId] ?? `#${reviewerId}`;
+});
+
+/** 父任务卡片上的「子任务 done/total」角标；已取消子任务不进分母（口径见 taskBoard.ts）。 */
+const childBadge = computed(() => {
+  const progress = props.childProgress;
+  if (!progress || progress.total <= 0) {
+    return '';
+  }
+  return t('taskBoard.card.childProgress', { done: progress.done, total: progress.total });
+});
+
+function handleOpen(): void {
+  emit('open', props.task);
+}
+
+function handleDragStart(event: DragEvent): void {
+  if (!event.dataTransfer) {
+    return;
+  }
+  // 落点（T6 目录树）按 text/plain 里的任务 id 归类，见接口冻结清单 §6。
+  event.dataTransfer.setData('text/plain', String(props.task.id));
+  event.dataTransfer.effectAllowed = 'move';
+}
+</script>
+
+<template>
+  <article
+    class="task-kanban-card"
+    :class="{ 'is-cancelled': isCancelled, 'is-done': isDone }"
+    :data-task-id="task.id"
+    :data-status="task.status"
+    role="button"
+    tabindex="0"
+    draggable="true"
+    :title="task.title"
+    @click="handleOpen"
+    @keydown.enter.prevent="handleOpen"
+    @keydown.space.prevent="handleOpen"
+    @dragstart="handleDragStart"
+  >
+    <div class="task-kanban-card__head">
+      <span v-if="isDone" class="task-kanban-card__check" aria-hidden="true">✓</span>
+      <h5 class="task-kanban-card__title" :class="{ 'is-cancelled': isCancelled }">
+        {{ task.title || t('common.unknown') }}
+      </h5>
+      <span class="task-kanban-card__priority" :data-priority="task.priority">
+        {{ t(`taskBoard.priority.${task.priority}`) }}
+      </span>
+    </div>
+
+    <div class="task-kanban-card__meta">
+      <span class="task-kanban-card__id">#{{ task.id }}</span>
+      <span class="task-kanban-card__owner">{{ t('taskBoard.card.assignee', { name: assigneeLabel }) }}</span>
+      <span v-if="currentOwnerLabel && currentOwnerLabel !== assigneeLabel" class="task-kanban-card__current">
+        {{ t('taskBoard.card.current', { name: currentOwnerLabel }) }}
+      </span>
+      <span
+        v-if="reviewerLabel"
+        class="task-kanban-card__reviewer"
+        :class="{ 'is-emphasized': emphasizeReviewer }"
+      >{{ t('taskBoard.card.reviewer', { name: reviewerLabel }) }}</span>
+    </div>
+
+    <div class="task-kanban-card__foot">
+      <span class="task-kanban-card__status" :data-status="task.status">
+        {{ t('agent.taskStatus.' + task.status) }}
+      </span>
+      <span v-if="childBadge" class="task-kanban-card__relation" data-testid="card-child-progress">
+        {{ childBadge }}
+      </span>
+      <span
+        v-else-if="task.parent_id !== null"
+        class="task-kanban-card__relation"
+        data-testid="card-parent-ref"
+      >{{ t('taskBoard.card.parentTask', { id: task.parent_id }) }}</span>
+    </div>
+  </article>
+</template>
+
+<style scoped>
+.task-kanban-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 9px;
+  border: 1px solid color-mix(in srgb, var(--panel-border) 82%, white 18%);
+  border-radius: 12px;
+  background: var(--surface-panel-muted);
+  cursor: grab;
+  transition:
+    border-color 160ms ease,
+    background 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.task-kanban-card:hover,
+.task-kanban-card:focus-visible {
+  border-color: var(--room-card-border-active);
+  background: var(--interactive-selected);
+  outline: none;
+}
+
+.task-kanban-card:active {
+  cursor: grabbing;
+}
+
+.task-kanban-card.is-cancelled {
+  opacity: 0.82;
+}
+
+.task-kanban-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.task-kanban-card__check {
+  flex: 0 0 auto;
+  color: var(--good);
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 800;
+}
+
+.task-kanban-card__title {
+  margin: 0;
+  min-width: 0;
+  flex: 1;
+  color: var(--text-strong);
+  font-size: 0.85rem;
+  line-height: 1.35;
+  font-weight: 600;
+  /* 最多 2 行截断：`-webkit-line-clamp` 在不支持的环境退化成单行 ellipsis，不会破坏布局 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.task-kanban-card__title.is-cancelled {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: color-mix(in srgb, var(--text-secondary) 82%, transparent);
+  color: var(--text-secondary);
+}
+
+.task-kanban-card__priority {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
+  border-radius: 6px;
+  background: var(--surface-pill);
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.task-kanban-card__priority[data-priority='HIGH'] {
+  border-color: color-mix(in srgb, var(--danger) 26%, var(--panel-border) 74%);
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface-pill) 90%);
+  color: var(--danger);
+}
+
+.task-kanban-card__priority[data-priority='NORMAL'] {
+  border-color: color-mix(in srgb, var(--good) 24%, var(--panel-border) 76%);
+  background: color-mix(in srgb, var(--good) 10%, var(--surface-pill) 90%);
+  color: var(--good);
+}
+
+.task-kanban-card__priority[data-priority='LOW'] {
+  border-color: color-mix(in srgb, var(--text-secondary) 18%, var(--panel-border) 82%);
+  background: color-mix(in srgb, var(--text-secondary) 7%, var(--surface-pill) 93%);
+  color: var(--text-secondary);
+}
+
+.task-kanban-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1.4;
+}
+
+.task-kanban-card__id {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.task-kanban-card__reviewer.is-emphasized {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.task-kanban-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.task-kanban-card__status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 17px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
+  border-radius: 6px;
+  background: var(--surface-pill);
+  color: var(--text-secondary);
+  font-size: 0.67rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.task-kanban-card__status[data-status='IN_PROGRESS'] {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--panel-border) 70%);
+  color: var(--accent);
+}
+
+.task-kanban-card__status[data-status='ON_HOLD'] {
+  border-color: color-mix(in srgb, var(--warn) 32%, var(--panel-border) 68%);
+  color: var(--warn);
+}
+
+.task-kanban-card__status[data-status='WAIT_REVIEW'],
+.task-kanban-card__status[data-status='REVIEWING'] {
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--panel-border) 78%);
+  color: var(--text-strong);
+}
+
+.task-kanban-card__status[data-status='DONE'] {
+  border-color: color-mix(in srgb, var(--good) 26%, var(--panel-border) 74%);
+  color: var(--good);
+}
+
+.task-kanban-card__status[data-status='CANCELLED'] {
+  border-color: color-mix(in srgb, var(--text-secondary) 20%, var(--panel-border) 80%);
+  color: var(--text-secondary);
+}
+
+.task-kanban-card__relation {
+  color: var(--muted);
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+</style>

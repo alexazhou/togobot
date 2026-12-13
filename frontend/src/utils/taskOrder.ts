@@ -7,7 +7,7 @@ import type { AgentTask } from '../types';
  * ISO 串；把空格换成 `T` 后再交给 `Date.parse`，解析不出来时按 0 处理
  * （缺失时间戳的任务排在最后，而不是让比较函数返回 NaN 导致顺序随机）。
  */
-function taskTimeValue(value: string | null | undefined): number {
+export function taskTimeValue(value: string | null | undefined): number {
   if (!value) {
     return 0;
   }

@@ -553,6 +553,7 @@ function createTask(overrides: Partial<AgentTask> & Pick<AgentTask, 'id'>): Agen
     status: overrides.status ?? 'TODO',
     priority: overrides.priority ?? 'NORMAL',
     parent_id: null,
+    folder_id: null,
     depends_on: [],
     room_id: null,
     created_at: null,

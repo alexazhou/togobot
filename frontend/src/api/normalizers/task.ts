@@ -153,6 +153,10 @@ export function normalizeAgentTask(task: RawAgentTask): AgentTask {
     status: normalizeAgentTaskStatus(task.status),
     priority: normalizeAgentTaskPriority(task.priority),
     parent_id: typeof task.parent_id === 'number' ? task.parent_id : null,
+    // #558：目录归属随任务一起透传；缺省/null 都落成 null（=「未归类」）。
+    folder_id: typeof task.folder_id === 'number' && Number.isFinite(task.folder_id)
+      ? task.folder_id
+      : null,
     depends_on: Array.isArray(task.depends_on)
       ? task.depends_on
         .map((item) => Number(item))

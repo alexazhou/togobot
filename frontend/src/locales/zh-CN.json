@@ -1413,5 +1413,88 @@
     "releaseToRefresh": "松开刷新",
     "refreshing": "正在刷新…",
     "refreshed": "已刷新"
+  },
+  "taskBoard": {
+    "column": {
+      "todo": "待开始",
+      "inProgress": "进行中",
+      "review": "检查中",
+      "done": "已完成",
+      "cancelled": "已取消"
+    },
+    "emptyColumn": {
+      "todo": "暂无待开始任务",
+      "inProgress": "暂无进行中任务",
+      "review": "暂无检查中任务",
+      "done": "暂无已完成任务",
+      "cancelled": "暂无已取消任务"
+    },
+    "priority": {
+      "HIGH": "高",
+      "NORMAL": "普通",
+      "LOW": "低"
+    },
+    "priorityFilterAll": "全部优先级",
+    "priorityFilterLabel": "优先级筛选",
+    "memberFilterAll": "全部成员",
+    "memberFilterLabel": "成员筛选",
+    "showCancelled": "显示已取消",
+    "searchPlaceholder": "搜索标题或 #编号",
+    "summary": "共 {total} 个 · 未完成 {active} 个",
+    "loadMore": "加载更多（还有 {count} 条）",
+    "crumbsLabel": "目录路径",
+    "card": {
+      "assignee": "处理人：{name}",
+      "current": "当前：{name}",
+      "reviewer": "验收：{name}",
+      "parentTask": "父 #{id}",
+      "childProgress": "子任务 {done}/{total}"
+    },
+    "detail": {
+      "folderLabel": "所属目录"
+    },
+    "viewTitle": "任务看板",
+    "folderDrawer": "目录",
+    "foldersLoadFailed": "任务目录加载失败。"
+  },
+  "taskFolder": {
+    "allTasks": "全部任务",
+    "unfiled": "未归类",
+    "title": "任务目录",
+    "newFolder": "新建目录",
+    "newSubfolder": "新建子目录",
+    "rename": "重命名",
+    "moveTo": "移动到…",
+    "delete": "删除",
+    "create": "创建",
+    "cancel": "取消",
+    "toggle": "展开或折叠",
+    "namePlaceholder": "目录名称",
+    "emptyFolders": "还没有自定义目录，点右上角 ＋ 新建",
+    "deleteConfirmTitle": "删除目录",
+    "deleteConfirmOk": "确认删除",
+    "deleteConfirmBody": "删除「{name}」将一并永久删除 {folders} 个子目录与 {tasks} 条任务，且无法恢复。",
+    "deleteConfirmBodyUnknown": "删除「{name}」将一并永久删除其下全部子目录与任务（数字暂不可用），且无法恢复。",
+    "moveToRoot": "根级",
+    "countUnavailable": "数字暂不可用",
+    "countEstimated": "按已加载任务估算（服务端未提供总数）",
+    "errorNameEmpty": "目录名称不能为空",
+    "errorDepthExceeded": "目录最多 {count} 层",
+    "errorNameConflict": "同级目录下已有同名目录",
+    "errorFolderNotFound": "目录不存在，请刷新后重试",
+    "errors": {
+      "createFailed": "新建目录失败，请稍后重试",
+      "renameFailed": "重命名目录失败，请稍后重试",
+      "moveFailed": "移动目录失败，请稍后重试",
+      "deleteFailed": "删除目录失败，请稍后重试",
+      "moveTaskFailed": "任务归类失败，请稍后重试",
+      "nameConflict": "同级目录下已有同名目录",
+      "nameEmpty": "目录名称不能为空",
+      "depthExceeded": "目录层级超过上限（最多 4 层）",
+      "cycle": "不能把目录移动到它自己或它的子目录下",
+      "folderNotFound": "目录已不存在，已为你刷新列表",
+      "taskNotFound": "任务已不存在，已为你刷新列表",
+      "forbidden": "没有权限操作该目录"
+    }
   }
 }

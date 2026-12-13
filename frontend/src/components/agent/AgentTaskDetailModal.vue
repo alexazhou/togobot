@@ -11,8 +11,9 @@ import {
 } from '../../realtime/runtimeStore';
 import { subscribeRealtimeEvents } from '../../realtime/wsClient';
 import { connectionState } from '../../appUiState';
-import type { AgentTask, AgentTaskDependencySummary, AgentTaskStatus } from '../../types';
+import type { AgentTask, AgentTaskDependencySummary, AgentTaskStatus, TaskFolder } from '../../types';
 import { formatBackendDateTime } from '../../utils';
+import { buildFolderForest } from '../../utils/taskBoard';
 import AgentTaskEventTimeline from './AgentTaskEventTimeline.vue';
 import AgentTaskWorkflowGraph from './AgentTaskWorkflowGraph.vue';
 import MarkdownContent from '../ui/MarkdownContent.vue';
@@ -29,10 +30,19 @@ const props = defineProps<{
   roomLabel: string;
   /** 时间线 actor 的展示名解析。 */
   actorLabel: (id: number) => string;
+  /**
+   * #558：可选的任务目录列表（平铺）。
+   *
+   * 只有看板容器会传；其它入口（Agent 侧栏任务面板、旧任务视图）不传，
+   * 弹窗行为与改前完全一致 —— 目录选择器只在有目录数据时出现。
+   */
+  folders?: TaskFolder[];
 }>();
 
 const emit = defineEmits<{
   close: [];
+  /** #558：用户在选择器里改了所属目录（null = 移到「未归类」）。由容器发请求。 */
+  'change-folder': [folderId: number | null];
 }>();
 
 const { t } = useI18n();
@@ -60,6 +70,45 @@ const roomDetailLabel = computed(() => {
   const roomId = view.value?.room_id;
   return typeof roomId === 'number' && roomId > 0 ? `#${roomId}` : t('common.none');
 });
+/**
+ * #558：目录下拉选项 —— 用 `buildFolderForest` 组树后按前序展开，
+ * 层级靠全角空格缩进（`<option>` 里无法用 CSS 缩进）。
+ */
+const folderOptions = computed<Array<{ id: number; label: string }>>(() => {
+  const rows: Array<{ id: number; label: string }> = [];
+  const walk = (nodes: ReturnType<typeof buildFolderForest>): void => {
+    for (const node of nodes) {
+      rows.push({ id: node.folder.id, label: `${'\u3000'.repeat(node.depth)}${node.folder.name}` });
+      walk(node.children);
+    }
+  };
+  walk(buildFolderForest(props.folders ?? []));
+  return rows;
+});
+
+/** 当前任务所属目录名；未归类或目录已不存在时显示「未归类」。 */
+const currentFolderLabel = computed(() => {
+  const folderId = view.value?.folder_id ?? null;
+  if (folderId === null) {
+    return t('taskFolder.unfiled');
+  }
+  const hit = (props.folders ?? []).find((folder) => folder.id === folderId);
+  return hit ? hit.name : t('taskFolder.unfiled');
+});
+
+const selectedFolderValue = computed(() => {
+  const folderId = view.value?.folder_id ?? null;
+  if (folderId === null) {
+    return '';
+  }
+  return (props.folders ?? []).some((folder) => folder.id === folderId) ? String(folderId) : '';
+});
+
+function handleFolderChange(event: Event): void {
+  const raw = (event.target as HTMLSelectElement).value;
+  emit('change-folder', raw === '' ? null : Number(raw));
+}
+
 const dependencies = computed<AgentTaskDependencySummary[]>(() => view.value?.depends_on_details ?? []);
 /** 依赖列表的展示行：编号 + 标题 + 状态压成一行，供模板逐行渲染。 */
 const dependencyRows = computed(() =>
@@ -273,6 +322,26 @@ function requestClose(): void {
         <div>
           <dt>{{ t('agent.taskRoomLabel') }}</dt>
           <dd>{{ roomDetailLabel }}</dd>
+        </div>
+        <div v-if="(folders ?? []).length > 0">
+          <dt>{{ t('taskBoard.detail.folderLabel') }}</dt>
+          <dd>
+            <select
+              class="task-detail-modal__folder-select"
+              :value="selectedFolderValue"
+              :aria-label="t('taskBoard.detail.folderLabel')"
+              data-testid="task-detail-folder-select"
+              @change="handleFolderChange"
+            >
+              <option value="">{{ t('taskFolder.unfiled') }}</option>
+              <option v-for="option in folderOptions" :key="option.id" :value="String(option.id)">
+                {{ option.label }}
+              </option>
+            </select>
+            <span class="task-detail-modal__folder-current" data-testid="task-detail-folder-current">
+              {{ currentFolderLabel }}
+            </span>
+          </dd>
         </div>
       </dl>
 
@@ -652,5 +721,22 @@ function requestClose(): void {
   .task-detail-modal__grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* #558：详情弹窗里的「所属目录」选择器（只在容器传了 folders 时出现）。 */
+.task-detail-modal__folder-select {
+  padding: 4px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--surface-pill);
+  color: var(--text-strong);
+  font-size: 0.78rem;
+  max-width: 100%;
+}
+
+.task-detail-modal__folder-current {
+  margin-left: 8px;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
 }
 </style>
