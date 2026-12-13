@@ -70,6 +70,21 @@ function declarationsOf(css: string, selector: string): string {
     .join('\n');
 }
 
+/**
+ * #556：`.room-pin-mark` 宽度的**解析值** —— `var(--room-pin-mark-w)` 这类引用会回到
+ * `.room-pin-cluster` 上的变量定义。只看字面量会被「12px 还写在别处」骗过，
+ * 判据必须跟到最终数值。
+ */
+function markWidthOf(markBody: string): string | undefined {
+  const declared = /width:\s*([^;]+);/.exec(markBody)?.[1]?.trim();
+  const ref = declared?.match(/^var\((--[a-z0-9-]+)\)$/i)?.[1];
+  if (!ref) {
+    return declared;
+  }
+  const clusterBody = declarationsOf(SECTION_CSS, '.room-pin-cluster');
+  return new RegExp(`${ref}\\s*:\\s*([^;]+);`).exec(clusterBody)?.[1]?.trim();
+}
+
 const SECTION_CSS = styleBlockOf(SECTION_FILE);
 
 /**
@@ -126,7 +141,10 @@ describe('#555 图钉图标独立文件：静态口径', () => {
 
   it('容器按图形收起：#555 之后 mark 不再是 16px 宽（图形墨迹 9px + 少量余量）', () => {
     const mark = declarationsOf(SECTION_CSS, '.room-pin-mark');
-    expect(mark).toMatch(/width:\s*12px/);
+    // #556：宽度改由 `--room-pin-mark-w` 单一来源给出（hover 时的兜底命中面读同一个变量，
+    // 免得「图钉改了尺寸、热区没跟着改」）。判据强度不变：解析成具体值必须仍是 12px，
+    // 16px「盒子画大了」照样不许回来。
+    expect(markWidthOf(mark), 'mark 宽度必须解析为 12px（#555 定下的盒宽）').toBe('12px');
     expect(mark, '16px 的"盒子画大了"是 #555 要修的缺陷，不许回来').not.toMatch(/width:\s*16px/);
     // 垂直居中仍是 18px 盒承担（收窄宽度不影响行内垂直对齐）
     expect(mark).toMatch(/height:\s*18px/);

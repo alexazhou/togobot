@@ -955,12 +955,16 @@ function handleMovePin(room: RoomState, delta: number): void {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
+  /* #556：抬到兜底命中面之上 —— 收起态鼠标命中的仍是图钉本体（title 提示照旧），
+     hover 后本元素被 display:none 时才由 cluster::before 接管命中，见下方规则。 */
+  position: relative;
+  z-index: 1;
   /* #555：容器按实际图形收。原 16px 宽里有约 2.5px/边的纯空气——
      内部 svg 只有 12×12，path 在 24 网格里只占 x≈6–19 / y≈2–20，
      转 45° 后视觉外接约 11px 见方。现在盒宽 = svg 盒宽（12px），
      盒内不再留"比图形大一圈"的空白；高度 18 保留，它承担垂直居中对齐
      （`align-items: center` + `translateY(1px)`），不是"画大"。 */
-  width: 12px;
+  width: var(--room-pin-mark-w);
   height: 18px;
   color: var(--text-secondary);
   transform: translateY(1px);
@@ -1009,12 +1013,38 @@ function handleMovePin(room: RoomState, delta: number): void {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  height: 20px;
+  /* #556：收起态图钉盒宽 / cluster 高各只有一处定义 —— 图钉本体、兜底命中面（::before）
+     与命中面契约测试都读这两个变量，避免「改了图钉尺寸却忘改热区」各写一份漂移。 */
+  --room-pin-mark-w: 12px;
+  --room-pin-cluster-h: 20px;
+  height: var(--room-pin-cluster-h);
   /* #555：3px = 2px（原间距）+ 1px（容器收窄后图形随之左移的补偿）。
      目标是「星标墨迹 → 图钉墨迹」与「名字墨迹 → 星标墨迹」同为 7px（墨迹口径，实测见交付报告）。 */
   margin-left: 3px;
   border-radius: 6px;
   outline: none;
+}
+
+/* #556：hover 抖动的根因与修法。
+ *
+ * 现象：鼠标停在图钉**右半边**（> 8px 处）时「上移 / 下移」永远长不出来。
+ * 成因：hover 后收起态图钉 `.room-pin-mark` 被 `display: none`，cluster 的收缩到只剩
+ * `.room-pin-actions` 的 `max-width`（0 → 64px 线性过渡）。光标若距 cluster 左边界 >8px，
+ * 展开条还没长到光标处，cluster 的命中区就先容不下光标 ⇒ hover 丢失 ⇒ 图钉重现 ⇒ 死循环。
+ *
+ * 修法：给 cluster 一块**与收起态图钉同尺寸、透明、不参与视觉**的兜底命中面。
+ * 它只在「图钉已消失、展开条还没长过来」这段窗口里承担命中，让 hover 不再中断；
+ * 图钉本身抬到它上面（z-index: 1），所以工具提示与点击落点都不变。
+ * 尺寸取 `--room-pin-mark-w` × `--room-pin-cluster-h`（= 收起态图钉盒宽 × cluster 高，#555 定下的盒宽），
+ * 与图钉本体同一个变量源，不各写一份。
+ */
+.room-pin-cluster::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--room-pin-mark-w);
+  height: var(--room-pin-cluster-h);
 }
 
 .room-pin-cluster:focus-visible {
