@@ -1418,14 +1418,14 @@
     "column": {
       "todo": "待开始",
       "inProgress": "进行中",
-      "review": "检查中",
+      "review": "验收中",
       "done": "已完成",
       "cancelled": "已取消"
     },
     "emptyColumn": {
       "todo": "暂无待开始任务",
       "inProgress": "暂无进行中任务",
-      "review": "暂无检查中任务",
+      "review": "暂无验收中任务",
       "done": "暂无已完成任务",
       "cancelled": "暂无已取消任务"
     },

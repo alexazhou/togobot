@@ -81,6 +81,7 @@ function selectCrumb(index: number): void {
 <template>
   <div class="task-kanban-toolbar" data-testid="task-kanban-toolbar">
     <div class="task-kanban-toolbar__left">
+      <slot name="leading"></slot>
       <nav class="task-kanban-toolbar__crumbs" :aria-label="t('taskBoard.crumbsLabel')">
         <template v-if="breadcrumb.length > 0">
           <button
@@ -164,17 +165,17 @@ function selectCrumb(index: number): void {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 16px;
-  padding: 10px 14px;
+  gap: 6px 12px;
+  padding: 0 0 8px;
   border-bottom: 1px solid var(--panel-border);
-  background: color-mix(in srgb, var(--surface-panel) 96%, var(--surface-soft) 4%);
+  flex: 0 0 auto;
 }
 
 .task-kanban-toolbar__left {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -230,17 +231,18 @@ function selectCrumb(index: number): void {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .task-kanban-toolbar__search {
-  width: 180px;
-  padding: 6px 10px;
+  width: 164px;
+  height: 28px;
+  padding: 0 8px;
   border: 1px solid var(--panel-border);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--surface-pill);
   color: var(--text-strong);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
 }
 
 .task-kanban-toolbar__search:focus {
@@ -249,20 +251,21 @@ function selectCrumb(index: number): void {
 }
 
 .task-kanban-toolbar__select {
-  padding: 6px 8px;
+  height: 28px;
+  padding: 0 6px;
   border: 1px solid var(--panel-border);
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--surface-pill);
   color: var(--text-secondary);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
 }
 
 .task-kanban-toolbar__toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   color: var(--text-secondary);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   cursor: pointer;
   white-space: nowrap;
 }

@@ -15,10 +15,10 @@ withDefaults(defineProps<{
   columns: Array<{ column: TaskBoardColumn; tasks: AgentTask[] }>;
   agentLabels: Record<number, string>;
   childProgress: Map<number, ChildProgress>;
-  /** 单列保底可读宽度（step1 §4.3「约 268px」）。 */
+  /** 单列保底可读宽度。 */
   columnMinWidth?: number;
 }>(), {
-  columnMinWidth: 268,
+  columnMinWidth: 248,
 });
 
 const emit = defineEmits<{
@@ -62,10 +62,10 @@ const { t } = useI18n();
 .task-kanban-board__track {
   display: flex;
   align-items: stretch;
-  gap: 12px;
+  gap: 0;
   height: 100%;
   min-height: 0;
-  padding: 12px;
+  padding: 0;
 }
 
 .task-kanban-board__column {

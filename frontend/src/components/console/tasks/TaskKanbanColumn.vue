@@ -105,10 +105,13 @@ function loadMore(): void {
   /* 列本身不限高：高度由看板容器给，列内 body 自己滚 */
   min-height: 0;
   flex: 1 1 0;
-  border: 1px solid color-mix(in srgb, var(--panel-border) 76%, transparent);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface-soft) 55%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--panel-border) 76%, transparent);
+  background: transparent;
   overflow: hidden;
+}
+
+.task-kanban-column:last-child {
+  border-right: none;
 }
 
 .task-kanban-column__head {
@@ -118,17 +121,17 @@ function loadMore(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px 8px;
-  border-bottom: 1px solid color-mix(in srgb, var(--panel-border) 60%, transparent);
-  background: color-mix(in srgb, var(--surface-soft) 92%, var(--surface-panel) 8%);
+  gap: 6px;
+  padding: 8px 10px 7px;
+  border-bottom: 1px solid color-mix(in srgb, var(--panel-border) 55%, transparent);
+  background: color-mix(in srgb, var(--surface-panel) 94%, transparent);
   backdrop-filter: blur(2px);
 }
 
 .task-kanban-column__title {
   margin: 0;
   color: var(--text-strong);
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 700;
   letter-spacing: 0.02em;
 }
@@ -150,31 +153,31 @@ function loadMore(): void {
 .task-kanban-column__body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: 6px;
+  padding: 8px;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .task-kanban-column__empty {
-  margin: 8px 4px;
-  padding: 18px 10px;
+  margin: 4px 0;
+  padding: 14px 8px;
   border: 1px dashed color-mix(in srgb, var(--panel-border) 70%, transparent);
-  border-radius: 12px;
+  border-radius: 8px;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   text-align: center;
 }
 
 .task-kanban-column__more {
-  margin: 2px 2px 4px;
-  padding: 7px 10px;
+  margin: 2px 0;
+  padding: 6px 8px;
   border: 1px dashed color-mix(in srgb, var(--panel-border-strong) 62%, transparent);
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   cursor: pointer;
   transition: border-color 140ms ease, color 140ms ease;
 }

@@ -633,27 +633,26 @@ defineExpose({ expandedIds });
 .folder-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   min-height: 0;
   min-width: 0;
-  padding: 14px 10px;
-  border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  background: var(--surface-panel, var(--surface-soft));
+  padding: 8px 10px 8px 0;
+  border-right: 1px solid var(--panel-border);
+  background: transparent;
 }
 
 .folder-sidebar__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   padding: 0 4px;
 }
 
 .folder-sidebar__head h3 {
   margin: 0;
   color: var(--text-primary);
-  font-size: 0.86rem;
+  font-size: 0.8rem;
   font-weight: 600;
 }
 
@@ -697,13 +696,13 @@ defineExpose({ expandedIds });
   justify-content: space-between;
   gap: 6px;
   width: 100%;
-  min-height: 28px;
-  padding: 0 8px;
+  min-height: 26px;
+  padding: 0 7px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-primary);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   cursor: pointer;
 }
 
@@ -817,7 +816,8 @@ defineExpose({ expandedIds });
   margin: 0;
   padding: 4px 6px;
   color: var(--text-secondary);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
+  line-height: 1.4;
 }
 
 .folder-sidebar__confirm-body {

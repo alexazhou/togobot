@@ -477,19 +477,34 @@ function closeTaskDetail(): void {
 
 <template>
   <section class="task-board-view panel" data-testid="task-board-view">
-    <header class="task-board-view__head">
-      <button
-        v-if="isNarrow"
-        type="button"
-        class="task-board-view__drawer-btn"
-        data-testid="task-folder-drawer-toggle"
-        :aria-expanded="drawerOpen"
-        @click="drawerOpen = !drawerOpen"
-      >
-        {{ t('taskBoard.folderDrawer') }}
-      </button>
-      <h2 class="task-board-view__title">{{ t('taskBoard.viewTitle') }}</h2>
-    </header>
+    <TaskKanbanToolbar
+      :breadcrumb="breadcrumb"
+      :scope="scope"
+      :summary="boardView.summary"
+      :filters="filters"
+      :agents="agents"
+      :show-cancelled="showCancelled"
+      @update:filters="filters = $event"
+      @update:show-cancelled="showCancelled = $event"
+      @select-folder="handleScopeChange($event === null ? 'all' : $event)"
+    >
+      <template #leading>
+        <div class="task-board-view__head">
+          <button
+            v-if="isNarrow"
+            type="button"
+            class="task-board-view__drawer-btn"
+            data-testid="task-folder-drawer-toggle"
+            :aria-expanded="drawerOpen"
+            @click="drawerOpen = !drawerOpen"
+          >
+            {{ t('taskBoard.folderDrawer') }}
+          </button>
+          <h2 class="task-board-view__title">{{ t('taskBoard.viewTitle') }}</h2>
+          <span class="task-board-view__divider" aria-hidden="true"></span>
+        </div>
+      </template>
+    </TaskKanbanToolbar>
 
     <div class="task-board-view__body" :class="{ 'is-narrow': isNarrow }">
       <button
@@ -519,18 +534,6 @@ function closeTaskDetail(): void {
       />
 
       <div class="task-board-view__main">
-        <TaskKanbanToolbar
-          :breadcrumb="breadcrumb"
-          :scope="scope"
-          :summary="boardView.summary"
-          :filters="filters"
-          :agents="agents"
-          :show-cancelled="showCancelled"
-          @update:filters="filters = $event"
-          @update:show-cancelled="showCancelled = $event"
-          @select-folder="handleScopeChange($event === null ? 'all' : $event)"
-        />
-
         <ErrorBanner v-if="errorMessage" :message="errorMessage" />
         <ErrorBanner v-else-if="folderErrorMessage" :message="folderErrorMessage" />
 
@@ -566,26 +569,33 @@ function closeTaskDetail(): void {
 .task-board-view {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
   min-height: 0;
   min-width: 0;
   height: 100%;
-  padding: 14px;
+  padding: 10px 12px 0;
   overflow: hidden;
 }
 
 .task-board-view__head {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: 0 0 auto;
 }
 
 .task-board-view__title {
   margin: 0;
   color: var(--text-primary);
-  font-size: 1rem;
+  font-size: 0.92rem;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.task-board-view__divider {
+  width: 1px;
+  height: 14px;
+  background: var(--panel-border);
 }
 
 .task-board-view__drawer-btn {
@@ -608,8 +618,8 @@ function closeTaskDetail(): void {
 
 .task-board-view__body {
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 0;
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
@@ -633,6 +643,8 @@ function closeTaskDetail(): void {
   bottom: 0;
   width: 248px;
   display: none;
+  padding: 10px 8px;
+  background: var(--surface-panel, var(--surface-soft));
   box-shadow: 0 12px 32px rgb(0 0 0 / 18%);
 }
 

@@ -287,9 +287,9 @@ function onDrop(event: DragEvent): void {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 28px;
+  min-height: 26px;
   padding-right: 6px;
-  border-radius: 7px;
+  border-radius: 6px;
   border: 1px solid transparent;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
@@ -343,7 +343,7 @@ function onDrop(event: DragEvent): void {
   border: none;
   background: transparent;
   color: var(--text-primary);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;

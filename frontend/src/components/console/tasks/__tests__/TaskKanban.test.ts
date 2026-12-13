@@ -177,7 +177,7 @@ describe('TaskKanbanColumn（#558 T7 列）', () => {
   it('空列保留结构并显示对应空态文案', () => {
     const wrapper = mountColumn([], 'review');
     expect(wrapper.find('[data-column="review"]').exists()).toBe(true);
-    expect(wrapper.find('.task-kanban-column__empty').text()).toBe('暂无检查中任务');
+    expect(wrapper.find('.task-kanban-column__empty').text()).toBe('暂无验收中任务');
   });
 
   it('列内点卡片把 open 往上传', async () => {

@@ -136,10 +136,10 @@ function handleDragStart(event: DragEvent): void {
 .task-kanban-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px 9px;
+  gap: 4px;
+  padding: 8px 10px;
   border: 1px solid color-mix(in srgb, var(--panel-border) 82%, white 18%);
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--surface-panel-muted);
   cursor: grab;
   transition:
@@ -166,14 +166,14 @@ function handleDragStart(event: DragEvent): void {
 .task-kanban-card__head {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: 5px;
 }
 
 .task-kanban-card__check {
   flex: 0 0 auto;
   color: var(--good);
-  font-size: 12px;
-  line-height: 1.35;
+  font-size: 11px;
+  line-height: 1.32;
   font-weight: 800;
 }
 
@@ -182,8 +182,8 @@ function handleDragStart(event: DragEvent): void {
   min-width: 0;
   flex: 1;
   color: var(--text-strong);
-  font-size: 0.85rem;
-  line-height: 1.35;
+  font-size: 0.8rem;
+  line-height: 1.32;
   font-weight: 600;
   /* 最多 2 行截断：`-webkit-line-clamp` 在不支持的环境退化成单行 ellipsis，不会破坏布局 */
   display: -webkit-box;
@@ -204,13 +204,13 @@ function handleDragStart(event: DragEvent): void {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  min-height: 18px;
-  padding: 0 6px;
+  min-height: 16px;
+  padding: 0 5px;
   border: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
-  border-radius: 6px;
+  border-radius: 5px;
   background: var(--surface-pill);
   color: var(--text-secondary);
-  font-size: 0.68rem;
+  font-size: 0.64rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -236,10 +236,10 @@ function handleDragStart(event: DragEvent): void {
 .task-kanban-card__meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: 2px 6px;
   color: var(--muted);
-  font-size: 0.7rem;
-  line-height: 1.4;
+  font-size: 0.68rem;
+  line-height: 1.32;
 }
 
 .task-kanban-card__id {
@@ -256,19 +256,20 @@ function handleDragStart(event: DragEvent): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  margin-top: 1px;
 }
 
 .task-kanban-card__status {
   display: inline-flex;
   align-items: center;
-  min-height: 17px;
-  padding: 0 7px;
+  min-height: 16px;
+  padding: 0 6px;
   border: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
-  border-radius: 6px;
+  border-radius: 5px;
   background: var(--surface-pill);
   color: var(--text-secondary);
-  font-size: 0.67rem;
+  font-size: 0.64rem;
   font-weight: 500;
   white-space: nowrap;
 }
