@@ -35,14 +35,36 @@ export function usePullToRefresh(options: PullToRefreshOptions) {
   const distance = ref(0);
   /** 松手后是否进入「刷新中」——此时指示器保持可见并转圈。 */
   const refreshing = ref(false);
+  /** 是否处于手指跟手拖动中（用于关闭 CSS 过渡，避免逐帧拖拽滞后）。 */
+  const pulling = ref(false);
+  /** 刷新刚完成时短暂为 true，用于弹出「已刷新」轻提示。 */
+  const justRefreshed = ref(false);
   /** 是否已拉过阈值（松手就会刷）。 */
   const armed = computed(() => distance.value >= threshold);
 
   let startY = 0;
   let tracking = false;
+  let refreshedTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearRefreshedTimer(): void {
+    if (refreshedTimer !== null) {
+      clearTimeout(refreshedTimer);
+      refreshedTimer = null;
+    }
+  }
+
+  function showRefreshedToast(): void {
+    clearRefreshedTimer();
+    justRefreshed.value = true;
+    refreshedTimer = setTimeout(() => {
+      justRefreshed.value = false;
+      refreshedTimer = null;
+    }, 1100);
+  }
 
   function reset(): void {
     distance.value = 0;
+    pulling.value = false;
     tracking = false;
   }
 
@@ -53,6 +75,10 @@ export function usePullToRefresh(options: PullToRefreshOptions) {
     }
     tracking = container.scrollTop <= 0;
     startY = event.touches[0].clientY;
+    if (tracking) {
+      clearRefreshedTimer();
+      justRefreshed.value = false;
+    }
   }
 
   function onTouchMove(event: TouchEvent): void {
@@ -71,10 +97,12 @@ export function usePullToRefresh(options: PullToRefreshOptions) {
     if (delta <= 0) {
       // 手指往上：这是正常滚动，什么也别做（不做 preventDefault）。
       distance.value = 0;
+      pulling.value = false;
       return;
     }
     // 接管后必须阻止默认，否则 iOS 会用页面回弹吃掉这段位移。
     event.preventDefault();
+    pulling.value = true;
     distance.value = Math.min(delta * 0.5, maxPull);
   }
 
@@ -84,6 +112,7 @@ export function usePullToRefresh(options: PullToRefreshOptions) {
     }
     const shouldRefresh = armed.value;
     tracking = false;
+    pulling.value = false;
     if (!shouldRefresh) {
       distance.value = 0;
       return;
@@ -92,6 +121,7 @@ export function usePullToRefresh(options: PullToRefreshOptions) {
     distance.value = threshold;
     try {
       await options.onRefresh();
+      showRefreshedToast();
     } finally {
       refreshing.value = false;
       distance.value = 0;
@@ -110,6 +140,7 @@ export function usePullToRefresh(options: PullToRefreshOptions) {
   });
 
   onBeforeUnmount(() => {
+    clearRefreshedTimer();
     const container = containerRef.value;
     if (!container) {
       return;
@@ -120,5 +151,5 @@ export function usePullToRefresh(options: PullToRefreshOptions) {
     container.removeEventListener('touchcancel', onTouchEnd);
   });
 
-  return { containerRef, distance, armed, refreshing, threshold };
+  return { containerRef, distance, armed, refreshing, pulling, justRefreshed, threshold };
 }

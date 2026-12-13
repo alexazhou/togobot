@@ -167,6 +167,19 @@ describe('MobilePullRefresh 指示器（#523）', () => {
     const wrapper = mountIndicator({ distance: 64, refreshing: true, armed: true });
     expect(wrapper.find('.mx-ptr__icon--spin').exists()).toBe(true);
     expect(wrapper.attributes('style')).toContain('height: 64px');
+    expect(wrapper.text()).toContain('正在刷新');
     wrapper.unmount();
+  });
+
+  it('下拉到位时显示明显的「松开刷新」胶囊态，刷新完成后弹出「已刷新」提示', () => {
+    const armed = mountIndicator({ distance: 80, armed: true });
+    expect(armed.find('.mx-ptr__content.is-armed').exists()).toBe(true);
+    expect(armed.text()).toContain('松开刷新');
+    armed.unmount();
+
+    const done = mountIndicator({ distance: 0, refreshed: true });
+    expect(done.find('[data-test="pull-refreshed-toast"]').exists()).toBe(true);
+    expect(done.text()).toContain('已刷新');
+    done.unmount();
   });
 });

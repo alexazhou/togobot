@@ -1394,6 +1394,10 @@
     "unreadCount": "未读 {count}",
     "closeSearch": "关闭搜索",
     "messagesTab": "消息",
-    "agentChatsAllHidden": "已隐藏 {count} 个 Agent 间对话"
+    "agentChatsAllHidden": "已隐藏 {count} 个 Agent 间对话",
+    "pullToRefresh": "下拉刷新",
+    "releaseToRefresh": "松开刷新",
+    "refreshing": "正在刷新…",
+    "refreshed": "已刷新"
   }
 }

@@ -76,7 +76,7 @@ const refreshRooms = async (): Promise<void> => {
   }
   await loadTeamRooms(teamId.value);
 };
-const { containerRef, distance, armed, refreshing, threshold } = usePullToRefresh({
+const { containerRef, distance, armed, refreshing, pulling, justRefreshed, threshold } = usePullToRefresh({
   onRefresh: refreshRooms,
   threshold: 64,
   maxPull: 96,
@@ -141,6 +141,8 @@ function rowActive(room: RoomState): boolean {
         :distance="distance"
         :armed="armed"
         :refreshing="refreshing"
+        :pulling="pulling"
+        :refreshed="justRefreshed"
         :threshold="threshold"
       />
       <p v-if="!ready && !error" class="mx-hint">{{ t('room.syncing') }}</p>

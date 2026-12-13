@@ -1394,6 +1394,10 @@
     "unreadCount": "{count} unread",
     "closeSearch": "Close search",
     "messagesTab": "Messages",
-    "agentChatsAllHidden": "{count} agent-only conversation(s) hidden"
+    "agentChatsAllHidden": "{count} agent-only conversation(s) hidden",
+    "pullToRefresh": "Pull to refresh",
+    "releaseToRefresh": "Release to refresh",
+    "refreshing": "Refreshing...",
+    "refreshed": "Refreshed"
   }
 }

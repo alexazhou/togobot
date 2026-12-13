@@ -46,10 +46,10 @@ const label = computed(() => (isDark.value ? t('topbar.switchToLight') : t('topb
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
   border: 0;
-  border-radius: 11px;
+  border-radius: 10px;
   background: transparent;
   color: var(--text-secondary);
   -webkit-tap-highlight-color: transparent;
@@ -61,7 +61,7 @@ const label = computed(() => (isDark.value ? t('topbar.switchToLight') : t('topb
 }
 
 .mx-theme-btn__icon {
-  width: 21px;
-  height: 21px;
+  width: 20px;
+  height: 20px;
 }
 </style>

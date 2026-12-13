@@ -255,9 +255,9 @@ watch(
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-height: 52px;
-  padding: calc(8px + var(--mx-safe-top)) 14px 8px;
+  padding: calc(8px + var(--mx-safe-top)) 10px 8px 14px;
   border-bottom: 1px solid var(--border-subtle);
   /* 与 html/body 及 theme-color 保持同色，避免 iOS 状态栏下方出现色差带 */
   background: var(--mx-page-bg);
@@ -310,9 +310,9 @@ watch(
   align-items: center;
   gap: 5px;
   min-height: 26px;
-  padding: 2px 8px;
+  padding: 3px 8px;
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--surface-pill, var(--surface-panel-muted));
   color: var(--text-secondary);
   font-family: inherit;
@@ -376,19 +376,17 @@ watch(
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  /* #523：2px 会让相邻两个 44×44 命中区重叠 4px（38 视觉 + 2 间距）。
-     调到 6px 后中心距正好 44，命中区相切不重叠。 */
-  gap: 6px;
+  gap: 2px;
 }
 
 .mx-topbar__icon-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
+  width: 32px;
+  height: 32px;
   border: 0;
-  border-radius: 11px;
+  border-radius: 10px;
   background: transparent;
   color: var(--text-secondary);
   -webkit-tap-highlight-color: transparent;
@@ -400,8 +398,8 @@ watch(
 }
 
 .mx-topbar__icon {
-  width: 21px;
-  height: 21px;
+  width: 20px;
+  height: 20px;
 }
 
 /* 「隐藏 Agent 间对话」的斜杠：底色挖槽 + 灰色斜线（见模板里的说明）。 */

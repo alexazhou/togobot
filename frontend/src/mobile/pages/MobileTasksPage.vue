@@ -176,7 +176,7 @@ async function loadDetail(id: number): Promise<void> {
  * 下拉刷新（#523）：触发的是页面既有的 `load`（同一份 `getTeamTasks` + 重置分批游标），
  * 不新造接口；失败重试按钮与筛选 chip 一条都不动。
  */
-const { containerRef, distance, armed, refreshing, threshold } = usePullToRefresh({
+const { containerRef, distance, armed, refreshing, pulling, justRefreshed, threshold } = usePullToRefresh({
   onRefresh: load,
   threshold: 64,
   maxPull: 96,
@@ -315,6 +315,8 @@ function selectFilter(filter: TaskFilter): void {
         :distance="distance"
         :armed="armed"
         :refreshing="refreshing"
+        :pulling="pulling"
+        :refreshed="justRefreshed"
         :threshold="threshold"
       />
       <p v-if="loading" class="mx-hint">{{ t('console.loadingTasks') }}</p>

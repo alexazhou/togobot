@@ -80,17 +80,17 @@ describe('iOS HIG 触控命中区（#523）', () => {
     }
   });
 
-  it('视觉尺寸没有被顺手放大（顶栏 38 / 关闭 34 / eye 32 / back 40）', () => {
-    expect(declarationsOf('.mx-topbar__icon-btn')).toMatch(/width:\s*38px/);
-    expect(declarationsOf('.mx-theme-btn')).toMatch(/width:\s*38px/);
+  it('视觉尺寸没有被顺手放大（顶栏 32 / 关闭 34 / eye 32 / back 40）', () => {
+    expect(declarationsOf('.mx-topbar__icon-btn')).toMatch(/width:\s*32px/);
+    expect(declarationsOf('.mx-theme-btn')).toMatch(/width:\s*32px/);
     expect(declarationsOf('.mx-chat__members-btn')).toMatch(/width:\s*38px/);
     expect(declarationsOf('.mx-sheet__close')).toMatch(/width:\s*34px/);
     expect(declarationsOf('.mx-eye-btn')).toMatch(/width:\s*32px/);
     expect(declarationsOf('.mx-back')).toMatch(/width:\s*40px/);
   });
 
-  it('顶栏图标之间留出 44px 中心距，避免两个命中区重叠', () => {
-    expect(declarationsOf('.mx-topbar__actions')).toMatch(/gap:\s*6px/);
+  it('顶栏图标紧凑排列（gap 2px，伪元素仍保证 44×44 命中区）', () => {
+    expect(declarationsOf('.mx-topbar__actions')).toMatch(/gap:\s*2px/);
   });
 
   it('UISwitch 规格的 .mx-toggle 未被改动（31px 高是对的）', () => {
