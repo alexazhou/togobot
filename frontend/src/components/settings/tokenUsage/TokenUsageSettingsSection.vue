@@ -12,6 +12,7 @@
  * 数据来源只有 #480 的 `GET /stats/token-usage.json`；本页不写任何本地缓存，
  * 因为「合计 == 分项之和」这条不变式只有在同一批响应里才成立。
  */
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   TOKEN_USAGE_DIMENSIONS as DIMENSIONS,
@@ -70,6 +71,25 @@ const {
   t: (key, params) => t(key, params ?? {}),
   locale,
 });
+
+const extremeRows = computed(() => {
+  const rows: { kind: 'peak' | 'valley'; label: string; value: string }[] = [];
+  if (extremes.value.peak) {
+    rows.push({
+      kind: 'peak',
+      label: t('settings.tokenUsage.chart.peakLabel'),
+      value: `${extremes.value.peak.label} · ${exact(extremes.value.peak.total_tokens)} tokens`,
+    });
+  }
+  if (extremes.value.valley) {
+    rows.push({
+      kind: 'valley',
+      label: t('settings.tokenUsage.chart.valleyLabel'),
+      value: `${extremes.value.valley.label} · ${exact(extremes.value.valley.total_tokens)} tokens`,
+    });
+  }
+  return rows;
+});
 </script>
 
 <template>
@@ -77,31 +97,32 @@ const {
     <SettingsBreadcrumb :items="breadcrumbItems" @navigate="emit('navigateBreadcrumb', $event)" />
 
     <header class="tu-head">
-      <div class="tu-head__text">
+      <div class="tu-head__title-group">
         <h4>{{ t('settings.tokenUsage.title') }}</h4>
-        <p>{{ t('settings.tokenUsage.desc') }}</p>
+        <span v-if="!rangeError" class="tu-range-badge">{{ activeRangeText }}</span>
       </div>
-      <button type="button" class="ghost-button tu-refresh" :disabled="isLoading || rangeError !== null" @click="load">
-        {{ isLoading ? t('common.loading') : t('common.refresh') }}
-      </button>
-    </header>
-
-    <div class="tu-toolbar">
-      <div class="tu-segmented" role="group" :aria-label="t('settings.tokenUsage.range.label')">
-        <button
-          v-for="item in RANGE_PRESETS"
-          :key="item"
-          type="button"
-          class="tu-segmented__item"
-          :class="{ 'is-active': preset === item }"
-          :aria-pressed="preset === item"
-          @click="selectPreset(item)"
-        >
-          {{ t(`settings.tokenUsage.range.${item}`) }}
+      <div class="tu-head__controls">
+        <div class="tu-segmented" role="group" :aria-label="t('settings.tokenUsage.range.label')">
+          <button
+            v-for="item in RANGE_PRESETS"
+            :key="item"
+            type="button"
+            class="tu-segmented__item"
+            :class="{ 'is-active': preset === item }"
+            :aria-pressed="preset === item"
+            @click="selectPreset(item)"
+          >
+            {{ t(`settings.tokenUsage.range.${item}`) }}
+          </button>
+        </div>
+        <button type="button" class="ghost-button tu-refresh" :disabled="isLoading || rangeError !== null" @click="load">
+          {{ isLoading ? t('common.loading') : t('common.refresh') }}
         </button>
       </div>
+    </header>
 
-      <div v-if="preset === 'custom'" class="tu-custom">
+    <div v-if="preset === 'custom'" class="tu-custom-bar">
+      <div class="tu-custom">
         <label class="tu-custom__field">
           <span class="tu-custom__label">{{ t('settings.tokenUsage.range.from') }}</span>
           <input v-model="customFrom" type="date" class="tu-input" />
@@ -156,7 +177,6 @@ const {
         <div class="tu-card">
           <span class="tu-card__label">{{ t('settings.tokenUsage.metric.count') }}</span>
           <strong class="tu-card__value" :title="exact(total.count)">{{ exact(total.count) }}</strong>
-          <span class="tu-card__hint" :title="activeRangeText">{{ activeRangeText }}</span>
         </div>
       </div>
 
@@ -164,35 +184,32 @@ const {
         {{ t('settings.tokenUsage.consistency.mismatch', { fields: Object.keys(consistency.diffs).join(', ') }) }}
       </p>
 
-      <div v-if="filterChips.length" class="tu-chips">
-        <span class="tu-chips__label">{{ t('settings.tokenUsage.filter.active') }}</span>
-        <span v-for="chip in filterChips" :key="chip.key" class="tu-chip">{{ chip.label }}</span>
-        <button type="button" class="ghost-button tu-chips__clear" @click="clearFilters">
-          {{ t('settings.tokenUsage.filter.clear') }}
-        </button>
-      </div>
-
-      <div class="tu-panel">
-        <div class="tu-panel__head">
-          <div class="tu-panel__title-row">
-            <h5>{{ t('settings.tokenUsage.dimension.label') }}</h5>
-            <div class="tu-segmented tu-segmented--sm" role="group">
-              <button
-                v-for="item in DIMENSIONS"
-                :key="item"
-                type="button"
-                class="tu-segmented__item"
-                :class="{ 'is-active': dimension === item }"
-                :aria-pressed="dimension === item"
-                @click="dimension = item"
-              >
-                {{ t(`settings.tokenUsage.dimension.${item}`) }}
-              </button>
-            </div>
-          </div>
+      <div class="tu-view-bar">
+        <div class="tu-segmented tu-segmented--sm" role="group" :aria-label="t('settings.tokenUsage.dimension.label')">
+          <button
+            v-for="item in DIMENSIONS"
+            :key="item"
+            type="button"
+            class="tu-segmented__item"
+            :class="{ 'is-active': dimension === item }"
+            :aria-pressed="dimension === item"
+            @click="dimension = item"
+          >
+            {{ t(`settings.tokenUsage.dimension.${item}`) }}
+          </button>
         </div>
 
-        <p v-if="isEmpty" class="tu-empty">
+        <div v-if="filterChips.length" class="tu-chips">
+          <span class="tu-chips__label">{{ t('settings.tokenUsage.filter.active') }}</span>
+          <span v-for="chip in filterChips" :key="chip.key" class="tu-chip">{{ chip.label }}</span>
+          <button type="button" class="ghost-button tu-chips__clear" @click="clearFilters">
+            {{ t('settings.tokenUsage.filter.clear') }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="isEmpty" class="tu-panel">
+        <p class="tu-empty">
           <strong>{{ t('settings.tokenUsage.empty.title') }}</strong>
           <span v-if="emptyReason === 'noRows-but-skipped'">
             {{ t('settings.tokenUsage.empty.skipped', {
@@ -203,37 +220,33 @@ const {
           <span v-else>{{ t('settings.tokenUsage.empty.noRows') }}</span>
           <span class="tu-empty__hint">{{ t('settings.tokenUsage.empty.hint') }}</span>
         </p>
+      </div>
+
+      <div v-else-if="dimension === 'day'" class="tu-panel">
+        <div class="tu-panel__head">
+          <div class="tu-panel__title-row">
+            <h5>{{ t('settings.tokenUsage.chart.title') }}</h5>
+            <div v-if="extremeRows.length" class="tu-extremes">
+              <div v-for="row in extremeRows" :key="row.kind" class="tu-extreme-row">
+                <span class="tu-extreme-tag" :class="`tu-extreme-tag--${row.kind}`">{{ row.label }}</span>
+                <span class="tu-extreme-value">{{ row.value }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
 
         <TokenUsageTrendChart
-          v-else-if="dimension === 'day'"
           :items="trendItems"
           :highlight-key="extremes.peak ? String(extremes.peak.key) : null"
         />
+      </div>
 
-        <template v-else>
-          <div v-if="trendItems.length" class="tu-trend-block">
-            <div class="tu-trend-block__head">
-              <h6>{{ t('settings.tokenUsage.chart.title') }}</h6>
-              <span class="tu-trend-block__extreme">
-                <span v-if="extremes.peak">
-                  {{ t('settings.tokenUsage.chart.peak', {
-                    label: extremes.peak.label,
-                    value: exact(extremes.peak.total_tokens),
-                  }) }}
-                </span>
-                <span v-if="extremes.peak && extremes.valley" class="tu-sep">·</span>
-                <span v-if="extremes.valley">
-                  {{ t('settings.tokenUsage.chart.valley', {
-                    label: extremes.valley.label,
-                    value: exact(extremes.valley.total_tokens),
-                  }) }}
-                </span>
-              </span>
+      <div v-else class="tu-split">
+        <div class="tu-panel">
+          <div class="tu-panel__head">
+            <div class="tu-panel__title-row">
+              <h5>{{ t(`settings.tokenUsage.dimension.${dimension}`) }}</h5>
             </div>
-            <TokenUsageTrendChart
-              :items="trendItems"
-              :highlight-key="extremes.peak ? String(extremes.peak.key) : null"
-            />
           </div>
 
           <ol class="tu-rank">
@@ -255,22 +268,27 @@ const {
               </component>
             </li>
           </ol>
-        </template>
-      </div>
+        </div>
 
-      <p v-if="!isEmpty && dimension === 'day' && extremes.peak" class="tu-extreme">
-        {{ t('settings.tokenUsage.chart.peak', {
-          label: extremes.peak.label,
-          value: exact(extremes.peak.total_tokens),
-        }) }}
-        <span v-if="extremes.valley" class="tu-sep">·</span>
-        <span v-if="extremes.valley">
-          {{ t('settings.tokenUsage.chart.valley', {
-            label: extremes.valley.label,
-            value: exact(extremes.valley.total_tokens),
-          }) }}
-        </span>
-      </p>
+        <div v-if="trendItems.length" class="tu-panel">
+          <div class="tu-panel__head">
+            <div class="tu-panel__title-row">
+              <h5>{{ t('settings.tokenUsage.chart.title') }}</h5>
+              <div v-if="extremeRows.length" class="tu-extremes">
+                <div v-for="row in extremeRows" :key="row.kind" class="tu-extreme-row">
+                  <span class="tu-extreme-tag" :class="`tu-extreme-tag--${row.kind}`">{{ row.label }}</span>
+                  <span class="tu-extreme-value">{{ row.value }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <TokenUsageTrendChart
+            :items="trendItems"
+            :highlight-key="extremes.peak ? String(extremes.peak.key) : null"
+          />
+        </div>
+      </div>
 
       <div v-if="skippedSummary" class="tu-footnote">
         <p>{{ skippedSummary }}</p>
@@ -288,35 +306,48 @@ const {
 
 .tu-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
-.tu-head__text h4 {
-  margin: 0 0 4px;
-  color: var(--text-strong);
-  font-size: 0.98rem;
+.tu-head__title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-.tu-head__text p {
+.tu-head__title-group h4 {
   margin: 0;
+  color: var(--text-strong);
+  font-size: 1rem;
+}
+
+.tu-range-badge {
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tu-head__controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tu-custom-bar {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .tu-refresh {
   flex: 0 0 auto;
   height: 30px;
-  padding: 0 14px;
-  font-size: 0.8rem;
-}
-
-.tu-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  flex-wrap: wrap;
+  padding: 0 12px;
+  font-size: 0.78rem;
 }
 
 .tu-segmented {
@@ -476,16 +507,16 @@ const {
 .tu-card {
   display: grid;
   gap: 4px;
-  padding: 12px 14px;
-  border: 1px solid var(--divider);
+  padding: 13px 15px;
+  border: 1px solid color-mix(in srgb, var(--divider) 72%, transparent);
   border-radius: 12px;
   background: var(--surface-panel, transparent);
   min-width: 0;
 }
 
 .tu-card--primary {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--divider));
-  background: color-mix(in srgb, var(--accent) 9%, var(--surface-panel, transparent));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--divider));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-panel, transparent));
 }
 
 .tu-card__label {
@@ -507,11 +538,20 @@ const {
 
 .tu-card__hint {
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
+  opacity: 0.72;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tu-view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .tu-chips {
@@ -542,17 +582,22 @@ const {
 }
 
 .tu-panel {
-  padding: 14px;
-  border: 1px solid var(--divider);
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--divider) 72%, transparent);
   border-radius: 14px;
   background: var(--surface-panel, transparent);
   display: grid;
-  gap: 12px;
+  gap: 14px;
+}
+
+.tu-split {
+  display: grid;
+  gap: 14px;
 }
 
 .tu-panel__title-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
@@ -604,16 +649,41 @@ const {
   font-size: 0.8rem;
 }
 
-.tu-trend-block__extreme,
-.tu-extreme {
-  color: var(--muted);
-  font-size: 0.74rem;
-  font-variant-numeric: tabular-nums;
+.tu-extremes {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
 }
 
-.tu-sep {
-  margin: 0 6px;
+.tu-extreme-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.tu-extreme-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+}
+
+.tu-extreme-tag--peak {
+  color: var(--state-info);
+  background: color-mix(in srgb, var(--state-info) 15%, transparent);
+}
+
+.tu-extreme-tag--valley {
   color: var(--muted);
+  background: var(--surface-soft, rgba(255, 255, 255, 0.06));
+}
+
+.tu-extreme-value {
+  color: var(--text-secondary, var(--muted));
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .tu-rank {
@@ -674,7 +744,7 @@ const {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, transparent));
+  background: color-mix(in srgb, var(--state-info) 78%, transparent);
 }
 
 .tu-rank__value {
@@ -699,8 +769,9 @@ const {
   display: grid;
   gap: 4px;
   color: var(--muted);
-  font-size: 0.74rem;
-  line-height: 1.55;
+  font-size: 0.7rem;
+  line-height: 1.45;
+  opacity: 0.6;
 }
 
 .tu-footnote p {

@@ -1146,7 +1146,9 @@
         "title": "Daily trend (follows current filters)",
         "ariaLabel": "Daily token usage bar chart",
         "peak": "Peak {label}: {value} tokens",
-        "valley": "Trough {label}: {value} tokens"
+        "valley": "Trough {label}: {value} tokens",
+        "peakLabel": "Peak",
+        "valleyLabel": "Trough"
       },
       "empty": {
         "title": "No usage to report in this time range",

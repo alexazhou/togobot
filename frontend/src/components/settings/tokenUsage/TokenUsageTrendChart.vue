@@ -345,29 +345,22 @@ onBeforeUnmount(() => {
   width: 100%;
   max-width: 34px;
   border-radius: 4px 4px 0 0;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--accent) 78%, transparent),
-    color-mix(in srgb, var(--accent) 34%, transparent)
-  );
-  transition: filter 0.12s ease;
+  background: color-mix(in srgb, var(--state-info) 58%, transparent);
+  transition: filter 0.12s ease, background 0.12s ease;
 }
 
 .token-chart__bar-cap {
-  display: block;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
+  display: none;
 }
 
 .token-chart__col:hover .token-chart__bar,
 .token-chart__col:focus-visible .token-chart__bar {
-  filter: brightness(1.25) saturate(1.1);
+  filter: brightness(1.15);
 }
 
-/* 峰值柱：只是亮一点点在深色主题下看不出来，改成实色（其余柱子是半透明渐变），一眼能定位 */
+/* 峰值柱：纯色高亮，简洁区分 */
 .token-chart__col.is-highlight .token-chart__bar {
-  background: var(--accent);
+  background: var(--state-info);
   filter: none;
 }
 
@@ -376,7 +369,10 @@ onBeforeUnmount(() => {
  * 并压暗到不参与读数比较——否则那 2px 的柱帽会被看成「这天有一点点用量」。
  */
 .token-chart__col.is-zero .token-chart__bar-cap {
-  opacity: 0.4;
+  display: block;
+  height: 2px;
+  background: var(--divider);
+  opacity: 0.6;
 }
 
 .token-chart__col.is-zero .token-chart__bar {

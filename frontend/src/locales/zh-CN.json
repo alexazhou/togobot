@@ -1146,7 +1146,9 @@
         "title": "按天趋势（跟随当前过滤）",
         "ariaLabel": "按天 Token 用量柱状图",
         "peak": "峰值 {label}：{value} tokens",
-        "valley": "谷值 {label}：{value} tokens"
+        "valley": "谷值 {label}：{value} tokens",
+        "peakLabel": "峰值",
+        "valleyLabel": "谷值"
       },
       "empty": {
         "title": "该时间范围内没有可统计的用量",
