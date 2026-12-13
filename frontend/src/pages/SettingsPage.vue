@@ -110,7 +110,14 @@ function clearSettingsScrollbarHover(): void {
           </div>
         </div>
       </div>
-      <button type="button" class="secondary-button" @click="goBack">{{ topbarBackLabel }}</button>
+      <div class="settings-head-actions">
+        <!-- #543 手动设备切换（方案 §4.2）：普通 `<a>` 整页导航，由后端 `/?view=mobile`
+             写 `tg_view` Cookie 后 302 回干净 `/`，不依赖客户端脚本。 -->
+        <a class="secondary-button settings-device-switch" href="/?view=mobile">
+          {{ t('settings.deviceSwitch.toMobile') }}
+        </a>
+        <button type="button" class="secondary-button" @click="goBack">{{ topbarBackLabel }}</button>
+      </div>
     </header>
 
     <div class="settings-layout">

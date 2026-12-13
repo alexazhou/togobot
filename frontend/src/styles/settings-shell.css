@@ -24,6 +24,20 @@
   min-width: 0;
 }
 
+/* #543：头部右侧动作区（设备切换链接 + 返回按钮）。两者都是 `secondary-button`，
+   这里只负责并排与间距；链接形态要抹掉 `<a>` 默认下划线，视觉与按钮一致。 */
+.settings-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.settings-device-switch {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
 .settings-head {
   position: relative;
   z-index: 2;

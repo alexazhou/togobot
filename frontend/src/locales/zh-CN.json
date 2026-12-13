@@ -1339,6 +1339,11 @@
       "title": "模型服务",
       "configured": "已配置（{model}）",
       "notConfigured": "未配置"
+    },
+    "deviceSwitch": {
+      "toMobile": "切换到手机版",
+      "toPc": "切换到电脑版",
+      "currentMobile": "当前为手机版"
     }
   },
   "teamCreate": {
