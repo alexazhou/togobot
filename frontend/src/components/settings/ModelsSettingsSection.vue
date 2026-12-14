@@ -219,7 +219,7 @@ onMounted(() => {
       <section v-if="detailProviderIndex == null" class="providers-section">
         <div class="providers-header">
           <h4>{{ t('settings.models.providersTitle', 'LLM Providers') }}</h4>
-          <button type="button" class="secondary-button" @click="openAddProvider">
+          <button type="button" class="ghost-button" @click="openAddProvider">
             {{ t('settings.models.addProvider', 'Add Provider') }}
           </button>
         </div>
