@@ -75,8 +75,13 @@ defineExpose({ notifyControlRoom });
       @scroll="handleActivityListScroll"
     >
       <div ref="activityContentRef" class="agent-activity-list__content">
-        <div v-if="activitiesLoadingOlder" class="agent-activity-list__loading-more">
-          {{ t('agent.loadingEarlierActivities') }}
+        <!--
+          #572：与手机端同一处修法 —— 这个槽位**高度恒定、始终在文档流里**，只在加载时填文字。
+          原来提示块只在 `activitiesLoadingOlder` 时插入/抽走，列表高度跟着跳一行，锚点也漂
+          （见 `useAgentActivityFeed.loadOlder` 里 `previousScrollHeight` 的量取时点）。
+        -->
+        <div class="agent-activity-list__loading-more">
+          {{ activitiesLoadingOlder ? t('agent.loadingEarlierActivities') : '' }}
         </div>
         <AgentActivityItem
           v-for="activity in visibleActivities"
@@ -141,10 +146,15 @@ defineExpose({ notifyControlRoom });
   padding-bottom: 4px;
 }
 
+/* #572：槽位**高度恒定**（是否在加载都占同样高）—— 提示出现/消失都不改变列表内容高度。 */
 .agent-activity-list__loading-more {
-  padding: 4px 0 6px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   color: var(--text-secondary);
   font-size: 0.72rem;
+  line-height: 1.5;
   text-align: center;
 }
 

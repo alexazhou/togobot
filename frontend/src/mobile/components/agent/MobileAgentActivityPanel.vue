@@ -132,7 +132,13 @@ onBeforeUnmount(() => {
         </p>
 
         <div v-else ref="contentRef" class="mx-section">
-          <p v-if="loadingMore" class="mx-hint">{{ t('agent.loadingEarlierActivities') }}</p>
+          <!--
+            #572：这个槽位**高度恒定、始终在文档流里**，只在加载时填文字：
+            原来提示块只在 `loadingMore` 时插入/抽走，每翻一页列表高度就跳一行，
+            而 `loadOlder` 量的 `previousScrollHeight` 是提示还没插入时的高度 → 锚点漂一行。
+            （试过给提示做绝对定位浮层：高度不跳了，但会盖住第一条活动 —— 视觉验收不过。）
+          -->
+          <p class="mx-activity-loading-older">{{ loadingMore ? t('agent.loadingEarlierActivities') : '' }}</p>
           <ul class="mx-agent-panel__list mx-activity-list">
             <li
               v-for="activity in visibleActivities"
@@ -179,6 +185,19 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* #572：「加载更早」槽位 —— **高度恒定**（有没有在加载都占同样高），列表高度不因此跳动。 */
+.mx-activity-loading-older {
+  height: 20px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .mx-activity-scroll {
