@@ -23,7 +23,7 @@
     ]
   },
   "create_agent": {
-    "description": "在当前团队中新建成员。",
+    "description": "在当前团队中新建成员。\n同名成员已存在时直接拒绝（不会再覆盖已有成员）——要改已有成员请用 update_agent。\n`name` 与 `role_template_name` 是签名级必填，缺字段由调用方 schema 校验拦截，不再靠\n「工具内看出参全空后猜意图」。\n⚠️ 新建的成员默认为**离职态**（`employ_status=OFF_BOARD`），加入部门/组织并 `reload_team`\n后即在岗——不需要（也没有）修改在职状态的工具。返回文案会写明这一点。",
     "parameters": {
       "allow_skills": {
         "description": "可见技能名称列表；省略 = 全部技能，[] = 不授权任何技能。",
@@ -68,7 +68,7 @@
         }
       },
       "model": {
-        "description": "可选模型覆盖；省略表示不覆盖模板或系统默认模型。",
+        "description": "可选模型覆盖；省略表示不覆盖模板或系统默认模型。返回体的 `agent.effective_model` 会回显实际生效的模型（未指定时返回文案会写明「走默认模型 X」）。",
         "schema": {
           "type": [
             "string",
@@ -155,13 +155,13 @@
         }
       },
       "parent_name": {
-        "description": "上级部门名称；根部门用 root。",
+        "description": "上级部门名称；根部门可填根部门的实际名称（如「总部」），也可用别名 root（等价于根部门的实际名称）。填错时会报错并列出本团队当前可选的父组织名称。",
         "schema": {
           "type": "string"
         }
       },
       "responsibility": {
-        "description": "部门职责说明。",
+        "description": "部门职责说明 —— 部门级说明（分工/章程/评审流程等）写在这里；部门房间的 `initial_topic` 不开放修改。",
         "schema": {
           "type": "string"
         }
@@ -555,7 +555,7 @@
     "required": []
   },
   "get_agent_info": {
-    "description": "查询成员，返回 ID、name、display_name、状态与所在部门；详情另含模型、房间与可唤醒状态。",
+    "description": "查询成员，返回 ID、name、display_name、状态与所在部门。\n详情（单查）另含：模型（`model` / `effective_model`）、在职状态 `employ_status`、\n驱动 `driver`、授权面 `allow_tools` / `allow_skills`、所在房间 `rooms` 与 `can_wake_up`；\n`allow_tools` / `allow_skills` 为 `null` 表示未显式配置（默认授予 / 全部技能）。",
     "parameters": {
       "agent_id": {
         "description": "成员 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回团队成员列表。",
@@ -1257,7 +1257,7 @@
     ]
   },
   "reload_team": {
-    "description": "重载当前团队的运行时，可能中断团队内正在执行的任务。\n成员、组织或房间的配置变更需重载后才生效。",
+    "description": "重载当前团队的运行时：会重启团队内所有 agent；正在执行的任务会被中断，之后自动恢复。\n成员、组织或房间的配置变更需重载后才生效。",
     "parameters": {},
     "required": []
   },
@@ -1580,7 +1580,7 @@
         }
       },
       "parent_name": {
-        "description": "上级部门名称；省略表示保持现值（移动部门）。",
+        "description": "上级部门名称；省略表示保持现值（移动部门）。根部门同样可用别名 root。",
         "schema": {
           "type": [
             "string",
@@ -1589,7 +1589,7 @@
         }
       },
       "responsibility": {
-        "description": "部门职责说明；省略表示保持现值。",
+        "description": "部门职责说明 —— 部门级说明（分工/章程/评审流程等）写在这里；部门房间的 `initial_topic` 不开放修改；省略表示保持现值。",
         "schema": {
           "type": [
             "string",
@@ -1644,7 +1644,7 @@
     ]
   },
   "update_room": {
-    "description": "按 room_id 更新房间（PATCH：省略的字段保持现值；name 只表示改成的**新名称**）。",
+    "description": "按 room_id 更新房间（PATCH：省略的字段保持现值；name 只表示改成的**新名称**）。\nDEPT 房间不受 update_room 管理：改名/成员/话题都由部门树决定，调用会被拒\n（`ROOM_DEPT_PROTECTED`）。",
     "parameters": {
       "clear_fields": {
         "description": "要清除的字段名列表；空数组 [] 视为未提供。",

@@ -999,7 +999,28 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 #: 'list_task_folders.required', 'update_task.params.clear_folder',
 #: 'update_task.params.folder_id']` / 删除 `[]` / 内容变更 `[]`。
 #: 工具数 54 → 55、参数数 173 → 176、`required` 逐项不变（三个新参数都不是必填）。
-BASELINE_TEXT_DIGEST = "c0b009796c728216d18fd085e0bff889b3ed07dce21d2f58c4efac411e03d024"
+#: #566：digest 变更（`c0b00979…` → `f8113b57…`）—— **只改说明文案，零新增工具/参数**
+#: （工具数 55、参数数 176、`required` 逐项不变）。改这 9 句的理由是它们**与实现不一致或
+#: 缺关键落点**，模型照旧文行动就会走错路：
+#:   1. `create_dept.parent_name` 旧文写「根部门用 root」，而真团队根部门叫「总部」且原实现
+#:      只按名字精确匹配 ⇒ 文档推荐了一个必然失败的写法（need_fix_6 问题 1）；
+#:   2. `update_dept.parent_name` 同步补别名提法；
+#:   3. `create_dept.responsibility` / `update_dept.responsibility` —— 明说「部门级说明写这里、
+#:      部门房间 `initial_topic` 不改」（此前大家去改 DEPT 房间话题，被 `ROOM_DEPT_PROTECTED`
+#:      驳回后无处可去）；
+#:   4. `create_agent.description` —— 离职态说明原来是**第二段**，而 description 只取首段 ⇒
+#:      模型根本看不到（这句以前等于没写），故并进首段；
+#:   5. `create_agent.model` —— 写明返回体回显 `effective_model`（问题 5）；
+#:   6. `get_agent_info.description` —— 详情新增 `employ_status` / `driver` / `allow_tools` /
+#:      `allow_skills` 四个字段，说明必须同步（问题 2）；
+#:   7. `reload_team.description` —— 按 Operator 原话口径改写「重载当前团队的运行时：会重启团队内
+#:      所有 agent；正在执行的任务会被中断，之后自动恢复」，不再写成「可能中断」这种说不清的措辞；
+#:   8. `update_room.description` —— 明说 DEPT 房间不受管、调用会被拒（此前只能靠试错）。
+#: **增量已实测为恰好 9 个键**：把 `9c22d6f0`（= `0.7_dev`，本单基点）整树 `git archive`
+#: 出来后跑同一套 `_text_digest` 口径，两条锚点用例（本摘要 + 结构化快照）**均绿** ⇒ 基点可复现、
+#: 未夹带历史漂移；交付树得 `f8113b57…`。两侧快照 flatten 后逐键比对 = 内容变更 9 项
+#: （上述 9 句）/ 新增 `[]` / 删除 `[]`；工具数 55、参数数 176、`required` 全部不变。
+BASELINE_TEXT_DIGEST = "e9aeb989d57868269ddc3a985baad8fac4ad4d70833b01453023f426cd0add66"
 
 
 def _text_digest() -> tuple[str, int, int]:

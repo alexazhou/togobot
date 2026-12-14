@@ -641,7 +641,11 @@ async def upsert_room(
         if existing is None or existing.team_id != team_id:
             raise TogoException(f"room_id '{room_id}' 不存在", error_code="ROOM_NOT_FOUND")
         if "DEPT" in (existing.tags or []):
-            raise TogoException("DEPT 房间不允许直接修改，请通过部门树管理", error_code="ROOM_DEPT_PROTECTED")
+            raise TogoException(
+                "DEPT 房间不允许直接修改，请通过部门树管理"
+                "（部门级说明请用 update_dept 改 responsibility）",
+                error_code="ROOM_DEPT_PROTECTED",
+            )
         existing.name = name
         existing.type = room_type
         existing.initial_topic = initial_topic
