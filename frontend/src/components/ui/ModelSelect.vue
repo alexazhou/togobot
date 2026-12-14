@@ -1,20 +1,33 @@
 <script setup lang="ts">
+/**
+ * 通用模型选择器：左栏分组（供应商 / 系统槽位），右栏该组模型，模型条目可带 T/I/A/V 模态徽标。
+ *
+ * 默认自行从后端读取当前模型配置（`/config/frontend.json`）。
+ * 特殊场景（如模型设置页要展示尚未保存的供应商配置）可通过 `providers` 传入。
+ * 值的落地格式：条目给了 `value` 用它（如「自动」= ''、槽位 = `<key>@system`），
+ * 否则缺省 `${模型名}@${分组名}`（与后端 `llmService.resolve_model` 一致）。
+ */
 import { computed, onBeforeUnmount, onMounted, ref, type CSSProperties } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { LlmProviderConfig } from '../../types';
+import { getFrontendConfig } from '../../api';
+import { buildModelSelectProviders, type ModelSelectModelOption, type ModelSelectProviderOption } from '../../utils/modelPickerOptions';
+import type { AvailableModelOption, ModelSlotOption } from '../../types';
 import HoverTooltip from './HoverTooltip.vue';
 
-type ModelOption = {
-  provider: string;
-  model: string;
-};
-
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: string | null;
-  providers: LlmProviderConfig[];
+  /** 外部传入的模型分组；不传则组件自行从后端获取。 */
+  providers?: ModelSelectProviderOption[];
   placeholder?: string;
   disabled?: boolean;
-}>();
+  /** 紧凑尺寸（与 `CustomSelect` 的 compact 一致，用于表单行内小控件）。 */
+  compact?: boolean;
+}>(), {
+  providers: undefined,
+  placeholder: undefined,
+  disabled: false,
+  compact: false,
+});
 
 const emit = defineEmits<{
   'update:modelValue': [value: string];
@@ -26,17 +39,36 @@ const rootRef = ref<HTMLElement | null>(null);
 const buttonRef = ref<HTMLElement | null>(null);
 const dropdownRef = ref<HTMLElement | null>(null);
 const open = ref(false);
-const hoveredProvider = ref('');
+const previewGroupName = ref('');
+const fetchedSlots = ref<ModelSlotOption[]>([]);
+const fetchedAvailableModels = ref<AvailableModelOption[]>([]);
 
-// 当前选中的服务商（从 modelValue 解析）
-const actualSelectedProvider = computed(() => {
-  if (!props.modelValue) return '';
-  const atIndex = props.modelValue.indexOf('@');
-  return atIndex === -1 ? '' : props.modelValue.substring(atIndex + 1);
+const effectiveProviders = computed<ModelSelectProviderOption[]>(() => {
+  if (props.providers !== undefined) return props.providers;
+  return buildModelSelectProviders({
+    slots: fetchedSlots.value,
+    availableModels: fetchedAvailableModels.value,
+    t: (key, params) => t(key, params ?? {}),
+  });
 });
 
-// 右侧显示的模型列表基于 hover 的服务商
-const displayProvider = computed(() => hoveredProvider.value || actualSelectedProvider.value);
+function modelValueOf(provider: ModelSelectProviderOption, model: ModelSelectModelOption): string {
+  return model.value ?? `${model.name}@${provider.name}`;
+}
+
+/** 直接选项（无二级菜单，如「自动」）中与当前值匹配的那项。 */
+const selectedDirect = computed(() => effectiveProviders.value.find((provider) => (
+  provider.value !== undefined && provider.value === props.modelValue
+)) ?? null);
+
+/** 当前选中值所在的分组（用于左栏 ✓ 与右栏默认展开的组）。 */
+const selectedProvider = computed(() => effectiveProviders.value.find((provider) => (
+  provider.value === undefined
+  && provider.models.some((model) => modelValueOf(provider, model) === props.modelValue)
+)) ?? null);
+
+// 右栏展示的分组：仅在打开时取选中分组，之后跟随真实 hover；hover 直接选项（自动）时为空，右栏收起。
+const displayProvider = computed(() => previewGroupName.value);
 
 const dropdownStyle = computed<CSSProperties>(() => {
   if (!buttonRef.value) return {};
@@ -48,14 +80,23 @@ const dropdownStyle = computed<CSSProperties>(() => {
   };
 });
 
-const enabledProviders = computed(() =>
-  props.providers.filter(p => p.enable && p.models.length > 0)
-);
+const displayProviderOption = computed(() => (
+  effectiveProviders.value.find(p => p.value === undefined && p.name === displayProvider.value) ?? null
+));
 
-const modelsForDisplayProvider = computed(() => {
-  const provider = enabledProviders.value.find(p => p.name === displayProvider.value);
-  return provider?.models ?? [];
-});
+const modelsForDisplayProvider = computed(() => displayProviderOption.value?.models ?? []);
+
+function isSelectedProvider(provider: ModelSelectProviderOption): boolean {
+  if (provider.value !== undefined) {
+    return provider.value === props.modelValue;
+  }
+  return provider.name === selectedProvider.value?.name;
+}
+
+function isSelectedModel(model: ModelSelectModelOption): boolean {
+  if (!displayProviderOption.value) return false;
+  return modelValueOf(displayProviderOption.value, model) === props.modelValue;
+}
 
 const MODALITY_MAP: Record<string, string> = {
   text: 'T',
@@ -78,22 +119,54 @@ function getModalityFullName(type: string): string {
   return nameMap[type] ?? type;
 }
 
-const displayModel = computed(() => {
+/** 当前值对应的展示信息（按钮回显 + 失效判断都用它）。 */
+const selectedModel = computed(() => {
+  for (const provider of effectiveProviders.value) {
+    if (provider.value !== undefined) continue;
+    for (const model of provider.models) {
+      if (modelValueOf(provider, model) === props.modelValue) {
+        return { provider, model, value: modelValueOf(provider, model) };
+      }
+    }
+  }
+  return null;
+});
+
+const displayLabel = computed(() => {
+  if (selectedDirect.value) return selectedDirect.value.label ?? selectedDirect.value.name;
   if (!props.modelValue) return '';
+  if (selectedModel.value) return selectedModel.value.model.name;
   const atIndex = props.modelValue.indexOf('@');
   return atIndex === -1 ? props.modelValue : props.modelValue.substring(0, atIndex);
 });
 
 const displayProviderName = computed(() => {
+  if (selectedDirect.value) return '';
   if (!props.modelValue) return '';
+  if (selectedModel.value) {
+    return selectedModel.value.provider.name === 'system' ? '' : selectedModel.value.provider.name;
+  }
   const atIndex = props.modelValue.indexOf('@');
-  return atIndex === -1 ? '' : props.modelValue.substring(atIndex + 1);
+  if (atIndex === -1) return '';
+  const provider = props.modelValue.substring(atIndex + 1);
+  // 槽位值（`primary@system`）的 `system` 不是服务商，不挂供应商标签。
+  return provider === 'system' ? '' : provider;
 });
+
+/** 非空且不在可选项里（供应商/模型被删除、禁用，或槽位已不存在）：原样回显并标「已不可用」。 */
+const isUnavailable = computed(() => (
+  Boolean(props.modelValue) && !selectedModel.value && !selectedDirect.value
+));
+
+function handleProviderHover(provider: ModelSelectProviderOption): void {
+  // 直接选项（如「自动」）没有右栏内容，hover 到它时收起右栏，避免残留其它分组的模型。
+  previewGroupName.value = provider.value !== undefined ? '' : provider.name;
+}
 
 function toggleMenu(): void {
   if (props.disabled) return;
   if (!open.value) {
-    hoveredProvider.value = actualSelectedProvider.value || (enabledProviders.value[0]?.name ?? '');
+    previewGroupName.value = selectedProvider.value?.name || '';
   }
   open.value = !open.value;
 }
@@ -102,14 +175,18 @@ function closeMenu(): void {
   open.value = false;
 }
 
-function clearSelection(): void {
-  emit('update:modelValue', '');
+function selectValue(value: string): void {
+  emit('update:modelValue', value);
   closeMenu();
 }
 
-function selectModel(modelName: string): void {
-  emit('update:modelValue', `${modelName}@${displayProvider.value}`);
-  closeMenu();
+function clearSelection(): void {
+  selectValue('');
+}
+
+function selectModel(model: ModelSelectModelOption): void {
+  if (!displayProviderOption.value) return;
+  selectValue(modelValueOf(displayProviderOption.value, model));
 }
 
 function handleDocumentPointerDown(event: PointerEvent): void {
@@ -129,9 +206,17 @@ function handleEscape(event: KeyboardEvent): void {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   document.addEventListener('pointerdown', handleDocumentPointerDown);
   document.addEventListener('keydown', handleEscape);
+  if (props.providers !== undefined) return;
+  try {
+    const config = await getFrontendConfig();
+    fetchedSlots.value = config?.model_slots ?? [];
+    fetchedAvailableModels.value = config?.available_models ?? [];
+  } catch (error) {
+    console.error('[ModelSelect] load frontend config failed', error);
+  }
 });
 
 onBeforeUnmount(() => {
@@ -141,7 +226,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="model-select" :class="{ 'is-open': open, 'is-disabled': disabled }">
+  <div ref="rootRef" class="model-select" :class="{ 'is-open': open, 'is-disabled': disabled, 'is-compact': compact }">
     <button
       ref="buttonRef"
       type="button"
@@ -152,11 +237,14 @@ onBeforeUnmount(() => {
       @click="toggleMenu"
     >
       <span class="model-select__label">
-        <template v-if="modelValue">
-          <span class="model-select__label-text">{{ displayModel }}</span>
+        <template v-if="modelValue || selectedDirect">
+          <span class="model-select__label-text">{{ displayLabel }}</span>
           <HoverTooltip v-if="displayProviderName" :text="t('settings.models.providerLabel', '供应商')" position="bottom">
             <span class="model-select__label-tag">{{ displayProviderName }}</span>
           </HoverTooltip>
+          <span v-if="isUnavailable" class="model-select__label-unavailable">
+            （{{ t('agent.modelUnavailable') }}）
+          </span>
         </template>
         <template v-else>{{ placeholder || t('common.notConfigured', '未配置') }}</template>
       </span>
@@ -180,62 +268,74 @@ onBeforeUnmount(() => {
     </button>
 
     <Teleport to="body">
-    <div v-if="open" ref="dropdownRef" class="model-select__dropdown" :style="dropdownStyle">
-      <!-- 左侧：供应商 -->
+    <div
+      v-if="open"
+      ref="dropdownRef"
+      class="model-select__dropdown"
+      :class="{ 'is-left-only': !displayProviderOption }"
+      :style="dropdownStyle"
+    >
+      <!-- 左侧：分组（供应商 / 系统槽位） -->
       <div class="model-select__panel model-select__panel--providers">
-        <div class="model-select__panel-header">{{ t('settings.models.providerLabel', 'Provider') }}</div>
+        <div class="model-select__panel-header">{{ t('settings.models.groupLabel', '分组') }}</div>
         <button
-          v-for="p in enabledProviders"
+          v-for="p in effectiveProviders"
           :key="p.name"
           type="button"
           class="model-select__option"
-          :class="{ 'is-selected': p.name === displayProvider }"
-          @mouseenter="hoveredProvider = p.name"
+          :class="{
+            'is-selected': p.value !== undefined ? p.value === modelValue : p.name === selectedProvider?.name,
+            'is-active': p.value === undefined
+              && p.name === previewGroupName
+              && p.name !== selectedProvider?.name,
+          }"
+          @mouseenter="handleProviderHover(p)"
+          @click="p.value !== undefined ? selectValue(p.value) : (previewGroupName = p.name)"
         >
-          <span>{{ p.name }}</span>
+          <span>{{ p.label || p.name }}</span>
           <span class="model-select__indicators">
-            <span v-if="p.name === actualSelectedProvider" class="model-select__check">✓</span>
-            <span v-if="p.name === displayProvider" class="model-select__arrow">›</span>
+            <span v-if="isSelectedProvider(p)" class="model-select__check">✓</span>
+            <span v-if="p.value === undefined" class="model-select__arrow">›</span>
           </span>
         </button>
       </div>
 
-        <!-- 右侧：模型。清空走输入框上的 ×，这里不再提供「未配置」选项。 -->
-        <div class="model-select__panel model-select__panel--models">
-          <div class="model-select__panel-header">{{ t('settings.models.modelLabel', 'Model') }}</div>
-          <template v-if="modelsForDisplayProvider.length">
-            <button
-              v-for="m in modelsForDisplayProvider"
-              :key="m.name"
-              type="button"
-              class="model-select__option"
-              :class="{ 'is-selected': `${m.name}@${displayProvider}` === modelValue }"
-              @click="selectModel(m.name)"
-            >
-              <span class="model-select__option-name-wrap">
-                <span>{{ m.name }}</span>
-                <span class="model-select__badges">
-                  <HoverTooltip
-                    v-for="type in (m.input || ['text'])"
-                    :key="type"
-                    :text="getModalityFullName(type)"
-                    position="top"
+      <!-- 右侧：当前 hover 分组的模型；hover 直接选项（自动）时收起。 -->
+      <div v-if="displayProviderOption" class="model-select__panel model-select__panel--models">
+        <div class="model-select__panel-header">{{ t('settings.models.modelLabel', 'Model') }}</div>
+        <template v-if="modelsForDisplayProvider.length">
+          <button
+            v-for="m in modelsForDisplayProvider"
+            :key="m.value ?? m.name"
+            type="button"
+            class="model-select__option"
+            :class="{ 'is-selected': isSelectedModel(m) }"
+            @click="selectModel(m)"
+          >
+            <span class="model-select__option-name-wrap">
+              <span>{{ m.name }}</span>
+              <span v-if="m.input?.length" class="model-select__badges">
+                <HoverTooltip
+                  v-for="type in m.input"
+                  :key="type"
+                  :text="getModalityFullName(type)"
+                  position="top"
+                >
+                  <span
+                    class="model-select__badge"
+                    :class="`model-select__badge--${type}`"
                   >
-                    <span
-                      class="model-select__badge"
-                      :class="`model-select__badge--${type}`"
-                    >
-                      {{ getModalityLetter(type) }}
-                    </span>
-                  </HoverTooltip>
-                </span>
+                    {{ getModalityLetter(type) }}
+                  </span>
+                </HoverTooltip>
               </span>
-              <span v-if="`${m.name}@${displayProvider}` === modelValue" class="model-select__check">✓</span>
-            </button>
-          </template>
-          <p v-else class="model-select__empty">{{ t('common.notConfigured', '未配置') }}</p>
-        </div>
+            </span>
+            <span v-if="isSelectedModel(m)" class="model-select__check">✓</span>
+          </button>
+        </template>
+        <p v-else class="model-select__empty">{{ t('common.notConfigured', '未配置') }}</p>
       </div>
+    </div>
     </Teleport>
   </div>
 </template>
@@ -252,7 +352,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   border: 1px solid var(--panel-border);
   border-radius: 12px;
   background: var(--panel-bg);
@@ -261,6 +361,14 @@ onBeforeUnmount(() => {
   font: inherit;
   text-align: left;
   box-sizing: border-box;
+}
+
+.model-select.is-compact .model-select__button {
+  height: auto;
+  min-height: 28px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 13px;
 }
 
 .model-select__button:hover,
@@ -281,7 +389,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .model-select__label-text {
@@ -291,9 +399,15 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+.model-select__label-unavailable {
+  flex: 0 0 auto;
+  color: var(--warn);
+  font-size: 0.72rem;
+}
+
 .model-select__label-tag {
   flex: 0 0 auto;
-  padding: 2px 8px;
+  padding: 1px 6px;
   border-radius: 6px;
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
@@ -324,6 +438,18 @@ onBeforeUnmount(() => {
   background: var(--surface-popup);
   box-shadow: var(--shadow-popup);
   overflow: hidden;
+}
+
+/* 收起右栏时：下拉左边缘到右边缘 181px = 展开时的 1px 外边框 + 180px 左栏，
+   右 1px 边框正好落在展开时分隔线的位置；左栏仍固定 180px 盒宽（溢出 1px 被裁剪），
+   内部选项宽度与展开时保持一致。 */
+.model-select__dropdown.is-left-only {
+  min-width: 0;
+  width: 181px;
+}
+
+.model-select__dropdown.is-left-only .model-select__panel--providers {
+  border-right-color: transparent;
 }
 
 .model-select__panel {
@@ -379,9 +505,14 @@ onBeforeUnmount(() => {
 }
 
 .model-select__option:hover,
-.model-select__option.is-selected {
+.model-select__option.is-active {
+  background: var(--interactive-hover-neutral);
+}
+
+.model-select__option.is-selected,
+.model-select__option.is-selected:hover {
   border-color: color-mix(in srgb, var(--focus-border) 42%, transparent);
-  background: color-mix(in srgb, var(--selected) 72%, var(--surface-soft) 28%);
+  background: var(--interactive-selected);
 }
 
 .model-select__indicators {

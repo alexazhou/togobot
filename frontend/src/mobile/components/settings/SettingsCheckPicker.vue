@@ -45,7 +45,7 @@ const hasGroups = computed(() => props.options.some((opt) => Boolean(opt.group))
 const groupedSections = computed(() => {
   const map = new Map<string, CheckPickerOption[]>();
   for (const opt of props.options) {
-    const key = opt.group || props.title || '';
+    const key = opt.group || '';
     const list = map.get(key);
     if (list) {
       list.push(opt);

@@ -13,6 +13,7 @@ const { getAgentDetailMock, updateAgentPropertiesMock, successToastMock } = vi.h
 vi.mock('../../../api', () => ({
   getAgentDetail: getAgentDetailMock,
   updateAgentProperties: updateAgentPropertiesMock,
+  getFrontendConfig: vi.fn().mockResolvedValue({ model_slots: [], available_models: [] }),
 }));
 
 vi.mock('../../../appUiState', () => ({
@@ -34,7 +35,6 @@ function mountDialog(overrides: Record<string, unknown> = {}) {
       selectedTemplateName: '架构师',
       currentTemplateModel: '',
       currentTemplateSoul: '',
-      modelOptions: [],
       driver: 'tsp',
       driverOptions: [],
       templateOptions: [],

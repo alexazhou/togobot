@@ -29,6 +29,7 @@ vi.mock('../../../api', async (importOriginal) => {
   return {
     ...actual,
     createTeamRoom: vi.fn(async () => ({})),
+    getFrontendConfig: vi.fn(async () => ({ model_slots: [], available_models: [] })),
     updateTeamRoom: vi.fn(async () => ({})),
   };
 });
@@ -153,7 +154,6 @@ const CASES: Case[] = [
       selectedTemplateName: '',
       currentTemplateModel: '',
       currentTemplateSoul: '',
-      modelOptions: [],
       driver: '',
       driverOptions: [],
       templateOptions: [],

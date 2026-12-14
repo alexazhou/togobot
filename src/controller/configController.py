@@ -35,7 +35,12 @@ class ConfigHandler(BaseHandler):
         # 与 `llmService.resolve_model` 的 `模型名@供应商` 取值格式配套；只列**启用中**的 provider
         # 与其**启用中**的模型——禁用条目一旦被选中，运行时解析会失败（#482）。
         available_models = [
-            {"provider": provider.name, "model": model.name}
+            {
+                "provider": provider.name,
+                "model": model.name,
+                # 输入模态（text/image/audio/video）：前端模型选择器统一显示 T/I/A/V 徽标。
+                "input": [item.value for item in model.input],
+            }
             for provider in setting.llm_providers
             if provider.enable
             for model in provider.models

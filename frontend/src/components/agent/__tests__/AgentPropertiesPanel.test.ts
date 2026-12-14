@@ -100,25 +100,30 @@ describe('AgentPropertiesPanel 模型下拉（#482）', () => {
     return mountPanel(createAgent({ model }));
   }
 
-  function menuOptions(): string[] {
-    return Array.from(document.body.querySelectorAll('.custom-select__option')).map(
-      (node) => node.textContent?.replace('✓', '').trim() ?? '',
+  function leftOptions(): string[] {
+    return Array.from(document.body.querySelectorAll('.model-select__panel--providers .model-select__option')).map(
+      (node) => node.textContent?.replace('✓', '').replace('›', '').trim() ?? '',
     );
   }
 
-  function menuGroupTitles(): string[] {
-    return Array.from(document.body.querySelectorAll('.custom-select__group-title')).map(
-      (node) => node.textContent?.trim() ?? '',
+  function rightOptions(): string[] {
+    return Array.from(document.body.querySelectorAll('.model-select__panel--models .model-select__option')).map(
+      (node) => node.textContent?.replace('✓', '').replace(/[TIAV]+/g, '').trim() ?? '',
     );
   }
 
   async function openModelMenu(model: string) {
     const wrapper = mountWithModels(model);
     await flushPromises();
-    const select = wrapper.findAllComponents({ name: 'CustomSelect' })[0];
-    await select.find('.custom-select__button').trigger('click');
+    await wrapper.find('.model-select__button').trigger('click');
     await flushPromises();
-    return { wrapper, select };
+    return wrapper;
+  }
+
+  function hoverProvider(name: string) {
+    const node = Array.from(document.body.querySelectorAll('.model-select__panel--providers .model-select__option'))
+      .find((item) => item.textContent?.includes(name));
+    node?.dispatchEvent(new MouseEvent('mouseenter'));
   }
 
   beforeEach(async () => {
@@ -131,42 +136,106 @@ describe('AgentPropertiesPanel 模型下拉（#482）', () => {
         { key: 'vision', value: '' },
       ],
       available_models: [
-        { provider: 'openai', model: 'gpt-4o' },
-        { provider: 'openai', model: 'gpt-4o-mini' },
-        { provider: 'deepseek', model: 'deepseek-chat' },
+        { provider: 'openai', model: 'gpt-4o', input: ['text', 'image'] },
+        { provider: 'openai', model: 'gpt-4o-mini', input: ['text'] },
+        { provider: 'deepseek', model: 'deepseek-chat', input: ['text'] },
       ],
     });
   });
 
-  it('下拉里同时有「自动」、4 个槽位与供应商的具体模型，且分组可分辨', async () => {
-    const { wrapper } = await openModelMenu('');
-    const options = menuOptions();
+  it('左栏列「系统槽位」+ 供应商，右栏列该组下的模型', async () => {
+    const wrapper = await openModelMenu('');
+    const left = leftOptions();
 
-    expect(options).toContain('自动');
-    expect(options).toContain('主模型');
-    expect(options).toContain('轻量模型');
-    expect(options).toContain('gpt-4o');
-    expect(options).toContain('gpt-4o-mini');
-    expect(options).toContain('deepseek-chat');
+    expect(left).toEqual(['自动', '系统槽位', 'openai', 'deepseek']);
+    // 「自动」是直接选项，右栏不展开
+    expect(rightOptions()).toEqual([]);
 
-    const groups = menuGroupTitles();
-    expect(groups).toContain('跟随系统');
-    expect(groups).toContain('系统槽位');
-    expect(groups).toContain('供应商 · openai');
-    expect(groups).toContain('供应商 · deepseek');
+    hoverProvider('系统槽位');
+    await flushPromises();
+    expect(rightOptions()).toEqual(['主模型', '轻量模型', '高级模型', '视觉模型']);
+
+    hoverProvider('openai');
+    await flushPromises();
+    expect(rightOptions()).toEqual(['gpt-4o', 'gpt-4o-mini']);
+
+    hoverProvider('deepseek');
+    await flushPromises();
+    expect(rightOptions()).toEqual(['deepseek-chat']);
 
     wrapper.unmount();
   });
 
-  it('只渲染配置里给出的模型（没有硬编码条目）', async () => {
-    const { wrapper } = await openModelMenu('');
-    const options = menuOptions();
+  it('打开时不自动高亮任何分组，仅选中项带 is-selected', async () => {
+    const wrapper = await openModelMenu('');
+    const leftNodes = () => Array.from(document.body.querySelectorAll('.model-select__panel--providers .model-select__option'));
+    const autoNode = () => leftNodes().find((node) => node.textContent?.includes('自动'))!;
+    const systemNode = () => leftNodes().find((node) => node.textContent?.includes('系统槽位'))!;
 
-    // 配置里没有 anthropic 的模型，下拉里就不该出现它
-    expect(options.some((label) => /claude|anthropic/i.test(label))).toBe(false);
-    // 选项数量 = 自动 1 + 槽位 4 + 具体模型 3
-    expect(options).toHaveLength(8);
+    expect(autoNode().classList.contains('is-selected')).toBe(true);
+    expect(systemNode().classList.contains('is-selected')).toBe(false);
+    expect(leftNodes().some((node) => node.classList.contains('is-active'))).toBe(false);
+    // 可展开的分组条目始终带 ›，直接选项「自动」不带
+    expect(autoNode().textContent).not.toContain('›');
+    expect(systemNode().textContent).toContain('›');
 
+    wrapper.unmount();
+  });
+
+  it('hover 分组后再 hover「自动」，右栏收起、不残留分组模型', async () => {
+    const wrapper = await openModelMenu('');
+    const leftNodes = () => Array.from(document.body.querySelectorAll('.model-select__panel--providers .model-select__option'));
+    const autoNode = () => leftNodes().find((node) => node.textContent?.includes('自动'))!;
+
+    const systemNode = () => leftNodes().find((node) => node.textContent?.includes('系统槽位'))!;
+
+    hoverProvider('系统槽位');
+    await flushPromises();
+    expect(systemNode().classList.contains('is-active')).toBe(true);
+    expect(rightOptions()).toEqual(['主模型', '轻量模型', '高级模型', '视觉模型']);
+
+    autoNode().dispatchEvent(new MouseEvent('mouseenter'));
+    await flushPromises();
+    expect(systemNode().classList.contains('is-active')).toBe(false);
+    expect(rightOptions()).toEqual([]);
+    wrapper.unmount();
+  });
+
+  it('选中的分组显示 ✓，同时保留可展开的 ›', async () => {
+    const wrapper = await openModelMenu('gpt-4o@openai');
+    const openaiNode = Array.from(document.body.querySelectorAll('.model-select__panel--providers .model-select__option'))
+      .find((node) => node.textContent?.includes('openai'))!;
+
+    expect(openaiNode.classList.contains('is-selected')).toBe(true);
+    expect(openaiNode.textContent).toContain('✓');
+    expect(openaiNode.textContent).toContain('›');
+    wrapper.unmount();
+  });
+
+  it('只渲染配置里给出的模型（没有硬编码条目），并显示模态徽标', async () => {
+    const wrapper = await openModelMenu('');
+    hoverProvider('openai');
+    await flushPromises();
+
+    const all = [...leftOptions(), ...rightOptions()];
+    expect(all.some((label) => /claude|anthropic/i.test(label))).toBe(false);
+
+    const badges = Array.from(document.body.querySelectorAll('.model-select__badge')).map(n => n.textContent?.trim());
+    expect(badges).toEqual(['T', 'I', 'T']);
+
+    wrapper.unmount();
+  });
+
+  it('点槽位直接选中 `primary@system` 并 emit 更新', async () => {
+    const wrapper = await openModelMenu('');
+    hoverProvider('系统槽位');
+    await flushPromises();
+    const slotBtn = Array.from(document.body.querySelectorAll('.model-select__panel--models .model-select__option'))
+      .find((node) => node.textContent?.includes('主模型')) as HTMLElement;
+    slotBtn.click();
+    await flushPromises();
+
+    expect(wrapper.find('.model-select__label-text').text()).toBe('主模型');
     wrapper.unmount();
   });
 
@@ -174,7 +243,7 @@ describe('AgentPropertiesPanel 模型下拉（#482）', () => {
     const wrapper = mountPanel(createAgent({ model: '' }));
     await flushPromises();
 
-    expect(wrapper.find('.custom-select__button').text()).toBe('自动');
+    expect(wrapper.find('.model-select__button').text()).toBe('自动');
     wrapper.unmount();
   });
 
@@ -182,15 +251,16 @@ describe('AgentPropertiesPanel 模型下拉（#482）', () => {
     const wrapper = mountPanel(createAgent({ model: 'primary@system' }));
     await flushPromises();
 
-    expect(wrapper.find('.custom-select__button').text()).toBe('主模型');
+    expect(wrapper.find('.model-select__button').text()).toBe('主模型');
     wrapper.unmount();
   });
 
-  it('回显：`gpt-4o@openai` 显示「gpt-4o」', async () => {
+  it('回显：`gpt-4o@openai` 显示模型名与供应商标签', async () => {
     const wrapper = mountPanel(createAgent({ model: 'gpt-4o@openai' }));
     await flushPromises();
 
-    expect(wrapper.find('.custom-select__button').text()).toBe('gpt-4o');
+    expect(wrapper.find('.model-select__label-text').text()).toBe('gpt-4o');
+    expect(wrapper.find('.model-select__label-tag').text()).toBe('openai');
     wrapper.unmount();
   });
 
@@ -198,7 +268,9 @@ describe('AgentPropertiesPanel 模型下拉（#482）', () => {
     const wrapper = mountPanel(createAgent({ model: 'gpt-5@removed' }));
     await flushPromises();
 
-    expect(wrapper.find('.custom-select__button').text()).toBe('gpt-5@removed（已不可用）');
+    expect(wrapper.find('.model-select__label-text').text()).toBe('gpt-5');
+    expect(wrapper.find('.model-select__label-tag').text()).toBe('removed');
+    expect(wrapper.find('.model-select__button').text()).toContain('已不可用');
     wrapper.unmount();
   });
 });

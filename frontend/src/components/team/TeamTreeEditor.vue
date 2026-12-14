@@ -60,7 +60,6 @@ const {
   memberEditorOpen,
   memberEditorEditable,
   memberEditorAgentId,
-  memberModelOptions,
   filteredMemberTemplateOptions,
   memberDriverOptions,
   openMemberEditor,
@@ -105,7 +104,6 @@ const {
       :selected-template-name="currentTemplateName"
       :current-template-model="currentTemplateModelLabel"
       :current-template-soul="currentTemplateSoul"
-      :model-options="memberModelOptions"
       :driver="memberEditorDriver"
       :driver-options="memberDriverOptions"
       :template-options="filteredMemberTemplateOptions"

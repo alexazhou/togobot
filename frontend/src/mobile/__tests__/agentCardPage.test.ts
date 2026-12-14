@@ -326,7 +326,6 @@ describe('Agent 活动卡片页', () => {
 
     await wrapper.find('[data-test="props-model-row"]').trigger('click');
     const titles = wrapper.findAll('.mx-set-section__title').map((node) => node.text());
-    expect(titles).toContain('跟随系统');
     expect(titles).toContain('系统槽位');
     expect(titles).toContain('供应商 · openai');
   });

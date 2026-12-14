@@ -9,7 +9,7 @@ import {
 } from '../api';
 import { normalizeAvatarRef } from '../avatar';
 import type { AgentDetail, AvailableModelOption, ModelSlotOption } from '../types';
-import { buildModelPickerOptions, type ModelPickerOption } from '../utils/modelPickerOptions';
+import { buildModelSelectProviders, type ModelSelectProviderOption } from '../utils/modelPickerOptions';
 
 /**
  * 跨端共享 Agent 属性编辑表单状态与保存逻辑（PC `AgentPropertiesPanel` 与手机 `MobileAgentPropertiesPanel` 共用）。
@@ -37,11 +37,10 @@ export function useAgentPropertiesForm(options: {
   const configModeSkills = ref<'auto' | 'manual'>('auto');
   const selectedSkills = ref<string[]>([]);
 
-  const modelOptions = computed<ModelPickerOption[]>(() =>
-    buildModelPickerOptions({
+  const modelProviders = computed<ModelSelectProviderOption[]>(() =>
+    buildModelSelectProviders({
       slots: modelSlots.value,
       availableModels: availableModels.value,
-      currentValue: selectedModel.value,
       t: (key, params) => options.t(key, params ?? {}),
     }),
   );
@@ -199,9 +198,7 @@ export function useAgentPropertiesForm(options: {
     saveSuccess,
     availableTools,
     availableSkills,
-    modelSlots,
-    availableModels,
-    modelOptions,
+    modelProviders,
     selectedModel,
     selectedAvatar,
     configModeTools,

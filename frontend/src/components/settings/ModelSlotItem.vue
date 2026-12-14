@@ -1,11 +1,13 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { LlmProviderConfig } from '../../types';
+import type { ModelSelectProviderOption } from '../../utils/modelPickerOptions';
 import InfoTooltip from '../ui/InfoTooltip.vue';
 import ModelSelect from '../ui/ModelSelect.vue';
 import FormField from '../ui/FormField.vue';
 
-defineProps<{
+const props = defineProps<{
   label: string;
   description: string;
   modelValue: string | null;
@@ -17,6 +19,16 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+
+const modelProviders = computed<ModelSelectProviderOption[]>(() => props.providers
+  .filter(provider => provider.enable && provider.models.length > 0)
+  .map(provider => ({
+    name: provider.name,
+    models: provider.models.map(model => ({
+      name: model.name,
+      input: model.input && model.input.length ? model.input : null,
+    })),
+  })));
 </script>
 
 <template>
@@ -27,7 +39,7 @@ const { t } = useI18n();
     </template>
     <ModelSelect
       :model-value="modelValue"
-      :providers="providers"
+      :providers="modelProviders"
       :placeholder="t('common.notConfigured', '未配置')"
       @update:model-value="emit('update:modelValue', $event)"
     />

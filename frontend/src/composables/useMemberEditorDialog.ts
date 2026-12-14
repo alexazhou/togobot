@@ -1,5 +1,6 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { flattenModelSelectProviders, type ModelSelectFlatOption, type ModelSelectProviderOption } from '../utils/modelPickerOptions';
 
 export type MemberEditorMode = 'view' | 'edit';
 
@@ -15,15 +16,10 @@ export type MemberDriverOption = {
   label: string;
 };
 
-export type MemberModelOption = {
-  value: string;
-  label: string;
-};
-
 type UseMemberEditorDialogOptions = {
   templateOptions: ComputedRef<MemberTemplateOption[]>;
   driverCatalog: Ref<MemberDriverOption[]>;
-  modelCatalog: Ref<MemberModelOption[]>;
+  modelProviders: Ref<ModelSelectProviderOption[]>;
   resolveId: (memberName: string) => number | null;
   resolveName: (memberName: string) => string;
   resolveModel: (memberName: string) => string;
@@ -47,19 +43,13 @@ export function useMemberEditorDialog(options: UseMemberEditorDialogOptions) {
   const currentMemberTemplateOption = computed(
     () => options.templateOptions.value.find((item) => item.id === memberEditorTemplateId.value) ?? null,
   );
-  const memberModelOptions = computed(() => {
-    const optionsMap = new Map<string, string>();
-
-    options.modelCatalog.value.forEach((model) => {
-      optionsMap.set(model.value, model.label);
-    });
-
-    if (memberEditorModel.value && !optionsMap.has(memberEditorModel.value)) {
-      optionsMap.set(memberEditorModel.value, memberEditorModel.value);
-    }
-
-    return Array.from(optionsMap.entries()).map(([value, label]) => ({ value, label }));
-  });
+  const memberModelOptions = computed<ModelSelectFlatOption[]>(() =>
+    flattenModelSelectProviders({
+      providers: options.modelProviders.value,
+      currentValue: memberEditorModel.value,
+      t: (key, params) => t(key, params ?? {}),
+    }),
+  );
   const filteredMemberTemplateOptions = computed(() => {
     const keyword = memberEditorKeyword.value.trim().toLowerCase();
     if (!keyword) {

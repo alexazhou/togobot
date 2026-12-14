@@ -9,8 +9,10 @@ import AvatarPicker from '../ui/AvatarPicker.vue';
 import AgentCardBase from '../agent/AgentCardBase.vue';
 import AgentTemplateCard from '../agent/AgentTemplateCard.vue';
 import CustomSelect from '../ui/CustomSelect.vue';
+import ModelSelect from '../ui/ModelSelect.vue';
 import InfoTooltip from '../ui/InfoTooltip.vue';
-import type { MemberDriverOption, MemberModelOption, MemberTemplateOption } from '../../composables/useMemberEditorDialog';
+import type { MemberDriverOption, MemberTemplateOption } from '../../composables/useMemberEditorDialog';
+import { MODEL_SLOT_LABELS } from '../../types';
 
 const props = defineProps<{
   open: boolean;
@@ -25,7 +27,6 @@ const props = defineProps<{
   selectedTemplateName: string;
   currentTemplateModel: string;
   currentTemplateSoul: string;
-  modelOptions: MemberModelOption[];
   driver: string;
   driverOptions: MemberDriverOption[];
   templateOptions: MemberTemplateOption[];
@@ -48,7 +49,19 @@ const memberNameModel = computed({
   set: (value: string) => emit('update:memberName', value),
 });
 
-const memberModelValue = computed(() => props.memberModel || props.currentTemplateModel || t('common.auto'));
+/** 只读态回显：模型值（如 `primary@system` / `deepseek@aigateway`）翻成展示名。 */
+const memberModelValue = computed(() => {
+  const current = props.memberModel;
+  if (!current) {
+    return props.currentTemplateModel || t('common.auto');
+  }
+  const atIndex = current.indexOf('@');
+  const modelName = atIndex === -1 ? current : current.slice(0, atIndex);
+  if (atIndex !== -1 && current.slice(atIndex + 1) === 'system') {
+    return MODEL_SLOT_LABELS[modelName] ?? modelName;
+  }
+  return modelName || current;
+});
 const memberModelModel = computed({
   get: () => props.memberModel,
   set: (value: string) => emit('update:memberModel', value),
@@ -182,10 +195,10 @@ async function saveAvatar(value: string | null): Promise<void> {
         </label>
         <label class="member-editor-field">
           <span>{{ t('member.model') }}</span>
-          <CustomSelect
+          <ModelSelect
             v-if="editable"
             :model-value="memberModelModel"
-            :options="modelOptions"
+            :placeholder="t('common.auto')"
             @update:model-value="memberModelModel = $event"
           />
           <input
@@ -542,6 +555,13 @@ async function saveAvatar(value: string | null): Promise<void> {
 .member-editor-field :deep(.custom-select__button) {
   height: 36px;
   min-height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 0.82rem;
+}
+
+.member-editor-field :deep(.model-select__button) {
+  height: 36px;
   padding: 0 12px;
   border-radius: 12px;
   font-size: 0.82rem;

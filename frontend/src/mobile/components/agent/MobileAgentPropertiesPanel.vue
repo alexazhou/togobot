@@ -7,6 +7,7 @@ import {
   getAgentAvatarUrl,
 } from '../../../avatar';
 import { useAgentPropertiesForm } from '../../../composables/useAgentPropertiesForm';
+import { flattenModelSelectProviders } from '../../../utils/modelPickerOptions';
 import type { AgentDetail } from '../../../types';
 import MobileAvatarPicker from '../settings/MobileAvatarPicker.vue';
 import SettingsCheckPicker, { type CheckPickerOption } from '../settings/SettingsCheckPicker.vue';
@@ -28,7 +29,7 @@ const { t } = useI18n();
 const {
   availableTools,
   availableSkills,
-  modelOptions,
+  modelProviders,
   selectedModel,
   selectedAvatar,
   configModeTools,
@@ -107,13 +108,11 @@ const currentAvatarPreviewUrl = computed(() => {
 const toolsModeLabel = computed(() => t(configModeTools.value === 'auto' ? 'common.auto' : 'common.manual'));
 const skillsModeLabel = computed(() => t(configModeSkills.value === 'auto' ? 'common.auto' : 'common.manual'));
 
-const modelPickerOptions = computed<CheckPickerOption[]>(() =>
-  modelOptions.value.map((opt) => ({
-    value: opt.value,
-    label: opt.label,
-    group: opt.group,
-  })),
-);
+const modelPickerOptions = computed<CheckPickerOption[]>(() => flattenModelSelectProviders({
+  providers: modelProviders.value,
+  currentValue: selectedModel.value,
+  t: (key, params) => t(key, params ?? {}),
+}));
 
 const modePickerOptions = computed<CheckPickerOption[]>(() => [
   { value: 'auto', label: t('common.auto') },

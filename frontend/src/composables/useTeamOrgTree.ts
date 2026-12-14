@@ -4,10 +4,10 @@ import { showGlobalSuccessToast } from '../appUiState';
 import {
   useMemberEditorDialog,
   type MemberDriverOption,
-  type MemberModelOption,
   type MemberTemplateOption,
 } from '../composables/useMemberEditorDialog';
 import { displayName } from '../utils';
+import { buildModelSelectProviders, type ModelSelectProviderOption } from '../utils/modelPickerOptions';
 import type { AgentInfo, DeptTreeNode, FrontendConfig, RoleTemplateSummary } from '../types';
 import type { TeamGraphNode } from '../components/team/teamGraphTypes';
 import {
@@ -18,7 +18,6 @@ import {
   buildDraftOrgTree,
   buildDriverCatalog,
   buildMembersSavePayload,
-  buildModelCatalog,
   cloneDraftOrgNode,
   collectMemberNodes,
   countManagedChildren,
@@ -63,7 +62,7 @@ export function useTeamOrgTree(
   t: Translate,
 ) {
 const driverCatalog = ref<MemberDriverOption[]>([]);
-const modelCatalog = ref<MemberModelOption[]>([]);
+const modelProviders = ref<ModelSelectProviderOption[]>([]);
 const roleTemplateCatalog = ref<RoleTemplateSummary[]>([]);
 const frontendConfig = ref<FrontendConfig | null>(null);
 const isLoading = ref(false);
@@ -207,7 +206,7 @@ const {
 } = useMemberEditorDialog({
   templateOptions: memberTemplateOptions,
   driverCatalog,
-  modelCatalog,
+  modelProviders,
   resolveId: (nodeId: string) => findNodeById(draftOrgTree.value, nodeId)?.agentId ?? null,
   resolveName: (nodeId: string) => findNodeById(draftOrgTree.value, nodeId)?.memberName || nodeId,
   resolveModel: (nodeId: string) => findNodeById(draftOrgTree.value, nodeId)?.model || '',
@@ -323,7 +322,11 @@ watch(
       }
 
       frontendConfig.value = nextFrontendConfig;
-      modelCatalog.value = buildModelCatalog(nextFrontendConfig);
+      modelProviders.value = buildModelSelectProviders({
+        slots: nextFrontendConfig.model_slots ?? [],
+        availableModels: nextFrontendConfig.available_models ?? [],
+        t: (key, params) => t(key, params ?? {}),
+      });
       driverCatalog.value = buildDriverCatalog(nextFrontendConfig, t('common.auto'));
       roleTemplateCatalog.value = roleTemplates.map((template) => ({
         ...template,
@@ -349,7 +352,7 @@ watch(
         return;
       }
       frontendConfig.value = null;
-      modelCatalog.value = [];
+      modelProviders.value = [];
       driverCatalog.value = [];
       roleTemplateCatalog.value = [];
       committedAgents.value = [];

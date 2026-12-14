@@ -473,6 +473,8 @@ export const MODEL_SLOT_LABELS: Record<string, string> = {
 export interface AvailableModelOption {
   provider: string;
   model: string;
+  /** 支持的输入类型（text/image/audio/video），供模型选择器显示 T/I/A/V 徽标。 */
+  input?: string[] | null;
 }
 
 export interface FrontendConfig {

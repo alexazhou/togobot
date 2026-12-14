@@ -1,13 +1,33 @@
 import type { AvailableModelOption, ModelSlotOption } from '../types';
 import { MODEL_SLOT_LABELS } from '../types';
 
+export type ModelSelectTranslate = (key: string, params?: Record<string, string>) => string;
+
+/** `ModelSelect` 右栏的一个模型条目。 */
+export type ModelSelectModelOption = {
+  name: string;
+  /** 选中时 emit 的值；缺省 `${name}@${groupName}`。 */
+  value?: string;
+  /** 模态列表（text / image / audio / video），缺省不显示模态徽标。 */
+  input?: string[] | null;
+};
+
 /**
- * 「模型」下拉的一个选项。
- *
- * `group` 用来在菜单里分组（跟随系统 / 系统槽位 / 各供应商），槽位与具体模型因此不会混成一列。
- * `group` 省略时按平铺项渲染（`CustomSelect` 的向后兼容路径）。
+ * `ModelSelect` 左栏的一项：
+ * - 分组（供应商 / 系统槽位）：`models` 非空，hover 时右栏展开该组模型；
+ * - 直接选项（如「自动」）：给了 `value`，没有二级菜单，点击即选中。
  */
-export type ModelPickerOption = {
+export type ModelSelectProviderOption = {
+  name: string;
+  /** 左栏展示名；缺省 `name`。 */
+  label?: string;
+  models: ModelSelectModelOption[];
+  /** 直接选项的取值（存在即表示该项不是分组，无二级菜单）。 */
+  value?: string;
+};
+
+/** 移动端列表选择器用的扁平选项（由分组数据展平而来）。 */
+export type ModelSelectFlatOption = {
   value: string;
   label: string;
   group?: string;
@@ -15,68 +35,90 @@ export type ModelPickerOption = {
   unavailable?: boolean;
 };
 
-export type ModelPickerTranslate = (key: string, params?: Record<string, string>) => string;
-
 /**
- * 组装模型下拉选项。
+ * 把前端配置里的「系统槽位 + 可用模型」转成模型选择器需要的分组数据。
  *
  * 取值格式与后端 `llmService.resolve_model` 一致：
- * - `''`（空串）= 跟随系统默认；
- * - `<slot>@system` = 系统槽位（primary / lite / advanced / vision）；
- * - `<model>@<provider>` = 供应商的具体模型。
- *
- * 回显（#482 最容易漏的一条）：`currentValue` 不在可选项里时**不能静默变成空**——原样补一条
- * 带「已不可用」的选项，让用户看见当前真实配置。
+ * - `''` = 跟随系统默认；
+ * - `<slot>@system` = 系统槽位；
+ * - `<model>@<provider>` = 供应商具体模型（由 `ModelSelect` 缺省生成）。
  */
-export function buildModelPickerOptions(args: {
+export function buildModelSelectProviders(args: {
   slots: ModelSlotOption[];
   availableModels: AvailableModelOption[];
-  currentValue: string;
-  t: ModelPickerTranslate;
-}): ModelPickerOption[] {
-  const { slots, availableModels, currentValue, t } = args;
-  const options: ModelPickerOption[] = [
-    { value: '', label: t('common.auto'), group: t('agent.modelGroupAuto') },
+  t: ModelSelectTranslate;
+}): ModelSelectProviderOption[] {
+  const { slots, availableModels, t } = args;
+  const providers: ModelSelectProviderOption[] = [
+    { name: 'auto', label: t('common.auto'), value: '', models: [] },
   ];
+  const seenValues = new Set<string>(['']);
 
-  for (const slot of slots) {
-    options.push({
+  const systemModels: ModelSelectModelOption[] = [];
+  for (const slot of slots ?? []) {
+    systemModels.push({
+      name: MODEL_SLOT_LABELS[slot.key] ?? slot.key,
       value: `${slot.key}@system`,
-      label: MODEL_SLOT_LABELS[slot.key] ?? slot.key,
-      group: t('agent.modelGroupSlots'),
     });
+    seenValues.add(`${slot.key}@system`);
   }
-
-  const seen = new Set(options.map((option) => option.value));
-  const grouped = new Map<string, ModelPickerOption[]>();
+  if (systemModels.length) {
+    providers.push({ name: 'system', label: t('agent.modelGroupSlots'), models: systemModels });
+  }
 
   for (const item of availableModels ?? []) {
-    const provider = (item?.provider ?? '').trim();
-    const model = (item?.model ?? '').trim();
-    if (!provider || !model) {
-      continue;
-    }
+    const providerName = (item?.provider ?? '').trim();
+    const modelName = (item?.model ?? '').trim();
+    if (!providerName || !modelName) continue;
+    if (providerName === 'auto' || providerName === 'system') continue;
 
-    const value = `${model}@${provider}`;
-    if (seen.has(value)) {
-      continue;
-    }
-    seen.add(value);
+    const value = `${modelName}@${providerName}`;
+    if (seenValues.has(value)) continue;
+    seenValues.add(value);
 
-    const bucket = grouped.get(provider) ?? [];
-    bucket.push({
-      value,
-      label: model,
-      group: t('agent.modelGroupProvider', { provider }),
+    let provider = providers.find(p => p.name === providerName);
+    if (!provider) {
+      provider = { name: providerName, models: [] };
+      providers.push(provider);
+    }
+    provider.models.push({
+      name: modelName,
+      input: item.input && item.input.length ? item.input : null,
     });
-    grouped.set(provider, bucket);
   }
 
-  for (const bucket of grouped.values()) {
-    options.push(...bucket);
+  return providers;
+}
+
+/**
+ * 分组数据展平成移动端列表选项；当前值不在可选项里时原样补一条并标「已不可用」。
+ */
+export function flattenModelSelectProviders(args: {
+  providers: ModelSelectProviderOption[];
+  currentValue: string;
+  t: ModelSelectTranslate;
+}): ModelSelectFlatOption[] {
+  const { providers, t } = args;
+  const options: ModelSelectFlatOption[] = [];
+  const seen = new Set<string>();
+
+  for (const provider of providers) {
+    if (provider.value !== undefined) {
+      if (seen.has(provider.value)) continue;
+      seen.add(provider.value);
+      options.push({ value: provider.value, label: provider.label ?? provider.name });
+      continue;
+    }
+    const group = provider.label ?? t('agent.modelGroupProvider', { provider: provider.name });
+    for (const model of provider.models) {
+      const value = model.value ?? `${model.name}@${provider.name}`;
+      if (seen.has(value)) continue;
+      seen.add(value);
+      options.push({ value, label: model.name, group });
+    }
   }
 
-  const current = (currentValue ?? '').trim();
+  const current = (args.currentValue ?? '').trim();
   if (current && !seen.has(current)) {
     options.push({
       value: current,

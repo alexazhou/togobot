@@ -1,6 +1,5 @@
 import type { AgentInfo, DeptTreeNode, FrontendConfig } from '../types';
-import { MODEL_SLOT_LABELS } from '../types';
-import type { MemberDriverOption, MemberModelOption } from '../composables/useMemberEditorDialog';
+import type { MemberDriverOption } from '../composables/useMemberEditorDialog';
 
 /**
  * 组织架构树（`DraftOrgNode`）的**纯模型层**：构造 / 遍历 / 前后端映射 / 差异基线。
@@ -107,18 +106,6 @@ export function parseDriverTypeValue(driver: string): string {
 
 export function isOnBoardAgent(agent: AgentInfo): boolean {
   return agent.employ_status === 'ON_BOARD' || !agent.employ_status;
-}
-
-export function buildModelCatalog(config: FrontendConfig | null): MemberModelOption[] {
-  const slotOptions: MemberModelOption[] = (config?.model_slots ?? []).map((slot) => ({
-    value: `${slot.key}@system`,
-    label: MODEL_SLOT_LABELS[slot.key] ?? slot.key,
-  }));
-
-  return [
-    { value: '', label: '自动' },
-    ...slotOptions,
-  ];
 }
 
 export function buildDriverCatalog(

@@ -6,6 +6,7 @@ import { useAgentPropertiesForm } from '../../composables/useAgentPropertiesForm
 import AvatarPicker from '../ui/AvatarPicker.vue';
 import CustomMultiSelect from '../ui/CustomMultiSelect.vue';
 import CustomSelect from '../ui/CustomSelect.vue';
+import ModelSelect from '../ui/ModelSelect.vue';
 import AgentTemplateViewDialog from './AgentTemplateViewDialog.vue';
 import type { AgentDetail } from '../../types';
 
@@ -26,7 +27,6 @@ const {
   saving,
   availableTools,
   availableSkills,
-  modelOptions,
   selectedModel,
   selectedAvatar,
   configModeTools,
@@ -133,9 +133,9 @@ function openTemplateDialog(): void {
         </h3>
         <div class="config-mode-row">
           <span class="row-label">{{ t('member.model') }}</span>
-          <CustomSelect
+          <ModelSelect
             v-model="selectedModel"
-            :options="modelOptions"
+            :placeholder="t('common.auto')"
             :compact="true"
             style="width: 240px;"
           />
