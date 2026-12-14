@@ -95,7 +95,10 @@ describe('MemberEditorDialog 头像（#517 / #518 字符串引用，团队管理
     await flushPromises();
 
     expect(getAgentDetailMock).toHaveBeenCalledWith(5);
-    expect(wrapper.find('.avatar-picker').exists()).toBe(true);
+    expect(wrapper.find('.member-editor-avatar').exists()).toBe(false);
+    expect(wrapper.find('.member-selected-card-wrap .avatar-picker--icon').exists()).toBe(true);
+    expect(wrapper.find('.member-selected-card-wrap .avatar-picker__icon-trigger').exists()).toBe(true);
+    expect(wrapper.find('.member-selected-panel .avatar-picker__current-img').exists()).toBe(false);
     await openAvatarPopup(wrapper);
     expect(wrapper.find('.avatar-picker__current-text').text()).toContain('57');
     expect(wrapper.find('.avatar-picker__item.is-selected').attributes('data-avatar-index')).toBe('57');

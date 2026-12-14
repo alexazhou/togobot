@@ -29,9 +29,18 @@ const props = withDefaults(defineProps<{
   /** 未设置时用来算「默认会是哪张」，仅作展示，不写库。 */
   agentName?: string;
   disabled?: boolean;
+  /** 是否在触发按钮旁显示当前头像缩略图；卡片内嵌场景可关闭以避免重复展示。 */
+  showPreview?: boolean;
+  /** 触发器形态：default 为头像+编辑按钮；icon 为仅显示小图标（用于卡片角标）。 */
+  variant?: 'default' | 'icon';
+  /** 触发按钮的悬停提示文案。 */
+  triggerTitle?: string;
 }>(), {
   agentName: '',
   disabled: false,
+  showPreview: true,
+  variant: 'default',
+  triggerTitle: '',
 });
 
 const emit = defineEmits<{
@@ -188,9 +197,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="rootRef" class="avatar-picker" :class="{ 'is-disabled': disabled, 'is-open': open }">
+  <div
+    ref="rootRef"
+    class="avatar-picker"
+    :class="{
+      'avatar-picker--icon': variant === 'icon',
+      'is-disabled': disabled,
+      'is-open': open,
+    }"
+  >
     <div class="avatar-picker__header">
       <img
+        v-if="showPreview && variant !== 'icon'"
         class="avatar-picker__current-img"
         :src="`/avatars/${String(effectiveIndex).padStart(3, '0')}.png`"
         alt=""
@@ -199,13 +217,29 @@ onBeforeUnmount(() => {
       <button
         ref="triggerRef"
         type="button"
-        class="avatar-picker__trigger ghost-button"
+        class="avatar-picker__trigger"
+        :class="variant === 'icon' ? 'avatar-picker__icon-trigger' : 'ghost-button'"
         :disabled="disabled"
         :aria-expanded="open"
+        :aria-label="triggerTitle || t('common.edit')"
+        :title="triggerTitle || t('common.edit')"
         aria-haspopup="dialog"
         @click="togglePopup"
       >
-        {{ t('common.edit') }}
+        <svg
+          v-if="variant === 'icon'"
+          class="avatar-picker__trigger-icon"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M11.333 2a1.886 1.886 0 0 1 2.667 2.667L5.333 13.333 2 14l.667-3.333L11.333 2Z" />
+        </svg>
+        <template v-else>{{ t('common.edit') }}</template>
       </button>
     </div>
 
@@ -308,6 +342,41 @@ onBeforeUnmount(() => {
 
 .avatar-picker.is-open .avatar-picker__trigger {
   border-color: var(--interactive-focus-border);
+}
+
+.avatar-picker__icon-trigger {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--focus-border) 28%, var(--panel-border-strong) 72%);
+  background: color-mix(in srgb, var(--panel-bg) 92%, var(--surface-soft) 8%);
+  color: var(--text-strong);
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease,
+    color 0.16s ease,
+    transform 0.16s ease;
+}
+
+.avatar-picker__icon-trigger:hover:not(:disabled) {
+  border-color: var(--focus-border);
+  background: var(--selected);
+  transform: scale(1.06);
+}
+
+.avatar-picker__icon-trigger:disabled {
+  cursor: not-allowed;
+}
+
+.avatar-picker__trigger-icon {
+  width: 12px;
+  height: 12px;
 }
 
 .avatar-picker__current-text {

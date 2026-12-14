@@ -219,42 +219,49 @@ async function saveAvatar(value: string | null): Promise<void> {
         </label>
       </div>
 
-      <div class="member-editor-avatar">
-        <div class="member-editor-avatar-head">
-          <span class="panel-label">{{ t('agent.avatarSectionTitle') }}</span>
-          <small class="member-editor-field-note">
-            {{ props.agentId === null ? t('agent.avatarNewMemberHint') : t('agent.avatarImmediateHint') }}
-          </small>
-        </div>
-        <AvatarPicker
-          :model-value="avatarRef"
-          :agent-name="memberNameModel"
-          :disabled="!avatarEditable"
-          @update:model-value="saveAvatar"
-        />
-      </div>
-
       <div class="member-editor-body">
         <section class="member-selected-panel">
           <div class="member-selected-head">
             <span class="panel-label">{{ t('member.selectedRole') }}</span>
           </div>
           <div class="member-selected-body">
-            <AgentCardBase
-              v-if="selectedTemplateName"
-              class="member-selected-card"
-              :title="memberNameModel"
-              :subtitle="selectedTemplateName"
-              :employee-number="employeeNumber"
-              :avatar-name="memberNameModel"
-              :avatar-seed="selectedMemberAvatarSeed"
-              :selected="false"
-              variant="graph"
-            />
+            <div v-if="selectedTemplateName" class="member-selected-card-wrap">
+              <AgentCardBase
+                class="member-selected-card"
+                :title="memberNameModel"
+                :subtitle="selectedTemplateName"
+                :employee-number="employeeNumber"
+                :avatar-name="memberNameModel"
+                :avatar-seed="selectedMemberAvatarSeed"
+                :selected="false"
+                variant="graph"
+              />
+              <AvatarPicker
+                class="member-selected-avatar-picker"
+                variant="icon"
+                :model-value="avatarRef"
+                :agent-name="memberNameModel"
+                :disabled="!avatarEditable"
+                :trigger-title="props.agentId === null ? t('agent.avatarNewMemberHint') : (editable ? t('agent.avatarImmediateHint') : t('agent.avatarSectionTitle'))"
+                @update:model-value="saveAvatar"
+              />
+            </div>
             <div v-else class="member-template-empty member-selected-empty">
               {{ t('member.noTemplateSelected') }}
+              <AvatarPicker
+                class="member-selected-avatar-picker--empty"
+                variant="icon"
+                :model-value="avatarRef"
+                :agent-name="memberNameModel"
+                :disabled="!avatarEditable"
+                :trigger-title="props.agentId === null ? t('agent.avatarNewMemberHint') : (editable ? t('agent.avatarImmediateHint') : t('agent.avatarSectionTitle'))"
+                @update:model-value="saveAvatar"
+              />
             </div>
           </div>
+          <small v-if="props.agentId === null" class="member-editor-field-note member-selected-avatar-note">
+            {{ t('agent.avatarNewMemberHint') }}
+          </small>
         </section>
 
         <section class="member-soul-panel">
@@ -333,26 +340,6 @@ async function saveAvatar(value: string | null): Promise<void> {
 </template>
 
 <style scoped>
-.member-editor-avatar {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border: 1px solid var(--panel-border);
-  border-radius: 12px;
-  background: var(--surface-soft);
-  margin: 12px 0;
-}
-
-.member-editor-avatar-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-
 .member-editor-dialog {
   width: min(920px, 100%);
   max-height: min(840px, calc(100vh - 40px));
@@ -369,6 +356,10 @@ async function saveAvatar(value: string | null): Promise<void> {
       color-mix(in srgb, var(--surface-soft) 92%, transparent) 100%
     );
   box-shadow: 0 28px 72px rgba(0, 0, 0, 0.36);
+}
+
+.member-editor-dialog--readonly {
+  grid-template-rows: auto auto auto auto;
 }
 
 .member-editor-head,
@@ -584,6 +575,27 @@ async function saveAvatar(value: string | null): Promise<void> {
   grid-column: 1;
 }
 
+.member-selected-card-wrap {
+  position: relative;
+  width: var(--member-selected-card-width);
+  height: var(--member-selected-card-height);
+}
+
+.member-selected-avatar-picker {
+  position: absolute;
+  top: calc(var(--member-selected-card-height) * 0.268 + var(--member-selected-card-width) * 0.46);
+  left: calc(50% + var(--member-selected-card-width) * 0.23);
+  transform: translate(-65%, -65%);
+  z-index: 2;
+}
+
+.member-selected-avatar-note {
+  width: var(--member-selected-card-width);
+  margin: 0 auto;
+  max-width: none;
+  text-align: center;
+}
+
 .member-soul-panel {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -627,8 +639,15 @@ async function saveAvatar(value: string | null): Promise<void> {
 }
 
 .member-selected-empty {
+  position: relative;
   width: min(320px, 100%);
   min-height: var(--member-selected-card-height);
+}
+
+.member-selected-avatar-picker--empty {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
 }
 
 .member-soul-head {
