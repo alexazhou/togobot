@@ -148,8 +148,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
+    <!-- #573：手机端这一处的观感（左右与下方输入行对齐、内边距/上下间距）在本组件内定点覆盖，
+         不改共用组件本身（桌面活动面板与聊天页两处保持原样）。 -->
     <PendingMessageDock
       v-if="pendingItems.length > 0"
+      class="mx-activity-pending"
       :items="pendingItems"
       :escalating-ids="escalatingPendingIds"
       @escalate="handlePendingEscalate"
@@ -187,6 +190,28 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   padding: 8px 12px 10px;
+}
+
+/*
+ * #573：手机端待发送条（Operator 截图 resource 77）三处观感修正 —— 只在这一处覆盖：
+ * - 宽度：`PendingMessageBar` 自己是 width:100%，而下方输入行（`.mx-composer`）左右各有 12px
+ *   内边距 → 之前条子贴着屏幕边，看起来比输入框「宽一圈」。这里给 dock 补上同一档左右内边距，
+ *   让待发送条的左右边界与输入框那一行对齐。
+ * - 边距：条内左右内边距 12px → 14px，文字/按钮不再贴边。
+ * - 间距：dock 的上下留白收紧（8px→4px 上、2px→2px 下），离上方活动列表更近。
+ * 共用组件（桌面活动面板 / 聊天页）不动：它们的既有样式与本处覆盖互不影响。
+ */
+.mx-activity-pending.mx-activity-pending {
+  padding: 4px 12px 2px;
+}
+
+.mx-activity-pending :deep(.pending-message-bar) {
+  gap: 10px;
+  padding: 10px 14px;
+}
+
+.mx-activity-pending :deep(.pending-message-dock__list) {
+  gap: 4px;
 }
 
 .mx-activity-list {
