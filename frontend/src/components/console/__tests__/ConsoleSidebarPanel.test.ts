@@ -110,6 +110,22 @@ describe('ConsoleSidebarPanel', () => {
         agents: [1, 3],
         last_message_time: '2025-12-01 20:00:00.000000',
       }),
+      // #568：在职成员都已有控制房（稳态）⇒ 侧栏不会多出「成员占位条目」，本文件的条数口径不变。
+      // 没有这两间房，Alice / Carol 会被合成为占位条目（见 memberPlaceholderRooms.ts）。
+      createRoom({
+        room_id: 104,
+        room_name: 'Alice',
+        room_type: 'private',
+        agents: [-1, 1],
+        last_message_time: '2025-12-01 18:00:00.000000',
+      }),
+      createRoom({
+        room_id: 105,
+        room_name: 'Carol',
+        room_type: 'private',
+        agents: [-1, 3],
+        last_message_time: '2025-12-01 19:30:00.000000',
+      }),
     ]);
   });
 
@@ -121,12 +137,13 @@ describe('ConsoleSidebarPanel', () => {
     expect(filterButton.attributes('aria-pressed')).toBe('false');
     expect(filterButton.find('.contacts-status-dot.status-active').exists()).toBe(true);
 
-    expect(wrapper.findAll('.room-card')).toHaveLength(3);
+    expect(wrapper.findAll('.room-card')).toHaveLength(5);
 
     // #465：排序已接入容器（判据在 roomOrdering.test.ts 里做全口径，这里只钉「接线正确」）。
-    // Bob 的控制房（agents 含 -1，且 Bob 是 active）应排在最前 —— 段 2 只有它一间。
+    // 段 2 = 非置顶控制房里 owner 处于 active/failed 的：#568 起 failed 也上浮
+    // ⇒ Bob(active, 19:07) 与 Carol(failed, 19:30) 都在段 2，段内按时间倒序 Carol 在前。
     const orderedNames = wrapper.findAll('.room-card .room-title strong').map((item) => item.text());
-    expect(orderedNames).toEqual(['Bob', 'Alice_Carol', 'ToGo开发部']);
+    expect(orderedNames).toEqual(['Carol', 'Bob', 'Alice_Carol', 'Alice', 'ToGo开发部']);
 
     const groupCard = roomCardByName(wrapper, 'ToGo开发部');
     const bobCard = roomCardByName(wrapper, 'Bob');
@@ -174,15 +191,17 @@ describe('ConsoleSidebarPanel', () => {
     expect(wrapper.find('.room-card .room-title strong').text()).toBe('Bob');
 
     await wrapper.find('.sidebar-search-clear').trigger('click');
-    expect(wrapper.findAll('.room-card')).toHaveLength(3);
+    expect(wrapper.findAll('.room-card')).toHaveLength(5);
 
     await filterButton.trigger('click');
     expect(filterButton.attributes('aria-pressed')).toBe('true');
-    expect(wrapper.findAll('.room-card')).toHaveLength(2);
+    // 隐藏 Agent 间对话：只剩含 Operator 的 4 间（ToGo开发部 / Bob / Alice / Carol），
+    // 103（Alice_Carol，仅两个 AI 成员）被隐藏。
+    expect(wrapper.findAll('.room-card')).toHaveLength(4);
 
     await filterButton.trigger('click');
     expect(filterButton.attributes('aria-pressed')).toBe('false');
-    expect(wrapper.findAll('.room-card')).toHaveLength(3);
+    expect(wrapper.findAll('.room-card')).toHaveLength(5);
   });
 
   it('shows failed status dot on the filter button when no agents are active', () => {

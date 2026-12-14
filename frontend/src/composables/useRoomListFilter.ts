@@ -1,5 +1,6 @@
 import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue';
 import { moveTeamRoomPin, setTeamRoomPinned } from '../api/rooms';
+import { appendMemberPlaceholderRooms, isOnboardAgent } from '../realtime/memberPlaceholderRooms';
 import { applyPinnedChange, sortRoomsForSidebar } from '../realtime/roomOrdering';
 import { seedTeamRooms } from '../realtime/runtimeStore';
 import type { AgentInfo, RoomState } from '../types';
@@ -13,9 +14,7 @@ export function isHumanParticipatingRoom(room: Pick<RoomState, 'agents'>): boole
 }
 
 export function filterOnboardAgents(agents: AgentInfo[]): AgentInfo[] {
-  return agents.filter(
-    (agent) => !agent.special && String(agent.employ_status ?? '').toUpperCase() !== 'OFF_BOARD',
-  );
+  return agents.filter(isOnboardAgent);
 }
 
 const showAgentChatsStorage = useLocalStorageState<boolean>(SHOW_AGENT_CHATS_STORAGE_KEY, {
@@ -58,12 +57,20 @@ export function filterTeamRooms(
   });
 }
 
+/**
+ * #568：侧栏列表 = 「真实房间 + 成员占位条目」→ 过滤 → 三段排序。
+ *
+ * 占位条目（没有控制房的在职成员）在**过滤前**合成：拿过滤后的列表去补，会把
+ * 「被搜索词筛掉的真控制房」误判成「没有控制房」而多出重复条目。
+ * 占位条目带 Operator（`agents: [-1, agentId]`）⇒ 与真控制房一样不受「显示 Agent 间对话」开关隐藏。
+ */
 export function filterAndSortRooms(
   rooms: RoomState[],
   agents: AgentInfo[],
   options: { searchQuery?: string; showAgentChats?: boolean },
 ): RoomState[] {
-  return sortRoomsForSidebar(filterTeamRooms(rooms, options), agents);
+  const withPlaceholders = appendMemberPlaceholderRooms(rooms, agents);
+  return sortRoomsForSidebar(filterTeamRooms(withPlaceholders, options), agents);
 }
 
 export function useRoomPinActions(

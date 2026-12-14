@@ -152,7 +152,13 @@ beforeEach(() => {
   window.localStorage.clear();
   seedTeamAgents(TEAM_ID, [makeAgent(3, '小马哥'), makeAgent(4, '阿张'), makeAgent(5, '小美')]);
   seedTeamRooms(TEAM_ID, [humanRoomA, humanRoomB, agentRoomX, agentRoomY]);
+  // #568：三名在职成员都没有控制房（4 个房间都是群聊/非控制房）⇒ 侧栏会多出 3 条「成员占位条目」，
+  // 且占位条目带 Operator（`agents: [-1, agentId]`）⇒ 不受「隐藏 Agent 间对话」影响。
+  // 本文件下面的条数断言因此是「真实房间 + 占位条目」的合计（4+3=7；隐藏中 2+3=5）。
 });
+
+/** #568：上面 beforeEach 里三名无控制房成员合成的占位条目数。 */
+const PLACEHOLDER_ROWS = 3;
 
 describe('#513 底部 tab 文案：聊天室 → 消息', () => {
   it('中文：tab 显示「消息」，不再出现「聊天室」', () => {
@@ -180,7 +186,7 @@ describe('#513 隐藏 Agent 间对话：默认与 PC 一致', () => {
   it('没存过值时默认显示全部房间（与 PC `read() ?? true` 一致）', () => {
     const { wrapper } = mountPage();
 
-    expect(listRoomNames(wrapper)).toHaveLength(4);
+    expect(listRoomNames(wrapper)).toHaveLength(4 + PLACEHOLDER_ROWS);
     // #513 追加：手机端是**切换图标**（`aria-pressed`），不是「点一下执行一次」的菜单行。
     // 未隐藏：图标不按下，文案是「接下来做什么」——隐藏 Agent 间对话。
     expect(toggleButton(wrapper).attributes('aria-pressed')).toBe('false');
@@ -192,7 +198,7 @@ describe('#513 隐藏 Agent 间对话：默认与 PC 一致', () => {
     const { wrapper } = mountPage();
 
     const names = listRoomNames(wrapper);
-    expect(names).toHaveLength(2);
+    expect(names).toHaveLength(2 + PLACEHOLDER_ROWS);
     expect(wrapper.text()).not.toContain('agent-x');
     expect(wrapper.text()).not.toContain('agent-y');
     // 落盘值来自 PC 端，手机端进页面就应把图标画成「已隐藏」，并带上计数。
@@ -204,7 +210,7 @@ describe('#513 隐藏 Agent 间对话：默认与 PC 一致', () => {
     window.localStorage.setItem(STORAGE_KEY, '1');
     const { wrapper } = mountPage();
 
-    expect(listRoomNames(wrapper)).toHaveLength(4);
+    expect(listRoomNames(wrapper)).toHaveLength(4 + PLACEHOLDER_ROWS);
   });
 });
 
@@ -214,7 +220,8 @@ describe('#513 开关行为：开启隐藏 / 关闭恢复', () => {
     await toggleButton(wrapper).trigger('click');
 
     const names = listRoomNames(wrapper);
-    expect(names).toHaveLength(2);
+    // 2 个人类房间 + 3 条占位条目（占位条目带 Operator，与真控制房同样不隐藏）
+    expect(names).toHaveLength(2 + PLACEHOLDER_ROWS);
     expect(names.join(' ')).toContain('human-a');
     expect(names.join(' ')).toContain('human-b');
     expect(wrapper.text()).not.toContain('agent-x');
@@ -227,10 +234,10 @@ describe('#513 开关行为：开启隐藏 / 关闭恢复', () => {
   it('再点一次：立刻恢复全部房间（不需要刷新/重进页面）', async () => {
     const { wrapper } = mountPage();
     await toggleButton(wrapper).trigger('click');
-    expect(listRoomNames(wrapper)).toHaveLength(2);
+    expect(listRoomNames(wrapper)).toHaveLength(2 + PLACEHOLDER_ROWS);
 
     await toggleButton(wrapper).trigger('click');
-    expect(listRoomNames(wrapper)).toHaveLength(4);
+    expect(listRoomNames(wrapper)).toHaveLength(4 + PLACEHOLDER_ROWS);
     expect(toggleButton(wrapper).attributes('aria-pressed')).toBe('false');
     expect(toggleLabel(wrapper)).toContain('隐藏 Agent 间对话');
   });
@@ -248,7 +255,9 @@ describe('#513 开关行为：开启隐藏 / 关闭恢复', () => {
 
   it('全部房间都是 Agent 间对话时，隐藏后给出可读提示（不是误报「还没有聊天室」）', async () => {
     clearRuntimeStore();
-    seedTeamAgents(TEAM_ID, [makeAgent(3, '小马哥')]);
+    // #568：无控制房在职成员会合成占位条目（不受隐藏开关影响）⇒ 要验「全隐藏后为空提示」，
+    // 这里把成员设成离职（OFF_BOARD）：离职成员不合成占位条目。
+    seedTeamAgents(TEAM_ID, [{ ...makeAgent(3, '小马哥'), employ_status: 'OFF_BOARD' }]);
     seedTeamRooms(TEAM_ID, [agentRoomX, agentRoomY]);
 
     const { wrapper } = mountPage();
@@ -271,14 +280,15 @@ describe('#513 开关行为：开启隐藏 / 关闭恢复', () => {
     await nextTick();
 
     const before = listRoomNames(wrapper);
-    expect(before).toHaveLength(3);
+    // 3 个真实房间 + 2 条占位条目（成员 3、4 无控制房）
+    expect(before).toHaveLength(3 + 2);
     // 置顶段在前：human-b(pin 0) → agent-x(pin 1) → human-a
     expect(before[0]).toContain('human-b');
 
     await toggleButton(wrapper).trigger('click');
     const after = listRoomNames(wrapper);
 
-    expect(after).toHaveLength(2);
+    expect(after).toHaveLength(2 + 2);
     // 保留项的相对顺序与过滤前一致（过滤只删行、不重排）。
     const keptBefore = before.filter((row) => after.includes(row));
     expect(after).toEqual(keptBefore);
