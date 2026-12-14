@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { getAgentControlRoom } from '../../api/agents';
 import { filterAndSortRooms, useRoomPinActions } from '../../composables/useRoomListFilter';
+import { loadTeamRooms } from '../../realtime/runtimeActions';
 import { useTeamAgentsWithDepartmentPath, useTeamRooms } from '../../realtime/selectors';
 import RoomListSection from './RoomListSection.vue';
 
@@ -33,6 +35,33 @@ const sortedRooms = computed(() =>
 
 const { handleTogglePin, handleMovePin } = useRoomPinActions(() => props.teamId, rooms);
 
+/**
+ * #568：点了「没有控制房的在职成员」占位条目 —— 懒创建它的控制房再选中。
+ *
+ * 顺序不能反：先 `getAgentControlRoom`（服务端创建/返回 room_id）→ 再 `loadTeamRooms`
+ * 把真控制房写进 store（占位条目随之消失，同屏不会出现两条）→ 最后才 `selectRoom`。
+ * `pendingAgentId` 期间该行压暗并拦点击（防连点）；失败由 `requestJson` 弹全局错误提示，
+ * 这里只负责把加载态放掉。
+ */
+const pendingAgentId = ref<number | null>(null);
+
+async function handleSelectPlaceholder(agentId: number): Promise<void> {
+  const teamId = props.teamId;
+  if (teamId === null || pendingAgentId.value !== null) {
+    return;
+  }
+  pendingAgentId.value = agentId;
+  try {
+    const { room_id } = await getAgentControlRoom(agentId);
+    await loadTeamRooms(teamId);
+    emit('selectRoom', room_id);
+  } catch {
+    // requestJson 统一弹出全局错误提示
+  } finally {
+    pendingAgentId.value = null;
+  }
+}
+
 const emptyText = computed(() => (
   (props.searchQuery ?? '').trim() ? t('console.noMatchingRooms') : undefined
 ));
@@ -48,7 +77,9 @@ const emptyText = computed(() => (
       :create-disabled="createDisabled"
       :embedded="embedded"
       :empty-text="emptyText"
+      :pending-agent-id="pendingAgentId"
       @select-room="emit('selectRoom', $event)"
+      @select-placeholder="handleSelectPlaceholder"
       @create-room="emit('createRoom')"
       @select-agent="emit('selectAgent', $event)"
       @toggle-pin="handleTogglePin"

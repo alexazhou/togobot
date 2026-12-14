@@ -241,3 +241,60 @@ describe('controlRoomAgentId', () => {
     expect(controlRoomAgentId({ room_type: 'private', agents: [-1] })).toBeNull();
   });
 });
+
+/**
+ * #568：失败上浮（`active` 之外 `failed` 也进段 2）+ 占位条目的段内兜底顺序。
+ */
+describe('#568 失败上浮与占位条目兜底', () => {
+  it('failed 的 owner 与 active 一样进段 2（对已有控制房同样生效）', () => {
+    const rooms = [
+      controlRoom(1, 11, { last_message_time: '2025-12-01 10:00:00' }),
+      controlRoom(2, 12, { last_message_time: '2025-12-04 10:00:00' }),
+      controlRoom(3, 13, { last_message_time: '2025-12-03 10:00:00' }),
+      room({ room_id: 4, room_type: 'group', agents: [-1, 11, 12], last_message_time: '2025-12-05 10:00:00' }),
+    ];
+
+    const sorted = sortRoomsForSidebar(rooms, [
+      agent(11, 'failed'),
+      agent(12, 'failed'),
+      agent(13, 'idle'),
+    ]);
+
+    // 段 2：12 → 11（时间倒序）；段 3：群聊 4（时间最新但在段 3）→ 空闲控制房 3
+    expect(ids(sorted)).toEqual([2, 1, 4, 3]);
+  });
+
+  it('群聊 / 部门房不因成员 failed 上浮（只看控制房 owner）', () => {
+    const rooms = [
+      room({ room_id: 1, room_type: 'group', tags: ['DEPT'], agents: [-1, 11], last_message_time: '2025-12-01 10:00:00' }),
+      room({ room_id: 2, room_type: 'group', agents: [11, 12], last_message_time: '2025-12-02 10:00:00' }),
+    ];
+
+    expect(ids(sortRoomsForSidebar(rooms, [agent(11, 'failed'), agent(12, 'active')]))).toEqual([2, 1]);
+  });
+
+  it('段 2 / 段 3 内：占位条目（无消息时间）排在真实房间之后，按 agent id 升序兜底', () => {
+    const rooms = [
+      // 真实控制房（owner 忙）与真实无消息群聊
+      controlRoom(1, 21, { last_message_time: '2025-12-01 10:00:00' }),
+      room({ room_id: 2, room_type: 'group', agents: [1, 2] }),
+      // 占位条目：哨兵 id = -agentId，无 last_message_time，pin_order null
+      room({ room_id: -33, room_type: 'private', agents: [-1, 33], placeholder_agent_id: 33 }),
+      room({ room_id: -31, room_type: 'private', agents: [-1, 31], placeholder_agent_id: 31 }),
+    ];
+
+    const sorted = sortRoomsForSidebar(rooms, [agent(21, 'idle')]);
+
+    // 段 3：真实有时间为先（21 的控制房）→ 无时间的真实房（2）→ 占位条目按 agent id：31 → 33
+    expect(ids(sorted)).toEqual([1, 2, -31, -33]);
+  });
+
+  it('占位条目也会因 owner 忙碌/失败上浮（agent 状态 = 判据）', () => {
+    const rooms = [
+      room({ room_id: -31, room_type: 'private', agents: [-1, 31], placeholder_agent_id: 31 }),
+      room({ room_id: 5, room_type: 'group', agents: [1, 2], last_message_time: '2025-12-09 10:00:00' }),
+    ];
+
+    expect(ids(sortRoomsForSidebar(rooms, [agent(31, 'failed')]))).toEqual([-31, 5]);
+  });
+});

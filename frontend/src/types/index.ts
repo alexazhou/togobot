@@ -403,6 +403,13 @@ export interface RoomState extends RoomInfo {
   preview: string;
   unread: number;
   last_message_time?: string;
+  /**
+   * #568：**占位条目**标记（「没有控制房的在职成员」的合成条目）——值是那名成员的 agent id，
+   * 真实房间没有这个字段。占位条目只活在侧栏列表的派生结果里（`filterAndSortRooms`），
+   * 不是服务端房间、不写 store；`room_id` 是哨兵 `-agentId`（见 `realtime/roomOrdering.ts`）。
+   * 该成员一旦有了真控制房，占位条目就不再合成。
+   */
+  placeholder_agent_id?: number;
 }
 
 export interface RoomMemberProfile {

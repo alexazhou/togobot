@@ -16,6 +16,8 @@ import {
   filterOnboardAgents,
   useShowAgentChatsPreference,
 } from '../../composables/useRoomListFilter';
+import { getAgentControlRoom } from '../../api/agents';
+import { placeholderAgentIdOf } from '../../realtime/roomOrdering';
 import { useTeamAgentsWithDepartmentPath, useTeamRooms } from '../../realtime/selectors';
 import { loadDeptTree, loadTeamRooms } from '../../realtime/runtimeActions';
 import { displayName } from '../../utils';
@@ -113,9 +115,35 @@ const activeAgents = computed(() =>
 );
 const activeAgentNames = computed(() => activeAgents.value.map((agent) => displayName(agent)));
 
-function openRoom(room: RoomState): void {
-  markRoomOpened(room.room_id);
-  void router.push({ name: 'mobile-chat', params: { roomId: String(room.room_id) } });
+/**
+ * #568：点了「没有控制房的在职成员」占位条目 —— 与 PC `ConsoleRoomListPanel` 同一条路径：
+ * 先懒创建控制房（`GET /agents/<id>/control_room.json`）→ 重拉房间表（占位条目随之消失）→ 再进房。
+ * `openingPlaceholderAgentId` 期间忽略重复点击（防连点）。
+ */
+const openingPlaceholderAgentId = ref<number | null>(null);
+
+async function openRoom(room: RoomState): Promise<void> {
+  const placeholderAgentId = placeholderAgentIdOf(room);
+  if (placeholderAgentId === null) {
+    markRoomOpened(room.room_id);
+    void router.push({ name: 'mobile-chat', params: { roomId: String(room.room_id) } });
+    return;
+  }
+  const currentTeamId = teamId.value;
+  if (currentTeamId === null || openingPlaceholderAgentId.value !== null) {
+    return;
+  }
+  openingPlaceholderAgentId.value = placeholderAgentId;
+  try {
+    const { room_id } = await getAgentControlRoom(placeholderAgentId);
+    await loadTeamRooms(currentTeamId);
+    markRoomOpened(room_id);
+    await router.push({ name: 'mobile-chat', params: { roomId: String(room_id) } });
+  } catch {
+    // requestJson 统一弹出全局错误提示
+  } finally {
+    openingPlaceholderAgentId.value = null;
+  }
 }
 
 async function onTeamSwitch(nextTeamId: number): Promise<void> {

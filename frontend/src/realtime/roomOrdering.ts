@@ -5,7 +5,7 @@
  *
  * ```
  * 段1  置顶房间（不分类型，pin_order ASC —— 就是用户手工排的顺序）
- * 段2  非置顶的控制房，且该 Agent 忙碌（last_message_time DESC）
+ * 段2  非置顶的控制房，且该 Agent 忙碌或失败（#568：active 之外 + failed）（last_message_time DESC）
  * 段3  其余全部：空闲控制房 + 群聊 + 部门房（last_message_time DESC）
  * 段内无消息的排段末，再按 id ASC 兜底
  * ```
@@ -27,6 +27,19 @@ import type { AgentInfo, RoomState } from '../types';
 /** Operator 的成员 id。控制房的判定条件之一就是「成员里含它」。 */
 export const OPERATOR_AGENT_ID = -1;
 
+/**
+ * #568：占位条目（「没有控制房的在职成员」的合成条目，见 `memberPlaceholderRooms.ts`）的哨兵 id。
+ * 恒为负 —— 真实房间 id 都是正数，永不冲突。`-agentId` 同时承担「这张卡片属于谁」。
+ */
+export function placeholderRoomId(agentId: number): number {
+  return -agentId;
+}
+
+/** 读占位标记：是合成条目返回 agent id，真实房间返回 null。 */
+export function placeholderAgentIdOf(room: Pick<RoomState, 'placeholder_agent_id'>): number | null {
+  return typeof room.placeholder_agent_id === 'number' ? room.placeholder_agent_id : null;
+}
+
 /** 控制房 = 私聊房（2 人）且成员含 Operator。与 `gtRoomManager.get_operator_control_room()` 一致。 */
 export function controlRoomAgentId(room: Pick<RoomState, 'room_type' | 'agents'>): number | null {
   if (room.room_type !== 'private') {
@@ -42,8 +55,18 @@ export function controlRoomAgentId(room: Pick<RoomState, 'room_type' | 'agents'>
   return typeof realAgentId === 'number' ? realAgentId : null;
 }
 
-function isAgentBusy(agentId: number | null, activeAgentIds: ReadonlySet<number>): boolean {
-  return agentId !== null && activeAgentIds.has(agentId);
+/**
+ * 上浮（段 2）的 Agent 状态集合。
+ *
+ * #568（Operator 2026-12-15 02:08 拍板）：「失败与进行中同样上浮」——`active` 之外把
+ * `failed` 也纳入段 2。对**已有控制房**与**占位条目**一视同仁（判据都是
+ * `controlRoomAgentId(room)` 指向的那名 Agent 的状态）。群聊 / 部门房没有控制房 owner，
+ * 天然不进段 2（口径：群聊/部门房不需要体现成员失败）。
+ */
+const SURFACED_AGENT_STATUSES = new Set(['active', 'failed']);
+
+function isAgentSurfaced(agentId: number | null, surfacedAgentIds: ReadonlySet<number>): boolean {
+  return agentId !== null && surfacedAgentIds.has(agentId);
 }
 
 /** 时间序：有值的按倒序在前，无值（null / undefined / 解析不出来）一律排在**有值之后**。 */
@@ -75,10 +98,31 @@ function compareTimeDesc(
 }
 
 /**
- * 段 2 / 段 3：`last_message_time` 倒序 → `room_id` 升序兜底。
+ * 段 2 / 段 3：`last_message_time` 倒序 → 无值排段末 → 同值兜底。
+ *
+ * 兜底口径（#568）：
+ * - 两个都是**占位条目**（无真实房间）：按 `agent id` 升序（占位条目没有 room_id，`-agentId`
+ *   升序会让 agent id 大的排前面，不符合「按 agent id 兜底」的直觉，所以单独比）；
+ * - 占位条目**排在真实房间之后**（占位条目没有消息、没有置顶，是兜底可达入口，不该插进真实会话中间）；
+ * - 两个都是真实房间：维持原有 `room_id` 升序。
  */
 function compareByLastMessage<T extends RoomState>(a: T, b: T): number {
-  return compareTimeDesc(a.last_message_time, b.last_message_time) || (a.room_id - b.room_id);
+  const byTime = compareTimeDesc(a.last_message_time, b.last_message_time);
+  if (byTime !== 0) {
+    return byTime;
+  }
+  const leftPlaceholder = placeholderAgentIdOf(a);
+  const rightPlaceholder = placeholderAgentIdOf(b);
+  if (leftPlaceholder !== null && rightPlaceholder !== null) {
+    return leftPlaceholder - rightPlaceholder;
+  }
+  if (leftPlaceholder !== null) {
+    return 1;
+  }
+  if (rightPlaceholder !== null) {
+    return -1;
+  }
+  return a.room_id - b.room_id;
 }
 
 /**
@@ -143,11 +187,11 @@ export function sortRoomsForSidebar<T extends RoomState>(
   rooms: readonly T[],
   agents: readonly Pick<AgentInfo, 'id' | 'status'>[],
 ): T[] {
-  const activeAgentIds = new Set<number>();
+  const surfacedAgentIds = new Set<number>();
   for (const agent of agents) {
     const agentId = typeof agent.id === 'number' ? agent.id : null;
-    if (agentId !== null && String(agent.status ?? '').toLowerCase() === 'active') {
-      activeAgentIds.add(agentId);
+    if (agentId !== null && SURFACED_AGENT_STATUSES.has(String(agent.status ?? '').toLowerCase())) {
+      surfacedAgentIds.add(agentId);
     }
   }
 
@@ -160,7 +204,7 @@ export function sortRoomsForSidebar<T extends RoomState>(
       pinnedRooms.push(room);
       continue;
     }
-    if (isAgentBusy(controlRoomAgentId(room), activeAgentIds)) {
+    if (isAgentSurfaced(controlRoomAgentId(room), surfacedAgentIds)) {
       busyControlRooms.push(room);
       continue;
     }

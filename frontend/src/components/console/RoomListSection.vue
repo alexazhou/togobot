@@ -5,7 +5,7 @@ import pinIconSvg from '../../assets/icons/pin.svg?raw';
 import pinSlashSvg from '../../assets/icons/pin-slash.svg?raw';
 import { getAgentAvatarUrl } from '../../avatar';
 import { useResizeObserver } from '../../composables/useResizeObserver';
-import { isPinnedRoom } from '../../realtime/roomOrdering';
+import { isPinnedRoom, placeholderAgentIdOf } from '../../realtime/roomOrdering';
 import type { AgentInfo, RoomState } from '../../types';
 import { displayName, formatRoomListTime, i18nText } from '../../utils';
 import { cleanRoomPreview } from '../../utils/roomDisplay';
@@ -19,6 +19,11 @@ const props = defineProps<{
   createDisabled?: boolean;
   embedded?: boolean;
   emptyText?: string;
+  /**
+   * #568：正在懒创建控制房的那名成员（占位条目的 agent id）。
+   * 该行进入加载态并拦住连点；`null` = 当前没有创建中的成员。
+   */
+  pendingAgentId?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -29,6 +34,11 @@ const emit = defineEmits<{
   togglePin: [roomId: number, pinned: boolean];
   /** #472：置顶段内移动。`toIndex` 是置顶段内的目标位置（0-based）。 */
   movePin: [roomId: number, toIndex: number];
+  /**
+   * #568：点了「成员占位条目」（没有控制房的在职成员）。
+   * 由容器组件去懒创建控制房并选中 —— 本组件不碰接口。
+   */
+  selectPlaceholder: [agentId: number];
 }>();
 
 const { t } = useI18n();
@@ -44,6 +54,30 @@ const pinnedCount = computed(() => props.rooms.filter(isPinnedRoom).length);
 
 function isPinned(room: RoomState): boolean {
   return isPinnedRoom(room);
+}
+
+/**
+ * #568：占位条目（没有控制房的在职成员合成的行）。它没有真实 room_id，
+ * 点击要走「懒创建控制房」而不是直接 selectRoom；也不能置顶/移动置顶。
+ */
+function isPlaceholder(room: RoomState): boolean {
+  return placeholderAgentIdOf(room) !== null;
+}
+
+function isPendingPlaceholder(room: RoomState): boolean {
+  const agentId = placeholderAgentIdOf(room);
+  return agentId !== null && agentId === (props.pendingAgentId ?? null);
+}
+
+function handleCardClick(room: RoomState): void {
+  const placeholderAgentId = placeholderAgentIdOf(room);
+  if (placeholderAgentId !== null) {
+    if (!isPendingPlaceholder(room)) {
+      emit('selectPlaceholder', placeholderAgentId);
+    }
+    return;
+  }
+  emit('selectRoom', room.room_id);
 }
 
 function canMoveUp(room: RoomState): boolean {
@@ -278,9 +312,11 @@ function handleMovePin(room: RoomState, delta: number): void {
             v-for="room in rooms"
             :key="room.room_id"
             class="room-card"
-            :class="{ selected: room.room_id === currentRoomId }"
+            :class="{ selected: room.room_id === currentRoomId, 'is-pending': isPendingPlaceholder(room) }"
             type="button"
-            @click="emit('selectRoom', room.room_id)"
+            :aria-busy="isPendingPlaceholder(room) ? 'true' : undefined"
+            :data-testid="isPlaceholder(room) ? 'member-placeholder-row' : undefined"
+            @click="handleCardClick(room)"
           >
             <div class="room-row">
               <div class="room-avatar-slot">
@@ -379,7 +415,7 @@ function handleMovePin(room: RoomState, delta: number): void {
                          - 已置顶：只有一枚无边框图钉，hover/聚焦到它才展开
                            「取消置顶 / 上移 / 下移」三个同风格操作，移开恢复单图标。 -->
                     <span
-                      v-if="!isPinned(room)"
+                      v-if="!isPlaceholder(room) && !isPinned(room)"
                       class="room-pin-toggle"
                       role="button"
                       tabindex="0"
@@ -396,7 +432,7 @@ function handleMovePin(room: RoomState, delta: number): void {
                       <span class="room-pin-glyph room-pin-glyph--pin" aria-hidden="true" v-html="pinIconSvg"></span>
                     </span>
                     <div
-                      v-else
+                      v-else-if="!isPlaceholder(room)"
                       class="room-pin-cluster"
                       role="group"
                       tabindex="0"
@@ -587,6 +623,13 @@ function handleMovePin(room: RoomState, delta: number): void {
 .room-scrollbar-thumb:hover,
 .room-scrollbar-thumb.dragging {
   background: var(--scrollbar-thumb-hover);
+}
+
+/* #568：占位条目点了之后正在懒创建控制房 —— 整行压暗 + 拦点击（防连点）。 */
+.room-card.is-pending {
+  opacity: 0.55;
+  cursor: progress;
+  pointer-events: none;
 }
 
 .room-card {
