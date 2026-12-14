@@ -384,7 +384,7 @@ class TestTaskTools(ServiceTestCase):
         res = await taskService.list_tasks(team_id=1, open_only=False, limit=100)
 
         ours = [t["id"] for t in res["tasks"] if t["assignee_id"] == assignee]
-        assert ours == [high1.id, high2.id, normal.id, low.id]
+        assert ours == [high2.id, high1.id, normal.id, low.id]
 
     async def test_dal_list_tasks_sorted_by_priority_then_id(self):
         """DAL 层直接校验排序（不经过工具层）。"""

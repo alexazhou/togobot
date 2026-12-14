@@ -540,31 +540,38 @@ describe('AgentTaskDetailModal 所属目录（#558）', () => {
     expect(wrapper.find('[data-testid="task-detail-folder-select"]').exists()).toBe(false);
   });
 
-  it('传 folders 时渲染选择器：含「未归类」+ 按层级展开的目录，并标出当前目录', async () => {
+  it('传 folders 时渲染目录选择按钮：点开后展示「根级」+ 树形缩进目录，并标出当前目录', async () => {
     const wrapper = await mountModal(baseTask({ folder_id: 2 }), [], folders);
-    const select = wrapper.find('[data-testid="task-detail-folder-select"]');
-    expect(select.exists()).toBe(true);
-    // 注意：Vue Test Utils 的 `.text()` 会 trim，而层级缩进用的正是全角空格（U+3000 属于空白），
-    // 所以这里读 `textContent` 原值来验证缩进 —— 否则「缩进丢了」这条会被 trim 掩盖成绿。
-    const optionTexts = select.findAll('option').map((option) => option.element.textContent ?? '');
-    expect(optionTexts[0]).toBe('未归类');
-    expect(optionTexts.slice(1)).toEqual(['v0.8 迭代', '\u3000前端优化', '\u3000后端重构']);
-    expect((select.element as HTMLSelectElement).value).toBe('2');
+    const trigger = wrapper.find('[data-testid="task-detail-folder-select"]');
+    expect(trigger.exists()).toBe(true);
     expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('前端优化');
+
+    await trigger.trigger('click');
+    const rootOption = wrapper.find('[data-testid="move-target-root"]');
+    expect(rootOption.text()).toBe('根级');
+    expect(wrapper.find('[data-testid="move-target-1"]').attributes('style')).toContain('padding-left: 24px');
+    expect(wrapper.find('[data-testid="move-target-2"]').attributes('style')).toContain('padding-left: 40px');
+    expect(wrapper.find('[data-testid="move-target-2"]').classes()).toContain('is-selected');
   });
 
-  it('选「未归类」emit null；选具体目录 emit 目录 id（弹窗自身不发请求）', async () => {
+  it('在目录选择弹窗中选中目录并点确认后 emit 目录 id；选「根级」确认后 emit null', async () => {
     const wrapper = await mountModal(baseTask({ folder_id: 2 }), [], folders);
-    const select = wrapper.find('[data-testid="task-detail-folder-select"]');
-    await select.setValue('3');
-    await select.setValue('');
+    await wrapper.find('[data-testid="task-detail-folder-select"]').trigger('click');
+    await wrapper.find('[data-testid="move-target-3"]').trigger('click');
+    expect(wrapper.emitted('change-folder')).toBeUndefined();
+    await wrapper.find('[data-testid="move-confirm"]').trigger('click');
+
+    await wrapper.find('[data-testid="task-detail-folder-select"]').trigger('click');
+    await wrapper.find('[data-testid="move-target-root"]').trigger('click');
+    await wrapper.find('[data-testid="move-confirm"]').trigger('click');
+
     expect(wrapper.emitted('change-folder')).toEqual([[3], [null]]);
   });
 
-  it('任务在「未归类」时下拉值为空，当前目录显示「未归类」', async () => {
+  it('任务在根目录（folder_id 为 null）时当前目录显示「根级」', async () => {
     const wrapper = await mountModal(baseTask({ folder_id: null }), [], folders);
-    const select = wrapper.find('[data-testid="task-detail-folder-select"]');
-    expect((select.element as HTMLSelectElement).value).toBe('');
-    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('未归类');
+    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('根级');
+    await wrapper.find('[data-testid="task-detail-folder-select"]').trigger('click');
+    expect(wrapper.find('[data-testid="move-target-root"]').classes()).toContain('is-selected');
   });
 });

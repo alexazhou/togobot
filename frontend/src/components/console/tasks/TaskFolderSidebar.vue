@@ -13,6 +13,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import ModalDialog from '../../ui/ModalDialog.vue';
+import TaskFolderPickerModal from './TaskFolderPickerModal.vue';
 import TaskFolderTreeNode, { type FolderNodeAction, type FolderNodeLabels } from './TaskFolderTreeNode.vue';
 import {
   buildFolderForest,
@@ -352,52 +353,31 @@ function confirmDelete(): void {
 
 // ---------- 移动 ----------
 const moveTargetId = ref<number | null>(null);
-const selectedMoveParentId = ref<number | null | undefined>(undefined);
 const moveTarget = computed<TaskFolder | null>(
   () => (moveTargetId.value === null ? null : folderById.value.get(moveTargetId.value) ?? null),
 );
-/** 可选目标 = 全部目录 - （自身 ∪ 后代）。根级单独一个按钮，不进这个列表。 */
-const moveOptions = computed<Array<{ folder: TaskFolder; depth: number }>>(() => {
-  if (!moveTarget.value) {
-    return [];
-  }
-  const blocked = collectFolderSubtreeIds(props.folders, moveTarget.value.id);
-  const flat: Array<{ folder: TaskFolder; depth: number }> = [];
-  const walk = (nodes: TaskFolderNode[]): void => {
-    for (const node of nodes) {
-      if (!blocked.has(node.folder.id)) {
-        flat.push({ folder: node.folder, depth: node.depth });
-      }
-      walk(node.children);
-    }
-  };
-  walk(forest.value);
-  return flat;
-});
+/** 不可选目标 = 自身 ∪ 后代（防成环）。 */
+const moveBlockedIds = computed<Set<number>>(() => (
+  moveTarget.value ? collectFolderSubtreeIds(props.folders, moveTarget.value.id) : new Set<number>()
+));
 
 function requestMove(folderId: number): void {
   if (!folderById.value.has(folderId)) {
     return;
   }
-  selectedMoveParentId.value = undefined;
   moveTargetId.value = folderId;
 }
 
 function closeMove(): void {
   moveTargetId.value = null;
-  selectedMoveParentId.value = undefined;
 }
 
-function selectMoveTarget(parentId: number | null): void {
-  selectedMoveParentId.value = parentId;
-}
-
-function confirmMove(): void {
+function confirmMove(parentId: number | null): void {
   const target = moveTarget.value;
-  if (!target || selectedMoveParentId.value === undefined) {
+  if (!target) {
     return;
   }
-  emit('move-folder', { folderId: target.id, parentId: selectedMoveParentId.value });
+  emit('move-folder', { folderId: target.id, parentId });
   closeMove();
 }
 
@@ -627,68 +607,15 @@ defineExpose({ expandedIds });
       </template>
     </ModalDialog>
 
-    <ModalDialog
+    <TaskFolderPickerModal
       :open="moveTarget !== null"
       :title="labels.moveTo"
-      :width="440"
-      overlay-background="rgba(112, 133, 160, 0.22)"
-      overlay-blur="blur(6px)"
+      :folders="folders"
+      :root-label="labels.moveToRoot"
+      :blocked-folder-ids="moveBlockedIds"
+      @confirm="confirmMove"
       @close="closeMove"
-    >
-      <ul class="folder-sidebar__move-list" data-testid="move-target-list">
-        <li>
-          <button
-            type="button"
-            class="folder-sidebar__move-item"
-            :class="{ 'is-selected': selectedMoveParentId === null }"
-            data-testid="move-target-root"
-            @click="selectMoveTarget(null)"
-          >
-            <svg class="folder-sidebar__move-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M2.5 4.25A1.75 1.75 0 0 1 4.25 2.5h2.38c.46 0 .9.18 1.24.51l.62.62c.19.19.44.3.71.3h2.55a1.75 1.75 0 0 1 1.75 1.75v5.57A1.75 1.75 0 0 1 11.75 13h-7.5A1.75 1.75 0 0 1 2.5 11.25V4.25Z"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.35"
-                stroke-linejoin="round"
-              />
-            </svg>
-            <span>{{ labels.moveToRoot }}</span>
-          </button>
-        </li>
-        <li v-for="option in moveOptions" :key="option.folder.id">
-          <button
-            type="button"
-            class="folder-sidebar__move-item"
-            :class="{ 'is-selected': selectedMoveParentId === option.folder.id }"
-            :style="{ paddingLeft: `${8 + (option.depth + 1) * 16}px` }"
-            :data-testid="`move-target-${option.folder.id}`"
-            @click="selectMoveTarget(option.folder.id)"
-          >
-            <svg class="folder-sidebar__move-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M2.5 4.25A1.75 1.75 0 0 1 4.25 2.5h2.38c.46 0 .9.18 1.24.51l.62.62c.19.19.44.3.71.3h2.55a1.75 1.75 0 0 1 1.75 1.75v5.57A1.75 1.75 0 0 1 11.75 13h-7.5A1.75 1.75 0 0 1 2.5 11.25V4.25Z"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.35"
-                stroke-linejoin="round"
-              />
-            </svg>
-            <span>{{ option.folder.name }}</span>
-          </button>
-        </li>
-      </ul>
-      <template #footer>
-        <button type="button" class="folder-sidebar__draft-btn" data-testid="move-cancel" @click="closeMove">{{ labels.cancel }}</button>
-        <button
-          type="button"
-          class="folder-sidebar__draft-btn folder-sidebar__draft-btn--primary"
-          data-testid="move-confirm"
-          :disabled="selectedMoveParentId === undefined"
-          @click="confirmMove"
-        >{{ label('common.confirm', '确认') }}</button>
-      </template>
-    </ModalDialog>
+    />
   </aside>
 </template>
 
@@ -960,54 +887,5 @@ defineExpose({ expandedIds });
   color: var(--text-primary);
   font-size: 0.82rem;
   line-height: 1.55;
-}
-
-.folder-sidebar__move-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  max-height: 320px;
-  overflow: auto;
-}
-
-.folder-sidebar__move-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 28px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 0.8rem;
-  text-align: left;
-  cursor: pointer;
-}
-
-.folder-sidebar__move-icon {
-  flex: 0 0 auto;
-  width: 13px;
-  height: 13px;
-  color: var(--text-secondary);
-}
-
-.folder-sidebar__move-item:hover {
-  background: color-mix(in srgb, var(--surface-soft) 70%, transparent);
-}
-
-.folder-sidebar__move-item.is-selected {
-  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.folder-sidebar__move-item.is-selected .folder-sidebar__move-icon {
-  color: var(--accent);
 }
 </style>

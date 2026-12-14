@@ -13,9 +13,9 @@ import { subscribeRealtimeEvents } from '../../realtime/wsClient';
 import { connectionState } from '../../appUiState';
 import type { AgentTask, AgentTaskDependencySummary, AgentTaskStatus, TaskFolder } from '../../types';
 import { formatBackendDateTime } from '../../utils';
-import { buildFolderForest } from '../../utils/taskBoard';
 import AgentTaskEventTimeline from './AgentTaskEventTimeline.vue';
 import AgentTaskWorkflowGraph from './AgentTaskWorkflowGraph.vue';
+import TaskFolderPickerModal from '../console/tasks/TaskFolderPickerModal.vue';
 import MarkdownContent from '../ui/MarkdownContent.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 
@@ -70,43 +70,38 @@ const roomDetailLabel = computed(() => {
   const roomId = view.value?.room_id;
   return typeof roomId === 'number' && roomId > 0 ? `#${roomId}` : t('common.none');
 });
-/**
- * #558：目录下拉选项 —— 用 `buildFolderForest` 组树后按前序展开，
- * 层级靠全角空格缩进（`<option>` 里无法用 CSS 缩进）。
- */
-const folderOptions = computed<Array<{ id: number; label: string }>>(() => {
-  const rows: Array<{ id: number; label: string }> = [];
-  const walk = (nodes: ReturnType<typeof buildFolderForest>): void => {
-    for (const node of nodes) {
-      rows.push({ id: node.folder.id, label: `${'\u3000'.repeat(node.depth)}${node.folder.name}` });
-      walk(node.children);
-    }
-  };
-  walk(buildFolderForest(props.folders ?? []));
-  return rows;
-});
+const folderPickerOpen = ref(false);
 
-/** 当前任务所属目录名；未归类或目录已不存在时显示「未归类」。 */
-const currentFolderLabel = computed(() => {
+/** 当前任务所属目录 id；未归类或目录已不存在时为 null（根目录）。 */
+const currentFolderId = computed<number | null>(() => {
   const folderId = view.value?.folder_id ?? null;
   if (folderId === null) {
-    return t('taskFolder.unfiled');
+    return null;
+  }
+  return (props.folders ?? []).some((folder) => folder.id === folderId) ? folderId : null;
+});
+
+/** 当前任务所属目录名；未归类或目录已不存在时显示「根级」。 */
+const currentFolderLabel = computed(() => {
+  const folderId = currentFolderId.value;
+  if (folderId === null) {
+    return t('taskFolder.moveToRoot');
   }
   const hit = (props.folders ?? []).find((folder) => folder.id === folderId);
-  return hit ? hit.name : t('taskFolder.unfiled');
+  return hit ? hit.name : t('taskFolder.moveToRoot');
 });
 
-const selectedFolderValue = computed(() => {
-  const folderId = view.value?.folder_id ?? null;
-  if (folderId === null) {
-    return '';
-  }
-  return (props.folders ?? []).some((folder) => folder.id === folderId) ? String(folderId) : '';
-});
+function openFolderPicker(): void {
+  folderPickerOpen.value = true;
+}
 
-function handleFolderChange(event: Event): void {
-  const raw = (event.target as HTMLSelectElement).value;
-  emit('change-folder', raw === '' ? null : Number(raw));
+function closeFolderPicker(): void {
+  folderPickerOpen.value = false;
+}
+
+function handleFolderConfirm(folderId: number | null): void {
+  folderPickerOpen.value = false;
+  emit('change-folder', folderId);
 }
 
 const dependencies = computed<AgentTaskDependencySummary[]>(() => view.value?.depends_on_details ?? []);
@@ -325,22 +320,22 @@ function requestClose(): void {
         </div>
         <div v-if="(folders ?? []).length > 0">
           <dt>{{ t('taskBoard.detail.folderLabel') }}</dt>
-          <dd>
-            <select
-              class="task-detail-modal__folder-select"
-              :value="selectedFolderValue"
-              :aria-label="t('taskBoard.detail.folderLabel')"
-              data-testid="task-detail-folder-select"
-              @change="handleFolderChange"
-            >
-              <option value="">{{ t('taskFolder.unfiled') }}</option>
-              <option v-for="option in folderOptions" :key="option.id" :value="String(option.id)">
-                {{ option.label }}
-              </option>
-            </select>
+          <dd class="task-detail-modal__folder-row">
             <span class="task-detail-modal__folder-current" data-testid="task-detail-folder-current">
               {{ currentFolderLabel }}
             </span>
+            <button
+              type="button"
+              class="task-detail-modal__folder-edit"
+              :title="t('common.edit')"
+              :aria-label="t('taskBoard.detail.folderLabel')"
+              data-testid="task-detail-folder-select"
+              @click="openFolderPicker"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M11.3 2.7a1.3 1.3 0 0 1 1.84 1.84L5.6 12.1 2.8 13.2l1.1-2.8 7.4-7.7Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+              </svg>
+            </button>
           </dd>
         </div>
       </dl>
@@ -414,6 +409,17 @@ function requestClose(): void {
         @retry="taskId !== null && loadAll(taskId).catch(console.error)"
       />
     </section>
+
+    <TaskFolderPickerModal
+      :open="folderPickerOpen"
+      :title="t('taskBoard.detail.folderLabel')"
+      :folders="folders ?? []"
+      :root-label="t('taskFolder.moveToRoot')"
+      :initial-folder-id="currentFolderId"
+      :z-index="95"
+      @confirm="handleFolderConfirm"
+      @close="closeFolderPicker"
+    />
   </ModalDialog>
 </template>
 
@@ -723,20 +729,46 @@ function requestClose(): void {
   }
 }
 
-/* #558：详情弹窗里的「所属目录」选择器（只在容器传了 folders 时出现）。 */
-.task-detail-modal__folder-select {
-  padding: 4px 8px;
-  border: 1px solid var(--panel-border);
-  border-radius: 8px;
-  background: var(--surface-pill);
-  color: var(--text-strong);
-  font-size: 0.78rem;
+/* #558：详情弹窗里的「所属目录」文本 + 编辑按钮（只在容器传了 folders 时出现）。 */
+.task-detail-modal__folder-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   max-width: 100%;
 }
 
 .task-detail-modal__folder-current {
-  margin-left: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-detail-modal__folder-edit {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-secondary);
-  font-size: 0.76rem;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.task-detail-modal__folder-edit svg {
+  width: 13px;
+  height: 13px;
+}
+
+.task-detail-modal__folder-edit:hover {
+  border-color: var(--panel-border);
+  background: color-mix(in srgb, var(--surface-soft) 70%, transparent);
+  color: var(--text-strong);
 }
 </style>

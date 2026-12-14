@@ -146,14 +146,14 @@ def _filtered_task_query(
 def _task_ordering(order: str) -> tuple:
     """把排序标识符翻译成 peewee 排序表达式。
 
-    - `ORDER_PRIORITY_FIRST`（默认）：`priority desc, id asc` —— **与新增 `order` 参数前一致**；
+    - `ORDER_PRIORITY_FIRST`（默认）：`priority desc, id desc`（优先级优先，同级最新在前）；
     - `ORDER_ID_DESC`：`id desc`（按创建顺序最新在前）；
     - `ORDER_UPDATED_DESC`：`updated_at desc, id desc`（**最近修改在前**；
       同一时间戳（SQLite 精度内撞车）时用 id desc 兜底，保证顺序稳定且偏新）。
     非法值抛 `ValueError`：排序写错不该静默兜底成一个「看起来正常」的顺序。
     """
     if order == ORDER_PRIORITY_FIRST:
-        return (_PRIORITY_WEIGHT.desc(), GtAgentTask.id.asc())
+        return (_PRIORITY_WEIGHT.desc(), GtAgentTask.id.desc())
     if order == ORDER_ID_DESC:
         return (GtAgentTask.id.desc(),)
     if order == ORDER_UPDATED_DESC:

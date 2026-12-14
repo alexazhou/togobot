@@ -351,8 +351,8 @@ def _ordered_ids(task_db, order: str) -> list[int]:
     return [task.id for task in query.execute()]
 
 
-def test_default_order_is_priority_first_then_id_asc(task_db):
-    """**默认行为零变化**：优先 HIGH → NORMAL → LOW，同级按 id 升序。"""
+def test_default_order_is_priority_first_then_id_desc(task_db):
+    """默认排序：优先 HIGH → NORMAL → LOW，同级按 id 降序（最新在前）。"""
     _seed_tasks_with_priorities([
         (1, TaskPriority.LOW),
         (2, TaskPriority.HIGH),
@@ -360,7 +360,7 @@ def test_default_order_is_priority_first_then_id_asc(task_db):
         (4, TaskPriority.HIGH),
     ])
 
-    assert _ordered_ids(task_db, gtAgentTaskManager.ORDER_PRIORITY_FIRST) == [2, 4, 3, 1]
+    assert _ordered_ids(task_db, gtAgentTaskManager.ORDER_PRIORITY_FIRST) == [4, 2, 3, 1]
 
 
 def test_id_desc_order_is_latest_first(task_db):
