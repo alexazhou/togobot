@@ -31,6 +31,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   open: [task: AgentTask];
+  'open-agent': [agentId: number];
 }>();
 
 const { t } = useI18n();
@@ -86,6 +87,7 @@ function loadMore(): void {
         :child-progress="childProgress.get(task.id) ?? null"
         :emphasize-reviewer="column.key === 'review'"
         @open="emit('open', $event)"
+        @open-agent="emit('open-agent', $event)"
       />
       <button
         v-if="hasMore"

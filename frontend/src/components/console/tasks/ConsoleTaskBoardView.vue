@@ -57,6 +57,11 @@ const props = defineProps<{
   refreshToken: number;
 }>();
 
+const emit = defineEmits<{
+  /** 点卡片上的处理人头像：交给页面打开 Agent 活动弹窗。 */
+  'open-agent': [agentId: number];
+}>();
+
 const { t } = useI18n();
 
 const DROPDOWN_BREAKPOINT = VIEWPORT_QUERIES.layoutNarrow;
@@ -558,6 +563,7 @@ function closeTaskDetail(): void {
           :agent-avatars="agentAvatars"
           :child-progress="childProgress"
           @open="openTaskDetail"
+          @open-agent="emit('open-agent', $event)"
         />
       </div>
     </div>

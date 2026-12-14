@@ -651,7 +651,16 @@ function handleMovePin(room: RoomState, delta: number): void {
   pointer-events: none;
 }
 
-/* 私聊行的头像 hover「浮起」走全局 `.avatar-lift`（见 src/style.css，消息流共用同一套）。 */
+/* 私聊行的头像 hover「浮起」走全局 `.avatar-lift`（见 src/style.css，消息流共用同一套）。
+   卡片和头像都是可点的 pointer，手势相同，所以头像这里再叠一圈主题色光晕：
+   hover 到卡片是整行底色高亮，hover 到头像是头像单独浮起 + 彩色描边，两个热区一眼分得开。 */
+.room-avatar-wrap.avatar-lift:hover,
+.room-avatar-wrap.avatar-lift:focus-visible {
+  outline-color: color-mix(in srgb, var(--accent) 78%, white 22%);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 4px 12px color-mix(in srgb, var(--text-primary) 22%, transparent);
+}
 
 /* 指针落到头像上时整张卡片不再点亮：否则头像看起来就是卡片的一部分，
    两个热区在视觉上是同一块，用户根本不会意识到点哪里去往不同地方。

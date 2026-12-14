@@ -33,15 +33,17 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   open: [task: AgentTask];
+  /** 点头像：打开该 Agent 的活动弹窗（容器负责弹窗，卡片只 emit）。 */
+  'open-agent': [agentId: number];
 }>();
 
 const { t } = useI18n();
 
-const isDone = computed(() => props.task.status === 'DONE');
-const isCancelled = computed(() => props.task.status === 'CANCELLED');
-
 /** 当前处理人：优先 current_owner_id，未指派当前持棒人时回退到 assignee_id。 */
 const handlerId = computed(() => props.task.current_owner_id ?? props.task.assignee_id);
+
+const isDone = computed(() => props.task.status === 'DONE');
+const isCancelled = computed(() => props.task.status === 'CANCELLED');
 const handlerLabel = computed(() => props.agentLabels[handlerId.value] ?? `#${handlerId.value}`);
 const handlerAvatarUrl = computed(
   () => props.agentAvatars[handlerId.value] ?? getAgentAvatarUrl(handlerLabel.value),
@@ -58,6 +60,10 @@ const childBadge = computed(() => {
 
 function handleOpen(): void {
   emit('open', props.task);
+}
+
+function handleOpenAgent(): void {
+  emit('open-agent', handlerId.value);
 }
 
 function handleDragStart(event: DragEvent): void {
@@ -93,12 +99,24 @@ function handleDragStart(event: DragEvent): void {
           :class="{ 'is-emphasized': emphasizeReviewer }"
           data-testid="card-handler"
         >
-          <img
-            class="task-kanban-card__avatar"
-            :src="handlerAvatarUrl"
-            :alt="handlerLabel"
-            data-testid="card-handler-avatar"
-          />
+          <span
+            class="task-kanban-card__avatar-wrap avatar-lift"
+            role="button"
+            tabindex="0"
+            :title="t('common.viewAgentStatus', { name: handlerLabel })"
+            :aria-label="t('common.viewAgentStatus', { name: handlerLabel })"
+            data-testid="card-handler-avatar-btn"
+            @click.stop="handleOpenAgent"
+            @keydown.enter.stop.prevent="handleOpenAgent"
+          >
+            <img
+              class="task-kanban-card__avatar"
+              :src="handlerAvatarUrl"
+              :alt="handlerLabel"
+              draggable="false"
+              data-testid="card-handler-avatar"
+            />
+          </span>
           <span class="task-kanban-card__handler-name">{{ handlerLabel }}</span>
         </span>
       </div>
@@ -257,6 +275,13 @@ function handleDragStart(event: DragEvent): void {
 .task-kanban-card__handler.is-emphasized {
   color: var(--warn);
   font-weight: 600;
+}
+
+.task-kanban-card__avatar-wrap {
+  display: inline-flex;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  line-height: 0;
 }
 
 .task-kanban-card__avatar {

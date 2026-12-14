@@ -89,6 +89,16 @@ describe('TaskKanbanCard（#558 T7 卡片）', () => {
     expect(fallback.find('[data-testid="card-handler-avatar"]').attributes('src')).toBe('/avatars/007.png');
   });
 
+  it('点头像只打开处理人的活动弹窗（不触发卡片详情）；hover 浮起复用全局 .avatar-lift', async () => {
+    const wrapper = mountCard(createTask({ id: 3, assignee_id: 7, current_owner_id: 9 }));
+    const avatarBtn = wrapper.find('[data-testid="card-handler-avatar-btn"]');
+    expect(avatarBtn.classes()).toContain('avatar-lift');
+
+    await avatarBtn.trigger('click');
+    expect(wrapper.emitted('open-agent')).toEqual([[9]]);
+    expect(wrapper.emitted('open')).toBeUndefined();
+  });
+
   it('验收中列（emphasizeReviewer）高亮当前处理人', () => {
     const plain = mountCard(createTask({ id: 1, status: 'IN_PROGRESS', current_owner_id: 9 }));
     expect(plain.find('[data-testid="card-handler"]').classes()).not.toContain('is-emphasized');

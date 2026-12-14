@@ -25,6 +25,7 @@ withDefaults(defineProps<{
 
 const emit = defineEmits<{
   open: [task: AgentTask];
+  'open-agent': [agentId: number];
 }>();
 
 const { t } = useI18n();
@@ -44,6 +45,7 @@ const { t } = useI18n();
         :agent-avatars="agentAvatars"
         :child-progress="childProgress"
         @open="emit('open', $event)"
+        @open-agent="emit('open-agent', $event)"
       />
       <p v-if="columns.length === 0" class="task-kanban-board__empty">
         {{ t('taskBoard.emptyBoard') }}
