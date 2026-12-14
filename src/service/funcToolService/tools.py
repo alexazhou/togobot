@@ -957,6 +957,10 @@ def _member_key(text: Any) -> str:
 #: `match` 的合法取值（顺序即报错里的展示顺序）。
 _ROOM_MEMBER_MATCHES: tuple[str, ...] = ("any", "all")
 
+#: `create_dept` / `update_dept` 的 `parent_name` 文档里写的根部门别名（大小写无关）。
+#: 真实团队的根部门名是「总部」，只按名字查 ⇒ 传 root 必然报「未找到父组织」（need_fix_6 问题 1）。
+_ROOT_DEPT_ALIAS = "root"
+
 #: `get_room_info(tag=...)` 接受的取值。取自 `RoomTag` 枚举，**不另造一套字符串常量**
 #: （枚举是唯一事实来源；这里只把它摊平成可比较的 tuple，用于校验与错误文案）。
 _ROOM_TAG_VALUES: tuple[str, ...] = tuple(tag.value for tag in RoomTag)
@@ -1324,7 +1328,10 @@ async def get_agent_info(
     name: Optional[str] = None,
     _context: ToolCallContext = None,
 ) -> dict:
-    """查询成员，返回 ID、name、display_name、状态与所在部门；详情另含模型、房间与可唤醒状态。
+    """查询成员，返回 ID、name、display_name、状态与所在部门。
+    详情（单查）另含：模型（`model` / `effective_model`）、在职状态 `employ_status`、
+    驱动 `driver`、授权面 `allow_tools` / `allow_skills`、所在房间 `rooms` 与 `can_wake_up`；
+    `allow_tools` / `allow_skills` 为 `null` 表示未显式配置（默认授予 / 全部技能）。
 
     Args:
         agent_id: 成员 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回团队成员列表。
@@ -1364,6 +1371,13 @@ async def get_agent_info(
             configured_model, effective_model = _resolve_agent_models(agent.gt_agent)
             info["model"] = configured_model
             info["effective_model"] = effective_model
+            # need_fix_6 问题 2：在职状态/驱动/授权面过去查不到，执行人只能绕过工具去查库。
+            info["employ_status"] = agent.gt_agent.employ_status.name
+            driver_value: Any = agent.gt_agent.driver
+            driver_type = DriverType.value_of(driver_value)
+            info["driver"] = driver_type.value if driver_type is not None else str(driver_value)
+            info["allow_tools"] = agent.gt_agent.allow_tools
+            info["allow_skills"] = agent.gt_agent.allow_skills
             info["rooms"] = [
                 room.name
                 for room in roomService.get_all_rooms()
@@ -1470,7 +1484,7 @@ async def wake_up_agent(agent_name: str, _context: ToolCallContext = None) -> di
     console=(ConsoleCommand("reload"),),
 )
 async def reload_team(_context: ToolCallContext = None) -> dict:
-    """重载当前团队的运行时，可能中断团队内正在执行的任务。
+    """重载当前团队的运行时：会重启团队内所有 agent；正在执行的任务会被中断，之后自动恢复。
     成员、组织或房间的配置变更需重载后才生效。
     """
     ok, team_id = _require_team_context(_context)
@@ -1710,15 +1724,16 @@ async def create_agent(
     _context: ToolCallContext = None,
 ) -> dict:
     """在当前团队中新建成员。
-
     同名成员已存在时直接拒绝（不会再覆盖已有成员）——要改已有成员请用 update_agent。
     `name` 与 `role_template_name` 是签名级必填，缺字段由调用方 schema 校验拦截，不再靠
     「工具内看出参全空后猜意图」。
+    ⚠️ 新建的成员默认为**离职态**（`employ_status=OFF_BOARD`），加入部门/组织并 `reload_team`
+    后即在岗——不需要（也没有）修改在职状态的工具。返回文案会写明这一点。
 
     Args:
         name: 成员名称；不能使用系统保留名称，也不能包含路径分隔符、Windows 非法字符或控制字符。
         role_template_name: 要绑定的角色模板名称。
-        model: 可选模型覆盖；省略表示不覆盖模板或系统默认模型。
+        model: 可选模型覆盖；省略表示不覆盖模板或系统默认模型。返回体的 `agent.effective_model` 会回显实际生效的模型（未指定时返回文案会写明「走默认模型 X」）。
         driver: 驱动类型，可选 native、claude_sdk、tsp；省略 = tsp。
         allow_tools: 可见工具列表，元素为工具名或类别语法（如 "Category:Read"）；省略 = 默认授予 Basic、Read、Write、Execute。
         allow_skills: 可见技能名称列表；省略 = 全部技能，[] = 不授权任何技能。
@@ -2055,9 +2070,28 @@ async def _upsert_agent(
         saved_template = await gtRoleTemplateManager.get_role_template_by_id(saved.role_template_id)
         template_name = saved_template.name if saved_template is not None else None
     payload["role_template_name"] = template_name
+    message = f"已{action}成员 {normalized_name}。配置已保存，需要 reload_team 后生效。"
+    if existing is None:
+        # need_fix_6 问题 5：未指定 model 时默认值事先不可见 ⇒ 回显实际生效的模型；
+        # 未指定就明说「走默认 X」，别让人事后再去查一遍 get_agent_info。
+        configured_model, effective_model = _resolve_agent_models(saved)
+        payload["effective_model"] = effective_model
+        if configured_model is None:
+            message += (
+                f"未指定 model，走默认模型 {effective_model}。"
+                if effective_model is not None
+                else "未指定 model，且当前无法解析默认模型（claude_sdk 驱动不走本地模型，或槽位未配置）。"
+            )
+        else:
+            message += f"使用模型 {effective_model or configured_model}。"
+        # need_fix_6 问题 2：新成员默认离职态不解释，执行人会以为状态不对、甚至绕过工具查库。
+        message += (
+            "新成员默认为离职态（employ_status=OFF_BOARD）：加入部门/组织并 reload_team 后即在岗，"
+            "无需修改在职状态。"
+        )
     return {
         "success": True,
-        "message": f"已{action}成员 {normalized_name}。配置已保存，需要 reload_team 后生效。",
+        "message": message,
         "agent": payload,
     }
 
@@ -2091,9 +2125,9 @@ async def create_dept(
 
     Args:
         name: 部门名称（不可重复）。
-        responsibility: 部门职责说明。
+        responsibility: 部门职责说明 —— 部门级说明（分工/章程/评审流程等）写在这里；部门房间的 `initial_topic` 不开放修改。
         manager_name: 部门主管的成员名称；必须已存在。
-        parent_name: 上级部门名称；根部门用 root。
+        parent_name: 上级部门名称；根部门可填根部门的实际名称（如「总部」），也可用别名 root（等价于根部门的实际名称）。填错时会报错并列出本团队当前可选的父组织名称。
         member_names: 部门成员名称列表；省略表示只含负责人（负责人自动入成员）。
         i18n: 多语言名称，如 {"display_name": {"zh-CN": "研发部", "en": "R&D"}}。
     """
@@ -2150,10 +2184,10 @@ async def update_dept(
     Args:
         dept_id: 部门 ID（必填正整数）；所有更新都以它为定位。
         name: 要改成的新部门名称；省略表示不改名。
-        responsibility: 部门职责说明；省略表示保持现值。
+        responsibility: 部门职责说明 —— 部门级说明（分工/章程/评审流程等）写在这里；部门房间的 `initial_topic` 不开放修改；省略表示保持现值。
         manager_name: 部门主管的成员名称；省略表示保持现值。
         member_names: 部门成员名称列表；出现即**全量替换**，省略表示保持现值。
-        parent_name: 上级部门名称；省略表示保持现值（移动部门）。
+        parent_name: 上级部门名称；省略表示保持现值（移动部门）。根部门同样可用别名 root。
         i18n: 多语言名称；省略表示保持现值。
         clear_fields: 要清除的字段名列表；空数组 [] 视为未提供。
     """
@@ -2200,7 +2234,7 @@ async def _upsert_dept(
         responsibility: 组织职责描述。新建时必须给；更新时省略表示保持现值。
         manager_name: 负责人成员名；不在 member_names 中会自动加入。新建时必须给；更新时省略表示保持现值。
         member_names: 成员名称列表，全量替换而非追加。新建时必须给；更新时省略表示保持现值（不是清空成员）。
-        parent_name: 父组织名称，新建时必须指定；不能是自身或自身子组织。更新时省略表示**保持现有父组织**；要把组织变成根节点须显式 clear_fields=["parent_name"]（仅当它已是根组织时才允许，否则报错——创建/删除根组织属管理员通过组织树编辑器的操作）。
+        parent_name: 父组织名称（根组织可用别名 root，等价于填根组织的实际名称），新建时必须指定；不能是自身或自身子组织。找不到时报错并列出当前可选的父组织名称。更新时省略表示**保持现有父组织**；要把组织变成根节点须显式 clear_fields=["parent_name"]（仅当它已是根组织时才允许，否则报错——创建/删除根组织属管理员通过组织树编辑器的操作）。
         i18n: 多语言数据，如 {"dept_name": {"zh-CN": "研发部", "en": "R&D"}, "responsibility": {"zh-CN": "负责研发"}}。更新时省略表示保持现值。
         overwrite: 更新已有组织**必须**设为 true（无论按 name 还是 dept_id 定位）；默认 false 只允许新建。这是防止误覆盖已有组织的保护开关。
         dept_id: 组织 ID；传入后按 ID 精确定位，此时 name 用于重命名。
@@ -2345,8 +2379,27 @@ async def _upsert_dept(
     elif parent_name is not None:
         normalized_parent = parent_name.strip()
         parent_dept = await gtDeptManager.get_dept_by_name(team_id, normalized_parent)
+        if parent_dept is None and normalized_parent.casefold() == _ROOT_DEPT_ALIAS:
+            # 文档写的是「根部门用 root」，所以 root 必须是**可用**的别名，不能只在文档里存在
+            # （need_fix_6 问题 1：真团队根部门叫「总部」，只按名字查 ⇒ 传 root 必报错）。
+            # 按**结构**找根（parent_id is None）而不是写死名称：换团队/换语言都成立。
+            roots = [d for d in await gtDeptManager.get_all_depts(team_id) if d.parent_id is None]
+            if len(roots) == 1:
+                parent_dept = roots[0]
         if parent_dept is None:
-            return {"success": False, "message": f"未找到父组织: {normalized_parent}"}
+            available = sorted({d.name for d in await gtDeptManager.get_all_depts(team_id)})
+            hint = (
+                f"本团队当前可选的父组织（{len(available)} 个）：{'、'.join(available)}"
+                if available
+                else "本团队当前没有任何组织可作为父组织"
+            )
+            return {
+                "success": False,
+                "message": (
+                    f"未找到父组织: {normalized_parent}。{hint}；"
+                    f"根组织可填其实际名称，或用别名 {_ROOT_DEPT_ALIAS}。"
+                ),
+            }
         if existing is not None:
             # 不能把自身设为父组织
             if parent_dept.id == existing.id:
@@ -2443,6 +2496,8 @@ async def update_room(
     _context: ToolCallContext = None,
 ) -> dict:
     """按 room_id 更新房间（PATCH：省略的字段保持现值；name 只表示改成的**新名称**）。
+    DEPT 房间不受 update_room 管理：改名/成员/话题都由部门树决定，调用会被拒
+    （`ROOM_DEPT_PROTECTED`）。
 
     Args:
         room_id: 房间 ID（必填正整数）；所有更新都以它为定位。
