@@ -97,7 +97,7 @@ describe('TaskFolderSidebar · 渲染', () => {
     expect(rowOf(4)).toContain('padding-left: 28px');
   });
 
-  it('目录徽标读 counts.active_count，0 时弱化，counts 缺失时显示「—」而不是 0', () => {
+  it('目录徽标读 counts.task_count，0 时弱化，counts 缺失时显示「—」而不是 0', () => {
     const wrapper = mountSidebar({
       counts: [
         { folder_id: 1, task_count: 12, active_count: 5 },
@@ -106,7 +106,7 @@ describe('TaskFolderSidebar · 渲染', () => {
       ],
     });
     const badge1 = wrapper.find('[data-testid="folder-badge-1"]');
-    expect(badge1.text()).toBe('5');
+    expect(badge1.text()).toBe('12');
     expect(badge1.classes()).not.toContain('is-zero');
 
     const badge5 = wrapper.find('[data-testid="folder-badge-5"]');
@@ -118,11 +118,12 @@ describe('TaskFolderSidebar · 渲染', () => {
     expect(badge2.classes()).toContain('is-unknown');
   });
 
-  it('系统视图默认「全部任务」选中，点「未归类」emit update:scope', async () => {
+  it('系统视图默认「全部任务」（根目录）选中，不单独显示「未归类」', async () => {
     const wrapper = mountSidebar({ scope: 'all' });
     expect(wrapper.find('[data-testid="scope-all"]').classes()).toContain('is-selected');
-    await wrapper.find('[data-testid="scope-unfiled"]').trigger('click');
-    expect(wrapper.emitted('update:scope')).toEqual([['unfiled']]);
+    expect(wrapper.find('[data-testid="scope-unfiled"]').exists()).toBe(false);
+    await wrapper.find('[data-testid="scope-all"]').trigger('click');
+    expect(wrapper.emitted('update:scope')).toEqual([['all']]);
   });
 
   it('点目录名 emit update:scope 为该目录 id，并高亮该行', async () => {
@@ -303,20 +304,26 @@ describe('TaskFolderSidebar · 移动防成环', () => {
     expect(wrapper.find('[data-testid="move-target-root"]').exists()).toBe(true);
   });
 
-  it('移动到根级 emit parentId 为 null', async () => {
+  it('移动到根级：选中后点确认才 emit parentId 为 null', async () => {
     const wrapper = mountSidebar();
     await wrapper.find('[data-testid="folder-move-4"]').trigger('click');
+    expect(wrapper.find('[data-testid="move-confirm"]').attributes('disabled')).toBeDefined();
     await wrapper.find('[data-testid="move-target-root"]').trigger('click');
+    expect(wrapper.emitted('move-folder')).toBeUndefined();
+    expect(wrapper.find('[data-testid="move-target-root"]').classes()).toContain('is-selected');
+    await wrapper.find('[data-testid="move-confirm"]').trigger('click');
     expect(wrapper.emitted('move-folder')).toEqual([[{ folderId: 4, parentId: null }]]);
   });
 
-  it('移动到另一个目录 emit 该目录 id', async () => {
+  it('移动到另一个目录：选中后点确认才 emit 该目录 id', async () => {
     const wrapper = mountSidebar();
     await wrapper.find('[data-testid="folder-move-2"]').trigger('click');
     // 2 的子树是 {2,4}；3、5 可选
     expect(wrapper.find('[data-testid="move-target-3"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="move-target-4"]').exists()).toBe(false);
     await wrapper.find('[data-testid="move-target-3"]').trigger('click');
+    expect(wrapper.emitted('move-folder')).toBeUndefined();
+    await wrapper.find('[data-testid="move-confirm"]').trigger('click');
     expect(wrapper.emitted('move-folder')).toEqual([[{ folderId: 2, parentId: 3 }]]);
   });
 });
@@ -331,11 +338,11 @@ describe('TaskFolderSidebar · 拖拽落点', () => {
     expect(wrapper.emitted('drop-task')).toEqual([[{ taskId: 42, folderId: 2 }]]);
   });
 
-  it('拖到「未归类」emit drop-task 且 folderId 为 null', async () => {
+  it('拖到「全部任务」（根目录）emit drop-task 且 folderId 为 null', async () => {
     const wrapper = mountSidebar();
-    const unfiled = wrapper.find('[data-testid="scope-unfiled"]');
-    unfiled.element.dispatchEvent(dragEvent('dragover', '7'));
-    unfiled.element.dispatchEvent(dragEvent('drop', '7'));
+    const root = wrapper.find('[data-testid="scope-all"]');
+    root.element.dispatchEvent(dragEvent('dragover', '7'));
+    root.element.dispatchEvent(dragEvent('drop', '7'));
 
     expect(wrapper.emitted('drop-task')).toEqual([[{ taskId: 7, folderId: null }]]);
   });

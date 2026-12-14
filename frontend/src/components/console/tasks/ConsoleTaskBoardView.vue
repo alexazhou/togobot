@@ -34,7 +34,6 @@ import type { AgentInfo, AgentTask, TaskFolder, TaskFolderTaskCounts } from '../
 import {
   buildChildProgressMap,
   buildTaskBoardView,
-  countActiveTasksByFolder,
   folderPath,
   type TaskBoardFilters,
   type TaskScope,
@@ -77,8 +76,8 @@ const showCancelled = ref(false);
 const selectedTaskId = ref<number | null>(null);
 
 const counts = ref<TaskFolderTaskCounts[]>([]);
-/** counts 接口返回的「未归类」活跃数（后端未提供则为 null）。 */
-const serverUnfiledActive = ref<number | null>(null);
+/** counts 接口返回的「未归类」总任务数（后端未提供则为 null）。 */
+const serverUnfiledTotal = ref<number | null>(null);
 
 const loading = ref(false);
 const foldersLoading = ref(false);
@@ -137,15 +136,18 @@ const systemViewCounts = computed<{
   unfiled: number | null;
   degraded: boolean;
 }>(() => {
-  const fromServer = serverUnfiledActive.value === null ? null : serverSystemViewCounts();
+  const fromServer = serverUnfiledTotal.value === null ? null : serverSystemViewCounts();
   if (fromServer) {
     return { ...fromServer, degraded: false };
   }
   if (!hasLoaded.value) {
     return { all: null, unfiled: null, degraded: false };
   }
-  const fallback = countActiveTasksByFolder(tasks.value, folders.value);
-  return { all: fallback.all, unfiled: fallback.unfiled, degraded: true };
+  const known = new Set(folders.value.map((folder) => folder.id));
+  const unfiled = tasks.value.filter(
+    (task) => task.folder_id === null || !known.has(task.folder_id),
+  ).length;
+  return { all: tasks.value.length, unfiled, degraded: true };
 });
 
 const systemCounts = computed<{ all: number | null; unfiled: number | null }>(() => ({
@@ -154,19 +156,14 @@ const systemCounts = computed<{ all: number | null; unfiled: number | null }>(()
 }));
 
 /**
- * 服务端口径的系统视图计数；拿不全就返回 null（交给客户端估算 + 降级标注）。
- *
- * 「全部任务」后端没有直接字段，但可以**无损**算出来：`active_count` 是子树聚合，
- * 只把**根目录**（`parent_id` 为 null，或父目录不在列表里的孤儿）的项相加不会重复计数，
- * 再加上 `unfiled_active_count` 就是全量活跃数。任一根目录缺 counts 条目 ⇒ 说明数字不全，
- * 直接返回 null（宁可显示 `—`，也不给一个少算的和）。
+ * 服务端口径的系统视图总任务数；拿不全就返回 null（交给客户端估算 + 降级标注）。
  */
 function serverSystemViewCounts(): { all: number; unfiled: number } | null {
-  const unfiled = serverUnfiledActive.value;
+  const unfiled = serverUnfiledTotal.value;
   if (unfiled === null) {
     return null;
   }
-  const byFolder = new Map(counts.value.map((entry) => [entry.folder_id, entry.active_count]));
+  const byFolder = new Map(counts.value.map((entry) => [entry.folder_id, entry.task_count]));
   const known = new Set(folders.value.map((folder) => folder.id));
   let inFolders = 0;
   for (const folder of folders.value) {
@@ -174,11 +171,11 @@ function serverSystemViewCounts(): { all: number; unfiled: number } | null {
     if (!isRoot) {
       continue;
     }
-    const active = byFolder.get(folder.id);
-    if (typeof active !== 'number') {
+    const total = byFolder.get(folder.id);
+    if (typeof total !== 'number') {
       return null;
     }
-    inFolders += active;
+    inFolders += total;
   }
   return { all: unfiled + inFolders, unfiled };
 }
@@ -272,12 +269,12 @@ async function refreshCounts(): Promise<void> {
   try {
     const bundle = await getTeamTaskFolderCountsBundle(props.teamId);
     counts.value = bundle.counts;
-    serverUnfiledActive.value = bundle.unfiledActive;
+    serverUnfiledTotal.value = bundle.unfiledTotal;
   } catch (error) {
     // counts 只是徽标与删除确认的数字来源：失败时不要把整个看板打成错误态。
     // 「不知道」必须可见 ⇒ 清掉服务端值，让 systemViewCounts 走客户端估算并标注降级、
     // 目录徽标显示「—」；保留上一次的旧数字会让界面拿过期数据冒充最新。
-    serverUnfiledActive.value = null;
+    serverUnfiledTotal.value = null;
     counts.value = [];
     console.error(error);
   }

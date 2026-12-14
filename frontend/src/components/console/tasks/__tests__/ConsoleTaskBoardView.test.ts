@@ -187,14 +187,14 @@ describe('ConsoleTaskBoardView · 首屏与口径', () => {
     expect(mockedCounts).not.toHaveBeenCalled();
   });
 
-  it('目录徽标用服务端 counts（与列头不同源）；「全部任务」= 未归类活跃 + 根目录子树活跃（服务端口径算术）', async () => {
+  it('目录徽标用服务端 counts（与列头不同源）；「全部任务」= 未归类总数 + 根目录子树总数（服务端口径算术）', async () => {
     const wrapper = await mountView();
 
-    // 服务端说目录 2 子树有 1 个活跃任务；列头是已加载卡片数（2 条，含已取消 → 不显示）
-    expect(wrapper.find('[data-testid="folder-badge-2"]').text()).toBe('1');
-    // 根目录只有 1（2/3/4 都是它的后代）⇒ 3 + 未归类 1 = 4，**不是**把 3/2/1 全加起来（会重复计数）
-    expect(wrapper.find('[data-testid="scope-all-badge"]').text()).toBe('4');
-    expect(wrapper.find('[data-testid="scope-unfiled-badge"]').text()).toBe('1');
+    // 服务端说目录 2 子树有 2 个总任务
+    expect(wrapper.find('[data-testid="folder-badge-2"]').text()).toBe('2');
+    // 根目录只有 1（2/3/4 都是它的后代）⇒ 4 + 未归类 1 = 5，**不是**把 4/2/0/1 全加起来（会重复计数）
+    expect(wrapper.find('[data-testid="scope-all-badge"]').text()).toBe('5');
+    expect(wrapper.find('[data-testid="scope-unfiled"]').exists()).toBe(false);
     // 服务端口径 ⇒ 不标注降级
     expect(wrapper.find('[data-testid="scope-all-badge"]').attributes('title')).toBeUndefined();
   });
@@ -207,17 +207,17 @@ describe('ConsoleTaskBoardView · 首屏与口径', () => {
     });
     const wrapper = await mountView();
     const badge = wrapper.find('[data-testid="scope-all-badge"]');
-    // 已加载 4 条里活跃 3 条（104 是 CANCELLED）
-    expect(badge.text()).toBe('3');
+    // 已加载 4 条（含 CANCELLED）
+    expect(badge.text()).toBe('4');
     expect(badge.attributes('title')).toContain('估算');
   });
 
-  it('counts 接口整个不可用（unfiledActive 为 null）时回落到已加载任务估算并标注降级', async () => {
+  it('counts 接口整个不可用（unfiledTotal 为 null）时回落到已加载任务估算并标注降级', async () => {
     mockedCounts.mockResolvedValue({ counts: [], unfiledActive: null, unfiledTotal: null });
     const wrapper = await mountView();
 
     const badge = wrapper.find('[data-testid="scope-all-badge"]');
-    expect(badge.text()).toBe('3');
+    expect(badge.text()).toBe('4');
     expect(badge.attributes('title')).toContain('估算');
     expect(wrapper.find('[data-testid="folder-badge-2"]').text()).toBe('—');
   });
@@ -234,13 +234,6 @@ describe('ConsoleTaskBoardView · 目录范围与筛选', () => {
     await wrapper.find('[data-testid="folder-label-4"]').trigger('click');
     await flushPromises();
     expect(cardIds(wrapper)).toEqual([102]);
-  });
-
-  it('「未归类」只显示 folder_id 为空的任务', async () => {
-    const wrapper = await mountView();
-    await wrapper.find('[data-testid="scope-unfiled"]').trigger('click');
-    await flushPromises();
-    expect(cardIds(wrapper)).toEqual([103]);
   });
 
   it('打开「显示已取消」才出现第 5 列，且内容正确', async () => {
@@ -276,14 +269,14 @@ describe('ConsoleTaskBoardView · 目录 CRUD 与任务归类', () => {
     expect(getCachedTasks(TEAM_ID).find((item) => item.id === 103)?.folder_id).toBe(2);
   });
 
-  it('拖到「未归类」：folderId 传 null', async () => {
+  it('拖到「全部任务」（根目录）：folderId 传 null', async () => {
     const wrapper = await mountView();
-    const unfiled = wrapper.find('[data-testid="scope-unfiled"]');
+    const root = wrapper.find('[data-testid="scope-all"]');
     const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
     Object.defineProperty(dropEvent, 'dataTransfer', {
       value: { types: ['text/plain'], getData: () => '101', dropEffect: 'none' },
     });
-    unfiled.element.dispatchEvent(dropEvent);
+    root.element.dispatchEvent(dropEvent);
     await flushPromises();
 
     expect(mockedMoveTask).toHaveBeenCalledWith(101, null);
@@ -311,6 +304,7 @@ describe('ConsoleTaskBoardView · 目录 CRUD 与任务归类', () => {
 
     await wrapper.find('[data-testid="folder-move-3"]').trigger('click');
     await wrapper.find('[data-testid="move-target-root"]').trigger('click');
+    await wrapper.find('[data-testid="move-confirm"]').trigger('click');
     await flushPromises();
     expect(mockedModify).toHaveBeenLastCalledWith(TEAM_ID, 3, { parentId: null });
   });

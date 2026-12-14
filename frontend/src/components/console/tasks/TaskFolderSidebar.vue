@@ -163,6 +163,12 @@ function syncExpanded(folders: TaskFolder[]): void {
 
 watch(() => props.folders, syncExpanded, { immediate: true });
 
+const rootExpanded = ref(true);
+
+function toggleRoot(): void {
+  rootExpanded.value = !rootExpanded.value;
+}
+
 function toggleFolder(folderId: number): void {
   const next = new Set(expandedIds.value);
   if (next.has(folderId)) {
@@ -346,6 +352,7 @@ function confirmDelete(): void {
 
 // ---------- 移动 ----------
 const moveTargetId = ref<number | null>(null);
+const selectedMoveParentId = ref<number | null | undefined>(undefined);
 const moveTarget = computed<TaskFolder | null>(
   () => (moveTargetId.value === null ? null : folderById.value.get(moveTargetId.value) ?? null),
 );
@@ -372,24 +379,30 @@ function requestMove(folderId: number): void {
   if (!folderById.value.has(folderId)) {
     return;
   }
+  selectedMoveParentId.value = undefined;
   moveTargetId.value = folderId;
 }
 
 function closeMove(): void {
   moveTargetId.value = null;
+  selectedMoveParentId.value = undefined;
 }
 
-function confirmMove(parentId: number | null): void {
+function selectMoveTarget(parentId: number | null): void {
+  selectedMoveParentId.value = parentId;
+}
+
+function confirmMove(): void {
   const target = moveTarget.value;
-  if (!target) {
+  if (!target || selectedMoveParentId.value === undefined) {
     return;
   }
-  emit('move-folder', { folderId: target.id, parentId });
-  moveTargetId.value = null;
+  emit('move-folder', { folderId: target.id, parentId: selectedMoveParentId.value });
+  closeMove();
 }
 
-// ---------- 拖拽落点（目录节点在 TreeNode 内处理，「未归类」在这里） ----------
-const unfiledDragOver = ref(false);
+// ---------- 拖拽落点（目录节点在 TreeNode 内处理，根目录「全部任务」在这里） ----------
+const rootDragOver = ref(false);
 
 function hasTaskPayload(event: DragEvent): boolean {
   const types = event.dataTransfer?.types;
@@ -405,7 +418,7 @@ function readTaskId(event: DragEvent): number | null {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-function onUnfiledDragOver(event: DragEvent): void {
+function onRootDragOver(event: DragEvent): void {
   if (!hasTaskPayload(event)) {
     return;
   }
@@ -413,15 +426,15 @@ function onUnfiledDragOver(event: DragEvent): void {
   if (event.dataTransfer) {
     event.dataTransfer.dropEffect = 'move';
   }
-  unfiledDragOver.value = true;
+  rootDragOver.value = true;
 }
 
-function onUnfiledDragLeave(): void {
-  unfiledDragOver.value = false;
+function onRootDragLeave(): void {
+  rootDragOver.value = false;
 }
 
-function onUnfiledDrop(event: DragEvent): void {
-  unfiledDragOver.value = false;
+function onRootDrop(event: DragEvent): void {
+  rootDragOver.value = false;
   const taskId = readTaskId(event);
   if (taskId === null) {
     return;
@@ -477,105 +490,117 @@ defineExpose({ expandedIds });
 
 <template>
   <aside class="folder-sidebar" data-testid="task-folder-sidebar">
-    <header class="folder-sidebar__head">
-      <h3>{{ labels.title }}</h3>
-      <button
-        type="button"
-        class="folder-sidebar__new"
-        :title="labels.newFolder"
-        :aria-label="labels.newFolder"
-        data-testid="folder-create-root"
-        @click="startCreate(null)"
-      >＋</button>
-    </header>
-
     <div v-if="loading" class="folder-sidebar__loading" data-testid="folder-loading">
       {{ label('common.loading', '加载中…') }}
     </div>
 
-    <ul class="folder-sidebar__system" data-testid="folder-system-views">
-      <li>
-        <button
-          type="button"
-          class="system-item"
-          :class="{ 'is-selected': scope === 'all' }"
-          :aria-current="scope === 'all' ? 'true' : undefined"
-          data-testid="scope-all"
-          @click="selectScope('all')"
-        >
-          <span class="system-item__label">{{ labels.allTasks }}</span>
-          <span
-            class="system-item__badge"
-            :class="{ 'is-zero': allCount === 0, 'is-unknown': allCount === null }"
-            :title="systemBadgeTitle(allCount)"
-            data-testid="scope-all-badge"
-          >{{ allCount === null ? '—' : allCount }}</span>
-        </button>
-      </li>
-      <li>
-        <button
-          type="button"
-          class="system-item"
-          :class="{ 'is-selected': scope === 'unfiled', 'is-drop-target': unfiledDragOver }"
-          :aria-current="scope === 'unfiled' ? 'true' : undefined"
-          data-testid="scope-unfiled"
-          @click="selectScope('unfiled')"
-          @dragover="onUnfiledDragOver"
-          @dragleave="onUnfiledDragLeave"
-          @drop="onUnfiledDrop"
-        >
-          <span class="system-item__label">{{ labels.unfiled }}</span>
-          <span
-            class="system-item__badge"
-            :class="{ 'is-zero': unfiledCount === 0, 'is-unknown': unfiledCount === null }"
-            :title="systemBadgeTitle(unfiledCount)"
-            data-testid="scope-unfiled-badge"
-          >{{ unfiledCount === null ? '—' : unfiledCount }}</span>
-        </button>
-      </li>
-    </ul>
+    <div class="folder-sidebar__nav">
+      <ul class="folder-sidebar__system" data-testid="folder-system-views">
+        <li class="system-item-wrap">
+          <div
+            class="system-item"
+            :class="{ 'is-selected': scope === 'all', 'is-drop-target': rootDragOver }"
+            data-testid="scope-all"
+            @click="selectScope('all')"
+            @dragover="onRootDragOver"
+            @dragleave="onRootDragLeave"
+            @drop="onRootDrop"
+          >
+            <button
+              v-if="forest.length > 0"
+              type="button"
+              class="system-item__caret"
+              :aria-expanded="rootExpanded"
+              :aria-label="nodeLabels.toggle"
+              data-testid="folder-toggle-root"
+              @click.stop="toggleRoot"
+            >
+              <svg viewBox="0 0 12 12" aria-hidden="true" :class="{ 'is-open': rootExpanded }">
+                <path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <span v-else class="system-item__caret system-item__caret--empty" aria-hidden="true"></span>
+            <button
+              type="button"
+              class="system-item__btn"
+              :aria-current="scope === 'all' ? 'true' : undefined"
+              @click.stop="selectScope('all')"
+            >
+              <svg class="system-item__icon" viewBox="0 0 16 16" aria-hidden="true">
+                <path
+                  d="M2.5 4.25A1.75 1.75 0 0 1 4.25 2.5h2.38c.46 0 .9.18 1.24.51l.62.62c.19.19.44.3.71.3h2.55a1.75 1.75 0 0 1 1.75 1.75v5.57A1.75 1.75 0 0 1 11.75 13h-7.5A1.75 1.75 0 0 1 2.5 11.25V4.25Z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.35"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span class="system-item__label">{{ labels.allTasks }}</span>
+            </button>
+            <span
+              class="system-item__badge"
+              :class="{ 'is-zero': allCount === 0, 'is-unknown': allCount === null }"
+              :title="systemBadgeTitle(allCount)"
+              data-testid="scope-all-badge"
+            >{{ allCount === null ? '—' : allCount }}</span>
+          </div>
+          <button
+            type="button"
+            class="folder-sidebar__new"
+            :title="labels.newFolder"
+            :aria-label="labels.newFolder"
+            data-testid="folder-create-root"
+            @click.stop="startCreate(null)"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
+        </li>
+      </ul>
 
-    <div
-      v-if="editing && editing.kind === 'create' && editing.parentId === null"
-      class="folder-sidebar__draft"
-      data-testid="folder-root-draft"
-    >
-      <input
-        class="folder-sidebar__input"
-        type="text"
-        :value="editingName"
-        :placeholder="labels.namePlaceholder"
-        :aria-label="labels.newFolder"
-        data-testid="folder-root-input"
-        @input="onRootInput"
-        @keydown.enter.prevent="submitEdit"
-        @keydown.esc.prevent="resetEditing"
-      />
-      <button type="button" class="folder-sidebar__draft-btn" data-testid="folder-root-submit" @click="submitEdit">{{ labels.create }}</button>
-      <button type="button" class="folder-sidebar__draft-btn" data-testid="folder-root-cancel" @click="resetEditing">{{ labels.cancel }}</button>
+      <div
+        v-if="editing && editing.kind === 'create' && editing.parentId === null"
+        class="folder-sidebar__draft"
+        data-testid="folder-root-draft"
+      >
+        <input
+          class="folder-sidebar__input"
+          type="text"
+          :value="editingName"
+          :placeholder="labels.namePlaceholder"
+          :aria-label="labels.newFolder"
+          data-testid="folder-root-input"
+          @input="onRootInput"
+          @keydown.enter.prevent="submitEdit"
+          @keydown.esc.prevent="resetEditing"
+        />
+        <button type="button" class="folder-sidebar__draft-btn" data-testid="folder-root-submit" @click="submitEdit">{{ labels.create }}</button>
+        <button type="button" class="folder-sidebar__draft-btn" data-testid="folder-root-cancel" @click="resetEditing">{{ labels.cancel }}</button>
+      </div>
+      <p
+        v-if="editing && editing.kind === 'create' && editing.parentId === null && editingError"
+        class="folder-sidebar__error"
+        data-testid="folder-root-error"
+      >{{ editingError }}</p>
+
+      <ul v-show="rootExpanded" class="folder-sidebar__tree" data-testid="folder-tree">
+        <TaskFolderTreeNode
+          v-for="node in forest"
+          :key="node.folder.id"
+          :node="node"
+          :scope="scope"
+          :counts="countsMap"
+          :expanded="expandedIds"
+          :renaming-id="renamingId"
+          :creating-parent-id="creatingParentId"
+          :editing-name="editingName"
+          :editing-error="editingError"
+          :labels="nodeLabels"
+          @action="handleNodeAction"
+        />
+      </ul>
     </div>
-    <p
-      v-if="editing && editing.kind === 'create' && editing.parentId === null && editingError"
-      class="folder-sidebar__error"
-      data-testid="folder-root-error"
-    >{{ editingError }}</p>
-
-    <ul class="folder-sidebar__tree" data-testid="folder-tree">
-      <TaskFolderTreeNode
-        v-for="node in forest"
-        :key="node.folder.id"
-        :node="node"
-        :scope="scope"
-        :counts="countsMap"
-        :expanded="expandedIds"
-        :renaming-id="renamingId"
-        :creating-parent-id="creatingParentId"
-        :editing-name="editingName"
-        :editing-error="editingError"
-        :labels="nodeLabels"
-        @action="handleNodeAction"
-      />
-    </ul>
 
     <p v-if="!forest.length" class="folder-sidebar__empty" data-testid="folder-empty">
       {{ labels.emptyFolders }}
@@ -585,6 +610,8 @@ defineExpose({ expandedIds });
       :open="deleteTarget !== null"
       :title="labels.deleteConfirmTitle"
       :width="440"
+      overlay-background="rgba(112, 133, 160, 0.22)"
+      overlay-blur="blur(6px)"
       @close="closeDelete"
     >
       <p class="folder-sidebar__confirm-body" data-testid="delete-confirm-body">{{ deleteBody }}</p>
@@ -604,26 +631,62 @@ defineExpose({ expandedIds });
       :open="moveTarget !== null"
       :title="labels.moveTo"
       :width="440"
+      overlay-background="rgba(112, 133, 160, 0.22)"
+      overlay-blur="blur(6px)"
       @close="closeMove"
     >
       <ul class="folder-sidebar__move-list" data-testid="move-target-list">
         <li>
-          <button type="button" class="folder-sidebar__move-item" data-testid="move-target-root" @click="confirmMove(null)">
-            {{ labels.moveToRoot }}
+          <button
+            type="button"
+            class="folder-sidebar__move-item"
+            :class="{ 'is-selected': selectedMoveParentId === null }"
+            data-testid="move-target-root"
+            @click="selectMoveTarget(null)"
+          >
+            <svg class="folder-sidebar__move-icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M2.5 4.25A1.75 1.75 0 0 1 4.25 2.5h2.38c.46 0 .9.18 1.24.51l.62.62c.19.19.44.3.71.3h2.55a1.75 1.75 0 0 1 1.75 1.75v5.57A1.75 1.75 0 0 1 11.75 13h-7.5A1.75 1.75 0 0 1 2.5 11.25V4.25Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.35"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>{{ labels.moveToRoot }}</span>
           </button>
         </li>
         <li v-for="option in moveOptions" :key="option.folder.id">
           <button
             type="button"
             class="folder-sidebar__move-item"
-            :style="{ paddingLeft: `${8 + option.depth * 14}px` }"
+            :class="{ 'is-selected': selectedMoveParentId === option.folder.id }"
+            :style="{ paddingLeft: `${8 + (option.depth + 1) * 16}px` }"
             :data-testid="`move-target-${option.folder.id}`"
-            @click="confirmMove(option.folder.id)"
-          >{{ option.folder.name }}</button>
+            @click="selectMoveTarget(option.folder.id)"
+          >
+            <svg class="folder-sidebar__move-icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M2.5 4.25A1.75 1.75 0 0 1 4.25 2.5h2.38c.46 0 .9.18 1.24.51l.62.62c.19.19.44.3.71.3h2.55a1.75 1.75 0 0 1 1.75 1.75v5.57A1.75 1.75 0 0 1 11.75 13h-7.5A1.75 1.75 0 0 1 2.5 11.25V4.25Z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.35"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>{{ option.folder.name }}</span>
+          </button>
         </li>
       </ul>
       <template #footer>
         <button type="button" class="folder-sidebar__draft-btn" data-testid="move-cancel" @click="closeMove">{{ labels.cancel }}</button>
+        <button
+          type="button"
+          class="folder-sidebar__draft-btn folder-sidebar__draft-btn--primary"
+          data-testid="move-confirm"
+          :disabled="selectedMoveParentId === undefined"
+          @click="confirmMove"
+        >{{ label('common.confirm', '确认') }}</button>
       </template>
     </ModalDialog>
   </aside>
@@ -641,36 +704,39 @@ defineExpose({ expandedIds });
   background: transparent;
 }
 
-.folder-sidebar__head {
+.system-item-wrap {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 0 4px;
+  gap: 4px;
 }
 
-.folder-sidebar__head h3 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: 0.8rem;
-  font-weight: 600;
+.system-item-wrap .system-item {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .folder-sidebar__new {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 22px;
   height: 22px;
-  border: 1px solid var(--panel-border);
+  border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.8rem;
   cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.folder-sidebar__new svg {
+  width: 13px;
+  height: 13px;
 }
 
 .folder-sidebar__new:hover {
+  border-color: var(--panel-border);
   background: color-mix(in srgb, var(--surface-soft) 70%, transparent);
   color: var(--text-primary);
 }
@@ -681,6 +747,14 @@ defineExpose({ expandedIds });
   font-size: 0.72rem;
 }
 
+.folder-sidebar__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: auto;
+}
+
 .folder-sidebar__system {
   display: flex;
   flex-direction: column;
@@ -688,22 +762,21 @@ defineExpose({ expandedIds });
   margin: 0;
   padding: 0;
   list-style: none;
+  flex: 0 0 auto;
 }
 
 .system-item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 2px;
   width: 100%;
   min-height: 26px;
-  padding: 0 7px;
+  padding: 0 6px 0 0;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: var(--text-primary);
   font-size: 0.78rem;
-  cursor: pointer;
 }
 
 .system-item:hover {
@@ -711,13 +784,71 @@ defineExpose({ expandedIds });
 }
 
 .system-item.is-selected {
-  background: color-mix(in srgb, var(--interactive-selected) 20%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
   font-weight: 600;
 }
 
 .system-item.is-drop-target {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.system-item__caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.system-item__caret svg {
+  width: 10px;
+  height: 10px;
+  transition: transform 0.12s ease;
+}
+
+.system-item__caret svg.is-open {
+  transform: rotate(90deg);
+}
+
+.system-item__caret--empty {
+  cursor: default;
+}
+
+.system-item__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.system-item__icon {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  color: var(--text-secondary);
+}
+
+.system-item.is-selected .system-item__icon {
+  color: var(--accent);
 }
 
 .system-item__label {
@@ -753,9 +884,8 @@ defineExpose({ expandedIds });
   flex-direction: column;
   gap: 1px;
   margin: 0;
-  padding: 0;
+  padding: 0 0 0 14px;
   list-style: none;
-  overflow: auto;
   min-height: 0;
 }
 
@@ -805,6 +935,11 @@ defineExpose({ expandedIds });
   color: var(--state-danger, #ef4444);
 }
 
+.folder-sidebar__draft-btn--primary {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--accent);
+}
+
 .folder-sidebar__error {
   margin: 0;
   padding: 0 6px;
@@ -839,10 +974,13 @@ defineExpose({ expandedIds });
 }
 
 .folder-sidebar__move-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   width: 100%;
   min-height: 28px;
   padding: 0 8px;
-  border: none;
+  border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: var(--text-primary);
@@ -851,7 +989,25 @@ defineExpose({ expandedIds });
   cursor: pointer;
 }
 
+.folder-sidebar__move-icon {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  color: var(--text-secondary);
+}
+
 .folder-sidebar__move-item:hover {
   background: color-mix(in srgb, var(--surface-soft) 70%, transparent);
+}
+
+.folder-sidebar__move-item.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.folder-sidebar__move-item.is-selected .folder-sidebar__move-icon {
+  color: var(--accent);
 }
 </style>

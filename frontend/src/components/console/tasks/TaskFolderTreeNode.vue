@@ -80,13 +80,13 @@ const rowStyle = computed(() => ({ paddingLeft: `${props.node.depth * INDENT_PX}
 const childDraftStyle = computed(() => ({ paddingLeft: `${(props.node.depth + 1) * INDENT_PX}px` }));
 
 /**
- * 徽标数：服务端 `active_count`（子树聚合）。
- * `undefined` = counts 还没到，显示 `—` 而不是 0 —— 0 是「这个目录确实没有活跃任务」，
+ * 徽标数：服务端 `task_count`（子树总任务数）。
+ * `undefined` = counts 还没到，显示 `—` 而不是 0 —— 0 是「这个目录确实没有任务」，
  * 两者含义不同，用 0 冒充会让用户以为目录是空的。
  */
 const activeCount = computed<number | null>(() => {
   const entry = props.counts.get(folder.value.id);
-  return typeof entry?.active_count === 'number' ? entry.active_count : null;
+  return typeof entry?.task_count === 'number' ? entry.task_count : null;
 });
 
 const dragOver = ref(false);
@@ -198,7 +198,16 @@ function onDrop(event: DragEvent): void {
           :data-testid="`folder-label-${folder.id}`"
           @click="emitAction({ type: 'select', folderId: folder.id })"
         >
-          {{ folder.name }}
+          <svg class="folder-node__icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M2.5 4.25A1.75 1.75 0 0 1 4.25 2.5h2.38c.46 0 .9.18 1.24.51l.62.62c.19.19.44.3.71.3h2.55a1.75 1.75 0 0 1 1.75 1.75v5.57A1.75 1.75 0 0 1 11.75 13h-7.5A1.75 1.75 0 0 1 2.5 11.25V4.25Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.35"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span class="folder-node__name">{{ folder.name }}</span>
         </button>
         <span
           class="folder-node__badge"
@@ -213,7 +222,11 @@ function onDrop(event: DragEvent): void {
             :aria-label="labels.newSubfolder"
             :data-testid="`folder-new-sub-${folder.id}`"
             @click.stop="emitAction({ type: 'create-subfolder', parentId: folder.id })"
-          >＋</button>
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
           <button
             type="button"
             class="folder-node__action"
@@ -221,7 +234,11 @@ function onDrop(event: DragEvent): void {
             :aria-label="labels.rename"
             :data-testid="`folder-rename-${folder.id}`"
             @click.stop="emitAction({ type: 'rename-start', folderId: folder.id })"
-          >✎</button>
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M11.3 2.7a1.3 1.3 0 0 1 1.84 1.84L5.6 12.1 2.8 13.2l1.1-2.8 7.4-7.7Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+            </svg>
+          </button>
           <button
             type="button"
             class="folder-node__action"
@@ -229,7 +246,11 @@ function onDrop(event: DragEvent): void {
             :aria-label="labels.moveTo"
             :data-testid="`folder-move-${folder.id}`"
             @click.stop="emitAction({ type: 'move-request', folderId: folder.id })"
-          >⇄</button>
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
           <button
             type="button"
             class="folder-node__action folder-node__action--danger"
@@ -237,7 +258,11 @@ function onDrop(event: DragEvent): void {
             :aria-label="labels.delete"
             :data-testid="`folder-delete-${folder.id}`"
             @click.stop="emitAction({ type: 'delete-request', folderId: folder.id })"
-          >🗑</button>
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3.5 4.5h9M6.2 4.5V3.2h3.6v1.3M5 4.5l.6 8.2a1 1 0 0 0 1 .9h2.8a1 1 0 0 0 1-.9l.6-8.2" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
         </span>
       </template>
     </div>
@@ -299,7 +324,8 @@ function onDrop(event: DragEvent): void {
 }
 
 .folder-node__row.is-selected {
-  background: color-mix(in srgb, var(--interactive-selected) 20%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .folder-node__row.is-drop-target {
@@ -337,6 +363,9 @@ function onDrop(event: DragEvent): void {
 }
 
 .folder-node__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex: 1 1 auto;
   min-width: 0;
   padding: 2px 0;
@@ -345,13 +374,29 @@ function onDrop(event: DragEvent): void {
   color: var(--text-primary);
   font-size: 0.78rem;
   text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: pointer;
 }
 
+.folder-node__icon {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  color: var(--text-secondary);
+}
+
+.folder-node__label.is-selected .folder-node__icon {
+  color: var(--accent);
+}
+
+.folder-node__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .folder-node__label.is-selected {
+  color: var(--accent);
   font-weight: 600;
 }
 
@@ -380,7 +425,13 @@ function onDrop(event: DragEvent): void {
 .folder-node__actions {
   display: none;
   flex: 0 0 auto;
-  gap: 2px;
+  align-items: center;
+  gap: 1px;
+}
+
+.folder-node__row:hover .folder-node__badge,
+.folder-node__row:focus-within .folder-node__badge {
+  display: none;
 }
 
 .folder-node__row:hover .folder-node__actions,
@@ -392,15 +443,19 @@ function onDrop(event: DragEvent): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
   border: none;
-  border-radius: 5px;
+  border-radius: 4px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.72rem;
   cursor: pointer;
+}
+
+.folder-node__action svg {
+  width: 12px;
+  height: 12px;
 }
 
 .folder-node__action:hover {
