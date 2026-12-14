@@ -265,6 +265,7 @@ function requestOlderMessages(): void {
   const stream = streamRef.value;
   if (
     !stream
+    || stream.clientHeight <= 0
     || !props.hasMoreHistory
     || props.loadingOlderMessages
     || historyLoadRequested.value
@@ -282,7 +283,13 @@ function requestOlderMessages(): void {
 
 function maybeLoadOlderMessagesForShortViewport(): void {
   const stream = streamRef.value;
-  if (!stream || !props.hasMoreHistory || props.loadingOlderMessages || historyLoadRequested.value) {
+  if (
+    !stream
+    || stream.clientHeight <= 0
+    || !props.hasMoreHistory
+    || props.loadingOlderMessages
+    || historyLoadRequested.value
+  ) {
     return;
   }
 
@@ -307,15 +314,15 @@ function restorePrependedHistoryAnchor(): void {
 }
 
 function handleStreamScroll(): void {
+  const stream = streamRef.value;
+  if (!stream || stream.clientHeight <= 0) {
+    return;
+  }
+
   updateScrollbarState();
 
   if (!programmaticScroll) {
     stickToBottom.value = isAtBottom();
-  }
-
-  const stream = streamRef.value;
-  if (!stream) {
-    return;
   }
 
   if (stream.scrollTop <= TOP_HISTORY_LOAD_THRESHOLD_PX) {

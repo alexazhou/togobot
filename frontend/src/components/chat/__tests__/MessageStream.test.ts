@@ -244,4 +244,28 @@ describe('MessageStream', () => {
     // 处理中行直接压在待读队列上方：两块要收成一组（间距由 22px 收到 10px）。
     expect(indicator.classes()).toContain('working-indicator--above-queue');
   });
+
+  it('容器隐藏（clientHeight === 0）时不触发 loadOlderMessages，避免切换 tab 后死循环拉取历史', async () => {
+    const wrapper = mount(MessageStream, {
+      props: {
+        messages: [createMessage()],
+        memberProfiles,
+        hasMoreHistory: true,
+        loadingOlderMessages: false,
+      },
+      global: {
+        plugins: [i18n],
+      },
+    });
+
+    const stream = wrapper.find('.message-stream').element as HTMLElement;
+    Object.defineProperty(stream, 'clientHeight', { value: 0, configurable: true });
+    Object.defineProperty(stream, 'scrollHeight', { value: 0, configurable: true });
+
+    await wrapper.setProps({ hasMoreHistory: false });
+    await wrapper.setProps({ hasMoreHistory: true });
+    await wrapper.find('.message-stream').trigger('scroll');
+
+    expect(wrapper.emitted('loadOlderMessages')).toBeUndefined();
+  });
 });
