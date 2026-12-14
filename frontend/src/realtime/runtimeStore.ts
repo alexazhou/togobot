@@ -477,6 +477,26 @@ export function getTeamTasks(teamId: number | null): AgentTask[] {
   return teamTasksState.value[teamId] ?? [];
 }
 
+/**
+ * #570：按 id 在**已缓存的团队任务列表**里找一条任务快照。
+ *
+ * 详情弹窗对外只收 `taskId`（自取数据），原来「详情回来前用列表快照垫屏」的那份快照
+ * 改成自己从 store 找 —— 所以这里给一个跨团队的查找入口。找不到返回 null（调用方自己
+ * 决定是显示加载态还是空着），不猜、不造占位任务。
+ */
+export function findCachedTask(taskId: number | null): AgentTask | null {
+  if (taskId === null) {
+    return null;
+  }
+  for (const tasks of Object.values(teamTasksState.value)) {
+    const hit = tasks.find((task) => task.id === taskId);
+    if (hit) {
+      return hit;
+    }
+  }
+  return null;
+}
+
 export function setTeamTasks(teamId: number, tasks: AgentTask[]): void {
   teamTasksState.value = {
     ...teamTasksState.value,

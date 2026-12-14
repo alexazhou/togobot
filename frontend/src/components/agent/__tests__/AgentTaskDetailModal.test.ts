@@ -2,21 +2,49 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import AgentTaskDetailModal from '../AgentTaskDetailModal.vue';
 import i18n from '../../../i18n';
-import type { AgentTask, AgentTaskDependencySummary, AgentTaskEvent, TaskFolder } from '../../../types';
+import { clearRuntimeStore, getTeamTasks, setTeamTasks } from '../../../realtime/runtimeStore';
+import type {
+  AgentInfo,
+  AgentTask,
+  AgentTaskDependencySummary,
+  AgentTaskEvent,
+  TaskFolder,
+} from '../../../types';
 
-const { getTaskDetailMock, getTaskEventsPageMock } = vi.hoisted(() => ({
+const {
+  getTaskDetailMock,
+  getTaskEventsPageMock,
+  getAgentsByTeamIdMock,
+  getTeamTaskFoldersMock,
+  moveTaskToFolderMock,
+} = vi.hoisted(() => ({
   getTaskDetailMock: vi.fn(),
   getTaskEventsPageMock: vi.fn(),
+  getAgentsByTeamIdMock: vi.fn(),
+  getTeamTaskFoldersMock: vi.fn(),
+  moveTaskToFolderMock: vi.fn(),
 }));
 
 vi.mock('../../../api', () => ({
   getTaskDetail: getTaskDetailMock,
   getTaskEventsPage: getTaskEventsPageMock,
+  getAgentsByTeamId: getAgentsByTeamIdMock,
+}));
+
+vi.mock('../../../api/taskFolders', () => ({
+  getTeamTaskFolders: getTeamTaskFoldersMock,
+  moveTaskToFolder: moveTaskToFolderMock,
 }));
 
 vi.mock('../../../realtime/wsClient', () => ({
   subscribeRealtimeEvents: () => () => {},
 }));
+
+/** 弹窗自取成员名（#570 后不再由调用方传 `*Label`）：这里给 1 创建人 / 2 处理人 / 3 验收人。 */
+function agent(id: number, name: string): AgentInfo {
+  return { id, name, i18n: {}, model: '', status: 'idle' } as AgentInfo;
+}
+const TEAM_AGENTS: AgentInfo[] = [agent(1, '创建人'), agent(2, '处理人'), agent(3, '验收人'), agent(7, '阿张')];
 
 function baseTask(overrides: Partial<AgentTask> = {}): AgentTask {
   return {
@@ -49,27 +77,29 @@ function dependency(overrides: Partial<AgentTaskDependencySummary> = {}): AgentT
   };
 }
 
-async function mountModal(task: AgentTask, events: AgentTaskEvent[] = [], folders?: TaskFolder[]) {
+async function mountModal(task: AgentTask, events: AgentTaskEvent[] = [], folders: TaskFolder[] = []) {
   getTaskDetailMock.mockResolvedValue(task);
   getTaskEventsPageMock.mockResolvedValue({ events, total: events.length });
+  getAgentsByTeamIdMock.mockResolvedValue(TEAM_AGENTS);
+  getTeamTaskFoldersMock.mockResolvedValue(folders);
 
   const wrapper = mount(AgentTaskDetailModal, {
-    props: {
-      taskId: task.id,
-      task,
-      creatorLabel: '创建人',
-      assigneeLabel: '处理人',
-      reviewerLabel: '验收人',
-      roomLabel: '房间',
-      actorLabel: () => 'actor',
-      // #558：只有传了目录列表才渲染「所属目录」选择器（向后兼容其它入口）
-      ...(folders ? { folders } : {}),
-    },
+    // #570：对外只收 taskId（null = 关闭）；详情/目录/成员名/改目录都在弹窗自己做。
+    props: { taskId: task.id },
     global: { plugins: [i18n], stubs: { teleport: true } },
   });
   await flushPromises();
   return wrapper;
 }
+
+beforeEach(() => {
+  // #570：目录 / 成员名 / 垫屏快照都走 runtimeStore 缓存，逐条用例之间必须清干净，
+  // 否则上一条用例 seed 进去的目录与成员会污染下一条。
+  clearRuntimeStore();
+  getAgentsByTeamIdMock.mockReset();
+  getTeamTaskFoldersMock.mockReset();
+  moveTaskToFolderMock.mockReset();
+});
 
 describe('AgentTaskDetailModal 依赖任务列表', () => {
   beforeEach(() => {
@@ -523,7 +553,7 @@ describe('AgentTaskDetailModal 待验收 / 验收中两态（#466）', () => {
  * 只覆盖三件承重的事：不传目录不出现（向后兼容）、传了按树展示当前目录、
  * 改选只 emit 不自己发请求（请求归容器）。
  */
-describe('AgentTaskDetailModal 所属目录（#558）', () => {
+describe('AgentTaskDetailModal 所属目录（#558 / #570）', () => {
   const folders: TaskFolder[] = [
     { id: 1, team_id: 1, name: 'v0.8 迭代', parent_id: null, created_at: null, updated_at: null },
     { id: 2, team_id: 1, name: '前端优化', parent_id: 1, created_at: null, updated_at: null },
@@ -535,13 +565,23 @@ describe('AgentTaskDetailModal 所属目录（#558）', () => {
     getTaskEventsPageMock.mockReset();
   });
 
-  it('不传 folders 时不渲染选择器（Agent 侧栏等旧入口行为不变）', async () => {
-    const wrapper = await mountModal(baseTask());
+  it('对外只收 taskId：不传 labels/目录/回调，弹窗自己渲染（props 只有 taskId）', async () => {
+    const wrapper = await mountModal(baseTask({ folder_id: 2 }), [], folders);
+    expect(Object.keys(wrapper.props())).toEqual(['taskId']);
+    expect(wrapper.emitted('change-folder')).toBeUndefined();
+    // 成员名自取（原来由外面传 `creatorLabel` 等）
+    expect(wrapper.find('.task-workflow-graph').text()).toContain('创建人');
+  });
+
+  it('该团队没有目录时不渲染选择器（不猜、也不显示空入口）', async () => {
+    const wrapper = await mountModal(baseTask(), [], []);
     expect(wrapper.find('[data-testid="task-detail-folder-select"]').exists()).toBe(false);
   });
 
-  it('传 folders 时渲染目录选择按钮：点开后展示「根级」+ 树形缩进目录，并标出当前目录', async () => {
+  it('目录由弹窗自己取（getTeamTaskFolders(team_id)）：点开选择器展示「根级」+ 树形缩进目录并标出当前目录', async () => {
     const wrapper = await mountModal(baseTask({ folder_id: 2 }), [], folders);
+    expect(getTeamTaskFoldersMock).toHaveBeenCalledWith(1);
+
     const trigger = wrapper.find('[data-testid="task-detail-folder-select"]');
     expect(trigger.exists()).toBe(true);
     expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('前端优化');
@@ -554,18 +594,59 @@ describe('AgentTaskDetailModal 所属目录（#558）', () => {
     expect(wrapper.find('[data-testid="move-target-2"]').classes()).toContain('is-selected');
   });
 
-  it('在目录选择弹窗中选中目录并点确认后 emit 目录 id；选「根级」确认后 emit null', async () => {
-    const wrapper = await mountModal(baseTask({ folder_id: 2 }), [], folders);
+  it('确认后弹窗自己发 moveTaskToFolder 并回写：详情里的当前目录与 store 缓存都跟着变', async () => {
+    const task = baseTask({ folder_id: 2 });
+    // 弹窗的「垫屏快照」来自 store 缓存 —— 先把任务放进缓存，回写才有的可写
+    setTeamTasks(1, [task]);
+    moveTaskToFolderMock.mockResolvedValue({ ...task, folder_id: 3 });
+
+    const wrapper = await mountModal(task, [], folders);
+    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('前端优化');
+
     await wrapper.find('[data-testid="task-detail-folder-select"]').trigger('click');
     await wrapper.find('[data-testid="move-target-3"]').trigger('click');
-    expect(wrapper.emitted('change-folder')).toBeUndefined();
     await wrapper.find('[data-testid="move-confirm"]').trigger('click');
+    await flushPromises();
 
+    expect(moveTaskToFolderMock).toHaveBeenCalledWith(155, 3);
+    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('后端重构');
+    expect(getTeamTasks(1)[0].folder_id).toBe(3);
+    // 不再把请求推回父级
+    expect(wrapper.emitted('change-folder')).toBeUndefined();
+  });
+
+  it('选「根级」确认 ⇒ moveTaskToFolder(taskId, null)，当前目录变「根级」', async () => {
+    const task = baseTask({ folder_id: 2 });
+    setTeamTasks(1, [task]);
+    moveTaskToFolderMock.mockResolvedValue({ ...task, folder_id: null });
+
+    const wrapper = await mountModal(task, [], folders);
     await wrapper.find('[data-testid="task-detail-folder-select"]').trigger('click');
     await wrapper.find('[data-testid="move-target-root"]').trigger('click');
     await wrapper.find('[data-testid="move-confirm"]').trigger('click');
+    await flushPromises();
 
-    expect(wrapper.emitted('change-folder')).toEqual([[3], [null]]);
+    expect(moveTaskToFolderMock).toHaveBeenCalledWith(155, null);
+    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('根级');
+    expect(getTeamTasks(1)[0].folder_id).toBeNull();
+  });
+
+  it('改目录失败给出可读提示（错误码翻文案），且当前目录不变', async () => {
+    const task = baseTask({ folder_id: 2 });
+    setTeamTasks(1, [task]);
+    moveTaskToFolderMock.mockRejectedValue(new Error('Request failed: 400 task_not_found'));
+
+    const wrapper = await mountModal(task, [], folders);
+    await wrapper.find('[data-testid="task-detail-folder-select"]').trigger('click');
+    await wrapper.find('[data-testid="move-target-3"]').trigger('click');
+    await wrapper.find('[data-testid="move-confirm"]').trigger('click');
+    await flushPromises();
+
+    const error = wrapper.find('[data-testid="task-detail-folder-error"]');
+    expect(error.exists()).toBe(true);
+    expect(error.text()).toContain('任务已不存在');
+    expect(error.text()).not.toContain('task_not_found');
+    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('前端优化');
   });
 
   it('任务在根目录（folder_id 为 null）时当前目录显示「根级」', async () => {

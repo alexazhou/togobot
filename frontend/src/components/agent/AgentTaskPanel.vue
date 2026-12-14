@@ -45,13 +45,6 @@ const {
   },
 });
 
-// 用 computed 从列表派生，任务被推送更新时弹窗内容会跟着变（不再是打开瞬间的快照）。
-const selectedTask = computed(() => (
-  selectedTaskId.value === null
-    ? null
-    : tasks.value.find((task) => task.id === selectedTaskId.value) ?? null
-));
-
 const visibleTasks = computed(() => {
   const list = taskFilter.value === 'all'
     ? sortTasksByLatestUpdate(tasks.value)
@@ -83,13 +76,6 @@ function taskActorDetailLabel(id: number | null): string {
   }
   const matched = teamAgents.value.find((item) => item.id === id);
   return matched ? displayName(matched) : `#${id}`;
-}
-
-function taskRoomDetailLabel(id: number | null): string {
-  if (typeof id !== 'number' || id <= 0) {
-    return t('common.none');
-  }
-  return `#${id}`;
 }
 
 function openTaskDetail(task: AgentTask): void {
@@ -171,14 +157,9 @@ watch(
       />
     </div>
 
+    <!-- #570：弹窗对外只收 taskId（其余自己取），调用方不再拼装标签/目录。 -->
     <AgentTaskDetailModal
       :task-id="selectedTaskId"
-      :task="selectedTask"
-      :creator-label="selectedTask ? taskActorLabel(selectedTask.creator_id) : ''"
-      :assignee-label="selectedTask ? taskActorLabel(selectedTask.assignee_id) : ''"
-      :reviewer-label="selectedTask ? taskActorDetailLabel(selectedTask.reviewer_id) : ''"
-      :room-label="selectedTask ? taskRoomDetailLabel(selectedTask.room_id) : ''"
-      :actor-label="taskActorDetailLabel"
       @close="closeTaskDetail"
     />
   </div>

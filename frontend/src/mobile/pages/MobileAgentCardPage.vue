@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useRoute } from 'vue-router';
 import { getAgentDetail } from '../../api';
 import { getAgentAvatarUrl } from '../../avatar';
 import { seedAgentContextUsage } from '../../realtime/runtimeStore';
@@ -39,6 +40,7 @@ import {
 const props = defineProps<{ agentId: number }>();
 
 const { t } = useI18n();
+const route = useRoute();
 const navigateBack = useMobileBack({ name: 'mobile-rooms' });
 
 const agent = ref<AgentDetail | null>(null);
@@ -117,11 +119,26 @@ function goBack(): void {
   navigateBack();
 }
 
+/**
+ * #570：`?tab=` 让「进任务详情 → 返回」能回到刚才那个 tab。
+ *
+ * 详情是另一条路由（`/tasks/:taskId`），返回时本页会被重建；`activeTab` 是组件内 state，
+ * 不落 query 就只能落回默认的「运行活动」。query 属于同一条路由记录（`router.ts` 不新增
+ * 路由），与 `MobileTasksPage` 用 `?filter=` 记住筛选是同一个做法。
+ * 值不认识（手写 URL / 旧参数）一律落回默认 tab，不报错。
+ */
+function tabFromQuery(raw: unknown): AgentCardTab | null {
+  return typeof raw === 'string' && (AGENT_CARD_TABS as readonly string[]).includes(raw)
+    ? (raw as AgentCardTab)
+    : null;
+}
+
 watch(
   () => props.agentId,
   () => {
-    activeTab.value = 'activities';
-    visitedTabs.value = ['activities'];
+    const initial = tabFromQuery(route.query.tab) ?? 'activities';
+    activeTab.value = initial;
+    visitedTabs.value = [initial];
     void load();
   },
   { immediate: true },
