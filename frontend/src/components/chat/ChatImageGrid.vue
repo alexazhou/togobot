@@ -99,8 +99,19 @@ function handleOpen(index: number): void {
   max-width: 320px;
 }
 
+/*
+ * #567：单图**已有图片**时，底板（cell）宽度跟随图片实际渲染宽度，不再撑满整列。
+ * 原状：气泡被文字撑宽时（例如「图 + 一段说明」），单列 grid 会占满气泡内容宽度，
+ * 而竖长图被 max-height: 320px 压成 128px 宽 ⇒ 右侧露出约 190px 的底板空洞。
+ * 修法：只把「装着 img 的单图 cell」用 justify-self: start 收缩到内容宽度（即与图同宽）；
+ * 容器 / 气泡宽度 / 多图 grid / 加载中与失败占位（没有 img 子节点，仍整列）一律不动。
+ */
 .chat-image-grid.is-single {
   grid-template-columns: minmax(0, 1fr);
+}
+
+.chat-image-grid.is-single .chat-image-grid__cell:has(> .chat-image-grid__image) {
+  justify-self: start;
 }
 
 .chat-image-grid__cell {
