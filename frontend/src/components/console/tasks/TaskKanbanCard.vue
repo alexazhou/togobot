@@ -11,6 +11,7 @@
  */
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { getAgentAvatarUrl } from '../../../avatar';
 import type { AgentTask } from '../../../types';
 import type { ChildProgress } from '../../../utils/taskBoard';
 
@@ -18,11 +19,14 @@ const props = withDefaults(defineProps<{
   task: AgentTask;
   /** agent_id → 显示名（容器统一查 store，卡片不碰 store）。 */
   agentLabels: Record<number, string>;
+  /** agent_id → 头像 URL（容器统一查 store；缺省时回退到按显示名计算）。 */
+  agentAvatars?: Record<number, string>;
   /** 主任务的子任务进度（没有子任务时传 null/undefined，不显示角标）。 */
   childProgress?: ChildProgress | null;
-  /** 「检查中」列突出当前验收人（step1 §4.4）。 */
+  /** 「验收中」列突出当前处理人。 */
   emphasizeReviewer?: boolean;
 }>(), {
+  agentAvatars: () => ({}),
   childProgress: null,
   emphasizeReviewer: false,
 });
@@ -36,24 +40,12 @@ const { t } = useI18n();
 const isDone = computed(() => props.task.status === 'DONE');
 const isCancelled = computed(() => props.task.status === 'CANCELLED');
 
-const assigneeLabel = computed(() => props.agentLabels[props.task.assignee_id] ?? `#${props.task.assignee_id}`);
-
-/** 当前持棒人（进行中/检查中时通常就是正在干活的人）。 */
-const currentOwnerLabel = computed(() => {
-  const ownerId = props.task.current_owner_id;
-  if (ownerId === null || ownerId === undefined) {
-    return '';
-  }
-  return props.agentLabels[ownerId] ?? `#${ownerId}`;
-});
-
-const reviewerLabel = computed(() => {
-  const reviewerId = props.task.reviewer_id;
-  if (reviewerId === null || reviewerId === undefined) {
-    return '';
-  }
-  return props.agentLabels[reviewerId] ?? `#${reviewerId}`;
-});
+/** 当前处理人：优先 current_owner_id，未指派当前持棒人时回退到 assignee_id。 */
+const handlerId = computed(() => props.task.current_owner_id ?? props.task.assignee_id);
+const handlerLabel = computed(() => props.agentLabels[handlerId.value] ?? `#${handlerId.value}`);
+const handlerAvatarUrl = computed(
+  () => props.agentAvatars[handlerId.value] ?? getAgentAvatarUrl(handlerLabel.value),
+);
 
 /** 父任务卡片上的「子任务 done/total」角标；已取消子任务不进分母（口径见 taskBoard.ts）。 */
 const childBadge = computed(() => {
@@ -94,32 +86,37 @@ function handleDragStart(event: DragEvent): void {
     @dragstart="handleDragStart"
   >
     <div class="task-kanban-card__head">
-      <span v-if="isDone" class="task-kanban-card__check" aria-hidden="true">✓</span>
-      <h5 class="task-kanban-card__title" :class="{ 'is-cancelled': isCancelled }">
-        {{ task.title || t('common.unknown') }}
-      </h5>
-      <span class="task-kanban-card__priority" :data-priority="task.priority">
-        {{ t(`taskBoard.priority.${task.priority}`) }}
-      </span>
+      <div class="task-kanban-card__id-group">
+        <span class="task-kanban-card__id">#{{ task.id }}</span>
+        <span
+          class="task-kanban-card__handler"
+          :class="{ 'is-emphasized': emphasizeReviewer }"
+          data-testid="card-handler"
+        >
+          <img
+            class="task-kanban-card__avatar"
+            :src="handlerAvatarUrl"
+            :alt="handlerLabel"
+            data-testid="card-handler-avatar"
+          />
+          <span class="task-kanban-card__handler-name">{{ handlerLabel }}</span>
+        </span>
+      </div>
+      <div class="task-kanban-card__badges">
+        <span class="task-kanban-card__status" :data-status="task.status">
+          {{ t('agent.taskStatus.' + task.status) }}
+        </span>
+        <span class="task-kanban-card__priority" :data-priority="task.priority">
+          {{ t(`taskBoard.priority.${task.priority}`) }}
+        </span>
+      </div>
     </div>
 
-    <div class="task-kanban-card__meta">
-      <span class="task-kanban-card__id">#{{ task.id }}</span>
-      <span class="task-kanban-card__owner">{{ t('taskBoard.card.assignee', { name: assigneeLabel }) }}</span>
-      <span v-if="currentOwnerLabel && currentOwnerLabel !== assigneeLabel" class="task-kanban-card__current">
-        {{ t('taskBoard.card.current', { name: currentOwnerLabel }) }}
-      </span>
-      <span
-        v-if="reviewerLabel"
-        class="task-kanban-card__reviewer"
-        :class="{ 'is-emphasized': emphasizeReviewer }"
-      >{{ t('taskBoard.card.reviewer', { name: reviewerLabel }) }}</span>
-    </div>
+    <h5 class="task-kanban-card__title" :class="{ 'is-cancelled': isCancelled }">
+      {{ task.title || t('common.unknown') }}
+    </h5>
 
-    <div class="task-kanban-card__foot">
-      <span class="task-kanban-card__status" :data-status="task.status">
-        {{ t('agent.taskStatus.' + task.status) }}
-      </span>
+    <div v-if="childBadge || task.parent_id !== null" class="task-kanban-card__foot">
       <span v-if="childBadge" class="task-kanban-card__relation" data-testid="card-child-progress">
         {{ childBadge }}
       </span>
@@ -136,7 +133,7 @@ function handleDragStart(event: DragEvent): void {
 .task-kanban-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   padding: 8px 10px;
   border: 1px solid color-mix(in srgb, var(--panel-border) 82%, white 18%);
   border-radius: 8px;
@@ -165,25 +162,32 @@ function handleDragStart(event: DragEvent): void {
 
 .task-kanban-card__head {
   display: flex;
-  align-items: flex-start;
-  gap: 5px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
 }
 
-.task-kanban-card__check {
+.task-kanban-card__id-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.task-kanban-card__badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: 0 0 auto;
-  color: var(--good);
-  font-size: 11px;
-  line-height: 1.32;
-  font-weight: 800;
 }
 
 .task-kanban-card__title {
   margin: 0;
   min-width: 0;
-  flex: 1;
   color: var(--text-strong);
   font-size: 0.8rem;
-  line-height: 1.32;
+  line-height: 1.35;
   font-weight: 600;
   /* 最多 2 行截断：`-webkit-line-clamp` 在不支持的环境退化成单行 ellipsis，不会破坏布局 */
   display: -webkit-box;
@@ -233,31 +237,55 @@ function handleDragStart(event: DragEvent): void {
   color: var(--text-secondary);
 }
 
-.task-kanban-card__meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 6px;
-  color: var(--muted);
-  font-size: 0.68rem;
-  line-height: 1.32;
-}
-
 .task-kanban-card__id {
+  flex: 0 0 auto;
+  font-size: 0.68rem;
   font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
+  color: var(--muted);
 }
 
-.task-kanban-card__reviewer.is-emphasized {
+.task-kanban-card__handler {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  line-height: 1.25;
+}
+
+.task-kanban-card__handler.is-emphasized {
   color: var(--warn);
   font-weight: 600;
+}
+
+.task-kanban-card__avatar {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  object-fit: cover;
+}
+
+.task-kanban-card__handler-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .task-kanban-card__foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  margin-top: 1px;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.task-kanban-card__relation {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.67rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .task-kanban-card__status {

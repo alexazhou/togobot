@@ -37,8 +37,12 @@ function createTask(overrides: Partial<AgentTask> & Pick<AgentTask, 'id'>): Agen
   };
 }
 
-/** 容器统一做的 id → 显示名映射（组件本身不碰 store）。 */
+/** 容器统一做的 id → 显示名 / 头像映射（组件本身不碰 store）。 */
 const AGENT_LABELS: Record<number, string> = { 7: '小美', 9: '阿张' };
+const AGENT_AVATARS: Record<number, string> = {
+  7: '/avatars/007.png',
+  9: '/avatars/009.png',
+};
 
 function mountCard(task: AgentTask, options: {
   childProgress?: { total: number; done: number; cancelled: number } | null;
@@ -48,6 +52,7 @@ function mountCard(task: AgentTask, options: {
     props: {
       task,
       agentLabels: AGENT_LABELS,
+      agentAvatars: AGENT_AVATARS,
       childProgress: options.childProgress ?? null,
       emphasizeReviewer: options.emphasizeReviewer ?? false,
     },
@@ -56,36 +61,43 @@ function mountCard(task: AgentTask, options: {
 }
 
 describe('TaskKanbanCard（#558 T7 卡片）', () => {
-  it('渲染标题、#编号、处理人显示名、优先级短标签与细分状态徽标', () => {
+  it('渲染标题、#编号、当前处理人显示名与头像、优先级短标签与细分状态徽标', () => {
     const wrapper = mountCard(createTask({
       id: 560, title: '任务视图改造', priority: 'HIGH', status: 'IN_PROGRESS',
     }));
     const text = wrapper.text();
     expect(text).toContain('任务视图改造');
     expect(text).toContain('#560');
-    expect(text).toContain('处理人：小美');
+    expect(wrapper.find('[data-testid="card-handler"]').text()).toBe('小美');
+    expect(wrapper.find('[data-testid="card-handler-avatar"]').attributes('src')).toBe('/avatars/007.png');
     expect(text).toContain('高');
     expect(text).toContain('进行中');
   });
 
-  it('当前持棒人与处理人不同时额外显示「当前：X」；相同时不重复显示', () => {
-    const withOwner = mountCard(createTask({ id: 1, assignee_id: 7, current_owner_id: 9 }));
-    expect(withOwner.text()).toContain('当前：阿张');
+  it('只显示当前处理人：有 current_owner_id 时显示当前持棒人并切对应头像，否则回退到 assignee_id', () => {
+    const withOwner = mountCard(createTask({
+      id: 1, assignee_id: 7, current_owner_id: 9, reviewer_id: 7,
+    }));
+    expect(withOwner.find('[data-testid="card-handler"]').text()).toBe('阿张');
+    expect(withOwner.find('[data-testid="card-handler-avatar"]').attributes('src')).toBe('/avatars/009.png');
+    expect(withOwner.text()).not.toContain('小美');
+    expect(withOwner.text()).not.toContain('处理人：');
+    expect(withOwner.text()).not.toContain('验收：');
 
-    const sameOwner = mountCard(createTask({ id: 2, assignee_id: 7, current_owner_id: 7 }));
-    expect(sameOwner.text()).not.toContain('当前：');
+    const fallback = mountCard(createTask({ id: 2, assignee_id: 7, current_owner_id: null }));
+    expect(fallback.find('[data-testid="card-handler"]').text()).toBe('小美');
+    expect(fallback.find('[data-testid="card-handler-avatar"]').attributes('src')).toBe('/avatars/007.png');
   });
 
-  it('验收人：有值就显示；检查中列（emphasizeReviewer）才高亮', () => {
-    const plain = mountCard(createTask({ id: 1, status: 'IN_PROGRESS', reviewer_id: 9 }));
-    expect(plain.text()).toContain('验收：阿张');
-    expect(plain.find('.task-kanban-card__reviewer').classes()).not.toContain('is-emphasized');
+  it('验收中列（emphasizeReviewer）高亮当前处理人', () => {
+    const plain = mountCard(createTask({ id: 1, status: 'IN_PROGRESS', current_owner_id: 9 }));
+    expect(plain.find('[data-testid="card-handler"]').classes()).not.toContain('is-emphasized');
 
     const review = mountCard(
-      createTask({ id: 2, status: 'WAIT_REVIEW', reviewer_id: 9 }),
+      createTask({ id: 2, status: 'WAIT_REVIEW', current_owner_id: 9, reviewer_id: 9 }),
       { emphasizeReviewer: true },
     );
-    expect(review.find('.task-kanban-card__reviewer').classes()).toContain('is-emphasized');
+    expect(review.find('[data-testid="card-handler"]').classes()).toContain('is-emphasized');
   });
 
   it('主任务有子任务进度时显示「子任务 done/total」', () => {
@@ -103,13 +115,13 @@ describe('TaskKanbanCard（#558 T7 卡片）', () => {
     expect(root.find('[data-testid="card-parent-ref"]').exists()).toBe(false);
   });
 
-  it('已取消加删除线类；已完成显示勾选', () => {
+  it('已取消加删除线类；已完成加 is-done 类且不显示勾选', () => {
     const cancelled = mountCard(createTask({ id: 1, status: 'CANCELLED' }));
     expect(cancelled.find('.task-kanban-card').classes()).toContain('is-cancelled');
 
     const done = mountCard(createTask({ id: 2, status: 'DONE' }));
     expect(done.find('.task-kanban-card').classes()).toContain('is-done');
-    expect(done.find('.task-kanban-card__check').exists()).toBe(true);
+    expect(done.find('.task-kanban-card__check').exists()).toBe(false);
   });
 
   it('点击 / 回车都 emit open，载荷是整条任务', async () => {

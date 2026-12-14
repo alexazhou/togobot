@@ -40,6 +40,7 @@ import {
   type TaskScope,
 } from '../../../utils/taskBoard';
 import { displayName } from '../../../utils';
+import { getAgentAvatarUrl } from '../../../avatar';
 import { VIEWPORT_QUERIES } from '../../../responsive/breakpoints';
 import AgentTaskDetailModal from '../../agent/AgentTaskDetailModal.vue';
 import ErrorBanner from '../../ui/ErrorBanner.vue';
@@ -103,6 +104,16 @@ const agentLabels = computed<Record<number, string>>(() => {
     }
   }
   return labels;
+});
+
+const agentAvatars = computed<Record<number, string>>(() => {
+  const avatars: Record<number, string> = {};
+  for (const agent of props.agents) {
+    if (typeof agent.id === 'number' && Number.isFinite(agent.id)) {
+      avatars[agent.id] = getAgentAvatarUrl(agent.name);
+    }
+  }
+  return avatars;
 });
 
 const breadcrumb = computed<TaskFolder[]>(() => (
@@ -544,6 +555,7 @@ function closeTaskDetail(): void {
           v-else
           :columns="boardView.columns"
           :agent-labels="agentLabels"
+          :agent-avatars="agentAvatars"
           :child-progress="childProgress"
           @open="openTaskDetail"
         />

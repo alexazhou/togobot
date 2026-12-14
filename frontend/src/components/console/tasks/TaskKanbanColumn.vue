@@ -20,10 +20,12 @@ const props = withDefaults(defineProps<{
   column: TaskBoardColumn;
   tasks: AgentTask[];
   agentLabels: Record<number, string>;
+  agentAvatars?: Record<number, string>;
   childProgress: Map<number, ChildProgress>;
   /** 终态列每批渲染条数（step1 §4.3「如 30 条」）。 */
   batchSize?: number;
 }>(), {
+  agentAvatars: () => ({}),
   batchSize: 30,
 });
 
@@ -80,6 +82,7 @@ function loadMore(): void {
         :key="task.id"
         :task="task"
         :agent-labels="agentLabels"
+        :agent-avatars="agentAvatars"
         :child-progress="childProgress.get(task.id) ?? null"
         :emphasize-reviewer="column.key === 'review'"
         @open="emit('open', $event)"

@@ -14,10 +14,12 @@ import TaskKanbanColumn from './TaskKanbanColumn.vue';
 withDefaults(defineProps<{
   columns: Array<{ column: TaskBoardColumn; tasks: AgentTask[] }>;
   agentLabels: Record<number, string>;
+  agentAvatars?: Record<number, string>;
   childProgress: Map<number, ChildProgress>;
   /** 单列保底可读宽度。 */
   columnMinWidth?: number;
 }>(), {
+  agentAvatars: () => ({}),
   columnMinWidth: 248,
 });
 
@@ -39,6 +41,7 @@ const { t } = useI18n();
         :column="item.column"
         :tasks="item.tasks"
         :agent-labels="agentLabels"
+        :agent-avatars="agentAvatars"
         :child-progress="childProgress"
         @open="emit('open', $event)"
       />
