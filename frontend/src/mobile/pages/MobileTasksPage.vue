@@ -207,6 +207,15 @@ watch(activeFilter, () => {
 
 const closeDetail = useMobileBack({ name: 'mobile-tasks' });
 
+/**
+ * #570：详情里改了「所属目录」后，把新快照同时写回「详情」与「列表」两份状态 ——
+ * 列表侧不重拉接口（`moveTaskToFolder` 已返回最新任务），避免返回列表时还是旧目录。
+ */
+function applyTaskUpdate(updated: AgentTask): void {
+  detail.value = updated;
+  tasks.value = tasks.value.map((item) => (item.id === updated.id ? { ...item, ...updated } : item));
+}
+
 function openTask(task: AgentTask): void {
   void router.push({ name: 'mobile-task-detail', params: { taskId: String(task.id) } });
 }
@@ -269,6 +278,7 @@ function selectFilter(filter: TaskFilter): void {
     :loading="detailLoading"
     :error-text="detailError"
     :name-by-id="agentNameById"
+    @task-updated="applyTaskUpdate"
     @back="closeDetail"
   />
 

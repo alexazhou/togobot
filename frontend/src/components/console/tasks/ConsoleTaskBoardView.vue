@@ -190,19 +190,6 @@ function serverSystemViewCounts(): { all: number; unfiled: number } | null {
  */
 const systemCountsDegraded = computed(() => systemViewCounts.value.degraded);
 
-const selectedTask = computed<AgentTask | null>(() => (
-  selectedTaskId.value === null
-    ? null
-    : tasks.value.find((task) => task.id === selectedTaskId.value) ?? null
-));
-
-function actorLabel(id: number | null): string {
-  if (typeof id !== 'number' || id <= 0) {
-    return t('common.none');
-  }
-  return agentLabels.value[id] || `#${id}`;
-}
-
 /**
  * 后端错误码 → 场景化文案。
  *
@@ -470,15 +457,6 @@ async function handleMoveTask(payload: { taskId: number; folderId: number | null
   }
 }
 
-/** 详情弹窗里的「所属目录」选择器：目标任务就是当前打开的那条。 */
-function handleDetailChangeFolder(folderId: number | null): void {
-  const taskId = selectedTaskId.value;
-  if (taskId === null) {
-    return;
-  }
-  handleMoveTask({ taskId, folderId }).catch(console.error);
-}
-
 function openTaskDetail(task: AgentTask): void {
   selectedTaskId.value = task.id;
 }
@@ -565,17 +543,10 @@ function closeTaskDetail(): void {
       </div>
     </div>
 
+    <!-- #570：详情弹窗对外只收 taskId（自取详情/目录/成员名，改目录也自己发并回写 store）。 -->
     <AgentTaskDetailModal
       :task-id="selectedTaskId"
-      :task="selectedTask"
-      :creator-label="selectedTask ? actorLabel(selectedTask.creator_id) : ''"
-      :assignee-label="selectedTask ? actorLabel(selectedTask.assignee_id) : ''"
-      :reviewer-label="selectedTask ? actorLabel(selectedTask.reviewer_id) : ''"
-      :room-label="selectedTask && selectedTask.room_id ? `#${selectedTask.room_id}` : ''"
-      :actor-label="actorLabel"
-      :folders="folders"
       @close="closeTaskDetail"
-      @change-folder="handleDetailChangeFolder"
     />
   </section>
 </template>

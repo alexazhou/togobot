@@ -1,48 +1,49 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getTaskDetail, getTaskEventsPage } from '../../api';
+import { getAgentsByTeamId, getTaskDetail, getTaskEventsPage } from '../../api';
+import { getTeamTaskFolders as fetchTeamTaskFolders, moveTaskToFolder } from '../../api/taskFolders';
 import {
   appendTaskEvent,
+  findCachedTask,
   getTaskEvents,
   getTaskEventsTotal,
+  getTeamAgents,
+  getTeamTaskFolders,
+  getTeamTasks,
   prependTaskEvents,
+  seedTeamAgents,
   setTaskEvents,
+  setTeamTaskFolders,
+  setTeamTasks,
 } from '../../realtime/runtimeStore';
 import { subscribeRealtimeEvents } from '../../realtime/wsClient';
 import { connectionState } from '../../appUiState';
 import type { AgentTask, AgentTaskDependencySummary, AgentTaskStatus, TaskFolder } from '../../types';
-import { formatBackendDateTime } from '../../utils';
+import { displayName, formatBackendDateTime } from '../../utils';
 import AgentTaskEventTimeline from './AgentTaskEventTimeline.vue';
 import AgentTaskWorkflowGraph from './AgentTaskWorkflowGraph.vue';
 import TaskFolderPickerModal from '../console/tasks/TaskFolderPickerModal.vue';
 import MarkdownContent from '../ui/MarkdownContent.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 
+/**
+ * 任务详情弹窗（#570 起**对外只收 taskId**）。
+ *
+ * Operator 02:55 的设计约束：它是一个独立控件，外面只传一个 id，其余自己取 ——
+ * 详情（`getTaskDetail`）、目录（`getTeamTaskFolders` + store）、成员名（`getTeamAgents`）、
+ * 改目录（`moveTaskToFolder` + 回写 store）都在这里做，调用方只留 `:task-id` + `@close`。
+ *
+ * 「详情没回来前用列表快照垫屏」的体验保留：快照不再由父级当 prop 传，
+ * 而是自己从 store 的任务缓存里按 id 找（`findCachedTask`）。
+ */
 const props = defineProps<{
   /** 选中任务 id；null 表示关闭。 */
   taskId: number | null;
-  /** 列表里已有的任务快照（详情接口返回前先展示，避免弹窗空白）。 */
-  task: AgentTask | null;
-  creatorLabel: string;
-  assigneeLabel: string;
-  reviewerLabel: string;
-  roomLabel: string;
-  /** 时间线 actor 的展示名解析。 */
-  actorLabel: (id: number) => string;
-  /**
-   * #558：可选的任务目录列表（平铺）。
-   *
-   * 只有看板容器会传；其它入口（Agent 侧栏任务面板、旧任务视图）不传，
-   * 弹窗行为与改前完全一致 —— 目录选择器只在有目录数据时出现。
-   */
-  folders?: TaskFolder[];
 }>();
 
 const emit = defineEmits<{
   close: [];
-  /** #558：用户在选择器里改了所属目录（null = 移到「未归类」）。由容器发请求。 */
-  'change-folder': [folderId: number | null];
 }>();
 
 const { t } = useI18n();
@@ -56,12 +57,35 @@ const eventsLoading = ref(false);
 const eventsLoadingMore = ref(false);
 const eventsError = ref('');
 let requestToken = 0;
+let foldersRequestToken = 0;
+let agentsRequestToken = 0;
 
-/** 详情优先，回落到列表快照。 */
-const view = computed<AgentTask | null>(() => detail.value ?? props.task);
+/** 详情接口回来前的垫屏快照：自己从 store 的任务缓存里找（不再从父级传进来）。 */
+const snapshot = computed<AgentTask | null>(() => findCachedTask(props.taskId));
+
+/** 详情优先，回落到缓存快照。 */
+const view = computed<AgentTask | null>(() => detail.value ?? snapshot.value);
+const teamId = computed<number | null>(() => view.value?.team_id ?? null);
 const events = computed(() => getTaskEvents(props.taskId));
 const eventsTotal = computed(() => getTaskEventsTotal(props.taskId));
 const hasMoreEvents = computed(() => events.value.length < eventsTotal.value);
+
+/** 目录（平铺）与团队成员：都从 store 读，store 里没有就自己拉一次落进去。 */
+const folders = computed<TaskFolder[]>(() => getTeamTaskFolders(teamId.value));
+const agents = computed(() => getTeamAgents(teamId.value));
+
+/** 角色标签/时间线 actor 名在这里自己解析（原来由调用方拼好再传 `*Label`）。 */
+function actorLabel(id: number | null | undefined): string {
+  if (typeof id !== 'number' || id <= 0) {
+    return t('common.none');
+  }
+  const matched = agents.value.find((item) => item.id === id);
+  return matched ? displayName(matched) : `#${id}`;
+}
+
+const creatorLabel = computed(() => actorLabel(view.value?.creator_id));
+const assigneeLabel = computed(() => actorLabel(view.value?.assignee_id));
+const reviewerLabel = computed(() => actorLabel(view.value?.reviewer_id));
 
 const priorityLabel = computed(() => (view.value ? t(`agent.taskPriority.${view.value.priority}`) : ''));
 const statusLabel = computed(() => (view.value ? t(`agent.taskStatus.${view.value.status}`) : ''));
@@ -71,6 +95,8 @@ const roomDetailLabel = computed(() => {
   return typeof roomId === 'number' && roomId > 0 ? `#${roomId}` : t('common.none');
 });
 const folderPickerOpen = ref(false);
+const folderSaving = ref(false);
+const folderError = ref('');
 
 /** 当前任务所属目录 id；未归类或目录已不存在时为 null（根目录）。 */
 const currentFolderId = computed<number | null>(() => {
@@ -78,7 +104,7 @@ const currentFolderId = computed<number | null>(() => {
   if (folderId === null) {
     return null;
   }
-  return (props.folders ?? []).some((folder) => folder.id === folderId) ? folderId : null;
+  return folders.value.some((folder) => folder.id === folderId) ? folderId : null;
 });
 
 /** 当前任务所属目录名；未归类或目录已不存在时显示「根级」。 */
@@ -87,9 +113,31 @@ const currentFolderLabel = computed(() => {
   if (folderId === null) {
     return t('taskFolder.moveToRoot');
   }
-  const hit = (props.folders ?? []).find((folder) => folder.id === folderId);
+  const hit = folders.value.find((folder) => folder.id === folderId);
   return hit ? hit.name : t('taskFolder.moveToRoot');
 });
+
+/** 后端错误码 → 场景化文案（与任务看板同一张表，认不出退回通用文案）。 */
+const FOLDER_ERROR_KEYS: Record<string, string> = {
+  folder_name_conflict: 'taskFolder.errors.nameConflict',
+  folder_name_empty: 'taskFolder.errors.nameEmpty',
+  folder_depth_exceeded: 'taskFolder.errors.depthExceeded',
+  folder_cycle: 'taskFolder.errors.cycle',
+  folder_not_found: 'taskFolder.errors.folderNotFound',
+  folder_parent_not_found: 'taskFolder.errors.folderNotFound',
+  folder_team_mismatch: 'taskFolder.errors.forbidden',
+  team_not_found: 'taskFolder.errors.forbidden',
+  task_not_found: 'taskFolder.errors.taskNotFound',
+};
+
+function describeFolderError(error: unknown, fallbackKey: string): string {
+  const message = error instanceof Error ? error.message : '';
+  const code = /Request failed: \d+ ([A-Za-z0-9_]+)/.exec(message)?.[1];
+  if (code && FOLDER_ERROR_KEYS[code]) {
+    return t(FOLDER_ERROR_KEYS[code]);
+  }
+  return t(fallbackKey);
+}
 
 function openFolderPicker(): void {
   folderPickerOpen.value = true;
@@ -99,9 +147,72 @@ function closeFolderPicker(): void {
   folderPickerOpen.value = false;
 }
 
-function handleFolderConfirm(folderId: number | null): void {
+/**
+ * 改目录：弹窗自己发请求并回写（原来是 emit `change-folder` 让容器做）。
+ *
+ * 回写两处：本地 `detail`（当前正在看的详情）+ store 的任务缓存（列表/看板随之更新，
+ * 也保证「详情回来前」的 snapshot 与新目录一致）。
+ */
+async function handleFolderConfirm(folderId: number | null): Promise<void> {
   folderPickerOpen.value = false;
-  emit('change-folder', folderId);
+  const task = view.value;
+  if (!task || folderSaving.value) {
+    return;
+  }
+  const currentFolder = task.folder_id ?? null;
+  if (currentFolder === folderId) {
+    return;
+  }
+
+  folderSaving.value = true;
+  folderError.value = '';
+  try {
+    const updated = await moveTaskToFolder(task.id, folderId);
+    const next: AgentTask = { ...task, ...(updated ?? {}), folder_id: updated?.folder_id ?? folderId };
+    if (detail.value && detail.value.id === next.id) {
+      detail.value = { ...detail.value, ...next };
+    }
+    const cached = getTeamTasks(task.team_id);
+    if (cached.some((item) => item.id === next.id)) {
+      setTeamTasks(
+        task.team_id,
+        cached.map((item) => (item.id === next.id ? { ...item, ...next } : item)),
+      );
+    }
+  } catch (error) {
+    folderError.value = describeFolderError(error, 'taskFolder.errors.moveTaskFailed');
+    console.error(error);
+  } finally {
+    folderSaving.value = false;
+  }
+}
+
+/** 目录/成员：store 里没有才拉一次（避免每次开弹窗都打这两个接口）。 */
+async function ensureFoldersAndAgents(targetTeamId: number): Promise<void> {
+  if (getTeamTaskFolders(targetTeamId).length === 0) {
+    const token = ++foldersRequestToken;
+    try {
+      const data = await fetchTeamTaskFolders(targetTeamId);
+      if (token === foldersRequestToken) {
+        setTeamTaskFolders(targetTeamId, data);
+      }
+    } catch (error) {
+      // 目录取不到不阻塞详情：此时不渲染目录行（与「该团队没有目录」同一表现）。
+      console.error(error);
+    }
+  }
+  if (getTeamAgents(targetTeamId).length === 0) {
+    const token = ++agentsRequestToken;
+    try {
+      const list = await getAgentsByTeamId(targetTeamId);
+      if (token === agentsRequestToken) {
+        seedTeamAgents(targetTeamId, list);
+      }
+    } catch (error) {
+      // 成员名取不到只影响角色标签文案（回落到 `#id`），不影响详情本身。
+      console.error(error);
+    }
+  }
 }
 
 const dependencies = computed<AgentTaskDependencySummary[]>(() => view.value?.depends_on_details ?? []);
@@ -154,6 +265,10 @@ async function loadAll(id: number): Promise<void> {
     if (Array.isArray(detailResult.value.events) && detailResult.value.events.length > 0) {
       setTaskEvents(id, detailResult.value.events, detailResult.value.events_total);
     }
+    // #570：目录与成员名由弹窗自己取（team_id 只能从任务上拿，所以放在详情回来之后）。
+    if (typeof detailResult.value.team_id === 'number') {
+      void ensureFoldersAndAgents(detailResult.value.team_id);
+    }
   } else {
     detailError.value = t('agent.taskDetailLoadFailed');
     console.error(detailResult.reason);
@@ -205,6 +320,8 @@ watch(
       detail.value = null;
       detailError.value = '';
       eventsError.value = '';
+      folderError.value = '';
+      folderPickerOpen.value = false;
       return;
     }
     loadAll(id).catch(console.error);
@@ -318,7 +435,7 @@ function requestClose(): void {
           <dt>{{ t('agent.taskRoomLabel') }}</dt>
           <dd>{{ roomDetailLabel }}</dd>
         </div>
-        <div v-if="(folders ?? []).length > 0">
+        <div v-if="folders.length > 0">
           <dt>{{ t('taskBoard.detail.folderLabel') }}</dt>
           <dd class="task-detail-modal__folder-row">
             <span class="task-detail-modal__folder-current" data-testid="task-detail-folder-current">
@@ -329,6 +446,7 @@ function requestClose(): void {
               class="task-detail-modal__folder-edit"
               :title="t('common.edit')"
               :aria-label="t('taskBoard.detail.folderLabel')"
+              :disabled="folderSaving"
               data-testid="task-detail-folder-select"
               @click="openFolderPicker"
             >
@@ -339,6 +457,10 @@ function requestClose(): void {
           </dd>
         </div>
       </dl>
+
+      <p v-if="folderError" class="task-detail-modal__hint task-detail-modal__hint--error" data-testid="task-detail-folder-error">
+        {{ folderError }}
+      </p>
 
       <div class="task-detail-modal__section">
         <p class="task-detail-modal__section-title">{{ t('agent.taskWorkflowLabel') }}</p>
@@ -413,7 +535,7 @@ function requestClose(): void {
     <TaskFolderPickerModal
       :open="folderPickerOpen"
       :title="t('taskBoard.detail.folderLabel')"
-      :folders="folders ?? []"
+      :folders="folders"
       :root-label="t('taskFolder.moveToRoot')"
       :initial-folder-id="currentFolderId"
       :z-index="95"
@@ -711,6 +833,11 @@ function requestClose(): void {
   margin-top: 12px;
   color: var(--muted);
   font-size: 0.72rem;
+}
+
+/* #570：改目录失败的提示要用可读的「错」色，与普通灰提示区分开。 */
+.task-detail-modal__hint--error {
+  color: var(--state-danger);
 }
 
 @media (max-width: 720px) {
