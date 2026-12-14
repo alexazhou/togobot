@@ -999,7 +999,7 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 #: 'list_task_folders.required', 'update_task.params.clear_folder',
 #: 'update_task.params.folder_id']` / 删除 `[]` / 内容变更 `[]`。
 #: 工具数 54 → 55、参数数 173 → 176、`required` 逐项不变（三个新参数都不是必填）。
-#: #566：digest 变更（`c0b00979…` → `f8113b57…`）—— **只改说明文案，零新增工具/参数**
+#: #566：digest 变更（`c0b00979…` → 见下方 `BASELINE_TEXT_DIGEST` 常量）—— **只改说明文案，零新增工具/参数**
 #: （工具数 55、参数数 176、`required` 逐项不变）。改这 9 句的理由是它们**与实现不一致或
 #: 缺关键落点**，模型照旧文行动就会走错路：
 #:   1. `create_dept.parent_name` 旧文写「根部门用 root」，而真团队根部门叫「总部」且原实现
@@ -1018,7 +1018,8 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 #:   8. `update_room.description` —— 明说 DEPT 房间不受管、调用会被拒（此前只能靠试错）。
 #: **增量已实测为恰好 9 个键**：把 `9c22d6f0`（= `0.7_dev`，本单基点）整树 `git archive`
 #: 出来后跑同一套 `_text_digest` 口径，两条锚点用例（本摘要 + 结构化快照）**均绿** ⇒ 基点可复现、
-#: 未夹带历史漂移；交付树得 `f8113b57…`。两侧快照 flatten 后逐键比对 = 内容变更 9 项
+#: 未夹带历史漂移；交付树 digest 即下方 `BASELINE_TEXT_DIGEST` 常量（此处不写死具体值，
+#: 免得下次常量一动注释又陈旧）。两侧快照 flatten 后逐键比对 = 内容变更 9 项
 #: （上述 9 句）/ 新增 `[]` / 删除 `[]`；工具数 55、参数数 176、`required` 全部不变。
 BASELINE_TEXT_DIGEST = "e9aeb989d57868269ddc3a985baad8fac4ad4d70833b01453023f426cd0add66"
 
