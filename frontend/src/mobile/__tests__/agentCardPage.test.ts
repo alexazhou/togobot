@@ -45,6 +45,8 @@ const replaceMock = vi.fn();
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: pushMock, back: backMock, replace: replaceMock }),
+  // #570：卡片页初始化时读 `route.query.tab`（从任务详情返回要落回「任务」tab）。
+  useRoute: () => ({ query: {} }),
 }));
 
 function detail(overrides: Partial<AgentDetail> = {}): AgentDetail {
