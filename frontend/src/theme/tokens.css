@@ -141,6 +141,16 @@
   --surface-activity-item: color-mix(in srgb, var(--surface-elevated) 74%, var(--surface-panel-muted) 26%);
   --surface-activity-item-active: color-mix(in srgb, var(--surface-elevated) 86%, var(--surface-panel-muted) 14%);
   --border-activity-item: color-mix(in srgb, var(--border-default) 82%, var(--border-subtle) 18%);
+  /*
+   * #563 只改悬浮卡（`.agent-activity-item__state-popover`），条目行与亮色都不动。
+   * 改前实测：浮层面 #102235 压在条目面 #112337 上只有 1.00:1、描边 1.54:1 —— 等于没有边界。
+   * 暗色下没有"更暗"的空间，所以给浮层自己的面/描边/投影（P1：面几乎不动，靠亮描边 + 强投影浮起）。
+   * 只给活动流用，不碰 `--surface-elevated` 等全局 token。
+   */
+  --surface-activity-popover: color-mix(in srgb, var(--surface-elevated) 78%, var(--border-strong) 22%);
+  --border-activity-popover: color-mix(in srgb, var(--border-strong) 72%, var(--text-secondary) 28%);
+  --activity-shadow-popover: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --activity-inset-highlight: rgba(255, 255, 255, 0.07);
   --border-danger-item: #5b3848;
   --text-danger-muted: #d2b4c1;
   --text-danger-strong: #f3c4d5;
@@ -279,6 +289,11 @@
   --surface-activity-item: rgba(255, 255, 255, 0.94);
   --surface-activity-item-active: #fafafa;
   --border-activity-item: color-mix(in srgb, var(--border-default) 88%, white 12%);
+  /* #563：亮色**刻意保持原样**，新增 token 全部镜像回浮层原来的取值。 */
+  --surface-activity-popover: var(--surface-elevated);
+  --border-activity-popover: color-mix(in srgb, var(--panel-border) 84%, transparent);
+  --activity-shadow-popover: 0 4px 20px rgba(0, 0, 0, 0.15), 0 2px 8px rgba(0, 0, 0, 0.1);
+  --activity-inset-highlight: transparent;
   --border-danger-item: #f5c2c7;
   --text-danger-muted: #842029;
   --text-danger-strong: #b02a37;

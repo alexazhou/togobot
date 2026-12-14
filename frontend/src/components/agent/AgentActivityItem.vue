@@ -320,12 +320,15 @@ const activityView = computed(() => buildActivityView({
   max-width: 280px;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--panel-border) 84%, transparent);
-  background: var(--surface-elevated);
+  /*
+   * #563：这张悬浮卡是 Operator 说的那两张「非常不明显」的弹窗 —— 改前面压在条目面上只有 1.00:1、
+   * 描边 1.54:1。改用活动流自己的面/描边/投影 token（亮色块镜像原值 ⇒ 亮色观感不变）。
+   */
+  border: 1px solid var(--border-activity-popover);
+  background: var(--surface-activity-popover);
   box-shadow:
-    0 4px 20px rgba(0, 0, 0, 0.15),
-    0 2px 8px rgba(0, 0, 0, 0.1),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+    var(--activity-shadow-popover),
+    inset 0 1px 0 var(--activity-inset-highlight);
   opacity: 0;
   visibility: hidden;
   transform: translateY(-50%) translateX(-4px);
