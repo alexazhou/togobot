@@ -453,74 +453,74 @@ function handleResizeStart(event: PointerEvent): void {
   margin-top: 2px;
 }
 
-:global(html.bp-compact) .chat {
+html.bp-compact .chat {
   padding: 10px 6px 8px;
   border-radius: 16px;
 }
 
-:global(html.bp-compact) .chat-head {
+html.bp-compact .chat-head {
   gap: 8px;
   padding-bottom: 10px;
 }
 
-:global(html.bp-compact) .chat-head h2 {
+html.bp-compact .chat-head h2 {
   font-size: 1.06rem;
   line-height: 1.2;
 }
 
-:global(html.bp-compact) .chat-side-info {
+html.bp-compact .chat-side-info {
   width: 100%;
   justify-content: flex-start;
   gap: 8px;
 }
 
-:global(html.bp-compact) .chat-head-pill,
-:global(html.bp-compact) .chat-members-button {
+html.bp-compact .chat-head-pill,
+html.bp-compact .chat-members-button {
   min-height: 32px;
   padding: 6px 12px 4px;
   font-size: 0.78rem;
 }
 
-:global(html.bp-compact) .banner {
+html.bp-compact .banner {
   font-size: 0.76rem;
 }
 
-:global(html.bp-console-short) .chat {
+html.bp-console-short .chat {
   padding: 6px 5px 5px;
   border-radius: 12px;
 }
 
-:global(html.bp-console-short) .chat-head {
+html.bp-console-short .chat-head {
   gap: 4px;
   padding: 0 2px 4px;
 }
 
-:global(html.bp-console-short) .chat-head h2 {
+html.bp-console-short .chat-head h2 {
   font-size: 0.92rem;
   line-height: 1.2;
 }
 
-:global(html.bp-console-short) .chat-side-info {
+html.bp-console-short .chat-side-info {
   gap: 4px;
 }
 
-:global(html.bp-console-short) .chat-head-pill,
-:global(html.bp-console-short) .chat-members-button {
+html.bp-console-short .chat-head-pill,
+html.bp-console-short .chat-members-button {
   min-height: 24px;
   padding: 3px 8px 2px;
   font-size: 0.68rem;
 }
 
-:global(html.bp-console-short) .banner {
+html.bp-console-short .banner {
   padding: 4px 6px;
   font-size: 0.68rem;
 }
 
-:global(html.bp-console-short) .chat.has-banner .banner {
+html.bp-console-short .chat.has-banner .banner {
   margin-top: 4px;
 }
 
-:global(html.bp-console-short) .chat.no-banner .message-viewport {
+html.bp-console-short .chat.no-banner .message-viewport {
   margin-top: 0;
 }
 </style>

@@ -215,7 +215,7 @@ watch(
   color: var(--text-primary);
 }
 
-:global(html.bp-compact) .pending-message-dock {
+html.bp-compact .pending-message-dock {
   gap: 4px;
   padding-top: 8px;
 }

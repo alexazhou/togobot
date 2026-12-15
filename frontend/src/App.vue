@@ -389,7 +389,7 @@ html.macos-overlay-titlebar .shell {
   overflow-x: auto;
 }
 
-:global(html.bp-console-mobile) .shell-settings {
+html.bp-console-mobile .shell-settings {
   overflow-x: auto;
 }
 
@@ -449,7 +449,7 @@ html.macos-overlay-titlebar .shell {
   overflow-x: auto;
 }
 
-:global(html.bp-console-mobile) .shell {
+html.bp-console-mobile .shell {
   height: auto;
   min-height: 100%;
   padding: 8px 8px calc(12px + env(safe-area-inset-bottom, 0px));
@@ -457,12 +457,12 @@ html.macos-overlay-titlebar .shell {
   overflow-y: auto;
 }
 
-:global(html.bp-console-mobile) .workspace {
+html.bp-console-mobile .workspace {
   height: auto;
   overflow: visible;
 }
 
-:global(html.bp-console-mobile) .shell.shell-console {
+html.bp-console-mobile .shell.shell-console {
   height: 100%;
   min-height: 0;
   padding: 12px 0 0;
@@ -470,13 +470,13 @@ html.macos-overlay-titlebar .shell {
   overflow: hidden;
 }
 
-:global(html.bp-console-mobile) .workspace.workspace-console {
+html.bp-console-mobile .workspace.workspace-console {
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 
-:global(html.bp-console-short) .shell.shell-console {
+html.bp-console-short .shell.shell-console {
   padding: 8px 0 0;
   gap: 6px;
 }

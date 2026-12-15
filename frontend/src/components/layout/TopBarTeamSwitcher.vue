@@ -373,23 +373,23 @@ function optionLabel(team: TeamSummary): string {
   flex: 0 0 auto;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .team-switcher {
+html.bp-console-mobile .topbar.topbar-console .team-switcher {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .team-switcher-button {
+html.bp-console-mobile .topbar.topbar-console .team-switcher-button {
   width: 100%;
   min-width: 0;
   height: 32px;
   padding: 0 10px;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .topbar-team-enabled-switch {
+html.bp-console-mobile .topbar.topbar-console .topbar-team-enabled-switch {
   flex: 0 0 auto;
 }
 
-:global(html.bp-console-short) .topbar.topbar-console .team-switcher-button {
+html.bp-console-short .topbar.topbar-console .team-switcher-button {
   padding: 0 8px;
 }
 </style>

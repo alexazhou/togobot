@@ -148,7 +148,7 @@ onMounted(() => {
   --markdown-link-hover-color: var(--markdown-link-hover-color-default, color-mix(in srgb, var(--state-info) 76%, white 24%));
 }
 
-:global(:root[data-theme='dark']) .markdown-content {
+:root[data-theme='dark'] .markdown-content {
   --markdown-code-bg: var(--markdown-code-bg-default, var(--surface-panel-muted));
   --markdown-code-shadow: none;
   --markdown-code-text: var(--text-primary);

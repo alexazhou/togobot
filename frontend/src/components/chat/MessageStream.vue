@@ -700,32 +700,32 @@ onBeforeUnmount(() => {
   letter-spacing: 0.01em;
 }
 
-:global(html.bp-layout-narrow) .bubble,
-:global(html.bp-layout-narrow) .system-note {
+html.bp-layout-narrow .bubble,
+html.bp-layout-narrow .system-note {
   max-width: 100%;
 }
 
-:global(html.bp-compact) .message-stream {
+html.bp-compact .message-stream {
   gap: 12px;
   padding: 6px 0 10px;
 }
 
-:global(html.bp-compact) .message-meta {
+html.bp-compact .message-meta {
   gap: 5px;
   padding: 0 2px;
   font-size: 0.7rem;
   flex-wrap: wrap;
 }
 
-:global(html.bp-compact) .message-stream.has-scrollbar .message-row.side-right {
+html.bp-compact .message-stream.has-scrollbar .message-row.side-right {
   padding-right: 0;
 }
 
-:global(html.bp-compact) .sender {
+html.bp-compact .sender {
   font-size: 0.8rem;
 }
 
-:global(html.bp-compact) .sender-avatar {
+html.bp-compact .sender-avatar {
   width: 32px;
   height: 32px;
   padding: 8px 4px 0;
@@ -733,14 +733,14 @@ onBeforeUnmount(() => {
   border-radius: 9px;
 }
 
-:global(html.bp-compact) .bubble {
+html.bp-compact .bubble {
   max-width: min(92%, 640px);
   padding: 10px 12px;
   font-size: 0.8rem;
   line-height: 1.5;
 }
 
-:global(html.bp-compact) .system-note {
+html.bp-compact .system-note {
   max-width: 100%;
   font-size: 0.72rem;
   line-height: 1.45;
