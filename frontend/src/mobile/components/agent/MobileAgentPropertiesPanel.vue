@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   avatarIndexFromRef,
@@ -7,6 +7,9 @@ import {
   getAgentAvatarUrl,
 } from '../../../avatar';
 import { useAgentPropertiesForm } from '../../../composables/useAgentPropertiesForm';
+import { useRoleTemplates } from '../../../realtime/selectors';
+import { loadRoleTemplates } from '../../../realtime/runtimeActions';
+import { displayName } from '../../../utils';
 import { flattenModelSelectProviders } from '../../../utils/modelPickerOptions';
 import type { AgentDetail } from '../../../types';
 import MobileAvatarPicker from '../settings/MobileAvatarPicker.vue';
@@ -87,10 +90,36 @@ function handleBack(): boolean {
 
 defineExpose({ handleBack });
 
+/*
+ * #583：模板要显示**名字**，不能只给序号。
+ * 口径与 PC 一致：`displayName(template)`（`useAgentActivityDialogState.roleTemplateNameMap` /
+ * `CreateRoomDialog.roleTemplateNameMap` / `useTeamOrgTree.resolveRoleTemplateNameById` 三处都是它），
+ * 拿不到名字时才退回 `模板 #id`（i18n `agent.templateFallback`）。
+ * 名字来自 realtime store 的 roleTemplates（`useRoleTemplates()`）。
+ */
+const roleTemplates = useRoleTemplates();
+const roleTemplateNameById = computed(
+  () => new Map(roleTemplates.value.map((template) => [template.id, displayName(template)])),
+);
+
+/*
+ * 手机端此前从没把角色模板拉进 store —— `loadRoleTemplates()` 只在 PC 的
+ * `ConsolePage.vue` 与 `CreateRoomDialog.vue` 调过，手机端入口不会加载。
+ * 所以进这个面板时补一次（store 里已有就不请求）；失败只打日志，界面仍退 `模板 #id`。
+ */
+onMounted(() => {
+  if (roleTemplates.value.length > 0) {
+    return;
+  }
+  void loadRoleTemplates().catch((error) => {
+    console.error('[mobile][agent-properties] role templates load failed', error);
+  });
+});
+
 const templateLabel = computed(() => {
   const id = props.agent?.role_template_id;
   if (typeof id === 'number' && id > 0) {
-    return t('agent.templateFallback', { id });
+    return roleTemplateNameById.value.get(id) ?? t('agent.templateFallback', { id });
   }
   return t('agent.noTemplate');
 });
