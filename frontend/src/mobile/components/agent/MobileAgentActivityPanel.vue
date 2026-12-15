@@ -208,7 +208,9 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 8px 12px 10px;
+  /* #577：底部 10px→4px。这一档内边距与下面 dock 的上内边距相加才是「最后一条活动 → 待发送条」的
+     可见间隙：#573 只量了 dock 那一半，漏算了这里（真机可见 14px）。 */
+  padding: 8px 12px 4px;
 }
 
 /*
@@ -221,7 +223,8 @@ onBeforeUnmount(() => {
  * 共用组件（桌面活动面板 / 聊天页）不动：它们的既有样式与本处覆盖互不影响。
  */
 .mx-activity-pending.mx-activity-pending {
-  padding: 4px 12px 2px;
+  /* #577：上 4px→2px（+ 上方滚动区 padding-bottom 4px = 可见间隙 6px）。 */
+  padding: 2px 12px 2px;
 }
 
 .mx-activity-pending :deep(.pending-message-bar) {
