@@ -141,6 +141,15 @@ def stage_manager_mock():
         mock_stages.get_stages_by_task = AsyncMock(
             side_effect=lambda task_id: _STAGE_CHAINS.get(task_id, [])
         )
+        # #581：`list_tasks` 用批量接口补 stage_total / stage_done（一次查完，不逐条）。
+        # 替身按 `_build_task()` 登记的链返回，(task_id, 链) 与 get_stages_by_task 同源。
+        mock_stages.get_stages_by_task_ids = AsyncMock(
+            side_effect=lambda task_ids: {
+                task_id: _STAGE_CHAINS[task_id]
+                for task_id in task_ids
+                if _STAGE_CHAINS.get(task_id)
+            }
+        )
         mock_stages.get_task_ids_by_upcoming_owner = AsyncMock(return_value=[])
         # #417：`view="participated"` / `view="team"` 用「任意节点负责人」查任务 id
         mock_stages.get_task_ids_by_stage_owner = AsyncMock(return_value=[])
@@ -1304,6 +1313,46 @@ async def test_list_tasks_open_only_excludes_done_and_cancelled(task_manager_moc
             current_owner_id=11, exclude_statuses=[TaskStatus.DONE, TaskStatus.CANCELLED]
         ),
     )
+
+
+# ---------------------------------------------------------------------------
+# #581：列表补只读派生字段 `stage_total` / `stage_done`（手机端指示器圆环用）
+# ---------------------------------------------------------------------------
+
+
+async def test_list_tasks_adds_stage_total_and_stage_done(task_manager_mock, stage_manager_mock):
+    """阶段总数 = 节点链条数、已完成 = APPROVED 条数；**一次批量查**，不是逐条查详情。"""
+    # TODO 无验收人 ⇒ 1 个节点（执行）；READY ⇒ 0 已完成
+    todo = _build_task(id=1, status=TaskStatus.TODO)
+    # REVIEWING 且有验收人 ⇒ 2 个节点，节点 0 已 APPROVED、节点 1 在审 ⇒ 1 已完成
+    reviewing = _build_task(id=2, status=TaskStatus.REVIEWING, reviewer_id=22)
+    # DONE ⇒ 2 个节点全 APPROVED ⇒ 2 已完成
+    done = _build_task(id=3, status=TaskStatus.DONE, reviewer_id=22)
+    task_manager_mock.list_tasks = AsyncMock(return_value=[todo, reviewing, done])
+    task_manager_mock.count_tasks = AsyncMock(return_value=3)
+
+    result = await taskService.list_tasks(team_id=1, view="holding", owner_id=11, limit=10)
+
+    progress = {
+        item["id"]: (item["stage_total"], item["stage_done"]) for item in result["tasks"]
+    }
+    assert progress == {1: (1, 0), 2: (2, 1), 3: (2, 2)}
+
+    # 不许为画环逐条查详情：批量接口只调一次，且拿的是全部 task_id
+    stage_manager_mock.get_stages_by_task_ids.assert_awaited_once_with([1, 2, 3])
+    stage_manager_mock.get_stages_by_task.assert_not_awaited()
+
+
+async def test_list_tasks_stage_progress_defaults_to_zero_when_chain_missing(task_manager_mock):
+    """缺链的任务按 (0, 0) 兜底，不让列表接口因为一条坏数据整单失败。"""
+    _STAGE_CHAINS.clear()
+    task_manager_mock.list_tasks = AsyncMock(return_value=[_build_task(id=7, status=TaskStatus.TODO)])
+    _STAGE_CHAINS.pop(7, None)
+    task_manager_mock.count_tasks = AsyncMock(return_value=1)
+
+    result = await taskService.list_tasks(team_id=1, view="holding", owner_id=11, limit=10)
+
+    assert (result["tasks"][0]["stage_total"], result["tasks"][0]["stage_done"]) == (0, 0)
 
 
 # ---------------------------------------------------------------------------
