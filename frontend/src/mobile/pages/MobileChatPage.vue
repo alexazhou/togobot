@@ -7,6 +7,17 @@ import MobileChatComposer from '../components/chat/MobileChatComposer.vue';
 import MobileBackButton from '../components/MobileBackButton.vue';
 import MobileBottomSheet from '../components/MobileBottomSheet.vue';
 import MobileMessageList from '../components/chat/MobileMessageList.vue';
+import PendingMessageDock from '../../components/chat/pending/PendingMessageDock.vue';
+import { buildPendingKey } from '../../components/chat/pending/types';
+import type { PendingMessageItem } from '../../components/chat/pending/types';
+import {
+  isUnreadPrivateMessage as isUnreadByReadCursor,
+  resolvePendingStatus,
+  OPERATOR_ID,
+  SYSTEM_ID,
+} from '../../realtime/readCursor';
+import type { ReadCursorContext } from '../../realtime/readCursor';
+import { resolveSenderAvatarName } from '../components/chat/senderAvatarName';
 import { useKeyboardViewport } from '../composables/useKeyboardViewport';
 import { useMobileBack } from '../composables/useMobileBack';
 import { useMobileRuntime } from '../composables/useMobileRuntime';
@@ -153,6 +164,8 @@ const {
   handleRemoveImage,
   handleRetryImage,
   handleSubmit,
+  escalatingMessageIds,
+  handleEscalateMessage,
 } = useRoomChatController({
   teamId,
   roomId: () => props.roomId,
@@ -166,6 +179,59 @@ const {
 
 const loadingInitial = ref(false);
 const loadError = ref('');
+
+/**
+ * #582：待读浮层的数据（与 PC `MessageStream.pendingItems` 同一条口径）。
+ *
+ * 判定只用 `realtime/readCursor.ts` 的共用纯函数，手机端不另写一套：
+ * - `isUnreadByReadCursor`：私聊 + 存在接收方 AI 读游标 + `seq >= 读游标` ⇒ 该消息还在「待读」；
+ *   群聊 / 部门房（`isPrivate` 为假）恒不成立 ⇒ 这些房间不会出现浮层，也就没有「立即引导」；
+ * - `resolvePendingStatus`：加急过的 → `pending-immediate`（⚡ 将尽快注入），其余 → `queued`（⏳ 排队中）。
+ *
+ * ⚠️ 这里**不把待读消息从消息流里摘掉**（PC `streamMessages` 会摘）。手机端待读消息现在仍以普通
+ * 气泡留在列表里：摘掉会让「一屋子只有待读消息」时列表落到「暂无消息」空态（`MobileMessageList`
+ * 的空态看的是入参长度），而本单只补加急入口，不改消息流的可见性。是否对齐 PC 见交付说明「待拍板」。
+ */
+const readCursorCtx = computed<ReadCursorContext>(() => ({
+  isPrivate: room.value?.room_type === 'private',
+  roomAgents: room.value?.agents ?? [],
+  agentReadIndex: room.value?.agent_read_index ?? {},
+}));
+
+/** 待读条目里的发送者展示信息；口径同消息流（`resolveSenderAvatarName` 与消息气泡共用）。 */
+function pendingSender(senderId: number) {
+  const member = roomMembers.value.find((item) => item.id === senderId) ?? null;
+  return {
+    displayName: senderId === OPERATOR_ID
+      ? 'OPERATOR'
+      : senderId === SYSTEM_ID
+        ? 'SYSTEM'
+        : member?.name ?? String(senderId),
+    avatarUrl: getAgentAvatarUrl(resolveSenderAvatarName(senderId, member?.stableName)),
+    // 与 PC 一致：只有指向 Agent（正数 id 且在成员表里）才可点头像跳转。
+    clickable: senderId > 0 && member !== null,
+  };
+}
+
+const pendingItems = computed<PendingMessageItem[]>(() => {
+  const context = readCursorCtx.value;
+  return messages.value
+    .filter((message) => isUnreadByReadCursor(message, context))
+    .map((message, index) => ({
+      key: buildPendingKey(message, index),
+      message,
+      status: resolvePendingStatus(message, context) ?? 'queued',
+      sender: pendingSender(message.sender_id),
+    }));
+});
+
+/** 待读卡片的头像点击：只认成员表里的 Agent，Operator / SYSTEM 不可点（与 PC `handlePendingSenderClick` 一致）。 */
+function handlePendingSenderClick(senderId: number): void {
+  if (senderId <= 0 || !roomMembers.value.some((member) => member.id === senderId)) {
+    return;
+  }
+  openAgentCard(senderId);
+}
 
 /**
  * 首屏/切房装载。`force` 用于「加载失败后重试」与「同一房间再进来重新对齐」。
@@ -342,6 +408,20 @@ watch(
       @click="openAgentCard"
     />
 
+    <!-- #582：私聊待读浮层（与 PC `MessageStream` 同一条路：`PendingMessageDock` + `@escalate` →
+         `useRoomChatController.handleEscalateMessage` → `escalateMessageToImmediate`）。
+         放在「处理中标记」与输入条之间：PC 上「处理中」在待读队列上方，两端顺序一致；
+         群聊/部门房 `pendingItems` 恒为空 ⇒ 这层不渲染，也就没有「立即引导」入口。
+         升级失败由控制器写 `sendError`（`chat.escalateFailed`），在输入条上方可读提示。 -->
+    <PendingMessageDock
+      v-if="pendingItems.length"
+      class="mx-chat-pending"
+      :items="pendingItems"
+      :escalating-ids="escalatingMessageIds"
+      @escalate="handleEscalateMessage"
+      @click-sender="handlePendingSenderClick"
+    />
+
     <MobileChatComposer
       v-model="draft"
       chrome="wechat"
@@ -397,6 +477,25 @@ watch(
 .mx-chat-page {
   flex: 0 0 auto;
   height: var(--mx-vv-height, 100%);
+}
+
+/*
+ * #582：待读浮层在消息页的观感（与活动面板 #573/#577 同一套定点覆盖，不改共用组件本身）。
+ * 左右 10px 对齐输入条（`chrome="wechat"` 的 `.mx-composer--wechat` 侧内边距 10px）与
+ * 「处理中」条（`.mx-working` 左右 margin 10px）；上下收到 4/2，与相邻两条各自留 8px。
+ * 选择器写两遍是为了压过 `PendingMessageDock` 自己的 scoped 声明（同 #577 的做法）。
+ */
+.mx-chat-pending.mx-chat-pending {
+  padding: 4px 10px 2px;
+}
+
+.mx-chat-pending :deep(.pending-message-bar) {
+  gap: 10px;
+  padding: 10px 14px;
+}
+
+.mx-chat-pending :deep(.pending-message-dock__list) {
+  gap: 4px;
 }
 
 .mx-chat__members-btn {
