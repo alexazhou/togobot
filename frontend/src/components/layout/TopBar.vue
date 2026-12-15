@@ -281,16 +281,16 @@ const emit = defineEmits<{
   line-height: 1;
 }
 
-:global(html.bp-layout-narrow) .topbar {
+html.bp-layout-narrow .topbar {
   align-items: flex-start;
   flex-direction: column;
 }
 
-:global(html.bp-layout-narrow) .brand-group {
+html.bp-layout-narrow .brand-group {
   width: 100%;
 }
 
-:global(html.bp-layout-narrow) .topbar-center {
+html.bp-layout-narrow .topbar-center {
   position: static;
   transform: none;
   width: 100%;
@@ -298,22 +298,22 @@ const emit = defineEmits<{
   pointer-events: auto;
 }
 
-:global(html.bp-layout-narrow) .status-group {
+html.bp-layout-narrow .status-group {
   width: 100%;
   justify-content: flex-start;
 }
 
-:global(html.bp-console-mobile) .topbar {
+html.bp-console-mobile .topbar {
   gap: 6px;
   padding: 6px;
   border-radius: 14px;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console {
+html.bp-console-mobile .topbar.topbar-console {
   gap: 6px;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .brand-group {
+html.bp-console-mobile .topbar.topbar-console .brand-group {
   width: 100%;
   display: flex;
   flex-wrap: nowrap;
@@ -322,14 +322,14 @@ const emit = defineEmits<{
   min-width: 0;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .nav-icon-button--bare {
+html.bp-console-mobile .topbar.topbar-console .nav-icon-button--bare {
   width: 32px;
   height: 32px;
   border-radius: 10px;
   flex: 0 0 auto;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .topbar-center {
+html.bp-console-mobile .topbar.topbar-console .topbar-center {
   position: static;
   transform: none;
   width: 100%;
@@ -337,11 +337,11 @@ const emit = defineEmits<{
   pointer-events: auto;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .console-view-switcher {
+html.bp-console-mobile .topbar.topbar-console .console-view-switcher {
   flex: 0 0 auto;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .status-group {
+html.bp-console-mobile .topbar.topbar-console .status-group {
   width: 100%;
   display: flex;
   align-items: center;
@@ -353,33 +353,33 @@ const emit = defineEmits<{
   scrollbar-width: none;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .status-group::-webkit-scrollbar {
+html.bp-console-mobile .topbar.topbar-console .status-group::-webkit-scrollbar {
   display: none;
 }
 
-:global(html.bp-console-short) .topbar.topbar-console {
+html.bp-console-short .topbar.topbar-console {
   gap: 4px;
   padding: 4px;
   border-radius: 12px;
 }
 
-:global(html.bp-console-short) .topbar.topbar-console .brand-group {
+html.bp-console-short .topbar.topbar-console .brand-group {
   gap: 4px;
 }
 
-:global(html.bp-console-short) .topbar.topbar-console .console-view-switcher {
+html.bp-console-short .topbar.topbar-console .console-view-switcher {
   padding: 1px;
   border-radius: 8px;
 }
 
-:global(html.bp-console-short) .topbar.topbar-console .console-view-switcher__tab {
+html.bp-console-short .topbar.topbar-console .console-view-switcher__tab {
   min-width: 56px;
   height: 20px;
   padding: 0 9px;
   font-size: 0.72rem;
 }
 
-:global(html.bp-console-short) .topbar.topbar-console .status-group {
+html.bp-console-short .topbar.topbar-console .status-group {
   gap: 4px;
   padding-bottom: 0;
 }

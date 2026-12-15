@@ -546,33 +546,33 @@ function handleEnterKey(e: KeyboardEvent): void {
   opacity: 0.4;
 }
 
-:global(html.bp-layout-narrow) .chat-head,
-:global(html.bp-layout-narrow) .composer-foot {
+html.bp-layout-narrow .chat-head,
+html.bp-layout-narrow .composer-foot {
   flex-direction: column;
   align-items: flex-start;
 }
 
-:global(html.bp-compact) .composer {
+html.bp-compact .composer {
   --composer-drag-zone-height: 10px;
 }
 
-:global(html.bp-compact) .composer textarea {
+html.bp-compact .composer textarea {
   min-height: 40px;
   padding: 12px 12px 10px;
   font-size: 0.86rem;
   line-height: 1.45;
 }
 
-:global(html.bp-compact) .composer-foot {
+html.bp-compact .composer-foot {
   min-height: 58px;
   padding: 10px 76px 11px 12px;
 }
 
-:global(html.bp-compact) .composer-foot span {
+html.bp-compact .composer-foot span {
   line-height: 1.35;
 }
 
-:global(html.bp-compact) .composer-submit {
+html.bp-compact .composer-submit {
   right: 10px;
   bottom: 10px;
   min-width: 56px;
@@ -580,37 +580,37 @@ function handleEnterKey(e: KeyboardEvent): void {
   font-size: 0.76rem;
 }
 
-:global(html.bp-compact) .composer-hint {
+html.bp-compact .composer-hint {
   padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
   line-height: 1.4;
 }
 
-:global(html.bp-console-short) .composer {
+html.bp-console-short .composer {
   --composer-drag-zone-height: 4px;
 }
 
-:global(html.bp-console-short) .composer-editor {
+html.bp-console-short .composer-editor {
   border-radius: 8px;
 }
 
-:global(html.bp-console-short) .composer textarea {
+html.bp-console-short .composer textarea {
   min-height: 32px;
   padding: 8px 8px 6px;
   font-size: 0.76rem;
   line-height: 1.3;
 }
 
-:global(html.bp-console-short) .composer-foot {
+html.bp-console-short .composer-foot {
   min-height: 34px;
   padding: 6px 54px 6px 8px;
   font-size: 0.64rem;
 }
 
-:global(html.bp-console-short) .composer-foot span {
+html.bp-console-short .composer-foot span {
   line-height: 1.2;
 }
 
-:global(html.bp-console-short) .composer-submit {
+html.bp-console-short .composer-submit {
   right: 6px;
   bottom: 5px;
   min-width: 44px;
@@ -618,7 +618,7 @@ function handleEnterKey(e: KeyboardEvent): void {
   font-size: 0.66rem;
 }
 
-:global(html.bp-console-short) .composer-hint {
+html.bp-console-short .composer-hint {
   padding: 4px 6px;
   font-size: 0.66rem;
 }

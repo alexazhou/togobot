@@ -209,15 +209,15 @@ const emit = defineEmits<{
   margin: 0;
 }
 
-:global(html.bp-layout-narrow) .chat-members-grid {
+html.bp-layout-narrow .chat-members-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-:global(html.bp-compact) .chat-members-modal {
+html.bp-compact .chat-members-modal {
   padding: 14px;
 }
 
-:global(html.bp-compact) .chat-members-grid {
+html.bp-compact .chat-members-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 </style>

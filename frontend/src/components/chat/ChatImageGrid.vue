@@ -165,7 +165,7 @@ function handleOpen(index: number): void {
   cursor: default;
 }
 
-:global(html.bp-compact) .chat-image-grid {
+html.bp-compact .chat-image-grid {
   max-width: 260px;
 }
 </style>

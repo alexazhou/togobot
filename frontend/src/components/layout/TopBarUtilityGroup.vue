@@ -517,32 +517,32 @@ function closeLogoutConfirm(): void {
   flex: 0 0 auto;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .topbar-utility-group {
+html.bp-console-mobile .topbar.topbar-console .topbar-utility-group {
   margin-left: auto;
   gap: 4px;
   flex: 0 0 auto;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .theme-switch,
-:global(html.bp-console-mobile) .topbar.topbar-console .lang-button,
-:global(html.bp-console-mobile) .topbar.topbar-console .toolbar-icon-button {
+html.bp-console-mobile .topbar.topbar-console .theme-switch,
+html.bp-console-mobile .topbar.topbar-console .lang-button,
+html.bp-console-mobile .topbar.topbar-console .toolbar-icon-button {
   height: 32px;
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .toolbar-icon-button {
+html.bp-console-mobile .topbar.topbar-console .toolbar-icon-button {
   width: 32px;
 }
 
-:global(html.bp-console-short) .topbar.topbar-console .nav-icon-button--bare,
-:global(html.bp-console-short) .topbar.topbar-console .team-switcher-button,
-:global(html.bp-console-short) .topbar.topbar-console .theme-switch,
-:global(html.bp-console-short) .topbar.topbar-console .lang-button,
-:global(html.bp-console-short) .topbar.topbar-console .toolbar-icon-button {
+html.bp-console-short .topbar.topbar-console .nav-icon-button--bare,
+html.bp-console-short .topbar.topbar-console .team-switcher-button,
+html.bp-console-short .topbar.topbar-console .theme-switch,
+html.bp-console-short .topbar.topbar-console .lang-button,
+html.bp-console-short .topbar.topbar-console .toolbar-icon-button {
   height: 28px;
 }
 
-:global(html.bp-console-short) .topbar.topbar-console .nav-icon-button--bare,
-:global(html.bp-console-short) .topbar.topbar-console .toolbar-icon-button {
+html.bp-console-short .topbar.topbar-console .nav-icon-button--bare,
+html.bp-console-short .topbar.topbar-console .toolbar-icon-button {
   width: 28px;
 }
 </style>

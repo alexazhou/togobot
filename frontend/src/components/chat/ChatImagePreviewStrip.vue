@@ -171,7 +171,7 @@ function statusLabel(item: PendingImageItem): string {
   cursor: pointer;
 }
 
-:global(html.bp-compact) .chat-image-strip__item {
+html.bp-compact .chat-image-strip__item {
   width: 48px;
   height: 48px;
 }

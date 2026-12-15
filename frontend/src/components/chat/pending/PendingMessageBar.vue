@@ -477,27 +477,27 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
-:global(html.bp-compact) .pending-message-bar {
+html.bp-compact .pending-message-bar {
   padding: 7px 10px;
   border-radius: 12px;
 }
 
-:global(html.bp-compact) .pending-message-avatar {
+html.bp-compact .pending-message-avatar {
   width: 24px;
   height: 24px;
   padding: 0;
   border-radius: 8px;
 }
 
-:global(html.bp-compact) .pending-message-content {
+html.bp-compact .pending-message-content {
   font-size: 0.8rem;
 }
 
-:global(html.bp-compact) .pending-message-full {
+html.bp-compact .pending-message-full {
   font-size: 0.8rem;
 }
 
-:global(html.bp-compact) .pending-message-action {
+html.bp-compact .pending-message-action {
   min-height: 22px;
   padding: 0 8px;
   font-size: 0.68rem;

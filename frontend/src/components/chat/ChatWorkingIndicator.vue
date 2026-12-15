@@ -71,7 +71,7 @@ const { t } = useI18n();
 </template>
 
 <style scoped>
-:global(html.bp-compact) .working-indicator {
+html.bp-compact .working-indicator {
   padding: 10px 8px;
   font-size: 0.76rem;
 }

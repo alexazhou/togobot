@@ -474,19 +474,19 @@ const scheduleTooltip = computed(() => {
   }
 }
 
-:global(html.bp-console-mobile) .topbar.topbar-console .team-disabled-pill,
-:global(html.bp-console-mobile) .topbar.topbar-console .status-pill,
-:global(html.bp-console-mobile) .topbar.topbar-console .schedule-state-pill {
+html.bp-console-mobile .topbar.topbar-console .team-disabled-pill,
+html.bp-console-mobile .topbar.topbar-console .status-pill,
+html.bp-console-mobile .topbar.topbar-console .schedule-state-pill {
   min-height: 32px;
   padding: 0 10px;
   white-space: nowrap;
   flex: 0 0 auto;
 }
 
-:global(html.bp-console-short) .topbar.topbar-console .team-disabled-pill,
-:global(html.bp-console-short) .topbar.topbar-console .status-pill,
-:global(html.bp-console-short) .topbar.topbar-console .metric-pill,
-:global(html.bp-console-short) .topbar.topbar-console .schedule-state-pill {
+html.bp-console-short .topbar.topbar-console .team-disabled-pill,
+html.bp-console-short .topbar.topbar-console .status-pill,
+html.bp-console-short .topbar.topbar-console .metric-pill,
+html.bp-console-short .topbar.topbar-console .schedule-state-pill {
   min-height: 28px;
   padding: 0 8px;
   font-size: 0.72rem;
