@@ -200,6 +200,14 @@ export function normalizeAgentTask(task: RawAgentTask): AgentTask {
   if (Array.isArray(task.stages)) {
     normalized.stages = normalizeTaskStages(task.stages);
   }
+  // #581：列表接口的只读派生字段（节点总数 / 已完成数，`stage_done` = APPROVED 节点条数）。
+  // 非数字/缺省时保持 undefined —— 调用方据此回退到旧样式（不把「不知道」当成 0 段）。
+  if (typeof task.stage_total === 'number' && Number.isFinite(task.stage_total)) {
+    normalized.stage_total = task.stage_total;
+  }
+  if (typeof task.stage_done === 'number' && Number.isFinite(task.stage_done)) {
+    normalized.stage_done = task.stage_done;
+  }
 
   return normalized;
 }

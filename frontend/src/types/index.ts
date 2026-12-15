@@ -265,6 +265,13 @@ export interface AgentTask {
   current_owner_id?: number | null;
   current_owner_name?: string | null;
   stages?: AgentTaskStage[];
+  /**
+   * #581：**列表接口**返回的只读派生字段 —— 阶段节点总数 / 其中已完成（APPROVED）的条数。
+   * 手机端任务列表行的指示器圆环用它画「未开始分段数 = 节点数」「进行中百分比 = 已完成占比」。
+   * 缺省（老后端 / 详情接口不带）时调用方回退旧样式，不能当成 0 段。
+   */
+  stage_total?: number;
+  stage_done?: number;
 }
 
 /**

@@ -2408,6 +2408,31 @@ async def resolve_visible_agent_ids(team_id: int, caller_id: Optional[int]) -> O
     return (await resolve_visible_scope(team_id, caller_id)).agent_ids
 
 
+async def _resolve_stage_progress(tasks: list[GtAgentTask]) -> dict[int, tuple[int, int]]:
+    """批量解析「阶段总数 / 已完成阶段数」：`{task_id: (total, done)}`。
+
+    **一次** `get_stages_by_task_ids` 查完所有任务（批量接口），不逐条查——列表接口
+    按任务查节点链是典型 N+1（#581 的圆环需要这两个数，但**不允许多发 N 次详情请求**）。
+
+    口径（#581）：
+    - `total` = `agent_task_stages` 的行数。**不含「创建」节点**——创建是
+      `AgentTaskWorkflowGraph` 里合成的 `kind: 'creator'` 节点，不在节点链表里，
+      Operator 也明说「创建节点不算」；
+    - `done` = `stage_status == APPROVED` 的行数。`APPROVED` 的既有语义就是
+      「本轮已交棒通过」（见 `StageStatus` 注释），所以它就是「已完成阶段数」。
+
+    缺链的任务（数据层查不到行）不出现在返回值里，调用方按 `(0, 0)` 兜底。
+    """
+    grouped = await gtAgentTaskStageManager.get_stages_by_task_ids([task.id for task in tasks])
+    return {
+        task_id: (
+            len(stages),
+            sum(1 for stage in stages if stage.stage_status == StageStatus.APPROVED),
+        )
+        for task_id, stages in grouped.items()
+    }
+
+
 async def _resolve_task_agent_names(tasks: list[GtAgentTask]) -> dict[int, str]:
     """批量解析任务列表里出现的 Agent 展示名：`{agent_id: display_name}`。
 
@@ -2606,11 +2631,20 @@ async def list_tasks(
     tasks = await gtAgentTaskManager.list_tasks(team_id, **filters, limit=limit, order=order)
     total = await gtAgentTaskManager.count_tasks(team_id, **filters)
     agent_names = await _resolve_task_agent_names(tasks)
+    # #581：列表补两个**只读派生**字段 `stage_total` / `stage_done`（节点总数 / 已 APPROVED 数），
+    # 供手机端任务列表的指示器圆环画「分段数 = 节点数」「百分比 = 已完成阶段占比」。
+    # 只追加字段，不动任何既有字段的语义，也不改状态机；一次批量查询，不是逐条详情。
+    stage_progress = await _resolve_stage_progress(tasks)
+    task_items: list[dict] = []
+    for task in tasks:
+        item = _task_to_dict_with_actor_names(task, agent_names)
+        stage_total, stage_done = stage_progress.get(task.id, (0, 0))
+        item["stage_total"] = stage_total
+        item["stage_done"] = stage_done
+        task_items.append(item)
     result = {
         "success": True,
-        "tasks": [
-            _task_to_dict_with_actor_names(task, agent_names) for task in tasks
-        ],
+        "tasks": task_items,
         "count": len(tasks),
         "total": total,
         "limit": limit,

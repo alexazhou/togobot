@@ -99,6 +99,83 @@ describe('mobile 任务行 · 状态指示（#508）', () => {
   });
 });
 
+describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、进行中按已完成阶段百分比（#581）', () => {
+  /** 与组件同一半径（r=9.6）的周长，用来验「段数 / 弧度占比」而不是硬抄字符串。 */
+  const CIRC = 2 * Math.PI * 9.6;
+  const dashNumbers = (dash: string | undefined) => (dash ?? '').split(' ').map(Number);
+  const indicatorCircles = (wrapper: ReturnType<typeof mountRow>) => (
+    wrapper.findAll('.mx-task-row__indicator svg circle')
+  );
+
+  it('未开始：段数 = 节点数（2 个节点 2 段、3 个节点 3 段）', () => {
+    for (const total of [2, 3]) {
+      const wrapper = mountRow(task({ id: 1, status: 'TODO', stage_total: total, stage_done: 0 }));
+      const circles = indicatorCircles(wrapper);
+      expect(circles, `节点数 ${total}`).toHaveLength(1);
+      const [seg, gap] = dashNumbers(circles[0].attributes('stroke-dasharray'));
+      expect(gap, `节点数 ${total}`).toBeGreaterThan(0);
+      expect(Math.round(CIRC / (seg + gap)), `节点数 ${total}`).toBe(total);
+    }
+  });
+
+  it('未开始：只有 1 个节点时是整环（一段就是一整圈，没有缝）', () => {
+    const wrapper = mountRow(task({ id: 1, status: 'PENDING', stage_total: 1, stage_done: 0 }));
+    const [seg, gap] = dashNumbers(indicatorCircles(wrapper)[0].attributes('stroke-dasharray'));
+    expect(gap).toBe(0);
+    expect(Math.round(seg)).toBe(Math.round(CIRC));
+  });
+
+  it('未开始：拿不到节点数（老后端 / 缺链）时回退旧虚线圆，不画空环', () => {
+    const legacy = mountRow(task({ id: 1, status: 'TODO' }));
+    expect(indicatorCircles(legacy)[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
+
+    const zero = mountRow(task({ id: 2, status: 'TODO', stage_total: 0, stage_done: 0 }));
+    expect(indicatorCircles(zero)[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
+  });
+
+  it('未开始：段数超过可读上限（>8）时回退旧虚线圆，不画一圈看不清的碎段', () => {
+    const wrapper = mountRow(task({ id: 1, status: 'TODO', stage_total: 12, stage_done: 0 }));
+    expect(indicatorCircles(wrapper)[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
+  });
+
+  it('进行中：弧长占比 = 已完成阶段数 / 总阶段数（0% / 50% / 100%）', () => {
+    const zero = mountRow(task({ id: 1, status: 'IN_PROGRESS', stage_total: 4, stage_done: 0 }));
+    // 0%：只有底环，不画 0 长度的 dash（round 线帽会把 0 长度画成一个小点）
+    expect(indicatorCircles(zero)).toHaveLength(1);
+
+    const half = mountRow(task({ id: 2, status: 'IN_PROGRESS', stage_total: 4, stage_done: 2 }));
+    const halfCircles = indicatorCircles(half);
+    expect(halfCircles).toHaveLength(2);
+    expect(dashNumbers(halfCircles[1].attributes('stroke-dasharray'))[0] / CIRC).toBeCloseTo(0.5, 2);
+
+    const full = mountRow(task({ id: 3, status: 'IN_PROGRESS', stage_total: 4, stage_done: 4 }));
+    const fullCircles = indicatorCircles(full);
+    expect(fullCircles).toHaveLength(2);
+    expect(dashNumbers(fullCircles[1].attributes('stroke-dasharray'))[0] / CIRC).toBeCloseTo(1, 2);
+  });
+
+  it('进行中：拿不到阶段数时回退旧的 70% 弧（42.2 18.1）', () => {
+    const wrapper = mountRow(task({ id: 1, status: 'IN_PROGRESS' }));
+    expect(indicatorCircles(wrapper)[1].attributes('stroke-dasharray')).toBe('42.2 18.1');
+  });
+
+  it('进行中：脏数据（已完成 > 总数）夹到 100%，不画出超过一圈的弧', () => {
+    const wrapper = mountRow(task({ id: 1, status: 'IN_PROGRESS', stage_total: 2, stage_done: 5 }));
+    const [seg] = dashNumbers(indicatorCircles(wrapper)[1].attributes('stroke-dasharray'));
+    expect(seg / CIRC).toBeCloseTo(1, 2);
+  });
+
+  it('其它状态（待验收 / 验收中 / 暂停 / 已完成 / 已取消）样式不变：不按阶段数分段也不画进度弧', () => {
+    for (const status of ['WAIT_REVIEW', 'REVIEWING', 'ON_HOLD', 'DONE', 'CANCELLED'] as const) {
+      const wrapper = mountRow(task({ id: 1, status, stage_total: 3, stage_done: 1 }));
+      const dashed = indicatorCircles(wrapper)
+        .map((circle) => circle.attributes('stroke-dasharray'))
+        .filter((value) => value !== undefined);
+      expect(dashed, status).toEqual([]);
+    }
+  });
+});
+
 describe('mobile 任务行 · 只读入口', () => {
   it('整行是进入详情的按钮，点击只发出 open（没有任何写操作按钮）', async () => {
     const wrapper = mountRow(task({ id: 11, status: 'IN_PROGRESS' }));
