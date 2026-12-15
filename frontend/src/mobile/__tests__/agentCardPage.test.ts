@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import MobileAgentCardPage from '../pages/MobileAgentCardPage.vue';
 import i18n from '../../i18n';
-import { applyRealtimeEvent } from '../../realtime/runtimeStore';
+import { applyRealtimeEvent, seedRoleTemplates } from '../../realtime/runtimeStore';
 import type { AgentActivity, AgentDetail, AgentMemory, AgentTask } from '../../types';
 
 /**
@@ -26,6 +26,8 @@ const getAvailableToolsMock = vi.fn();
 const getAvailableSkillsMock = vi.fn();
 const getFrontendConfigMock = vi.fn();
 const updateAgentPropertiesMock = vi.fn();
+/** #583：手机端属性面板要显示模板**名字**，为此会拉一次角色模板列表。 */
+const getRoleTemplatesMock = vi.fn();
 
 vi.mock('../../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api')>()),
@@ -37,6 +39,7 @@ vi.mock('../../api', async (importOriginal) => ({
   getAvailableSkills: (...args: unknown[]) => getAvailableSkillsMock(...args),
   getFrontendConfig: (...args: unknown[]) => getFrontendConfigMock(...args),
   updateAgentProperties: (...args: unknown[]) => updateAgentPropertiesMock(...args),
+  getRoleTemplates: (...args: unknown[]) => getRoleTemplatesMock(...args),
 }));
 
 const pushMock = vi.fn();
@@ -143,6 +146,17 @@ function mountPage() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // #583：realtime store 是模块级单例，模板列表必须每条用例自己铺一遍，否则上一条的残留会串味。
+  seedRoleTemplates([]);
+  getRoleTemplatesMock.mockResolvedValue([
+    {
+      id: 12,
+      name: 'frontend_engineer',
+      i18n: {
+        display_name: { 'zh-CN': '前端工程师', en: 'Frontend Engineer' },
+      },
+    },
+  ]);
   getAgentDetailMock.mockResolvedValue(detail());
   getAgentActivitiesPageMock.mockResolvedValue({ activities: [activity()], hasMore: false });
   getAgentTasksMock.mockResolvedValue([task()]);
@@ -206,13 +220,55 @@ describe('Agent 活动卡片页', () => {
     await flushPromises();
 
     const text = wrapper.text();
-    expect(text).toContain('模板 #12');
+    // #583：模板显示名字（口径同 PC：displayName(template)），不再是「模板 #id」。
+    expect(text).toContain('前端工程师');
+    expect(text).not.toContain('模板 #12');
     expect(text).toContain('gpt-5-codex@openai');
     // allow_tools = null ⇒ 自动；allow_skills = ['skill-creator'] ⇒ 手动 + 数量 1（不内联展开）
     expect(wrapper.findAll('.mx-props__mode').map((node) => node.text())).toEqual(['自动', '手动']);
     expect(wrapper.findAll('.mx-props__count').map((chip) => chip.text())).toEqual(['1']);
     expect(wrapper.find('[data-test="props-tools-edit-row"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="props-skills-edit-row"]').exists()).toBe(true);
+  });
+
+  it('#583：手机端自己补拉角色模板列表，并按 id 显示模板名字', async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+    // 面板懒挂载：没点开「属性」tab 之前不该去要模板列表
+    expect(getRoleTemplatesMock).not.toHaveBeenCalled();
+
+    await wrapper.findAll('.mx-agent-tabs__tab')[3].trigger('click');
+    await flushPromises();
+
+    expect(getRoleTemplatesMock).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).toContain('前端工程师');
+  });
+
+  it('#583：模板列表里查不到该 id 时退回「模板 #id」，不留空白', async () => {
+    getRoleTemplatesMock.mockResolvedValue([
+      { id: 99, name: 'other', i18n: { display_name: { 'zh-CN': '别的模板' } } },
+    ]);
+    const wrapper = mountPage();
+    await flushPromises();
+    await wrapper.findAll('.mx-agent-tabs__tab')[3].trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('模板 #12');
+    expect(wrapper.text()).not.toContain('别的模板');
+  });
+
+  it('#583：模板列表请求失败不影响属性面板，仍退回「模板 #id」', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    getRoleTemplatesMock.mockRejectedValue(new Error('network down'));
+    const wrapper = mountPage();
+    await flushPromises();
+    await wrapper.findAll('.mx-agent-tabs__tab')[3].trigger('click');
+    await flushPromises();
+
+    expect(getRoleTemplatesMock).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).toContain('模板 #12');
+    expect(wrapper.find('[data-test="props-save-btn"]').exists()).toBe(true);
+    errorSpy.mockRestore();
   });
 
   it('手动但是一条没选（空数组）时，计数显示真实的 0', async () => {
