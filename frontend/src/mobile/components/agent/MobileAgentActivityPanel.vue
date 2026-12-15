@@ -246,9 +246,14 @@ onBeforeUnmount(() => {
   padding: 8px 10px;
 }
 
-.mx-activity :deep(.agent-activity-item__row) {
-  flex-wrap: wrap;
-}
+/*
+ * #579：这里原来有一条「整体给活动行开换行」的 blanket 规则（#514 建面板起就有，本意是给长
+ * chip / summary 留出口）。它把 `execute_bash` 的 `--bash-description` 这种 `flex: 1 1 auto`
+ * 的长摘要整段顶到第二行 —— Operator 截图里第一行只剩「执行命令」chip，标题掉到第二行。
+ * 删掉它，手机端回到与桌面一致的基础行为：共用组件 `.agent-activity-item__row` 本身就是
+ * `flex-wrap: nowrap` + summary 单行省略。`--message` 类型该有的换行不受影响（那条来自共用组件
+ * 自己的 `.agent-activity-item--message` 规则）。
+ */
 
 /* 模型推理行保持单行：空间不足时压缩中间的模型名徽标（省略号截断），避免 token 数换行。 */
 .mx-activity[data-type='llm_infer'] :deep(.agent-activity-item__row) {
@@ -263,7 +268,8 @@ onBeforeUnmount(() => {
 }
 
 /* #537 思考条目：✓ 与 💭 正文保持同一行（与 PC 一致），长文本在正文块内折行（首行带 💭，续行不额外缩进）。
-   上面的 `wrap` 是给其它类型（长 chip / summary）留的，不能一刀切删，所以按 data-type 定向覆盖。 */
+   #579 删掉面板的 blanket wrap 之后，这一条与桌面基础行为一致、已成显式冗余；保留它不改变任何行为，
+   只是把「思考条目必须单行」写在原地（也是 #537 既有用例的锚点）。 */
 .mx-activity[data-type='reasoning'] :deep(.agent-activity-item__row) {
   flex-wrap: nowrap;
 }

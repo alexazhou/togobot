@@ -287,14 +287,17 @@ describe('运行活动面板', () => {
 
   it('思考条目在手机端保持单行：按 data-type 定向覆盖 flex-wrap（#537）', () => {
     const source = readFileSync('src/mobile/components/agent/MobileAgentActivityPanel.vue', 'utf8');
-    // 只对 reasoning 定向覆盖，不删掉其它类型共用的 wrap
     expect(source).toMatch(
       /\.mx-activity\[data-type='reasoning'\]\s*:deep\(\.agent-activity-item__row\)\s*\{[^}]*flex-wrap:\s*nowrap/,
     );
-    // 共用 wrap 仍在（其它类型的长 chip / summary 依赖它）
-    expect(source).toMatch(
-      /\.mx-activity\s*:deep\(\.agent-activity-item__row\)\s*\{[^}]*flex-wrap:\s*wrap/,
-    );
+  });
+
+  it('面板不再给活动行整体 flex-wrap（#579）：行内换行交给共用组件（nowrap + 单行省略）', () => {
+    const source = readFileSync('src/mobile/components/agent/MobileAgentActivityPanel.vue', 'utf8');
+    // 原来这条 blanket wrap（#514 起）会把 execute_bash 的 --bash-description 长摘要顶到第二行；
+    // 删掉后手机端与桌面一致：`.agent-activity-item__row` 基础 nowrap + summary 单行省略。
+    // `--message` 的换行来自共用组件自己的规则，不在本文件。
+    expect(source).not.toMatch(/\.mx-activity\s*:deep\(\.agent-activity-item__row\)\s*\{/);
   });
 
   it('思考条目只保留首行 💭 标记，不对续行做悬挂缩进', () => {
