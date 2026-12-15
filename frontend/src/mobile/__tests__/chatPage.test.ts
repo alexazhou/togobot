@@ -28,10 +28,13 @@ const ROOM_ID = 5;
 const postRoomMessageMock = vi.fn();
 const loadRoomMessagesStateMock = vi.fn();
 const loadOlderRoomMessagesStateMock = vi.fn();
+/** #582：待读浮层「立即引导」走的升级接口。 */
+const escalateMessageToImmediateMock = vi.fn();
 
 vi.mock('../../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api')>()),
   postRoomMessage: (...args: unknown[]) => postRoomMessageMock(...args),
+  escalateMessageToImmediate: (...args: unknown[]) => escalateMessageToImmediateMock(...args),
 }));
 
 vi.mock('../../realtime/runtimeActions', () => ({
@@ -102,6 +105,8 @@ beforeEach(() => {
   postRoomMessageMock.mockReset();
   loadRoomMessagesStateMock.mockReset();
   loadOlderRoomMessagesStateMock.mockReset();
+  escalateMessageToImmediateMock.mockReset();
+  escalateMessageToImmediateMock.mockResolvedValue(undefined);
   teamIdRef.value = TEAM_ID;
 
   seedTeamRooms(TEAM_ID, [room()]);
@@ -452,5 +457,111 @@ describe('mobile/pages/MobileChatPage', () => {
       scrollToSpy.mockRestore();
       Reflect.deleteProperty(window, 'visualViewport');
     }
+  });
+});
+
+/**
+ * #582：手机端私聊消息页补齐「加急」——待读浮层（⏳ 排队中 / ⚡ 将尽快注入）+ 立即引导。
+ *
+ * 判定与升级全部复用共用件（`readCursor` / `PendingMessageDock` / `useRoomChatController`），
+ * 所以这里断言的是「页面真的接在这套口径上」：
+ * 1. 私聊 + 接收方 AI 未读 ⇒ 浮层出现，点「立即引导」打到升级接口（room_id + 消息 db_id）；
+ * 2. 群聊/部门房没有立即注入 ⇒ 不出现浮层、也就没有入口；
+ * 3. 升级失败要有可读提示（`chat.escalateFailed`），不静默失败。
+ */
+describe('#582 手机端私聊消息页的待读浮层与立即引导', () => {
+  const privateRoom = () => room({
+    room_type: 'private',
+    agents: [-1, 3],
+    agent_read_index: { '3': 1 },
+  });
+
+  const operatorMessage = (overrides: Partial<MessageInfo> = {}) => message({
+    db_id: 10,
+    sender_id: -1,
+    sender_display_name: 'OPERATOR',
+    content: '这条要马上处理',
+    seq: 1,
+    insert_immediately: false,
+    ...overrides,
+  });
+
+  function serveMessages(targetRoom: RoomState, messages: MessageInfo[]): void {
+    seedTeamRooms(TEAM_ID, [targetRoom]);
+    loadRoomMessagesStateMock.mockImplementation(async (_teamId: number, roomId: number) => {
+      seedRoomMessages(roomId, messages, { hasMoreHistory: false });
+      return messages;
+    });
+  }
+
+  it('私聊里 operator 发出、AI 还没读到的消息显示「⏳ 排队中」，点「立即引导」打到升级接口', async () => {
+    serveMessages(privateRoom(), [operatorMessage()]);
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('.pending-message-dock').exists()).toBe(true);
+    expect(wrapper.find('.pending-message-status--queued').text()).toContain('排队中');
+    const button = wrapper.find('.pending-message-action');
+    expect(button.text()).toBe('立即引导');
+
+    await button.trigger('click');
+    await flushPromises();
+
+    // 两个参数都要断言：room_id 错了会打到别的房间，db_id 错了会引导错消息。
+    expect(escalateMessageToImmediateMock).toHaveBeenCalledTimes(1);
+    expect(escalateMessageToImmediateMock).toHaveBeenCalledWith(ROOM_ID, 10);
+
+    // WS 推 message_changed：insert_immediately=true ⇒ 徽标从「排队中」变「将尽快注入」
+    applyRealtimeEvent({
+      type: 'message_changed',
+      teamId: TEAM_ID,
+      roomId: ROOM_ID,
+      roomName: '研发群',
+      message: operatorMessage({ insert_immediately: true }),
+    });
+    await flushPromises();
+
+    expect(wrapper.find('.pending-message-status--pending-immediate').exists()).toBe(true);
+    expect(wrapper.find('.pending-message-status--queued').exists()).toBe(false);
+    // 加急消息本来就会被尽快注入 ⇒ 不再给「立即引导」按钮（与 PC 同一判据）。
+    expect(wrapper.find('.pending-message-action').exists()).toBe(false);
+  });
+
+  it('AI 已读（seq 落在读游标之前）就不算待读，没有浮层', async () => {
+    serveMessages(privateRoom(), [operatorMessage(), operatorMessage({ db_id: 11, seq: 2 })]);
+    // 读游标推到 2：seq 1 已读、seq 2 仍待读 → 浮层里只留第二条
+    seedTeamRooms(TEAM_ID, [room({
+      room_type: 'private',
+      agents: [-1, 3],
+      agent_read_index: { '3': 2 },
+    })]);
+    const wrapper = await mountPage();
+
+    const bars = wrapper.findAll('.pending-message-bar');
+    expect(bars).toHaveLength(1);
+    expect(bars[0].text()).toContain('这条要马上处理');
+    expect(wrapper.find('.pending-message-dock').exists()).toBe(true);
+  });
+
+  it('群聊房不提供立即注入：即使有读游标也不出现待读浮层', async () => {
+    serveMessages(room({ room_type: 'group', agents: [-1, 3], agent_read_index: { '3': 1 } }), [
+      operatorMessage(),
+    ]);
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('.pending-message-dock').exists()).toBe(false);
+    expect(wrapper.find('.pending-message-action').exists()).toBe(false);
+  });
+
+  it('升级失败在输入条上方给可读提示（chat.escalateFailed），不静默失败', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    escalateMessageToImmediateMock.mockRejectedValue(new Error('boom'));
+    serveMessages(privateRoom(), [operatorMessage()]);
+    const wrapper = await mountPage();
+
+    await wrapper.find('.pending-message-action').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.mx-composer__error').text()).toBe('立即引导失败。');
+    errorSpy.mockRestore();
   });
 });
