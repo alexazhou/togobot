@@ -48,6 +48,8 @@ const SOURCES: Record<string, string> = {
   'MobileChatPage.vue': styleBlockOf('src/mobile/pages/MobileChatPage.vue'),
   'ThirdPartyPanel.vue': styleBlockOf('src/mobile/components/settings/panels/ThirdPartyPanel.vue'),
   'SettingsToggle.vue': styleBlockOf('src/mobile/components/settings/SettingsToggle.vue'),
+  // #614：活动卡折叠控件（箭头图标按钮）在手机面板里撑命中区
+  'MobileAgentActivityPanel.vue': styleBlockOf('src/mobile/components/agent/MobileAgentActivityPanel.vue'),
 };
 
 /** 跨所有来源取「选择器**正好是** selector」的声明块并集。 */
@@ -95,6 +97,17 @@ describe('iOS HIG 触控命中区（#523）', () => {
 
   it('UISwitch 规格的 .mx-toggle 未被改动（31px 高是对的）', () => {
     expect(declarationsOf('.mx-toggle', ['SettingsToggle.vue'])).toMatch(/height:\s*31px/);
+  });
+
+  it('#614 活动卡折叠控件：视觉 32px，命中区用 ::after 撑到 44×44（锚右下角，不被 overflow 裁掉）', () => {
+    const toggle = '.mx-activity :deep(.agent-activity-item__chat-reply-toggle)';
+    expect(declarationsOf(toggle), '折叠控件视觉尺寸应为 32px').toMatch(/width:\s*32px/);
+    expect(declarationsOf(toggle)).toMatch(/height:\s*32px/);
+    const slop = declarationsOf('.mx-activity :deep(.agent-activity-item__chat-reply-toggle::after)');
+    expect(slop, '折叠控件命中区未撑到 44×44').toMatch(/width:\s*44px/);
+    expect(slop).toMatch(/height:\s*44px/);
+    // 视觉尺寸没有顺手放大（两处折叠共用的仍是 28px 基准 + 手机端 32px）
+    expect(declarationsOf(toggle)).not.toMatch(/width:\s*44px/);
   });
 });
 

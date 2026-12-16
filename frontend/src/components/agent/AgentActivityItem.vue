@@ -7,6 +7,7 @@ import { useResizeObserver } from '../../composables/useResizeObserver';
 import AgentActivityToken from './AgentActivityToken.vue';
 import ActivityBashResult from './activity/ActivityBashResult.vue';
 import ActivityChatReply from './activity/ActivityChatReply.vue';
+import ActivityCollapseToggle from './activity/ActivityCollapseToggle.vue';
 import ActivityReceivedMessages from './activity/ActivityReceivedMessages.vue';
 import ActivityToolResult from './activity/ActivityToolResult.vue';
 import {
@@ -112,12 +113,25 @@ const activityView = computed(() => buildActivityView({
           </span>
         </span>
       </span>
+      <!-- #614 思考正文 + 折叠控件包一层（position: relative）：折叠态箭头叠在正文右下角，
+           展开态在正文末尾右对齐；不再为「展开」两字单独占一行。 -->
       <div
         v-if="activityView.reasoningContent"
-        ref="reasoningBodyRef"
-        class="agent-activity-item__reasoning"
-        :class="{ 'agent-activity-item__reasoning--collapsed': reasoningCollapsed }"
-      ><span class="agent-activity-item__reasoning-mark" aria-hidden="true">💭</span>{{ activityView.reasoningContent }}</div>
+        class="agent-activity-item__reasoning-wrap"
+        :class="{ 'agent-activity-item__reasoning-wrap--collapsed': reasoningCollapsed }"
+      >
+        <div
+          ref="reasoningBodyRef"
+          class="agent-activity-item__reasoning"
+          :class="{ 'agent-activity-item__reasoning--collapsed': reasoningCollapsed }"
+        ><span class="agent-activity-item__reasoning-mark" aria-hidden="true">💭</span>{{ activityView.reasoningContent }}</div>
+        <ActivityCollapseToggle
+          v-if="reasoningOverflows"
+          class="agent-activity-item__reasoning-toggle"
+          :collapsed="reasoningCollapsed"
+          @toggle="toggleReasoning"
+        />
+      </div>
       <strong v-if="activityView.inlineTitle" class="agent-activity-item__title">{{ activityView.title }}</strong>
       <span
         v-if="activityView.showToolName"
@@ -198,12 +212,6 @@ const activityView = computed(() => buildActivityView({
         >{{ activityView.taskRoomLabel }}</span>
       </span>
     </div>
-    <button
-      v-if="activityView.reasoningContent && reasoningOverflows"
-      type="button"
-      class="agent-activity-item__chat-reply-toggle agent-activity-item__reasoning-toggle"
-      @click="toggleReasoning"
-    >{{ reasoningCollapsed ? t('common.expand') : t('common.collapse') }}</button>
     <ActivityChatReply
       v-if="activityView.sendChatMsgContent && !activityView.sendChatMsgError"
       :content="activityView.sendChatMsgContent"
@@ -754,7 +762,7 @@ const activityView = computed(() => buildActivityView({
   color: var(--text);
 }
 
-/* 思考内容：与对勾同一行（不在下面另起一行），默认只露三行、超出可展开。
+/* 思考内容：与对勾同一行（不在下面另起一行），默认只露四行、超出可展开。
    正文用 💭 起头，样式比正文更弱，避免抢注意力。 */
 .agent-activity-item__row--reasoning {
   align-items: flex-start;
@@ -762,6 +770,16 @@ const activityView = computed(() => buildActivityView({
 
 .agent-activity-item__row--reasoning .agent-activity-item__state-anchor {
   margin-top: 0.18rem;
+}
+
+/* #614 思考正文与折叠控件同处一个定位块：折叠态箭头叠在正文右下角（不另起一行），
+   展开态箭头跟在正文末尾右对齐。 */
+.agent-activity-item__reasoning-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .agent-activity-item__reasoning {
@@ -780,16 +798,17 @@ const activityView = computed(() => buildActivityView({
   margin-right: 3px;
 }
 
-
+/* #614 折叠态从三行放到四行：折叠控件不再单独占一行，省下的那一行还给正文。 */
 .agent-activity-item__reasoning--collapsed {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 4;
   overflow: hidden;
 }
 
 :deep(.agent-activity-item__chat-reply--collapsed) {
-  max-height: 7.5em;
+  /* #614 7.5em → 10em：折叠控件不再占一行，省下的空间还给正文（≈4.8 行 → ≈6.4 行）。 */
+  max-height: 10em;
   overflow: hidden;
   position: relative;
 }
@@ -805,24 +824,42 @@ const activityView = computed(() => buildActivityView({
   pointer-events: none;
 }
 
+/* #614 折叠控件：菱形箭头图标按钮（`ActivityCollapseToggle`），不再是一行「展开」文字。
+   - 展开态：跟在正文末尾右对齐（块级 + margin-left: auto）；
+   - 折叠态：绝对定位到正文右下角，叠在渐隐层上（z-index 压过 ::after），不占行；
+   - 视觉 28px（手机端由面板 CSS 放到 32px 并把命中区撑到 44px）。 */
 :deep(.agent-activity-item__chat-reply-toggle) {
-  background: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  padding: 0;
   border: none;
+  border-radius: 50%;
+  background: none;
   color: var(--accent);
-  font-size: 0.72rem;
   cursor: pointer;
-  padding: 0 0 0 22px;
-  line-height: 1.4;
+  line-height: 0;
+  z-index: 1;
 }
 
-:deep(.agent-activity-item__chat-reply-toggle:hover) {
-  text-decoration: underline;
+:deep(.agent-activity-item__chat-reply-toggle:hover),
+:deep(.agent-activity-item__chat-reply-toggle:focus-visible) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-/* 思考内容的展开按钮与正文左对齐（对勾宽 14px + gap 6px），必须放在
-   .chat-reply-toggle 之后，否则同优先级下 padding-left: 22px 会覆盖回来。 */
-.agent-activity-item__reasoning-toggle {
-  padding-left: 20px;
+/* 折叠态：箭头叠在正文块右下角；底色取卡片底色，压在正文末行上也不糊字。
+   两处折叠共用（发言/回复正文块 + 思考正文块），选择器必须成对出现保持同形。 */
+:deep(.agent-activity-item__chat-reply--collapsed .agent-activity-item__chat-reply-toggle),
+.agent-activity-item__reasoning-wrap--collapsed .agent-activity-item__reasoning-toggle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  margin-left: 0;
+  background: var(--surface-activity-item);
 }
 
 </style>

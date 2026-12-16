@@ -1,0 +1,67 @@
+<template>
+  <button
+    type="button"
+    class="agent-activity-item__chat-reply-toggle"
+    :class="{ 'agent-activity-item__chat-reply-toggle--expanded': !collapsed }"
+    :aria-expanded="collapsed ? 'false' : 'true'"
+    :aria-label="label"
+    :title="label"
+    @click="emit('toggle')"
+  >
+    <svg
+      class="agent-activity-item__collapse-icon"
+      viewBox="0 0 16 16"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.7"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3.5 6.25 8 10.75l4.5-4.5" />
+    </svg>
+  </button>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
+
+/**
+ * 活动卡片的折叠/展开控件（#614）。
+ *
+ * 原来是「展开 / 收起」两个字的文字按钮，独占一行（手机端还有 32px 最小高度），
+ * 卡片下方一整行只放得下这两个字，很占地方。现在改成菱形箭头图标：
+ * - 折叠态 → 朝下（点击=向下展开）；展开态 → 旋转 180° 朝上（点击=收起）；
+ * - 图标按钮本身不含文字，语义（展开/收起）走 `aria-label` + `title`，展开状态走 `aria-expanded`；
+ * - 尺寸/定位/命中区由父组件 `:deep(.agent-activity-item__chat-reply-toggle*)` 提供
+ *   （与拆分前同一套选择器，见 activityStyleHitSet 判据）。
+ *
+ * 两处折叠共用：`ActivityChatReply`（发言/回复正文）与 `AgentActivityItem`（思考内容）。
+ */
+const props = defineProps<{
+  /** 折叠状态：true = 内容被折叠（按钮应显示「展开」） */
+  collapsed: boolean;
+}>();
+
+const emit = defineEmits<{
+  toggle: [];
+}>();
+
+const { t } = useI18n();
+
+const label = computed(() => (props.collapsed ? t('common.expand') : t('common.collapse')));
+</script>
+
+<style scoped>
+.agent-activity-item__collapse-icon {
+  display: block;
+  transition: transform 0.15s ease;
+}
+
+.agent-activity-item__chat-reply-toggle--expanded .agent-activity-item__collapse-icon {
+  transform: rotate(180deg);
+}
+</style>

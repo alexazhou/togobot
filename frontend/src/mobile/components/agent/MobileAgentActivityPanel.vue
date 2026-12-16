@@ -274,8 +274,20 @@ onBeforeUnmount(() => {
   flex-wrap: nowrap;
 }
 
+/* #614 折叠控件：视觉 32px（触屏友好、又不至于盖住正文），命中区用 `::after` 撑到 44×44
+   （iOS HIG）。锚定右下角，所以 44×44 的伪元素整块都在折叠块内部，不会被
+   `overflow: hidden` 裁掉。 */
 .mx-activity :deep(.agent-activity-item__chat-reply-toggle) {
-  min-height: 32px;
-  padding: 4px 10px;
+  width: 32px;
+  height: 32px;
+}
+
+.mx-activity :deep(.agent-activity-item__chat-reply-toggle::after) {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 44px;
+  height: 44px;
 }
 </style>

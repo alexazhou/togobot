@@ -8,8 +8,11 @@ import type { AgentActivity } from '../../../types';
  * 发言 / 思考内容的默认折叠状态。
  *
  * 契约：
- * - 发言内容（`send_chat_msg` 的 msg、`chat_reply` 的整段）**默认展开**，长内容仍可点「收起」；
- * - 思考内容（`reasoning`）**默认只露三行**，超出部分可点「展开」看全文。
+ * - 发言内容（`send_chat_msg` 的 msg、`chat_reply` 的整段）**默认展开**，长内容仍可点一下收起；
+ * - 思考内容（`reasoning`）**默认只露四行**，超出部分可点一下展开看全文。
+ *
+ * #614 起折叠控件是**箭头图标按钮**（不是「展开/收起」文字）：语义读 `aria-label` +
+ * `title`，方向看 `aria-expanded` 与 `--expanded` 修饰类（图标靠 CSS 旋转 180° 反向）。
  */
 function activity(overrides: Partial<AgentActivity> = {}): AgentActivity {
   return {
@@ -36,8 +39,8 @@ function mountItem(item: AgentActivity) {
 
 const LONG_TEXT = Array.from({ length: 8 }, (_, i) => `第 ${i + 1} 行内容`).join('\n');
 
-describe('AgentActivityItem 思考内容默认三行', () => {
-  it('思考内容渲染成独立文本块，默认带三行折叠态', async () => {
+describe('AgentActivityItem 思考内容默认四行', () => {
+  it('思考内容渲染成独立文本块，默认带四行折叠态', async () => {
     const wrapper = mountItem(activity({ detail: LONG_TEXT }));
     await flushPromises();
 
@@ -89,22 +92,42 @@ describe('AgentActivityItem 思考内容默认三行', () => {
     expect(wrapper.text()).toContain('思考');
   });
 
-  it('内容超出三行时可展开看全文，再点可收起', async () => {
+  it('内容超出四行时可展开看全文，再点可收起', async () => {
     const wrapper = mountItem(activity({ detail: LONG_TEXT }));
     await flushPromises();
 
     const toggle = wrapper.find('.agent-activity-item__chat-reply-toggle');
     expect(toggle.exists()).toBe(true);
-    expect(toggle.text()).toBe('展开');
+    // #614 图标按钮：无文字，语义在 aria-label / title，方向在 aria-expanded
+    expect(toggle.text()).toBe('');
+    expect(toggle.attributes('aria-label')).toBe('展开');
+    expect(toggle.attributes('title')).toBe('展开');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    expect(toggle.classes()).not.toContain('agent-activity-item__chat-reply-toggle--expanded');
+    expect(toggle.find('svg.agent-activity-item__collapse-icon').exists()).toBe(true);
 
     await toggle.trigger('click');
     expect(wrapper.find('.agent-activity-item__reasoning').classes())
       .not.toContain('agent-activity-item__reasoning--collapsed');
-    expect(wrapper.find('.agent-activity-item__chat-reply-toggle').text()).toBe('收起');
+    const expandedToggle = wrapper.find('.agent-activity-item__chat-reply-toggle');
+    expect(expandedToggle.attributes('aria-label')).toBe('收起');
+    expect(expandedToggle.attributes('aria-expanded')).toBe('true');
+    expect(expandedToggle.classes()).toContain('agent-activity-item__chat-reply-toggle--expanded');
 
     await wrapper.find('.agent-activity-item__chat-reply-toggle').trigger('click');
     expect(wrapper.find('.agent-activity-item__reasoning').classes())
       .toContain('agent-activity-item__reasoning--collapsed');
+    expect(wrapper.find('.agent-activity-item__chat-reply-toggle').attributes('aria-label')).toBe('展开');
+  });
+
+  it('思考内容的折叠控件与发言正文共用同一个图标控件（不是两套实现）', async () => {
+    const wrapper = mountItem(activity({ detail: LONG_TEXT }));
+    await flushPromises();
+
+    const toggle = wrapper.find('.agent-activity-item__reasoning-toggle');
+    expect(toggle.exists()).toBe(true);
+    expect(toggle.classes()).toContain('agent-activity-item__chat-reply-toggle');
+    expect(toggle.find('svg.agent-activity-item__collapse-icon').exists()).toBe(true);
   });
 
   it('短思考内容不出现展开按钮', async () => {
@@ -126,7 +149,9 @@ describe('AgentActivityItem 发言内容默认展开', () => {
     const block = wrapper.find('.agent-activity-item__chat-reply');
     expect(block.exists()).toBe(true);
     expect(block.classes()).not.toContain('agent-activity-item__chat-reply--collapsed');
-    expect(wrapper.find('.agent-activity-item__chat-reply-toggle').text()).toBe('收起');
+    const toggle = wrapper.find('.agent-activity-item__chat-reply-toggle');
+    expect(toggle.attributes('aria-label')).toBe('收起');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
   });
 
   it('send_chat_msg 长内容默认展开', () => {
@@ -141,7 +166,9 @@ describe('AgentActivityItem 发言内容默认展开', () => {
     const block = wrapper.find('.agent-activity-item__chat-reply');
     expect(block.exists()).toBe(true);
     expect(block.classes()).not.toContain('agent-activity-item__chat-reply--collapsed');
-    expect(wrapper.find('.agent-activity-item__chat-reply-toggle').text()).toBe('收起');
+    const toggle = wrapper.find('.agent-activity-item__chat-reply-toggle');
+    expect(toggle.attributes('aria-label')).toBe('收起');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
   });
 
   it('发言内容点「收起」后折叠，再点「展开」恢复', async () => {
@@ -153,9 +180,26 @@ describe('AgentActivityItem 发言内容默认展开', () => {
     await wrapper.find('.agent-activity-item__chat-reply-toggle').trigger('click');
     expect(wrapper.find('.agent-activity-item__chat-reply').classes())
       .toContain('agent-activity-item__chat-reply--collapsed');
+    const collapsedToggle = wrapper.find('.agent-activity-item__chat-reply-toggle');
+    expect(collapsedToggle.attributes('aria-label')).toBe('展开');
+    expect(collapsedToggle.attributes('aria-expanded')).toBe('false');
 
     await wrapper.find('.agent-activity-item__chat-reply-toggle').trigger('click');
     expect(wrapper.find('.agent-activity-item__chat-reply').classes())
       .not.toContain('agent-activity-item__chat-reply--collapsed');
+    expect(wrapper.find('.agent-activity-item__chat-reply-toggle').attributes('aria-label')).toBe('收起');
+  });
+
+  it('折叠控件长在正文块内部（折叠态不另起一行）', async () => {
+    const wrapper = mountItem(activity({
+      activity_type: 'chat_reply',
+      detail: LONG_TEXT,
+    }));
+
+    await wrapper.find('.agent-activity-item__chat-reply-toggle').trigger('click');
+    const block = wrapper.find('.agent-activity-item__chat-reply');
+    expect(block.classes()).toContain('agent-activity-item__chat-reply--collapsed');
+    // 控件是正文块的子节点（原来是与正文块并列的兄弟节点，独占一整行）
+    expect(block.find('.agent-activity-item__chat-reply-toggle').exists()).toBe(true);
   });
 });

@@ -4,24 +4,27 @@
     :class="{ 'agent-activity-item__chat-reply--collapsed': collapsed && collapsible }"
   >
     <MarkdownContent :content="content" />
+    <!-- #614 折叠控件放进正文块内：折叠态叠在正文右下角（不另起一整行），展开态右对齐跟在正文后 -->
+    <ActivityCollapseToggle
+      v-if="collapsible"
+      :collapsed="collapsed"
+      @toggle="emit('toggle')"
+    />
   </div>
-  <button
-    v-if="collapsible"
-    type="button"
-    class="agent-activity-item__chat-reply-toggle"
-    @click="emit('toggle')"
-  >{{ collapsed ? t('common.expand') : t('common.collapse') }}</button>
 </template>
 
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n';
 import MarkdownContent from '../../ui/MarkdownContent.vue';
+import ActivityCollapseToggle from './ActivityCollapseToggle.vue';
 
 /**
  * 发言/回复正文块（#213 从 AgentActivityItem 内联模板拆出）。
  * 两处用法（send_chat_msg 内容、chat_reply 正文）共用同一个折叠状态，
  * 因此折叠与否统一由父组件传入，子组件不持有状态（行为与拆分前一致）。
  * 样式由父组件 `:deep(.agent-activity-item__chat-reply*)` 穿透提供。
+ *
+ * #614：折叠控件从「正文块外的一整行文字按钮」改成块内右下角的箭头图标
+ * （`ActivityCollapseToggle`），折叠态不再额外占一行。
  */
 defineProps<{
   content: string;
@@ -34,6 +37,4 @@ defineProps<{
 const emit = defineEmits<{
   toggle: [];
 }>();
-
-const { t } = useI18n();
 </script>
