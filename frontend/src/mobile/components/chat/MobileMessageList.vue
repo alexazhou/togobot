@@ -113,7 +113,11 @@ const isEmpty = computed(
     && !props.hasHiddenPending,
 );
 
-/** 距底部多少像素内算「跟手状态」：这个范围内收到新消息才自动贴底。 */
+/**
+ * 距底部多少像素内算「贴底」。
+ * #610 起**不再**用来门控新消息的贴底（来新消息一律贴底）；现在给页面判断
+ * 「处理中标记出现/消失时要不要跟着贴底」用（#539，见 `MobileChatPage` 的 watch）。
+ */
 const NEAR_BOTTOM_PX = 96;
 /** 距顶部多少像素内触发「加载更早」。 */
 const NEAR_TOP_PX = 64;
@@ -163,7 +167,7 @@ let previousCount = 0;
 /**
  * 数据变化时决定「要不要跟着滚」：
  * - 首条变了且条数变多 ⇒ 上面插入了历史，**保住当前可视位置**（scrollHeight 差补进 scrollTop）；
- * - 否则条数变多且原本就在底部附近 ⇒ 贴底（新消息）。
+ * - 否则条数变多 ⇒ 末尾来了新消息，**一律贴底**（#610：用户正在翻历史也一样，与 PC `MessageStream` 同口径）。
  * 用 `flush: 'pre'`：回调跑在 DOM 更新之前，`scrollHeight` 还是旧值，才能算出插入了多少高度。
  */
 watch(
@@ -173,7 +177,6 @@ watch(
     const nextFirstKey = next.length > 0 ? messageKey(next[0]) : null;
     const grew = next.length > previousCount;
     const prepended = grew && previousFirstKey !== null && nextFirstKey !== previousFirstKey;
-    const wasNearBottom = isNearBottom();
     const beforeHeight = element?.scrollHeight ?? 0;
     const beforeTop = element?.scrollTop ?? 0;
 
@@ -188,9 +191,7 @@ watch(
       element.scrollTop = element.scrollHeight - beforeHeight + beforeTop;
       return;
     }
-    if (wasNearBottom) {
-      await scrollToBottom();
-    }
+    await scrollToBottom();
   },
   { flush: 'pre' },
 );

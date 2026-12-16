@@ -166,10 +166,11 @@ describe('mobile/components/chat/MobileMessageList', () => {
     expect(metrics.getScrollTop()).toBe(1220);
   });
 
-  it('用户在翻历史（远离底部）时，新消息不抢滚动位置', async () => {
+  it('#610 用户在翻历史（远离底部）时，新消息也自动滚到底', async () => {
     const wrapper = await mountList({ messages: [message({ db_id: 1 })] });
     const viewport = wrapper.find('.mx-stream').element as HTMLElement;
-    // 距底 600px：用户在读历史，不能被拽走。高度随已渲染条数增长。
+    // 距底 600px：本来在读历史；#610 起「房间来新消息」一律贴底（Operator 口径），
+    // 不再按 96px「跟手」阈值门控。高度随已渲染条数增长。
     const metrics = fakeScrollMetrics(viewport, {
       scrollHeight: () => 600 + 400 * viewport.querySelectorAll('.mx-msg').length,
       clientHeight: 400,
@@ -179,7 +180,9 @@ describe('mobile/components/chat/MobileMessageList', () => {
     await wrapper.setProps({ messages: [message({ db_id: 1 }), message({ db_id: 2, content: '新消息' })] });
     await flushPromises();
 
-    expect(metrics.getScrollTop()).toBe(0);
+    // 贴到新的底部（两条消息 → 1400）。
+    expect(metrics.scrollTo).toHaveBeenCalled();
+    expect(metrics.getScrollTop()).toBe(1400);
   });
 
   it('上面插入更早一页时保住可视位置（按新增高度把 scrollTop 往下补）', async () => {
