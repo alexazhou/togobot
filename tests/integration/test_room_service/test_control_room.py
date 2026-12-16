@@ -281,3 +281,95 @@ class TestGetOrCreateControlRoom(ServiceTestCase):
 
         # 清理：删除手动创建的 agent-agent 房间，避免干扰其他用例
         await gtRoomManager.delete_room(agent_agent_room.id)
+
+    # ------------------------------------------------------------------
+    # #608：新建控制房名 = agent 的 display name（i18n 解析），不用 name
+    # ------------------------------------------------------------------
+
+    async def _create_agent_for_control_room(self, name: str, i18n: dict | None = None) -> GtAgent:
+        alice = await gtAgentManager.get_agent(self.team_id, "alice")
+        await gtAgentManager.batch_save_agents(
+            self.team_id,
+            [
+                GtAgent(
+                    team_id=self.team_id,
+                    name=name,
+                    role_template_id=alice.role_template_id,
+                    i18n=i18n or {},
+                )
+            ],
+        )
+        agent = await gtAgentManager.get_agent(self.team_id, name)
+        assert agent is not None
+        return agent
+
+    async def test_new_control_room_name_uses_agent_display_name(self, monkeypatch):
+        """#608：新建控制房名取 `i18n.display_name`（当前语言），不取内部 `name`。
+
+        改前不满足：`get_or_create_control_room` 里取的是 `gt_agent.name` ⇒ 房间名 = "dave_i18n"。
+        """
+        monkeypatch.setattr("util.configUtil.get_language", lambda: "zh-CN")
+        agent = await self._create_agent_for_control_room(
+            "dave_i18n",
+            {"display_name": {"zh-CN": "数据分析师", "en": "Data Analyst"}},
+        )
+
+        room, created = await roomService.get_or_create_control_room(self.team_id, agent.id)
+        assert created is True
+
+        gt_room = await gtRoomManager.get_operator_control_room(self.team_id, agent.id)
+        assert gt_room is not None
+        assert gt_room.name == "数据分析师", f"控制房名应取 display_name：{gt_room.name!r}"
+        assert room.name == "数据分析师"
+
+    async def test_display_name_is_resolved_by_current_language(self, monkeypatch):
+        """i18n 解析跟着当前语言走（不是把 zh-CN 写死）：en 下得英文显示名。"""
+        monkeypatch.setattr("util.configUtil.get_language", lambda: "en")
+        agent = await self._create_agent_for_control_room(
+            "frank_en",
+            {"display_name": {"zh-CN": "产品经理", "en": "Product Manager"}},
+        )
+
+        room, created = await roomService.get_or_create_control_room(self.team_id, agent.id)
+        assert created is True
+
+        gt_room = await gtRoomManager.get_operator_control_room(self.team_id, agent.id)
+        assert gt_room is not None
+        assert gt_room.name == "Product Manager", f"应取当前语言(en)的显示名：{gt_room.name!r}"
+
+    async def test_control_room_name_falls_back_to_agent_name_without_display_name(self, monkeypatch):
+        """没有 `i18n.display_name` ⇒ 回退到 `name`（与 `GtAgent.display_name` 同语义）。"""
+        monkeypatch.setattr("util.configUtil.get_language", lambda: "zh-CN")
+        agent = await self._create_agent_for_control_room("erin_nodisp", None)
+
+        room, created = await roomService.get_or_create_control_room(self.team_id, agent.id)
+        assert created is True
+
+        gt_room = await gtRoomManager.get_operator_control_room(self.team_id, agent.id)
+        assert gt_room is not None
+        assert gt_room.name == "erin_nodisp", gt_room.name
+
+    async def test_existing_control_room_is_not_renamed(self, monkeypatch):
+        """#608 边界：已存在的控制房不改名、不回填 —— 只改「创建」这一条路径。"""
+        monkeypatch.setattr("util.configUtil.get_language", lambda: "zh-CN")
+        # 1) 先按老口径（无 display_name）建出控制房 → 房间名 = agent.name
+        agent = await self._create_agent_for_control_room("gina_legacy", None)
+        room, created = await roomService.get_or_create_control_room(self.team_id, agent.id)
+        assert created is True
+        gt_room = await gtRoomManager.get_operator_control_room(self.team_id, agent.id)
+        assert gt_room is not None
+        assert gt_room.name == "gina_legacy"
+
+        # 2) 事后给该 agent 补上 display_name
+        stored = await gtAgentManager.get_agent_by_id(agent.id)
+        assert stored is not None
+        stored.i18n = {"display_name": {"zh-CN": "合规专员", "en": "Compliance Officer"}}
+        await gtAgentManager.batch_save_agents(self.team_id, [stored])
+
+        # 3) 再取控制房：created=False，房间名原样不动（不改名、不回填）
+        room2, created2 = await roomService.get_or_create_control_room(self.team_id, agent.id)
+        assert created2 is False
+        assert room2.room_id == room.room_id
+        gt_room2 = await gtRoomManager.get_operator_control_room(self.team_id, agent.id)
+        assert gt_room2 is not None
+        assert gt_room2.name == "gina_legacy", f"已存在的控制房被改名了：{gt_room2.name!r}"
