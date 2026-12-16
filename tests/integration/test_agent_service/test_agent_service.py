@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from constants import AgentHistoryTag, DriverType, EmployStatus, MessageBusTopic, AgentStatus, ScheduleJobStatus, ScheduleJobType, SpecialAgent
+from exception import TogoException
 from dal.db import gtAgentManager, gtTeamManager, gtScheduleJobManager
 from model.dbModel.agentMessage import AgentMessage
 from model.dbModel.gtAgent import GtAgent
@@ -115,6 +116,96 @@ class TestAgentCreateAndQuery(_agentServiceCase):
         assert saved_by_name["bob"].employee_number == before_by_name["bob"].employee_number
         assert saved_by_name["alice"].model == "gpt-4o"
         assert saved_by_name["bob"].model == "gpt-4.1"
+
+    async def test_overwrite_rejects_duplicate_display_names_without_writing_db(self):
+        """#612：display name 同队唯一（真库）。
+
+        两个已有成员的 `i18n.display_name` 撞成同一个值 ⇒ 抛
+        `duplicate_agent_display_name`，且**库里逐列没变**（不是「先写后回滚」）：
+        拒绝发生在任何写入之前，所以这里断的是「事务根本没开」而不是靠回滚兜。
+        """
+        team = await gtTeamManager.get_team(TEAM)
+        assert team is not None
+        await gtTeamManager.set_team_enabled(team.id, False)
+
+        before = await gtAgentManager.get_team_all_agents(team.id)
+        before_by_name = {agent.name: agent for agent in before}
+        assert {"alice", "bob"}.issubset(before_by_name)
+        before_snapshot = {
+            agent.id: (agent.name, agent.employ_status, dict(agent.i18n or {}), agent.employee_number)
+            for agent in before
+        }
+
+        same_display_name = {"display_name": {"zh-CN": "张三"}}
+        payload = [
+            GtAgent(
+                id=before_by_name["alice"].id,
+                team_id=team.id,
+                name="alice",
+                role_template_id=before_by_name["alice"].role_template_id,
+                model="",
+                driver=DriverType.NATIVE,
+                i18n=same_display_name,
+            ),
+            GtAgent(
+                id=before_by_name["bob"].id,
+                team_id=team.id,
+                name="bob",
+                role_template_id=before_by_name["bob"].role_template_id,
+                model="",
+                driver=DriverType.NATIVE,
+                i18n=same_display_name,
+            ),
+        ]
+
+        with pytest.raises(TogoException) as excinfo:
+            await agentService.overwrite_team_agents(team.id, payload)
+
+        assert excinfo.value.error_code == "duplicate_agent_display_name"
+
+        after = await gtAgentManager.get_team_all_agents(team.id)
+        after_snapshot = {
+            agent.id: (agent.name, agent.employ_status, dict(agent.i18n or {}), agent.employee_number)
+            for agent in after
+        }
+        assert after_snapshot == before_snapshot
+
+    async def test_overwrite_rejects_display_name_matching_other_agents_name_fallback(self):
+        """#612 口径的「缺省回退」一半（真库）：一端用 i18n 显式值、另一端按 name 回退，撞了也要拒。"""
+        team = await gtTeamManager.get_team(TEAM)
+        assert team is not None
+        await gtTeamManager.set_team_enabled(team.id, False)
+
+        before = await gtAgentManager.get_team_all_agents(team.id)
+        before_by_name = {agent.name: agent for agent in before}
+        assert {"alice", "bob"}.issubset(before_by_name)
+
+        payload = [
+            GtAgent(
+                id=before_by_name["alice"].id,
+                team_id=team.id,
+                name="alice",
+                role_template_id=before_by_name["alice"].role_template_id,
+                model="",
+                driver=DriverType.NATIVE,
+                # 显式把 display_name 设成对端的 name（bob 没设 i18n ⇒ display_name = "bob"）
+                i18n={"display_name": {"zh-CN": "bob"}},
+            ),
+            GtAgent(
+                id=before_by_name["bob"].id,
+                team_id=team.id,
+                name="bob",
+                role_template_id=before_by_name["bob"].role_template_id,
+                model="",
+                driver=DriverType.NATIVE,
+                i18n={},
+            ),
+        ]
+
+        with pytest.raises(TogoException) as excinfo:
+            await agentService.overwrite_team_agents(team.id, payload)
+
+        assert excinfo.value.error_code == "duplicate_agent_display_name"
 
     async def test_get_agent_returns_on_board_agent_by_default(self):
         """get_agent 默认只返回在职 agent，即使存在同名的离职 agent。"""

@@ -324,7 +324,9 @@ def _patch_create_world(
     )
     monkeypatch.setattr(tools.gtAgentManager, "get_agent", AsyncMock(side_effect=[None, saved]))
     monkeypatch.setattr(tools.gtAgentManager, "get_agent_by_id", AsyncMock(return_value=saved))
-    monkeypatch.setattr(tools.gtAgentManager, "get_team_all_agents", AsyncMock(return_value=[saved]))
+    # #612：新建前会做 display name 同队查重 ⇒ 这个虚构世界里此刻还没有其它成员
+    # （落库后才回读，回读走 get_agent_by_id / get_agent，不走这里）。
+    monkeypatch.setattr(tools.gtAgentManager, "get_team_all_agents", AsyncMock(return_value=[]))
     monkeypatch.setattr(
         tools.gtRoleTemplateManager,
         "get_role_template_by_name",
