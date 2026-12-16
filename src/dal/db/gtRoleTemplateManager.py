@@ -72,7 +72,7 @@ async def save_role_template(template: GtRoleTemplate) -> GtRoleTemplate:
     """按对象保存 role template。
 
     - 有 id：按主键更新
-    - 无 id：按 name 执行 upsert
+    - 无 id：按 name 保存（同名已存在则更新它的 soul/type/i18n，不存在则新建）
     """
     if template.id is not None:
         await template.aio_save()
@@ -81,23 +81,42 @@ async def save_role_template(template: GtRoleTemplate) -> GtRoleTemplate:
             raise RuntimeError(f"role template update failed: {template.id}")
         return updated
 
-    await (
-        GtRoleTemplate.insert(
-            name=template.name,
-            soul=template.soul,
-            type=template.type,
-            i18n=template.i18n or {},
+    existing = await get_role_template_by_name(template.name)
+    if existing is not None:
+        # #595：同名已存在时必须走 UPDATE，不能走 `INSERT ... ON CONFLICT(name) DO UPDATE`。
+        # 本表 id 是 `INTEGER PRIMARY KEY AUTOINCREMENT`（assets/migrate/0001.sql）：SQLite 在
+        # 判定冲突**之前**就把下一个自增值取走了，冲突回滚后号不退回 —— 于是每次启动导入 preset
+        # （对已存在的 SYSTEM 模板逐个 upsert）都会让 `sqlite_sequence.role_templates.seq`
+        # 白涨一格。改成「先查后更新」后，重复导入不再消耗自增号。
+        await (
+            GtRoleTemplate.update(
+                soul=template.soul,
+                type=template.type,
+                i18n=template.i18n or {},
+            )
+            .where(GtRoleTemplate.name == template.name)
+            .aio_execute()
         )
-        .on_conflict(
-            conflict_target=[GtRoleTemplate.name],
-            update={
-                GtRoleTemplate.soul: template.soul,
-                GtRoleTemplate.type: template.type,
-                GtRoleTemplate.i18n: template.i18n or {},
-            },
+    else:
+        # 不存在才插入。仍保留 ON CONFLICT 兜底：并发下另一条连接可能刚好先插入同名行，
+        # 这时退化成更新（该罕见并发路径不在 #595 要修的「重复导入」范围内）。
+        await (
+            GtRoleTemplate.insert(
+                name=template.name,
+                soul=template.soul,
+                type=template.type,
+                i18n=template.i18n or {},
+            )
+            .on_conflict(
+                conflict_target=[GtRoleTemplate.name],
+                update={
+                    GtRoleTemplate.soul: template.soul,
+                    GtRoleTemplate.type: template.type,
+                    GtRoleTemplate.i18n: template.i18n or {},
+                },
+            )
+            .aio_execute()
         )
-        .aio_execute()
-    )
     created = await get_role_template_by_name(template.name)
     if created is None:
         raise RuntimeError(f"role template save failed: {template.name}")
