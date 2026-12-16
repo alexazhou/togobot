@@ -1991,6 +1991,42 @@ async def _upsert_agent(
         if role_template is None:
             return toolResult.failure(f"未找到角色模板: {normalized_role_template_name}", toolResult.NOT_FOUND)
 
+    # #612：display name 同队唯一（与 `overwrite_team_agents` 同一口径、同一函数）。
+    # 只有「本次写入可能改变 display name」时才查：新建、给了 name、或给了 i18n。
+    # 只改 model / allow_tools 这类 PATCH 与显示名无关，多查一次全量只会白涨一次
+    # 全表读。注意判据用**原始参数** `name`：`normalized_name` 在「按 id PATCH 且省略
+    # name」时已被回填成现值，用它会让「只改 model」也走查重。
+    # 这里只建一个**探针对象**算候选值，不先在 existing 上赋字段 —— 否则拒绝时
+    # 内存里那条（可能被 manager 缓存的）会留下脏值。探针用真 `GtAgent` 是为了
+    # 复用 `display_name` 属性本身，不另写一份 i18n 解析。
+    # 这里是单条 upsert，入参不是「最终在职集合」，所以要拿**同队其它成员**来比；
+    # 含离职行（不限在职）：部门树变更会把成员状态翻成 ON_BOARD
+    # （`overwrite_team_agent_employ_status`），只比在职的话两条离职行可以同名、
+    # 日后同时入组织树再撞。本路径对 name 本来就不允许同队重名（同名行存在即走
+    # 「更新已有」分支），对齐到这个口径不算额外收紧。
+    if existing is None or name is not None or i18n is not None:
+        from service.agentService.core import duplicate_agent_display_names
+        probe = GtAgent(
+            name=normalized_name if normalized_name is not None else existing.name,
+            i18n=i18n if i18n is not None else (existing.i18n if existing is not None else {}),
+        )
+        self_id = existing.id if existing is not None else None
+        display_peers = [
+            other
+            for other in await gtAgentManager.get_team_all_agents(team_id)
+            if other.id != self_id
+        ]
+        duplicate_display_names = duplicate_agent_display_names([probe, *display_peers])
+        if duplicate_display_names:
+            return {
+                "success": False,
+                "message": (
+                    f"成员显示名重复：{duplicate_display_names}。"
+                    "同一团队内成员的显示名（name 或 i18n.display_name）必须唯一。"
+                ),
+                "error_code": "duplicate_agent_display_name",
+            }
+
     old_name = existing.name if existing is not None else ""
     agent = existing or GtAgent(
         team_id=team_id,

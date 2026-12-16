@@ -644,6 +644,21 @@ def get_room_agents(room_id: int) -> List["Agent"]:
     return [_agents[aid] for aid in room.get_agent_ids() if aid in _agents]
 
 
+def duplicate_agent_display_names(agents: list[GtAgent]) -> list[str]:
+    """返回这批 Agent 中**重复出现**的 display name（升序去重）。
+
+    口径与 `GtAgent.display_name` 完全一致：直接读该属性，不在这里重写 i18n 解析 /
+    缺省回退逻辑 —— 校验标准必须等于真正会被写进库、被控制房命名读到的那份值，
+    否则「校验通过但建控制房仍撞名」。
+
+    #612：display name 同队唯一。背景是 #608 把新建控制房的房间名改成了
+    `display_name`，而房间名撞名会让 `create_room` 抛 `room_exists`；此前只有
+    agent 的 `name` 有唯一性校验，`display_name` 没有。
+    """
+    display_names = [agent.display_name for agent in agents]
+    return sorted({name for name in display_names if display_names.count(name) > 1})
+
+
 async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> list[GtAgent]:
     """全量覆盖成员列表：有 id 更新，无 id 创建，不在列表的设为离职状态。返回在职成员列表。"""
     team = await gtTeamManager.get_team_by_id(team_id)
@@ -666,6 +681,15 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
         raise TogoException(
             error_message=f"agent name 重复: {duplicate_names}",
             error_code="duplicate_agent_name",
+        )
+
+    # #612：display name 也必须在同队内唯一 —— 全量覆盖的入参就是最终在职集合，
+    # 所以只在这批 data 之间比。放在任何写入之前，撞名不落库。
+    duplicate_display_names = duplicate_agent_display_names(agents_data)
+    if duplicate_display_names:
+        raise TogoException(
+            error_message=f"agent display name 重复: {duplicate_display_names}",
+            error_code="duplicate_agent_display_name",
         )
 
     # 1. 转换为 GtAgent 对象列表（同时校验 ID，不产生任何写入）

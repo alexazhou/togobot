@@ -44,6 +44,8 @@ def _mock_dependencies(monkeypatch, tmp_path, agent: GtAgent, batch_save_agents)
     monkeypatch.setattr(core.gtTeamManager, "get_team_by_id", AsyncMock(return_value=team))
     monkeypatch.setattr(workspaceUtil.configUtil, "get_app_config", lambda: _app_config(tmp_path))
     monkeypatch.setattr(tools.gtAgentManager, "get_agent_by_id", AsyncMock(return_value=agent))
+    # #612：改名会触发 display name 同队查重 ⇒ 团队里只有这一个成员（自己不算撞名）。
+    monkeypatch.setattr(tools.gtAgentManager, "get_team_all_agents", AsyncMock(return_value=[agent]))
     monkeypatch.setattr(tools.gtAgentManager, "batch_save_agents", batch_save_agents)
     monkeypatch.setattr(core, "switch_agent_to_host", AsyncMock(return_value=True))
     monkeypatch.setattr(
