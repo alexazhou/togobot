@@ -294,20 +294,53 @@ onBeforeUnmount(() => {
         <MarkdownContent :content="item.message.content" />
       </div>
     </div>
+    <!--
+      #609：状态徽标 = 单色图标 + 悬停才出现的文字（Operator 2026-12-17 02:32 报：彩色 emoji 与侧边栏工具栏
+      那批单色图标不是一路；且「排队中」三个字不必常驻）。
+
+      图标用自绘的几何路径（`stroke: currentColor`），跟着主题/状态色走，不引入任何 emoji 与第三方图标字体：
+      - 排队中 → 沙漏轮廓；将尽快注入 → 闪电轮廓（原来的 ⚡ 也是彩色 emoji，同一槽位只统一一种画法）。
+      文字仍留在 DOM 里（`.pending-message-status__label`）：触屏无 hover 时它常驻可见，
+      有 hover 的设备上由 CSS 收成 1px 的读屏专用文本，改为 hover 时在提示里显示（见下方 tooltip 的 `__label`）。
+    -->
     <span
       ref="tooltipAnchorRef"
-      v-if="isImmediate"
-      class="pending-message-status pending-message-status--pending-immediate"
+      class="pending-message-status"
+      :class="isImmediate ? 'pending-message-status--pending-immediate' : 'pending-message-status--queued'"
       @mouseenter="showTooltip"
       @mouseleave="hideTooltip"
-    >⚡ {{ statusLabel }}</span>
-    <span
-      v-else
-      ref="tooltipAnchorRef"
-      class="pending-message-status pending-message-status--queued"
-      @mouseenter="showTooltip"
-      @mouseleave="hideTooltip"
-    >⏳ {{ statusLabel }}</span>
+    >
+      <svg class="pending-message-status__icon" viewBox="0 0 16 16" aria-hidden="true">
+        <template v-if="isImmediate">
+          <path
+            d="M9.1 1.9 4.3 8.6h3.4l-.9 5.6 4.9-6.9H8.1z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.25"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </template>
+        <template v-else>
+          <path
+            d="M3.4 2.6h9.2M3.4 13.4h9.2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.25"
+            stroke-linecap="round"
+          />
+          <path
+            d="M4.9 2.6c0 2.8 2.5 3.5 2.5 5.4s-2.5 2.6-2.5 5.4M11.1 2.6c0 2.8-2.5 3.5-2.5 5.4s2.5 2.6 2.5 5.4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.25"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </template>
+      </svg>
+      <span class="pending-message-status__label">{{ statusLabel }}</span>
+    </span>
     <button
       v-if="showEscalate"
       type="button"
@@ -321,10 +354,12 @@ onBeforeUnmount(() => {
     <!--
       tooltip 挂到 body 上：待读浮层的列表是滚动容器，画在卡片内部的提示会被
       overflow 裁掉（实测第一条只剩 7px 可见）。fixed 定位不受任何祖先裁剪。
+      #609 起提示是两行：第一行是状态短标签（排队中 / 将尽快注入，即 hover 才出现的文字），第二行是原说明文案。
     -->
     <Teleport to="body">
       <span v-if="tooltipVisible" class="pending-message-tooltip" :style="tooltipStyle">
-        {{ statusTooltip }}
+        <span class="pending-message-tooltip__label">{{ statusLabel }}</span>
+        <span class="pending-message-tooltip__tip">{{ statusTooltip }}</span>
       </span>
     </Teleport>
   </div>
@@ -405,14 +440,43 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   flex-shrink: 0;
   min-height: 20px;
-  padding: 0 7px;
+  min-width: 20px;
+  padding: 0 6px;
   border-radius: 999px;
   font-size: 0.7rem;
   font-weight: 600;
   letter-spacing: 0.01em;
   white-space: nowrap;
+}
+
+/* #609：单色图标跟徽标的文字色走（排队中=次要文字色，将尽快注入=琥珀色），不再有彩色 emoji。 */
+.pending-message-status__icon {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  display: block;
+}
+
+/*
+ * #609：有 hover 的设备上，状态文字不常驻在徽标里（收成 1px 的读屏专用文本，仍可被辅助技术读到），
+ * 改为 hover 时在提示里显示（`.pending-message-tooltip__label`）。
+ * 触屏 / 无 hover 设备上没有「hover」这回事 ⇒ 文字照旧常驻，否则状态就看不见了。
+ */
+@media (hover: hover) and (pointer: fine) {
+  .pending-message-status__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .pending-message-status--queued {
@@ -432,6 +496,9 @@ onBeforeUnmount(() => {
 .pending-message-tooltip {
   position: fixed;
   z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   padding: 8px 10px;
   border-radius: 10px;
   background: var(--surface-overlay);
@@ -446,6 +513,17 @@ onBeforeUnmount(() => {
   width: max-content;
   max-width: min(320px, calc(100vw - 48px));
   pointer-events: none;
+}
+
+/* #609：提示第一行是状态短标签（hover 才出现的「排队中 / 将尽快注入」），第二行是原说明文案。 */
+.pending-message-tooltip__label {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.pending-message-tooltip__tip {
+  color: var(--text-secondary);
+  font-weight: 500;
 }
 
 .pending-message-action {

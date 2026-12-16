@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import PendingMessageBar from '../PendingMessageBar.vue';
@@ -264,7 +265,8 @@ describe('PendingMessageBar 徽标 tooltip 不被浮层裁剪（回归 P1）', (
     // 关键：fixed 定位 + 不在滚动容器内 → 不会被 .pending-message-dock__list 的
     // overflow-y:auto 裁掉（原先 ::after 方案在真渲染里只剩 7px 可见）
     expect(tooltip!.style.position).toBe('fixed');
-    // tooltip 里放的是「说明」文案（queuedMessageTip），不是徽标上的短标签
+    // tooltip 里放的是「说明」文案（queuedMessageTip）。#609 起它上面还多一行状态短标签
+    // （`.pending-message-tooltip__label`，见本文件末尾的 #609 那组用例）。
     expect(tooltip!.textContent).toContain('将在 Agent 结束当前行动后发送');
     expect(wrapper.find('.pending-message-bar').element.contains(tooltip)).toBe(false);
 
@@ -409,22 +411,36 @@ describe('PendingMessageBar tooltip 在滚动 / 卸载时的边界（P1-1 新机
 });
 
 describe('PendingMessageBar 徽标与操作', () => {
-  it('排队消息显示 ⏳ 与「排队中」', async () => {
+  it('排队消息：单色沙漏图标（无彩色 emoji）+ 文字「排队中」仍在 DOM 里（悬停读屏两用）', async () => {
     const wrapper = mountBar({ item: createItem({ status: 'queued' }) });
     await flushPromises();
 
     const badge = wrapper.find('.pending-message-status');
-    expect(badge.text()).toContain('排队中');
     expect(badge.classes()).toContain('pending-message-status--queued');
+
+    // #609：图标是 currentColor 的 SVG（跟徽标文字色走），不再是 ⏳ 彩色 emoji
+    const icon = badge.find('.pending-message-status__icon');
+    expect(icon.exists()).toBe(true);
+    expect(icon.element.tagName.toLowerCase()).toBe('svg');
+    const strokes = icon.findAll('path').map((p) => p.attributes('stroke'));
+    expect(strokes.length).toBeGreaterThan(0);
+    expect(strokes.every((value) => value === 'currentColor')).toBe(true);
+
+    // 徽标里任何位置都不该再出现 emoji（文字标签本身仍保留「排队中」，手机端无 hover 时靠它）
+    expect(badge.text()).toContain('排队中');
+    expect(badge.text()).not.toContain('⏳');
+    expect(badge.find('.pending-message-status__label').text()).toBe('排队中');
   });
 
-  it('加急消息显示 ⚡ 与「将尽快注入」，且不显示「立即引导」', async () => {
+  it('加急消息：单色闪电图标（无 ⚡ 彩色 emoji）+「将尽快注入」，且不显示「立即引导」', async () => {
     const wrapper = mountBar({ item: createItem({ status: 'pending-immediate' }) });
     await flushPromises();
 
     const badge = wrapper.find('.pending-message-status');
-    expect(badge.text()).toContain('将尽快注入');
     expect(badge.classes()).toContain('pending-message-status--pending-immediate');
+    expect(badge.find('.pending-message-status__icon').exists()).toBe(true);
+    expect(badge.find('.pending-message-status__label').text()).toBe('将尽快注入');
+    expect(badge.text()).not.toContain('⚡');
     expect(wrapper.find('.pending-message-action').exists()).toBe(false);
   });
 
@@ -466,5 +482,66 @@ describe('PendingMessageBar 徽标与操作', () => {
 
     expect(wrapper.emitted('clickSender')).toHaveLength(1);
     expect(wrapper.emitted('toggle')).toBeUndefined();
+  });
+});
+
+/**
+ * #609：徽标里的「文字（排队中 / 将尽快注入）」改成 **hover 才显示**。
+ *
+ * 口径（两条一起才成立，缺一条都可能是假绿）：
+ *   ① 有 hover 的设备：徽标里只留单色图标；文字在 hover 时出现的提示里（第一行 `__label`）。
+ *      文字标签仍在 DOM 里但不占位（CSS 收成 1px 读屏专用文本），所以读屏 / 断言仍拿得到。
+ *   ② 触屏 / 无 hover 设备：文字照旧常驻（`@media (hover: hover) and (pointer: fine)` 之外的默认态），
+ *      否则手机上「排队中」三个字就永远看不见了。
+ */
+describe('PendingMessageBar #609 徽标文字 hover 才显示', () => {
+  /**
+   * 静态样式判据（理由同 chatComposerWechat.test.ts）：happy-dom 不跑媒体查询与级联，
+   * 「在什么设备上常驻、什么设备上收起」只能从 `<style>` 原文核。真机像素取证件交付说明。
+   */
+  function styleBlock(): string {
+    const raw = readFileSync('src/components/chat/pending/PendingMessageBar.vue', 'utf8');
+    const matched = raw.match(/<style[^>]*>([\s\S]*?)<\/style>/);
+    return matched ? matched[1].replace(/\/\*[\s\S]*?\*\//g, '') : '';
+  }
+
+  it('只对有 hover 的设备收起标签（@media (hover: hover) and (pointer: fine) 内是读屏专用 1px 文本）', () => {
+    const css = styleBlock();
+    const media = /@media \(hover: hover\) and \(pointer: fine\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+
+    expect(media).toContain('.pending-message-status__label');
+    expect(media).toContain('width: 1px');
+    expect(media).toContain('clip-path: inset(50%)');
+    // 默认态（触屏 / 无 hover）**不能**有 display:none 之类把文字彻底抹掉的规则
+    const outside = css.replace(media, '');
+    expect(outside).not.toMatch(/\.pending-message-status__label\s*\{[^}]*display:\s*none/);
+  });
+
+  it('hover 徽标时，提示第一行是短标签「排队中」，第二行是原来的说明文案', async () => {
+    const wrapper = mountBar({ item: createItem({ status: 'queued' }) });
+    await flushPromises();
+
+    await wrapper.find('.pending-message-status').trigger('mouseenter');
+
+    const tooltip = document.body.querySelector('.pending-message-tooltip') as HTMLElement | null;
+    expect(tooltip).not.toBeNull();
+    const label = tooltip!.querySelector('.pending-message-tooltip__label');
+    const tip = tooltip!.querySelector('.pending-message-tooltip__tip');
+    expect(label?.textContent).toBe('排队中');
+    expect(tip?.textContent).toContain('将在 Agent 结束当前行动后发送');
+
+    await wrapper.find('.pending-message-status').trigger('mouseleave');
+  });
+
+  it('加急态 hover 时提示第一行是「将尽快注入」', async () => {
+    const wrapper = mountBar({ item: createItem({ status: 'pending-immediate' }) });
+    await flushPromises();
+
+    await wrapper.find('.pending-message-status').trigger('mouseenter');
+
+    const tooltip = document.body.querySelector('.pending-message-tooltip') as HTMLElement | null;
+    expect(tooltip?.querySelector('.pending-message-tooltip__label')?.textContent).toBe('将尽快注入');
+
+    await wrapper.find('.pending-message-status').trigger('mouseleave');
   });
 });
