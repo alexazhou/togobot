@@ -1,10 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import {
-  filterOnboardAgents,
-  useShowAgentChatsPreference,
-} from '../../composables/useRoomListFilter';
+import { useShowAgentChatsPreference } from '../../composables/useRoomListFilter';
 import { useTeamAgents, useTeamRooms } from '../../realtime/selectors';
 import ConsoleRoomListPanel from './ConsoleRoomListPanel.vue';
 
@@ -32,30 +29,24 @@ const {
   toggleAgentChats,
 } = useShowAgentChatsPreference(rooms);
 
-const visibleAgents = computed(() => filterOnboardAgents(agents.value));
-
-const activeAgentCount = computed(() =>
-  visibleAgents.value.filter((agent) => agent.status === 'active').length,
-);
-
-const failedAgentCount = computed(() =>
-  visibleAgents.value.filter((agent) => agent.status === 'failed').length,
-);
-
 const createDisabled = computed(() => props.loading || !agents.value.length);
 
-const agentChatToggleTitle = computed(() => {
-  const base = showAgentChats.value
+/**
+ * #594：这个按钮只表达「会话筛选」，**不带任何成员状态**。
+ *
+ * 原先按钮右上角挂了团队级状态点（`active > 0` 绿点，`v-else-if failed > 0` 红点），title 里也拼了
+ * `console.activeAgentsCount` / `console.failedAgentsCount`。三处问题：
+ *   ① 语义错位 —— 按钮做的是「显示 / 隐藏 Agent 间对话」，与成员状态没有关系；
+ *   ② 作为失败提示不可靠 —— active 优先，只要有成员在跑红点就永远出不来（失败被盖掉）；
+ *   ③ 信息重复 —— 「运行中」在顶栏「N 名成员运行中」胶囊（含名单气泡，PC 与手机端都有）里已有正规位置，
+ *      失败在成员级也有（私聊条目头像旁 `.room-avatar-status`，#568 起还让失败房上浮）。
+ * 所以团队级汇总**不在这里留**（也不另造一处）：按钮只说筛选，title 保留筛选说明 + 已隐藏条数。
+ */
+const agentChatToggleTitle = computed(() => (
+  showAgentChats.value
     ? t('console.hideAgentChats')
-    : t('console.showAgentChats', { count: hiddenAgentChatCount.value });
-  if (activeAgentCount.value > 0) {
-    return `${base} · ${t('console.activeAgentsCount', { count: activeAgentCount.value })}`;
-  }
-  if (failedAgentCount.value > 0) {
-    return `${base} · ${t('console.failedAgentsCount', { count: failedAgentCount.value })}`;
-  }
-  return base;
-});
+    : t('console.showAgentChats', { count: hiddenAgentChatCount.value })
+));
 </script>
 
 <template>
@@ -108,14 +99,6 @@ const agentChatToggleTitle = computed(() => {
               <path class="agent-chat-slash" d="M5 21 19 3" fill="none" stroke-linecap="round" />
             </template>
           </svg>
-          <span
-            v-if="activeAgentCount > 0"
-            class="contacts-status-dot status-active"
-          ></span>
-          <span
-            v-else-if="failedAgentCount > 0"
-            class="contacts-status-dot status-failed"
-          ></span>
         </button>
 
         <button
@@ -285,37 +268,6 @@ const agentChatToggleTitle = computed(() => {
 .agent-chat-filter-button svg {
   width: 15px;
   height: 15px;
-}
-
-.contacts-status-dot {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  border: 1px solid var(--surface-panel);
-}
-
-.contacts-status-dot.status-active {
-  background: var(--state-success);
-  animation: contacts-dot-pulse 1.6s ease-in-out infinite;
-}
-
-.contacts-status-dot.status-failed {
-  background: var(--state-danger, #ef4444);
-}
-
-@keyframes contacts-dot-pulse {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.55;
-    transform: scale(0.85);
-  }
 }
 
 .room-add-button {

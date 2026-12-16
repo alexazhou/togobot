@@ -479,8 +479,6 @@
     "searchAgentsPlaceholder": "搜索团队成员",
     "noMatchingRooms": "没有匹配的聊天室。",
     "noMatchingAgents": "没有匹配的团队成员。",
-    "activeAgentsCount": "{count} 名成员运行中",
-    "failedAgentsCount": "{count} 名成员状态异常",
     "showAgentChats": "显示 Agent 间对话（已隐藏 {count} 个）",
     "hideAgentChats": "隐藏 Agent 间对话"
   },
