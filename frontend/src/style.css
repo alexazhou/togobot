@@ -52,36 +52,6 @@ html.bp-console-mobile body {
   min-height: 100dvh;
 }
 
-/*
- * Vue scoped CSS 编译 :global(html.bp-*) 选择器时会丢失后代选择器，
- * 导致子元素的 width/height 等属性直接作用在 <html> 上。
- * 以下规则用更高优先级 (html.html = 0-0-2) 覆盖这些错误的 width 值，
- * 强制 html 和 body 始终保持全宽。
- */
-html.html,
-html.bp-layout-narrow,
-html.bp-console-mobile,
-html.bp-console-short,
-html.bp-compact {
-  width: 100% !important;
-}
-
-html.html body,
-html.bp-layout-narrow body,
-html.bp-console-mobile body,
-html.bp-console-short body,
-html.bp-compact body {
-  width: 100% !important;
-}
-
-html.html #app,
-html.bp-layout-narrow #app,
-html.bp-console-mobile #app,
-html.bp-console-short #app,
-html.bp-compact #app {
-  width: 100% !important;
-}
-
 button,
 textarea {
   font: inherit;
