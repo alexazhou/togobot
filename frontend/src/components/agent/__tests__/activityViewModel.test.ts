@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { META_KEYS, buildActivityView, type Translate } from '../activity/activityViewModel';
+import {
+  META_KEYS,
+  buildActivityView,
+  flattenToolResult,
+  isToolResultCollapsible,
+  type Translate,
+} from '../activity/activityViewModel';
 import type { AgentActivity } from '../../../types';
 
 // #213 ③ S-2② 判据：view-model 对 9 种 Activity 类型的字段映射逐项单测。
@@ -263,8 +269,8 @@ describe('#376 模块 3：工具结果预览（正文优先 / message 不遮蔽�
     const v = toolView('console', { success: true, message: '共 2 个任务', tasks });
 
     expect(v.toolResult.startsWith('共 2 个任务\n')).toBe(true);
-    expect(v.toolResult).toContain('"title": "甲"');
-    expect(v.toolResult).toContain('"title": "乙"');
+    expect(v.toolResult).toContain('tasks[0].title: 甲');
+    expect(v.toolResult).toContain('tasks[1].title: 乙');
   });
 
   it('`rm --dry-run`：`would_delete` 属于业务数据，必须显示', () => {
@@ -276,10 +282,11 @@ describe('#376 模块 3：工具结果预览（正文优先 / message 不遮蔽�
     });
 
     expect(v.toolResult.startsWith('将删除 1 个成员')).toBe(true);
-    expect(v.toolResult).toContain('"would_delete"');
+    expect(v.toolResult).toContain('would_delete[0].id: 7');
     expect(v.toolResult).toContain('togo2_dev');
     // `dry_run` 是元信息：卡片正文里不重复出现它自己
-    expect(v.toolResult).not.toContain('"dry_run"');
+    // （md 正文里本来就带「dry_run」这个词，所以判的是键形态 `dry_run:`。）
+    expect(v.toolResult).not.toContain('dry_run:');
   });
 
   it('纯 message 回执（无业务数据）保持原样：不多出 JSON 尾巴', () => {
@@ -300,11 +307,14 @@ describe('#376 模块 3：工具结果预览（正文优先 / message 不遮蔽�
     expect(v.toolResult).toBe('正文');
   });
 
-  it('只有业务数据、没有 message 时仍整体 JSON 化（原行为不回退）', () => {
+  it('只有业务数据、没有 message 时同样展平（不再是 pretty JSON）', () => {
     const v = toolView('console', { success: true, count: 3, total: 9 });
 
-    expect(v.toolResult).toContain('"count": 3');
-    expect(v.toolResult).toContain('"total": 9');
+    expect(v.toolResult).toContain('count: 3');
+    expect(v.toolResult).toContain('total: 9');
+    // 展平的两个可观察特征：没有括号、没有引号
+    expect(v.toolResult).not.toContain('{');
+    expect(v.toolResult).not.toContain('"');
   });
 });
 
@@ -337,5 +347,188 @@ describe('#376 模块 3：META_KEYS 键集（契约）', () => {
     for (const key of ['tasks', 'would_delete', 'deleted', 'count', 'total']) {
       expect(META_KEYS.has(key), `${key} 不该算元信息`).toBe(false);
     }
+  });
+});
+
+// #615：JSON 工具结果展平成「每行一个叶子」的可读文本。
+//
+// 治的失效形态（Operator 2026-12-17 截图）：手机端活动卡片里 `get_agent_info` 的结果
+// 只剩 `{` / `"agents": [` / `{` / `"departments": [` / `{…`——2000 字符预览预算被
+// pretty JSON 的缩进、引号、独立成行的括号吃光，结果块上的 5 行裁切里一行真字段都没有。
+describe('#615 JSON 工具结果展平为可读文本', () => {
+  function toolView(toolName: string, toolResult: unknown) {
+    return view({
+      activity_type: 'tool_call',
+      detail: toolName,
+      metadata: { tool_name: toolName, tool_result: toolResult },
+    });
+  }
+
+  // 后端 `get_agent_info`（tools.py L1353-1365）实际返回的形状：列表模式没有 message，
+  // 走的是 `resolveRawToolResult` 的「无 message」分支——正是截图里那条路径。
+  const AGENT_LIST = {
+    success: true,
+    agents: [
+      {
+        id: 29,
+        name: 'xiao_ming',
+        display_name: '小明',
+        status: 'ON_BOARD',
+        departments: [{ name: '总部 / 体验部', position: 'member' }],
+      },
+      {
+        id: 27,
+        name: 'xiao_mei',
+        display_name: '小美',
+        status: 'BUSY',
+        departments: null,
+      },
+    ],
+  };
+
+  it('get_agent_info：逐行「路径: 值」，键序与后端 JSON 一致', () => {
+    const v = toolView('get_agent_info', AGENT_LIST);
+
+    expect(v.toolResult.split('\n')).toEqual([
+      'success: true',
+      'agents[0].id: 29',
+      'agents[0].name: xiao_ming',
+      'agents[0].display_name: 小明',
+      'agents[0].status: ON_BOARD',
+      'agents[0].departments[0].name: 总部 / 体验部',
+      'agents[0].departments[0].position: member',
+      'agents[1].id: 27',
+      'agents[1].name: xiao_mei',
+      'agents[1].display_name: 小美',
+      'agents[1].status: BUSY',
+      'agents[1].departments: null',
+    ]);
+    // 括号与引号不占篇幅
+    expect(v.toolResult).not.toContain('{');
+    expect(v.toolResult).not.toContain('"');
+  });
+
+  it('判据有鉴别力：同一夹具走旧 pretty JSON 时，前 5 行（卡片可见区）一个值都没有', () => {
+    const fixture = AGENT_LIST;
+    const prettyHead = JSON.stringify(fixture, null, 2).split('\n').slice(0, 5).join('\n');
+    expect(prettyHead).not.toContain('小明');
+    expect(prettyHead).not.toContain('xiao_ming');
+
+    const v = toolView('get_agent_info', fixture);
+    const flatHead = v.toolResult.split('\n').slice(0, 5).join('\n');
+    expect(flatHead).toContain('agents[0].display_name: 小明');
+  });
+
+  it('同样内容展平后：行数减半、字节更少、没有独占一行的括号（5 行裁切线内全是字段）', () => {
+    const fixture = {
+      success: true,
+      agents: Array.from({ length: 10 }, (_, i) => ({
+        id: 100 + i,
+        name: `agent_${i}`,
+        display_name: `成员${i}`,
+        status: 'ON_BOARD',
+        departments: [],
+      })),
+    };
+
+    const flat = flattenToolResult(fixture, t);
+    const pretty = JSON.stringify(fixture, null, 2);
+
+    // 行数（卡片真正稀缺的资源：结果块只露 5 行）≈ 减半
+    expect(flat.split('\n').length).toBeLessThan(pretty.split('\n').length);
+    // 字节也省下来（省下的额度就是后面多露出来的字段）
+    expect(flat.length).toBeLessThan(pretty.length);
+    // 展平后每行都是「字段名: 值」；pretty 里有独占一行的括号
+    expect(flat.split('\n').every((line) => line.includes(': '))).toBe(true);
+    expect(pretty.split('\n').filter((line) => !line.includes(':')).length).toBeGreaterThanOrEqual(4);
+
+    // 5 行裁切线以内能看到的字段数：展平 5 个 / pretty 2 个
+    // （`{`、`"agents": [`、`    {` 这 3 行是容器开括号，不含值）
+    const withValue = (text: string) =>
+      text.split('\n').slice(0, 5).filter((line) => {
+        const trimmed = line.trim().replace(/,$/, '');
+        if (!trimmed.includes(': ')) {
+          return false;
+        }
+        // 行尾是 `{` / `[` ⇒ 这行只是容器开头，值在下面的行里
+        return !trimmed.endsWith('{') && !trimmed.endsWith('[');
+      }).length;
+    expect(withValue(flat)).toBe(5);
+    expect(withValue(pretty)).toBe(2);
+
+    // 空数组也占一行（"字段是空" ≠ "字段没返回"）
+    expect(flat).toContain('agents[0].departments: []');
+  });
+
+  it('空对象 / 空数组不静默消失', () => {
+    const v = toolView('console', { success: true, agents: [], meta: {} });
+
+    expect(v.toolResult.split('\n')).toEqual(['success: true', 'agents: []', 'meta: {}']);
+  });
+
+  it('值里的换行转义成 \\n，保住「一个叶子一行」', () => {
+    const v = toolView('console', { success: true, message: '摘要', rows: [{ note: '第一行\n第二行' }] });
+
+    expect(v.toolResult.split('\n')).toEqual(['摘要', 'rows[0].note: 第一行\\n第二行']);
+  });
+
+  it('字符串值不加引号、空串写 ""（不能看着像漏了值）', () => {
+    const v = toolView('console', { success: true, message: '摘要', name: '甲', empty: '' });
+
+    expect(v.toolResult).toContain('name: 甲');
+    expect(v.toolResult).toContain('empty: ""');
+  });
+
+  it('超过最大层数的容器明写省略，不静默丢', () => {
+    let deep: Record<string, unknown> = { leaf: '底' };
+    for (let i = 0; i < 8; i += 1) {
+      deep = { [`lv${8 - i}`]: deep };
+    }
+    const text = flattenToolResult(deep, t);
+
+    // 假 t 回显 key ⇒ 断言就是「省略提示确实输出到了文本里」
+    expect(text).toContain('agent.toolResultTooDeep');
+    expect(text).not.toContain('底');
+  });
+
+  it('循环引用判死并输出标记，不抛错、不栈溢出', () => {
+    const node: Record<string, unknown> = { name: '甲' };
+    node.self = node;
+    const text = flattenToolResult(node, t);
+
+    expect(text).toContain('name: 甲');
+    expect(text).toContain('self: agent.toolResultCircular');
+  });
+
+  it('同一对象被两处引用（不是环）不误判成循环引用', () => {
+    const shared = { id: 1 };
+    const text = flattenToolResult({ a: shared, b: shared }, t);
+
+    expect(text).toBe('a.id: 1\nb.id: 1');
+  });
+
+  it('超长结果仍由 truncatePreview 收口，截断提示不丢', () => {
+    const long = {
+      success: true,
+      agents: Array.from({ length: 200 }, (_, i) => ({
+        id: i,
+        display_name: `成员${i}`,
+      })),
+    };
+    const v = toolView('get_agent_info', long);
+
+    expect(v.toolResult.length).toBeLessThan(2_100);
+    expect(v.toolResult).toContain('已截断，共');
+    // 截断提示里的总数是全量展平后的长度，不是被裁过的子集
+    const full = flattenToolResult(long, t);
+    expect(v.toolResult).toContain(`共 ${full.length} 字符`);
+  });
+
+  it('结果块 5 行裁切：超过阈值才需要「展开」入口', () => {
+    expect(isToolResultCollapsible('')).toBe(false);
+    expect(isToolResultCollapsible('1\n2\n3\n4\n5')).toBe(false);
+    expect(isToolResultCollapsible('1\n2\n3\n4\n5\n6')).toBe(true);
+    expect(isToolResultCollapsible('字'.repeat(120))).toBe(false);
+    expect(isToolResultCollapsible('字'.repeat(121))).toBe(true);
   });
 });

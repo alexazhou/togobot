@@ -11,6 +11,7 @@ import ActivityReceivedMessages from './activity/ActivityReceivedMessages.vue';
 import ActivityToolResult from './activity/ActivityToolResult.vue';
 import {
   buildActivityView,
+  isToolResultCollapsible,
   resolveTaskRoomNameFromRooms,
   type Translate,
 } from './activity/activityViewModel';
@@ -27,6 +28,9 @@ const chatReplyCollapsed = ref(false);
 const reasoningCollapsed = ref(true);
 const reasoningBodyRef = ref<HTMLElement | null>(null);
 const reasoningOverflows = ref(false);
+// #615：工具结果块默认只露 5 行（父组件 `:deep()` 的 line-clamp 不动 —— 那是既有版式），
+// 被裁掉时给「展开」入口，否则展平后的字段永远只能看到前 5 个。
+const toolResultCollapsed = ref(true);
 
 /**
  * 判断思考内容是否确实被三行裁掉了（决定要不要给「展开」按钮）。
@@ -77,6 +81,21 @@ const activityView = computed(() => buildActivityView({
   resolveTaskRoomName: (teamId, taskRoomId) =>
     resolveTaskRoomNameFromRooms(getTeamRooms(teamId), taskRoomId),
 }));
+
+/**
+ * #615：结果块要不要给「展开 / 收起」按钮。
+ *
+ * 条件必须与模板里 `ActivityToolResult` 的 `v-else-if` 对齐：bash 结果走
+ * `ActivityBashResult`（不认这个开关），给它挂按钮就是点不动的死按钮。
+ * 图片结果走 `ActivityImageResult`，此时 `toolResult` 是空串，天然为 false。
+ */
+const toolResultCollapsible = computed(() => {
+  const view = activityView.value;
+  if (view.executeBashResult || !view.expandedToolResult) {
+    return false;
+  }
+  return isToolResultCollapsible(view.toolResult);
+});
 </script>
 
 <template>
@@ -223,7 +242,14 @@ const activityView = computed(() => buildActivityView({
       v-else-if="activityView.expandedToolResult || activityView.image"
       :content="activityView.toolResult"
       :image="activityView.image"
+      :expanded="!toolResultCollapsed"
     />
+    <button
+      v-if="toolResultCollapsible"
+      type="button"
+      class="agent-activity-item__tool-result-toggle"
+      @click="toolResultCollapsed = !toolResultCollapsed"
+    >{{ toolResultCollapsed ? t('common.expand') : t('common.collapse') }}</button>
     <ActivityReceivedMessages
       v-if="activityView.showReceivedMessages"
       :messages="activityView.receivedMessages"
@@ -707,6 +733,32 @@ const activityView = computed(() => buildActivityView({
 :deep(.agent-activity-item__tool-result--description) {
   display: block;
   -webkit-line-clamp: unset;
+}
+
+/* #615：展开态解除 5 行裁剪。默认态（无修饰类）与改动前完全一致，
+   bash 的 stdout/stderr 仍沿用基类的 5 行裁剪，不受影响。 */
+:deep(.agent-activity-item__tool-result--expanded) {
+  display: block;
+  -webkit-line-clamp: unset;
+}
+
+/* 「展开 / 收起」按钮：版式与思考内容的展开按钮同族（正文左缩进 22px、
+   accent 色、无边框），类名独立——不复用 `.chat-reply-toggle`，
+   免得活动项的「逐 selector 命中计数」判据被这条新增按钮带偏。 */
+.agent-activity-item__tool-result-toggle {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 0.72rem;
+  cursor: pointer;
+  padding: 0 0 0 22px;
+  line-height: 1.4;
+  justify-self: start;
+  text-align: left;
+}
+
+.agent-activity-item__tool-result-toggle:hover {
+  text-decoration: underline;
 }
 
 :deep(.agent-activity-item__tool-result--code) {

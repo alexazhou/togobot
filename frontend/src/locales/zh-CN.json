@@ -297,6 +297,8 @@
       "LOW": "低优先级"
     },
     "parseFailed": "解析失败",
+    "toolResultTooDeep": "…（层级过深，已省略）",
+    "toolResultCircular": "…（循环引用）",
     "sendToRoomPrefix": "房间【{room}】",
     "startChatTarget": "→ {agent}",
     "finishActionRoomLabel": "房间【{room}】",

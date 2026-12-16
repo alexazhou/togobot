@@ -297,6 +297,8 @@
       "LOW": "Low"
     },
     "parseFailed": "Parse Failed",
+    "toolResultTooDeep": "… (nesting too deep, omitted)",
+    "toolResultCircular": "… (circular reference)",
     "sendToRoomPrefix": "Room [{room}]",
     "startChatTarget": "→ {agent}",
     "finishActionRoomLabel": "Room [{room}]",
