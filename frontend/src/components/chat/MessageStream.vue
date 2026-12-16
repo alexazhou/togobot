@@ -12,6 +12,7 @@ import { createResizeObserver, useResizeObserver } from '../../composables/useRe
 import PendingMessageDock from './pending/PendingMessageDock.vue';
 import { buildPendingKey } from './pending/types';
 import type { PendingMessageItem } from './pending/types';
+import { resolveMessageTailKey } from './messageTail';
 import {
   isUnreadPrivateMessage as isUnreadByReadCursor,
   resolveMessageStatus as resolveMessageStatusByReadCursor,
@@ -67,6 +68,13 @@ const hasScrollbar = ref(false);
 const historyLoadRequested = ref(false);
 const stickToBottom = ref(true);
 let programmaticScroll = false;
+/**
+ * #610：上一次看到的「末尾消息标识」。
+ * 用来分辨 `props.messages` 这次变化是不是**末尾追加了新消息**（收到或自己发出）：
+ * 变了就是新消息（→ 无论当前在哪都滚到底）；没变则是向上 prepend 历史或存量消息的深变化
+ * （→ 保持原口径，不抢用户正在看的位置）。
+ */
+let lastTailMessageKey: string | null = resolveMessageTailKey(props.messages);
 // 待读浮层是 `v-if` 渲染、节点会换新的，用命令式工厂手动重挂；
 // 滚动容器本身在组件生命周期内稳定，交给 `useResizeObserver` 跟随 ref。
 const pendingDockObserver = createResizeObserver(() => {
@@ -256,6 +264,9 @@ function scrollToBottom(): void {
   if (!stream) return;
   programmaticScroll = true;
   stream.scrollTop = stream.scrollHeight;
+  // 滚到底之后就是「在底部」：不把状态一起翻过来，后续的跟随判断会读到过期的 false
+  // （例如强制滚底后「处理中」标记出现、待读浮层变高时不再贴底，最后一条会被裁掉）。
+  stickToBottom.value = true;
   requestAnimationFrame(() => {
     programmaticScroll = false;
   });
@@ -334,6 +345,9 @@ watch(
   () => props.messages,
   async () => {
     const shouldScroll = stickToBottom.value;
+    const tailKey = resolveMessageTailKey(props.messages);
+    const tailAppended = tailKey !== null && tailKey !== lastTailMessageKey;
+    lastTailMessageKey = tailKey;
     await nextTick();
     updateScrollbarState();
     if (pendingPrependAnchor) {
@@ -341,7 +355,9 @@ watch(
       maybeLoadOlderMessagesForShortViewport();
       return;
     }
-    if (shouldScroll) scrollToBottom();
+    // #610：末尾来了新消息就无条件滚到底——用户正在翻历史也一样（Operator 2026-12-17 口径）；
+    // 存量消息的深变化仍只在原本贴底时才跟随。
+    if (tailAppended || shouldScroll) scrollToBottom();
     maybeLoadOlderMessagesForShortViewport();
   },
   { deep: true },

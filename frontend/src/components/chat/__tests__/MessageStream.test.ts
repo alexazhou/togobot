@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
 import MessageStream from '../MessageStream.vue';
 import i18n from '../../../i18n';
 import type { MessageInfo, RoomMemberProfile } from '../../../types';
@@ -267,5 +267,170 @@ describe('MessageStream', () => {
     await wrapper.find('.message-stream').trigger('scroll');
 
     expect(wrapper.emitted('loadOlderMessages')).toBeUndefined();
+  });
+});
+
+/**
+ * #610：房间里「发生消息」（收到或自己发出）时，当前查看位置不在最底部也要自动滚到底；
+ * 但向上加载更早历史（prepend）时视口必须保持原位，存量消息的深变化也不能抢走阅读位置。
+ */
+describe('MessageStream #610：来新消息时不在底部也要滚到底', () => {
+  beforeEach(() => {
+    // rAF 同步执行：`scrollToBottom` 用来清 `programmaticScroll` 的那一帧要立刻落地，
+    // 否则「用户往上翻」触发的 scroll 事件会被当成程序滚动，贴底状态翻不过来（用例就测不到真实路径）。
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** happy-dom 里没有布局：把滚动几何量按「已渲染的消息行数」挂钩，量到的才是真实 DOM 的样子。 */
+  function stubScrollMetrics(
+    element: HTMLElement,
+    rows: () => number,
+    initialScrollTop: number,
+  ): { getScrollTop: () => number } {
+    let scrollTop = initialScrollTop;
+    Object.defineProperty(element, 'scrollHeight', {
+      configurable: true,
+      get: () => 800 + 400 * rows(),
+    });
+    Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => 400 });
+    Object.defineProperty(element, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    return { getScrollTop: () => scrollTop };
+  }
+
+  function mountStream(
+    messages: MessageInfo[],
+    extraProps: Record<string, unknown> = {},
+  ) {
+    return mount(MessageStream, {
+      props: { messages, memberProfiles, ...extraProps },
+      global: { plugins: [i18n] },
+    });
+  }
+
+  it('用户往上翻历史（不在底部）时，末尾来新消息自动滚到底', async () => {
+    const wrapper = mountStream([createMessage({ db_id: 1, seq: 1 })]);
+    const stream = wrapper.find('.message-stream').element as HTMLElement;
+    const metrics = stubScrollMetrics(stream, () => wrapper.findAll('.message-row').length, 0);
+
+    // 用户滚到最上面：scroll 事件把贴底状态翻成 false（此时 scrollTop 0，远不在底部）。
+    await wrapper.find('.message-stream').trigger('scroll');
+    expect(metrics.getScrollTop()).toBe(0);
+
+    await wrapper.setProps({
+      messages: [
+        createMessage({ db_id: 1, seq: 1 }),
+        createMessage({ db_id: 2, seq: 2, content: '新消息' }),
+      ],
+    });
+    await flushPromises();
+
+    // 两条消息 → scrollHeight 800 + 400*2 = 1600：滚到了新的底部。
+    expect(metrics.getScrollTop()).toBe(1600);
+  });
+
+  it('自己发出的消息（右侧气泡）追加到末尾时同样滚到底', async () => {
+    const wrapper = mountStream([createMessage({ db_id: 1, seq: 1 })]);
+    const stream = wrapper.find('.message-stream').element as HTMLElement;
+    const metrics = stubScrollMetrics(stream, () => wrapper.findAll('.message-row').length, 0);
+
+    await wrapper.find('.message-stream').trigger('scroll');
+    expect(metrics.getScrollTop()).toBe(0);
+
+    await wrapper.setProps({
+      messages: [
+        createMessage({ db_id: 1, seq: 1 }),
+        createMessage({ db_id: 2, seq: 2, sender_id: -1, content: '自己发的' }),
+      ],
+    });
+    await flushPromises();
+
+    expect(metrics.getScrollTop()).toBe(1600);
+  });
+
+  it('向上加载更早历史（prepend）时视口保持原位，不跳到底部', async () => {
+    const wrapper = mountStream([createMessage({ db_id: 5, seq: 5, content: '原来最早' })], {
+      hasMoreHistory: true,
+      loadingOlderMessages: false,
+    });
+    const stream = wrapper.find('.message-stream').element as HTMLElement;
+    const metrics = stubScrollMetrics(stream, () => wrapper.findAll('.message-row').length, 0);
+
+    // 滚到顶部：既触发「加载更早」，也把此刻的 scrollHeight(1200)/scrollTop(0) 记成 prepend 锚点。
+    await wrapper.find('.message-stream').trigger('scroll');
+    expect(wrapper.emitted('loadOlderMessages')).toHaveLength(1);
+
+    await wrapper.setProps({
+      messages: [
+        createMessage({ db_id: 2, seq: 2, content: '更早 A' }),
+        createMessage({ db_id: 3, seq: 3, content: '更早 B' }),
+        createMessage({ db_id: 4, seq: 4, content: '更早 C' }),
+        createMessage({ db_id: 5, seq: 5, content: '原来最早' }),
+      ],
+    });
+    await flushPromises();
+
+    // 锚点记的是 prepend 前的 scrollHeight=1200 / scrollTop=0；prepend 后 4 条 → 2400。
+    // 新 scrollTop = 0 + (2400 - 1200) = 1200：视口仍停在「原来最早」那条上，
+    // 没有被拽到底部（底部是 2400 - 400 = 2000）。
+    expect(metrics.getScrollTop()).toBe(2400 - 1200);
+    expect(metrics.getScrollTop()).not.toBe(2400 - 400);
+  });
+
+  it('存量消息的深变化（末尾没换人）不抢用户正在看的位置', async () => {
+    const first = createMessage({ db_id: 1, seq: 1, content: '旧内容' });
+    const second = createMessage({ db_id: 2, seq: 2, content: '第二条' });
+    const wrapper = mountStream([first, second]);
+    const stream = wrapper.find('.message-stream').element as HTMLElement;
+    const metrics = stubScrollMetrics(stream, () => wrapper.findAll('.message-row').length, 0);
+
+    await wrapper.find('.message-stream').trigger('scroll');
+    expect(metrics.getScrollTop()).toBe(0);
+
+    // 只改存量消息的内容（末尾那条没变）→ 不算新消息，不该滚。
+    await wrapper.setProps({
+      messages: [{ ...first, content: '改过的内容' }, second],
+    });
+    await flushPromises();
+
+    expect(metrics.getScrollTop()).toBe(0);
+  });
+
+  it('强滚到底后「贴底」状态恢复：随后「处理中」标记出现仍会跟着贴底', async () => {
+    const wrapper = mountStream([createMessage({ db_id: 1, seq: 1 })]);
+    const stream = wrapper.find('.message-stream').element as HTMLElement;
+    const metrics = stubScrollMetrics(stream, () => wrapper.findAll('.message-row').length, 0);
+
+    await wrapper.find('.message-stream').trigger('scroll');
+    await wrapper.setProps({
+      messages: [
+        createMessage({ db_id: 1, seq: 1 }),
+        createMessage({ db_id: 2, seq: 2, content: '新消息' }),
+      ],
+    });
+    await flushPromises();
+    expect(metrics.getScrollTop()).toBe(1600);
+
+    // 处理中标记出现：内容变高 40px，贴底的人要跟到新的底（1600 → 1640）。
+    Object.defineProperty(stream, 'scrollHeight', {
+      configurable: true,
+      get: () => 1640,
+    });
+    await wrapper.setProps({ workingAgent: createMember({ id: 9 }) });
+    await flushPromises();
+
+    expect(metrics.getScrollTop()).toBe(1640);
   });
 });

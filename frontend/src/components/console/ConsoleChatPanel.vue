@@ -5,6 +5,7 @@ import { useConsoleMessageScroll } from '../../composables/useConsoleMessageScro
 import { useRoomChatController } from '../../composables/useRoomChatController';
 import { displayName, findDepartmentPath, findDepartmentPathByDept } from '../../utils';
 import ChatPanel from '../chat/ChatPanel.vue';
+import { resolveMessageTailKey } from '../chat/messageTail';
 import RoomSettingsDialog from './RoomSettingsDialog.vue';
 import type {
   AgentInfo,
@@ -42,7 +43,6 @@ const messageViewport = useTemplateRef('messageViewport');
 const draft = defineModel<string>('draft', { default: '' });
 
 const {
-  shouldFollowMessages,
   bindMessageScrollListener,
   scrollMessagesToBottom,
   cleanupMessageScroll,
@@ -237,17 +237,23 @@ watch(
   },
 );
 
-watch(
-  () => props.messages.length,
-  async () => {
-    await nextTick();
-    bindMessageScrollListener();
-    if (!shouldFollowMessages.value) {
-      return;
-    }
-    await scrollMessagesToBottom();
-  },
-);
+/**
+ * #610：末尾来了新消息（收到或自己发出）就滚到底，**不再看「用户是不是在底部」**。
+ *
+ * 触发源从 `messages.length` 换成「末尾消息标识」：长度变大还可能是向上 prepend 了更早历史，
+ * 那种情况视口必须保持原位（由 `MessageStream` 的 prepend anchor 负责），绝不能跳到底部。
+ * 末尾没换人 = 不是新消息 ⇒ 这里什么都不用做。
+ */
+const messagesTailKey = computed(() => resolveMessageTailKey(props.messages));
+
+watch(messagesTailKey, async (tailKey) => {
+  await nextTick();
+  bindMessageScrollListener();
+  if (tailKey === null) {
+    return;
+  }
+  await scrollMessagesToBottom();
+});
 
 onMounted(() => {
   bindMessageScrollListener();
