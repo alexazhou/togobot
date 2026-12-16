@@ -176,6 +176,42 @@ async def _reset() -> None:
     gtAgentManager.clear_agent_cache()
 
 
+async def _fetch_first_row(cursor):
+    """`aio_execute_sql` 的取值器：取一行（peewee_async 要求它是 **async** 可调用）。"""
+    return await cursor.fetchone()
+
+
+async def _switch_journal_mode_to_wal(database: AioSqliteDatabase) -> None:
+    """把库切到 WAL 日志模式（读写不互挡），#611。
+
+    为什么必须切：默认的 `journal_mode=delete`（回滚日志）下**读写互斥**——
+    一条长时间持 SHARED 的读（例如 `/stats/token-usage.json` 在
+    `agent_histories`（331,520 行 / ≈706MB，`created_at` 无索引）上按 `created_at`
+    扫全表，dev 库克隆副本实测单条 `LIMIT 500` 冷 4.1s）会把同刻的写者挡在提交门外；
+    **写者一旦排队（PENDING）又把之后所有新读者一起挡住** ⇒ 全站 DB 请求一起卡到
+    那条长读结束、同一瞬间才解封。克隆副本实测：4.1s 长扫描期间写者等 3888ms、
+    新读者等 3629ms；同一个库切 WAL 后各 1ms。
+
+    `journal_mode` 是写在**库头**里的持久设置（不是 per-connection pragma），
+    设一次即可；`synchronous` 才是 per-connection，不在这里动。
+    切不动（例如文件系统不支持共享内存）不该拖垮启动：只告警，退回 delete 模式。
+    """
+    try:
+        row = await database.aio_execute_sql(
+            "PRAGMA journal_mode=WAL", fetch_results=_fetch_first_row
+        )
+    except Exception as exc:  # noqa: BLE001 - 启动不因这一层隔离失败而中止
+        logger.warning("journal_mode 切 WAL 失败（保持原模式）: %s", exc)
+        return
+    mode = str(row[0]).lower() if row else ""
+    if mode == "wal":
+        logger.info("journal_mode=WAL 已启用（读写不再互挡）")
+    else:
+        logger.warning(
+            "journal_mode 切 WAL 未生效（当前=%r）：读写互斥导致的锁放大仍存在", mode
+        )
+
+
 @serviceUtil.service_start_wrapper(s_status, on_error=_reset)
 async def startup(db_path: str) -> None:
     global _db, _db_path
@@ -211,6 +247,8 @@ async def startup(db_path: str) -> None:
         with database.allow_sync():
             database.close()
         raise
+
+    await _switch_journal_mode_to_wal(database)
 
     logger.info("ORM service started: db=%s", abs_path)
 
