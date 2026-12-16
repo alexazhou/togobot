@@ -267,7 +267,6 @@ application = tornado.web.Application([
     (r"/stats/token-usage.json",                     statsController.TokenUsageStatsHandler),
 
     # Activities
-    (r"/activities.json",                            activityController.ActivitiesHandler),
     (r"/agents/(\d+)/activities.json",               activityController.AgentActivitiesHandler),
     (r"/teams/(\d+)/activities.json",                activityController.TeamActivitiesHandler),
 

@@ -40,13 +40,3 @@ class TeamActivitiesHandler(BaseHandler):
     async def get(self, team_id: str) -> None:
         activities = await gtAgentActivityManager.list_team_activities(int(team_id))
         self.return_json({"activities": activities})
-
-
-class ActivitiesHandler(BaseHandler):
-    """GET /activities.json?room_id={room_id}"""
-
-    async def get(self) -> None:
-        room_id_str = self.get_argument("room_id", default=None)
-        room_id = int(room_id_str) if room_id_str else None
-        activities = await gtAgentActivityManager.list_activities(room_id=room_id)
-        self.return_json({"activities": activities})

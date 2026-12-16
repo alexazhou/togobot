@@ -174,40 +174,6 @@ class TestAgentActivityDAL(ServiceTestCase):
         rows = await gtAgentActivityManager.list_team_activities(1)
         assert len(rows) == 2
 
-    # ── list_activities with room_id filter ──
-
-    async def test_list_activities_filters_by_room_id(self):
-        await self._reset()
-        await gtAgentActivityManager.create_activity(GtAgentActivity(
-            agent_id=1, team_id=1,
-            activity_type=AgentActivityType.LLM_INFER,
-            status=AgentActivityStatus.STARTED,
-            title="推理", started_at=datetime.now(),
-            metadata={"room_id": 42},
-        ))
-        await gtAgentActivityManager.create_activity(GtAgentActivity(
-            agent_id=1, team_id=1,
-            activity_type=AgentActivityType.LLM_INFER,
-            status=AgentActivityStatus.STARTED,
-            title="推理", started_at=datetime.now(),
-            metadata={"room_id": 99},
-        ))
-        rows = await gtAgentActivityManager.list_activities(room_id=42)
-        assert len(rows) == 1
-        assert rows[0].metadata["room_id"] == 42
-
-    async def test_list_activities_with_limit(self):
-        await self._reset()
-        for _ in range(5):
-            await gtAgentActivityManager.create_activity(GtAgentActivity(
-                agent_id=1, team_id=1,
-                activity_type=AgentActivityType.LLM_INFER,
-                status=AgentActivityStatus.STARTED,
-                title="推理", started_at=datetime.now(), metadata={},
-            ))
-        rows = await gtAgentActivityManager.list_activities(limit=3)
-        assert len(rows) == 3
-
 
 class TestAgentActivityService(ServiceTestCase):
     """agentActivityService 核心流程测试。"""

@@ -105,22 +105,3 @@ async def list_team_activities(team_id: int, limit: int = 200) -> list[GtAgentAc
         .limit(limit)
         .aio_execute()
     )
-
-
-async def list_activities(
-    room_id: int | None = None,
-    team_id: int | None = None,
-    agent_id: int | None = None,
-    limit: int = 200,
-) -> list[GtAgentActivity]:
-    """通用活动记录查询，支持按 team_id / agent_id / room_id 过滤。"""
-    query = GtAgentActivity.select()
-    if team_id is not None:
-        query = query.where(GtAgentActivity.team_id == team_id)
-    if agent_id is not None:
-        query = query.where(GtAgentActivity.agent_id == agent_id)
-    if room_id is not None:
-        from peewee import fn
-        query = query.where(fn.json_extract(GtAgentActivity.metadata, "$.room_id") == room_id)
-    query = query.order_by(GtAgentActivity.id.desc()).limit(limit)
-    return await query.aio_execute()
