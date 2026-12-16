@@ -178,6 +178,23 @@ html.bp-compact .working-indicator {
   opacity: 0.72;
 }
 
+/*
+ * #590：亮色下这条「处理中」条会看不出边界（Operator 08:56 报、截图 #140）。
+ *
+ * 它本来就没有边框，靠 `--surface-panel` 与页面底色的明度差撑出轮廓：
+ * - 深色：`#0d1b2a` 压 `--mx-page-bg: #070e18` ⇒ 实测边缘对比 1.12:1，看得出；
+ * - 亮色：`--surface-panel` 是 `rgba(255,255,255,.88)`，压在**纯白** `--mx-page-bg: #ffffff` 上
+ *   ⇒ 实测边缘与页底同为 rgb(255,255,255)、对比 **1.00:1**，轮廓彻底消失。
+ *
+ * 只给亮色补一圈 1px 边框（`--border-default`：#e0e0e0，与旁边待读条 / 手机端卡片同一档，
+ * 实测边缘 1.32:1）—— **深色一个像素都不动**（深色本来就看得出，不借机改观感）。
+ * 用 `:root[data-theme='light']` 前缀按主题分叉，与 `AgentActivityDialogShell` 里
+ * 亮色覆盖的写法一致；不新增 token，也不动任何主题 token 的全局值。
+ */
+:root[data-theme='light'] .mx-working {
+  border: 1px solid var(--border-default);
+}
+
 .mx-working__avatar {
   flex: 0 0 auto;
   width: 22px;
