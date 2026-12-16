@@ -40,7 +40,6 @@ import {
 } from '../../../utils/taskBoard';
 import { displayName } from '../../../utils';
 import { getAgentAvatarUrl } from '../../../avatar';
-import { VIEWPORT_QUERIES } from '../../../responsive/breakpoints';
 import AgentTaskDetailModal from '../../agent/AgentTaskDetailModal.vue';
 import ErrorBanner from '../../ui/ErrorBanner.vue';
 import TaskFolderSidebar from './TaskFolderSidebar.vue';
@@ -63,7 +62,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-const DROPDOWN_BREAKPOINT = VIEWPORT_QUERIES.layoutNarrow;
 /** counts 刷新去抖：WS 连推多条 task_changed 时不要把 counts 接口打成连发。 */
 const COUNTS_DEBOUNCE_MS = 300;
 
@@ -87,7 +85,6 @@ const folderErrorMessage = ref('');
 
 const isNarrow = ref(false);
 const drawerOpen = ref(false);
-let narrowMediaQuery: MediaQueryList | null = null;
 let countsTimer: ReturnType<typeof setTimeout> | null = null;
 
 const boardView = computed(() => buildTaskBoardView({
@@ -331,30 +328,7 @@ watch(tasks, (list) => {
   }
 });
 
-function syncNarrow(matches: boolean): void {
-  isNarrow.value = matches;
-  if (!matches) {
-    drawerOpen.value = false;
-  }
-}
-
-function handleNarrowChange(event: MediaQueryListEvent): void {
-  syncNarrow(event.matches);
-}
-
-onMounted(() => {
-  if (typeof window !== 'undefined' && 'matchMedia' in window) {
-    narrowMediaQuery = window.matchMedia(DROPDOWN_BREAKPOINT);
-    syncNarrow(narrowMediaQuery.matches);
-    narrowMediaQuery.addEventListener('change', handleNarrowChange);
-  }
-});
-
 onBeforeUnmount(() => {
-  if (narrowMediaQuery) {
-    narrowMediaQuery.removeEventListener('change', handleNarrowChange);
-    narrowMediaQuery = null;
-  }
   if (countsTimer !== null) {
     clearTimeout(countsTimer);
     countsTimer = null;

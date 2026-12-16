@@ -32,7 +32,6 @@ import ConfirmDialog from './components/ui/ConfirmDialog.vue';
 import { useTeamAgents } from './realtime/selectors';
 import { installRuntimeActions } from './realtime/runtimeActions';
 import { startRealtimeClient, stopRealtimeClient } from './realtime/wsClient';
-import { installViewportRootClasses } from './responsive/breakpoints';
 import { findTeamById, firstTeamId, loadTeams, preferredTeamId, setPreferredTeamId, teams, teamsLoaded } from './teamStore';
 import { displayName, formatConnectionState } from './utils';
 import {
@@ -94,7 +93,6 @@ const scheduleResumePending = ref(false);
 const isConsoleRoute = computed(() => route.name === 'console');
 const isSettingsRoute = computed(() => route.name === 'settings');
 const consoleView = computed<ConsoleMainView>(() => (route.query.view === 'tasks' ? 'tasks' : 'chat'));
-let removeViewportRootClasses: (() => void) | null = null;
 
 async function checkSystemStatus(): Promise<void> {
   try {
@@ -259,7 +257,6 @@ watch(
 );
 
 onMounted(async () => {
-  removeViewportRootClasses = installViewportRootClasses();
   // 实时连接打开时需要知道是否开启鉴权，先取系统状态再建立连接；
   // 否则 authEnabled 还是初始 false，连接不会发送认证消息，后端不订阅事件。
   await checkSystemStatus();
@@ -286,14 +283,13 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  removeViewportRootClasses?.();
-  removeViewportRootClasses = null;
   stopRealtimeClient();
 });
 </script>
 
 <template>
-  <div class="shell" :class="{ 'shell-console': isConsoleRoute, 'shell-settings': isSettingsRoute }">
+  <div class="shell-scroll-host">
+    <div class="shell" :class="{ 'shell-console': isConsoleRoute, 'shell-settings': isSettingsRoute }">
     <div
       v-if="overlayTitlebar || windowsCustomTitlebar"
       class="titlebar-drag-region"
@@ -361,16 +357,46 @@ onBeforeUnmount(() => {
       @close="closeTeamToggleConfirm"
       @confirm="confirmTeamToggle"
     />
+    </div>
   </div>
 </template>
 
 <style scoped>
+.shell-scroll-host {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+}
+
+.shell-scroll-host::-webkit-scrollbar {
+  height: 7px;
+}
+
+.shell-scroll-host::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+  border-radius: 999px;
+}
+
+.shell-scroll-host::-webkit-scrollbar-thumb {
+  min-width: 48px;
+  border-radius: 999px;
+  background: var(--scrollbar-thumb);
+}
+
+.shell-scroll-host::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
 .shell {
   position: relative;
   height: 100%;
   min-height: 100%;
+  min-width: 800px;
   padding: 8px 10px;
-  overflow: hidden;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   gap: 8px;

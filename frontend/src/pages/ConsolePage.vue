@@ -16,14 +16,11 @@ import { useWsReconnectRefresh } from '../composables/useRoomChatController';
 import { loadDeptTree, loadRoleTemplates } from '../realtime/runtimeActions';
 import { getAgentControlRoom } from '../api';
 import { useDeptTree, useRoleTemplates } from '../realtime/selectors';
-import { VIEWPORT_QUERIES } from '../responsive/breakpoints';
 import { findTeamById } from '../teamStore';
 import { displayName, i18nText } from '../utils';
 
 type MobileSheetTab = 'rooms' | 'agents';
 type ConsoleMainView = 'chat' | 'tasks';
-
-const MOBILE_LAYOUT_MEDIA_QUERY = VIEWPORT_QUERIES.consoleMobile;
 
 const route = useRoute();
 const router = useRouter();
@@ -37,8 +34,6 @@ const isMobileLayout = ref(false);
 const mobileSheetOpen = ref(false);
 const mobileSheetTab = ref<MobileSheetTab>('rooms');
 const runtimeRefreshToken = ref(0);
-
-let mobileLayoutMediaQuery: MediaQueryList | null = null;
 
 const teamId = computed(() => Number(route.params.teamId));
 const routeRoomId = computed<number | null>(() => {
@@ -155,17 +150,6 @@ const mobileRoomStatusLabel = computed(() => (
 const mobileSheetTitle = computed(() => (
   mobileSheetTab.value === 'rooms' ? t('room.chatRooms') : t('agent.teamMembersLabel')
 ));
-
-function syncMobileLayout(matches: boolean): void {
-  isMobileLayout.value = matches;
-  if (!matches) {
-    mobileSheetOpen.value = false;
-  }
-}
-
-function handleMobileLayoutChange(event: MediaQueryListEvent): void {
-  syncMobileLayout(event.matches);
-}
 
 function openMobileSheet(tab: MobileSheetTab): void {
   if (!isMobileLayout.value) {
@@ -295,23 +279,12 @@ useWsReconnectRefresh(
 );
 
 onMounted(async () => {
-  if (typeof window !== 'undefined' && 'matchMedia' in window) {
-    mobileLayoutMediaQuery = window.matchMedia(MOBILE_LAYOUT_MEDIA_QUERY);
-    syncMobileLayout(mobileLayoutMediaQuery.matches);
-    mobileLayoutMediaQuery.addEventListener('change', handleMobileLayoutChange);
-  }
-
   if (currentTeam.value) {
     await refreshAll();
   }
 });
 
 onBeforeUnmount(() => {
-  if (mobileLayoutMediaQuery) {
-    mobileLayoutMediaQuery.removeEventListener('change', handleMobileLayoutChange);
-    mobileLayoutMediaQuery = null;
-  }
-
   clearRuntimeContext();
 });
 </script>
