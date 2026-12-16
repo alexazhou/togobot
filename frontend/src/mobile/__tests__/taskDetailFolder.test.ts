@@ -20,6 +20,11 @@ vi.mock('../../api/taskFolders', () => ({
   moveTaskToFolder: (...args: unknown[]) => moveTaskToFolderMock(...args),
 }));
 
+// #613：详情面板还会拉事件时间线首屏（`getTaskEventsPage`）——本文件只看目录，给个空页即可。
+vi.mock('../../api', () => ({
+  getTaskEventsPage: () => Promise.resolve({ events: [], total: 0 }),
+}));
+
 function makeI18n() {
   return createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhCN } });
 }

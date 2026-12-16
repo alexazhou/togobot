@@ -21,6 +21,8 @@ const getTaskDetail = vi.fn();
 vi.mock('../../api', () => ({
   getTeamTasks: (...args: unknown[]) => getTeamTasks(...args),
   getTaskDetail: (...args: unknown[]) => getTaskDetail(...args),
+  // #613：任务详情会另拉事件时间线首屏；这里给个空页，避免测试去打真网络。
+  getTaskEventsPage: () => Promise.resolve({ events: [], total: 0 }),
 }));
 
 /**
