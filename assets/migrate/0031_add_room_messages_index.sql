@@ -29,4 +29,29 @@ BEGIN;
 CREATE INDEX IF NOT EXISTS idx_room_messages_room_seq_id
   ON room_messages (room_id, seq, id);
 
+-- ── 顺带（#606）：把历史垫高的 `sqlite_sequence` 归一化回「不超过实际 max(id)」 ──
+--
+-- 背景（#595）：`role_templates` 的旧 upsert 路径每次导入都白耗一格自增号
+-- （dev 库 `seq=4933` 而 `max(id)` 只有 292）。#595 修掉了**成因**（不再涨），
+-- 但已经垫高的 `sqlite_sequence` 不会自己回落 ⇒ 在这里一次性回拨，随正常迁移
+-- 自动生效，不需要额外人工运维。**不动任何数据行**，只动 `sqlite_sequence` 的计数。
+--
+-- 语义：SQLite 给 AUTOINCREMENT 表发号是 `max(max(rowid), sqlite_sequence.seq) + 1`。
+-- 计数清零后，下一号自动落回「该表实际 `max(id)` + 1」，插入一行后 SQLite 自己把
+-- 计数写回 `seq = max(id)` —— 与「回拨到实际 max(id)」同一效果。
+-- 为什么不是逐表 `UPDATE … SET seq = (SELECT max(id) FROM <表>)`：纯 SQL 没有动态
+-- 表名（不能按 `sqlite_sequence.name` 现拼 `SELECT max(id) FROM <表>`），而写死表名
+-- 会在「没有这些表的库」上报 `no such table`（本文件已有 `CREATE INDEX … ON
+-- room_messages` 这条硬依赖，不再加更多）。清零这条通用路径对所有出现在
+-- `sqlite_sequence` 里的表生效；空表的计数也一并归 0（下一号 = 1）。
+--
+-- 健壮性：`sqlite_sequence` 只在库里存在 AUTOINCREMENT 表时才存在。先建一个临时
+-- AUTOINCREMENT 表触发 SQLite 自动建它，随后立刻删掉（SQLite 会连它的计数行一起
+-- 清掉），所以「库里没有 `sqlite_sequence` 表」时不报错。
+--
+-- 幂等：清的是计数不是结构；重复执行仍是清零，下一次插入照样是 `max(id) + 1`。
+CREATE TABLE IF NOT EXISTS __seq_norm_probe_0031 (id INTEGER PRIMARY KEY AUTOINCREMENT);
+DROP TABLE __seq_norm_probe_0031;
+UPDATE sqlite_sequence SET seq = 0;
+
 COMMIT;
