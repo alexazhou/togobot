@@ -659,6 +659,21 @@ def duplicate_agent_display_names(agents: list[GtAgent]) -> list[str]:
     return sorted({name for name in display_names if display_names.count(name) > 1})
 
 
+def _with_effective_i18n(data: GtAgent, existing_by_id: dict[int, GtAgent]) -> GtAgent:
+    """返回一个「写库后有效 i18n」的探针 Agent（不落库、不改入参）。
+
+    #616：入参 `i18n is None` = 未提供 ⇒ 有效值取库里 existing 的原值（新建则 `{}`）。
+    校验（#612 的 display name 唯一）必须看有效值，否则与真正写进库的结果不一致。
+    """
+    if data.i18n is not None:
+        return data
+    existing = existing_by_id.get(data.id) if data.id is not None else None
+    return GtAgent(
+        name=data.name,
+        i18n=(existing.i18n or {}) if existing is not None else {},
+    )
+
+
 async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> list[GtAgent]:
     """全量覆盖成员列表：有 id 更新，无 id 创建，不在列表的设为离职状态。返回在职成员列表。"""
     team = await gtTeamManager.get_team_by_id(team_id)
@@ -685,7 +700,15 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
 
     # #612：display name 也必须在同队内唯一 —— 全量覆盖的入参就是最终在职集合，
     # 所以只在这批 data 之间比。放在任何写入之前，撞名不落库。
-    duplicate_display_names = duplicate_agent_display_names(agents_data)
+    #
+    # #616：比的是**写库后的有效显示名**，不是入参里的字面值 —— 入参 `i18n` 为 `None`
+    # 表示「未提供 ⇒ 保留原值」，此时有效 i18n 来自库里那条 existing。若仍拿
+    # `data.display_name`（i18n 为空 ⇒ 回退 name）比，会出现两类错：
+    #   · 假拒：更新请求没带 i18n 时，入参的显示名被算成 name（实际会保留 i18n 值）；
+    #   · 漏拒：新建成员的 name 恰好等于某既有成员保留的 display_name 时看不出来。
+    duplicate_display_names = duplicate_agent_display_names([
+        _with_effective_i18n(data, existing_by_id) for data in agents_data
+    ])
     if duplicate_display_names:
         raise TogoException(
             error_message=f"agent display name 重复: {duplicate_display_names}",
@@ -717,7 +740,9 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
             agent.model = data.model or ""
             agent.driver = data.driver or DriverType.NATIVE
             agent.employ_status = EmployStatus.ON_BOARD
-            agent.i18n = data.i18n or {}
+            # #616：`data.i18n is None` = 未提供 ⇒ 保留 existing 的原值（上面 `agent` 就是它）。
+            if data.i18n is not None:
+                agent.i18n = data.i18n
             agent.allow_tools = data.allow_tools
         else:
             agent = GtAgent(
@@ -727,7 +752,8 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
                 model=data.model or "",
                 driver=data.driver or DriverType.NATIVE,
                 employ_status=EmployStatus.ON_BOARD,
-                i18n=data.i18n or {},
+                # 新建没有「原值」可保留，未提供就是 `{}`（与改造前一致）。
+                i18n=data.i18n if data.i18n is not None else {},
                 allow_tools=data.allow_tools,
             )
 

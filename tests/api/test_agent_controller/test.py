@@ -325,6 +325,102 @@ class TestAgentsSave(_ApiServiceCase):
         names = {a["name"] for a in data["agents"]}
         assert names == {"alice", "bob"}
 
+    async def test_save_agents_duplicate_display_name_rejected(self):
+        """#612 的 HTTP 面：两条端到端 i18n.display_name 撞成同名 ⇒ 非 200 + 稳定错误码。
+
+        本单（#616）给 `AgentSaveItem` 加了 `i18n` 字段后，display name 才第一次能从
+        HTTP 面设进来 —— 顺带把 #612 的判据补到真实请求上（此前只有服务层单测）。
+        """
+        team_id = await self._get_team_id("e2e")
+        await self._disable_team(team_id)
+        agents = await self._get_agents(team_id)
+        alice_id = next(a["id"] for a in agents if a["name"] == "alice")
+        template_id = await self._get_role_template_id("alice")
+
+        same = {"display_name": {"zh-CN": "张三"}}
+        payload = {
+            "agents": [
+                {"id": alice_id, "name": "alice", "role_template_id": template_id, "driver": "native", "i18n": same},
+                {"id": None, "name": "carol", "role_template_id": template_id, "driver": "native", "i18n": same},
+            ]
+        }
+
+        async with aiohttp.ClientSession() as client:
+            async with client.put(
+                f"{self.backend_base_url}/teams/{team_id}/agents/save.json",
+                json=payload,
+            ) as resp:
+                assert resp.status != 200
+                data = await resp.json()
+
+        assert data.get("error_code") == "duplicate_agent_display_name", data
+        # 被拒请求不落库：alice 的 i18n 还是原值（{}），也没凭空多出 carol
+        after = await self._get_agents(team_id)
+        assert next(a for a in after if a["name"] == "alice")["i18n"] == {}
+        assert all(a["name"] != "carol" for a in after)
+
+    async def test_save_agents_preserves_i18n_when_omitted(self):
+        """#616：`agents/save.json` 不再清空既有成员的 i18n（含 display_name）。
+
+        三元语义逐档实测：显式给 i18n ⇒ 生效；**省略 ⇒ 保留原值**（#616 修的就是这一条）；
+        `null` ⇒ 同样保留；显式 `{}` ⇒ 清空；新建成员省略 ⇒ `{}`。
+        """
+        team_id = await self._get_team_id("e2e")
+        await self._disable_team(team_id)
+        agents = await self._get_agents(team_id)
+        alice_id = next(a["id"] for a in agents if a["name"] == "alice")
+        template_id = await self._get_role_template_id("alice")
+
+        async def save_agents(agent_items: list[dict]) -> tuple[int, dict]:
+            async with aiohttp.ClientSession() as client:
+                async with client.put(
+                    f"{self.backend_base_url}/teams/{team_id}/agents/save.json",
+                    json={"agents": agent_items},
+                ) as resp:
+                    return resp.status, await resp.json()
+
+        def alice_item(**extra) -> dict:
+            return {"id": alice_id, "name": "alice", "role_template_id": template_id,
+                    "driver": "native", **extra}
+
+        # 1) 显式带 i18n ⇒ 生效；同批新建的成员不带 i18n ⇒ 落 {}
+        status, data = await save_agents([
+            alice_item(i18n={"display_name": {"zh-CN": "张三"}}),
+            {"id": None, "name": "carol", "role_template_id": template_id, "driver": "native"},
+        ])
+        assert status == 200, data
+        by_name = {a["name"]: a for a in data["agents"]}
+        assert by_name["alice"]["i18n"] == {"display_name": {"zh-CN": "张三"}}
+        assert by_name["carol"]["i18n"] == {}
+        carol_id = by_name["carol"]["id"]
+
+        def carol_item(**extra) -> dict:
+            return {"id": carol_id, "name": "carol", "role_template_id": template_id,
+                    "driver": "native", **extra}
+
+        # 2) **省略 i18n** ⇒ alice 的 i18n 保持不变（修前这里会变成 {}）
+        status, data = await save_agents([alice_item(), carol_item()])
+        assert status == 200, data
+        by_name = {a["name"]: a for a in data["agents"]}
+        assert by_name["alice"]["i18n"] == {"display_name": {"zh-CN": "张三"}}
+        assert by_name["carol"]["i18n"] == {}
+
+        # 3) `i18n: null` ⇒ 与省略同义：保留
+        status, data = await save_agents([alice_item(i18n=None), carol_item(i18n=None)])
+        assert status == 200, data
+        by_name = {a["name"]: a for a in data["agents"]}
+        assert by_name["alice"]["i18n"] == {"display_name": {"zh-CN": "张三"}}
+
+        # 4) 显式 `{}` ⇒ 清空（三元语义的另一半，别把空 dict 也当「未提供」）
+        status, data = await save_agents([alice_item(i18n={}), carol_item()])
+        assert status == 200, data
+        by_name = {a["name"]: a for a in data["agents"]}
+        assert by_name["alice"]["i18n"] == {}
+
+        # 5) 读回一致：GET /agents/list.json 与保存响应同一份值
+        reread = await self._get_agents(team_id)
+        assert next(a for a in reread if a["name"] == "alice")["i18n"] == {}
+
     async def test_save_agents_duplicate_names(self):
         """验证请求中 Agent 名字重复时报错。"""
         team_id = await self._get_team_id("e2e")
