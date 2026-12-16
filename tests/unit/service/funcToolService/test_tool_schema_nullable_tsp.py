@@ -40,7 +40,7 @@ gtsp v0.4.19 的 schema **一个 null 分支都没有**，11 工具 / 39 propert
 
 ## 本文件仍要守住的边界（删豁免不等于放宽）
 
-- 真实 gtsp schema：30 个可空字段传 `null` ⇒ **必须放行**（回归 B1 的守卫）；
+- 真实 gtsp schema：31 个可空字段传 `null` ⇒ **必须放行**（回归 B1 的守卫）；
 - **非可空但非必填**字段传 `null` ⇒ **必须拒**（这正是删除豁免后的新口径；真实 schema
   上不可达，用合成 schema 钉）；
 - 根节点 `null` / 数组元素 `null` / 必填字段 `null` ⇒ **必须拒**（H1 / H2 / 必填边界）。
@@ -88,6 +88,10 @@ _GTSPS_SCHEMA_FIXTURE = _REPO_ROOT / "tests" / "fixtures" / "gtsp_tool_schema.js
 #:     改传错误类型（`stdout_offset="abc"` / `include_output="yes"`）⇒ 报
 #:     `[protocol/invalid_params] invalid unmarshal…`。⇒ 对端**接受 null、拒绝错类型**，
 #:     正是 B1 的判定依据（我们的严格校验若拒 null 就是误杀对端合法写法）。
+#: **v0.6.0 新构建（#605）**：30 → **31**，property 43 → **44**。gtsp 二进制重建后
+#: `edit` 新增可选入参 `encoding`（`type: ["string","null"]`，实测见新 fixture）；
+#: 它按同一判定进名单（非必填 + 可空 ⇒ 传 null 必须放行）。同批换掉的还有
+#: `read_file` / `write_file` / `edit` 三个工具 description 里的 encoding 相关说明。
 _GTSPS_NULL_CASES: list[tuple[str, str]] = [
     ("list_dir", "depth"),
     ("list_dir", "ignore_patterns"),
@@ -120,6 +124,8 @@ _GTSPS_NULL_CASES: list[tuple[str, str]] = [
     ("process_output", "stderr_offset"),
     ("process_output", "tail_lines"),
     ("process_output", "include_output"),
+    # ↓ v0.6.0 新构建新增（#605 对齐新二进制；`edit` 的可选 `encoding`）
+    ("edit", "encoding"),
 ]
 
 
@@ -282,7 +288,7 @@ def test_both_entry_points_are_strict_about_null() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# ③ 真实 gtsp schema：30 个可空字段传 null 必须放行（B1 的正面判据）
+# ③ 真实 gtsp schema：31 个可空字段传 null 必须放行（B1 的正面判据）
 # --------------------------------------------------------------------------- #
 
 
@@ -303,7 +309,7 @@ def test_gtsp_real_schema_accepts_null_for_all_listed_fields(gtsp_schemas) -> No
     那条参数被严格校验拒掉时无人发现。
     """
 
-    assert len(_GTSPS_NULL_CASES) == 30
+    assert len(_GTSPS_NULL_CASES) == 31
 
     failures: list[str] = []
     for tool_name, field in _GTSPS_NULL_CASES:
@@ -355,7 +361,7 @@ def test_gtsp_schema_nullable_fields_match_b1_list(gtsp_tools) -> None:
                 null_expressible.add(f"{tool['name']}.{name}")
 
     listed = {f"{tool}.{field}" for tool, field in _GTSPS_NULL_CASES}
-    assert total_props == 43, total_props
+    assert total_props == 44, total_props
     assert null_expressible == listed, (
         "gtsp schema 的可空字段集合与 B1 名单不一致（两边必须一起改到位，别只改一边）：\n"
         f"  仅 schema 有（需补进 _GTSPS_NULL_CASES）：{sorted(null_expressible - listed)}\n"
@@ -401,7 +407,7 @@ def test_external_schema_still_rejects_element_level_null(gtsp_schemas) -> None:
 def test_external_schema_rejects_null_for_non_nullable_optional_field() -> None:
     """**删除豁免后唯一会变的那一格**：非可空但非必填的字段传 `null` ⇒ 拒。
 
-    为什么这条必须用**合成 schema**：真实 gtsp schema 的 43 个 property 里
+    为什么这条必须用**合成 schema**：真实 gtsp schema 的 44 个 property 里
     「非必填但不可空」= **0 个**（实测，见文件头），这一格在真实 fixture 上**没有样本**。
     而它恰恰是「删掉豁免」唯一会改变结论的输入类 —— 不钉住的话，将来真出现这类字段时
     （或有人把豁免加回来）没人会发现。
