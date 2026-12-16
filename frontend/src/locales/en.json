@@ -479,8 +479,6 @@
     "searchAgentsPlaceholder": "Search team members",
     "noMatchingRooms": "No matching chat rooms.",
     "noMatchingAgents": "No matching team members.",
-    "activeAgentsCount": "{count} active",
-    "failedAgentsCount": "{count} failed",
     "showAgentChats": "Show agent-to-agent chats ({count} hidden)",
     "hideAgentChats": "Hide agent-to-agent chats"
   },

@@ -135,7 +135,8 @@ describe('ConsoleSidebarPanel', () => {
     const filterButton = wrapper.find('.agent-chat-filter-button');
     // #513：按下 = 已隐藏（与手机端顶栏同一语义），默认显示中 → 未按下。
     expect(filterButton.attributes('aria-pressed')).toBe('false');
-    expect(filterButton.find('.contacts-status-dot.status-active').exists()).toBe(true);
+    // #594：筛选按钮只表达筛选本身 —— 不再挂团队级状态点（原先 active>0 就有绿点）。
+    expect(filterButton.find('.contacts-status-dot').exists()).toBe(false);
 
     expect(wrapper.findAll('.room-card')).toHaveLength(5);
 
@@ -204,15 +205,68 @@ describe('ConsoleSidebarPanel', () => {
     expect(wrapper.findAll('.room-card')).toHaveLength(5);
   });
 
-  it('shows failed status dot on the filter button when no agents are active', () => {
+  /**
+   * #594：筛选按钮只表达「显示 / 隐藏 Agent 间对话」，与成员状态无关。
+   *
+   * 改前：按钮右上角挂 `.contacts-status-dot`（active>0 绿点、v-else-if failed>0 红点），
+   * 且 active 优先 ⇒ 只要有成员在跑，红点永远出不来（失败被盖掉）；
+   * title 里还拼了 `console.activeAgentsCount` / `console.failedAgentsCount`。
+   * 改后：按钮上没有状态点，title/aria-label 只有筛选说明（+「已隐藏 N 个」），
+   * 成员状态仍由成员级那套表达（私聊条目头像旁 `.room-avatar-status`，#568 起失败房还会上浮）。
+   */
+  it('#594 筛选按钮不挂团队级状态点，title 里也不混成员状态计数（有 active + failed 混合成员时）', () => {
+    // beforeEach 的夹具里已有 Bob=active、Carol=failed ⇒ 「两者都有」这一态
+    const wrapper = mountPanel(101);
+    const filterButton = wrapper.find('.agent-chat-filter-button');
+
+    expect(wrapper.find('.contacts-status-dot').exists()).toBe(false);
+    expect(filterButton.find('.contacts-status-dot').exists()).toBe(false);
+    expect(filterButton.find('[class*="status-active"]').exists()).toBe(false);
+    expect(filterButton.find('[class*="status-failed"]').exists()).toBe(false);
+
+    // title / aria-label 只剩筛选说明：既没有「成员运行中」也没有「成员状态异常」计数
+    const title = filterButton.attributes('title') ?? '';
+    const ariaLabel = filterButton.attributes('aria-label') ?? '';
+    expect(title).toBe(i18n.global.t('console.hideAgentChats'));
+    expect(ariaLabel).toBe(i18n.global.t('console.hideAgentChats'));
+    for (const text of [title, ariaLabel]) {
+      expect(text).not.toContain('成员运行中');
+      expect(text).not.toContain('成员状态异常');
+    }
+  });
+
+  it('#594 只有 failed 成员（无人在跑）时，筛选按钮上同样没有状态点；成员级红点与失败上浮不退化', () => {
     seedTeamAgents(TEAM_ID, [
       createAgent({ id: 1, name: 'Alice', status: 'idle' }),
-      createAgent({ id: 2, name: 'Carol', status: 'failed' }),
+      createAgent({ id: 3, name: 'Carol', status: 'failed' }),
     ]);
 
     const wrapper = mountPanel();
     const filterButton = wrapper.find('.agent-chat-filter-button');
-    expect(filterButton.find('.contacts-status-dot.status-active').exists()).toBe(false);
-    expect(filterButton.find('.contacts-status-dot.status-failed').exists()).toBe(true);
+
+    // 按钮：任何状态点都没有（改前这一态是红点）
+    expect(wrapper.find('.contacts-status-dot').exists()).toBe(false);
+    expect(filterButton.attributes('title')).toBe(i18n.global.t('console.hideAgentChats'));
+
+    // 成员级状态点仍在 Carol 的私聊条目头像旁
+    const carolCard = roomCardByName(wrapper, 'Carol');
+    expect(carolCard.find('.room-avatar-status.status-failed').exists()).toBe(true);
+    // #568：failed 的 owner 房间仍然上浮（段 2），排在 idle 的 Alice 之前
+    const names = wrapper.findAll('.room-card .room-title strong').map((item) => item.text());
+    expect(names.indexOf('Carol')).toBeLessThan(names.indexOf('Alice'));
+  });
+
+  it('#594 切到隐藏后 title 只带「已隐藏条数」，不带成员状态计数', async () => {
+    const wrapper = mountPanel(101);
+    const filterButton = wrapper.find('.agent-chat-filter-button');
+
+    await filterButton.trigger('click');
+    expect(filterButton.attributes('aria-pressed')).toBe('true');
+    // 隐藏前 showAgentChats=true → title 是 hideAgentChats；隐藏后回到 showAgentChats(带条数)
+    const title = filterButton.attributes('title') ?? '';
+    expect(title).toContain('Agent 间对话');
+    expect(title).not.toContain('成员运行中');
+    expect(title).not.toContain('成员状态异常');
+    expect(wrapper.find('.contacts-status-dot').exists()).toBe(false);
   });
 });
