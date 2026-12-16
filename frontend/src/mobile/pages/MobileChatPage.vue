@@ -188,15 +188,29 @@ const loadError = ref('');
  *   群聊 / 部门房（`isPrivate` 为假）恒不成立 ⇒ 这些房间不会出现浮层，也就没有「立即引导」；
  * - `resolvePendingStatus`：加急过的 → `pending-immediate`（⚡ 将尽快注入），其余 → `queued`（⏳ 排队中）。
  *
- * ⚠️ 这里**不把待读消息从消息流里摘掉**（PC `streamMessages` 会摘）。手机端待读消息现在仍以普通
- * 气泡留在列表里：摘掉会让「一屋子只有待读消息」时列表落到「暂无消息」空态（`MobileMessageList`
- * 的空态看的是入参长度），而本单只补加急入口，不改消息流的可见性。是否对齐 PC 见交付说明「待拍板」。
+ * #587：待读消息**不再出现在消息流里**（与 PC `MessageStream.streamMessages` 对齐），只在浮层显示 ——
+ * 见下面 `streamMessages`。`pendingItems` 仍从**全量** `messages` 里挑，所以「摘掉的」与「浮层里的」
+ * 是同一批消息（同一份 `readCursorCtx`、同一个纯函数），不会出现「两边都不显示」的漏网。
  */
 const readCursorCtx = computed<ReadCursorContext>(() => ({
   isPrivate: room.value?.room_type === 'private',
   roomAgents: room.value?.agents ?? [],
   agentReadIndex: room.value?.agent_read_index ?? {},
 }));
+
+/**
+ * #587：消息流（气泡列表）的入参 —— 待读消息被摘掉，只在待读浮层里出现。
+ *
+ * 照 PC `MessageStream.streamMessages` 的同一条判据（`!isUnreadPrivateMessage(message, ctx)`），
+ * 判定本身仍只在 `realtime/readCursor.ts` 实现一次，两端共用：
+ * - 私聊 + 接收方 AI 未读 ⇒ 摘出消息流（群里 / 部门房 `isPrivate` 为假，恒不成立 ⇒ 不摘）；
+ * - Agent 读到之后读游标前进 ⇒ 该消息自动回到消息流（computed 依赖 `agent_read_index`）；
+ * - 被摘空时列表不显示「暂无消息」空态，靠 `:has-hidden-pending` 告诉列表「还有内容在浮层里」。
+ */
+const streamMessages = computed(() => {
+  const context = readCursorCtx.value;
+  return messages.value.filter((message) => !isUnreadByReadCursor(message, context));
+});
 
 /** 待读条目里的发送者展示信息；口径同消息流（`resolveSenderAvatarName` 与消息气泡共用）。 */
 function pendingSender(senderId: number) {
@@ -383,9 +397,12 @@ watch(
       </button>
     </header>
 
+    <!-- #587：传入的是**摘掉待读消息后**的消息流（`streamMessages`），待读的只在下面浮层里出现；
+         `:has-hidden-pending` 告诉列表「流被摘空 ≠ 房间空」，别弹「暂无消息」空态。 -->
     <MobileMessageList
       ref="listRef"
-      :messages="messages"
+      :messages="streamMessages"
+      :has-hidden-pending="pendingItems.length > 0"
       :has-more-history="history.hasMoreHistory"
       :loading-history="history.loadingHistory"
       :loading-initial="loadingInitial"

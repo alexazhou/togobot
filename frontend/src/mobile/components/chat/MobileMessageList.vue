@@ -13,7 +13,7 @@ import type { MessageInfo } from '../../../types';
  * 三件事都在这里定，页面只管接线：
  * 1. **滚动**：首次进入 / 收到新消息时贴底；上翻到顶自动向页面要更早的一页，
  *    并且**在插入更早消息后把可视位置钉住**（否则列表会“跳”到历史中间）。
- * 2. **空态**：只有「加载完成 + 无错误 + 0 条消息」才显示空态，
+ * 2. **空态**：只有「加载完成 + 无错误 + 0 条消息 + 没有被摘走的待读消息」才显示空态，
  *    加载中/加载失败都不显示（有消息的房间绝不会出现空态）。
  * 3. **分组**：连续同一个人发言只在首条显示名字头像（见 `messageRows.ts`）。
  */
@@ -23,6 +23,14 @@ const props = withDefaults(defineProps<{
   loadingHistory?: boolean;
   loadingInitial?: boolean;
   loadError?: string;
+  /**
+   * #587：消息流之外还有被摘掉的待读消息（它们在待读浮层里显示）。
+   *
+   * 页面与 PC `MessageStream.streamMessages` 对齐后，待读消息不再进消息流 —— 于是
+   * 「一屋子只有待读消息」时本组件收到的 `messages` 就是空数组。那只代表**流里没内容**，
+   * 不代表房间是空的；为真时不显示「暂无消息」空态，否则浮层上方会同时出现空态。
+   */
+  hasHiddenPending?: boolean;
   /** #528：图片附件按 `(teamId, resourceId)` 拉内容；`null` 时只显示占位。 */
   teamId?: number | null;
   /**
@@ -38,6 +46,7 @@ const props = withDefaults(defineProps<{
   loadingHistory: false,
   loadingInitial: false,
   loadError: '',
+  hasHiddenPending: false,
   teamId: null,
   memberNames: () => [],
 });
@@ -92,8 +101,16 @@ const viewportRef = ref<HTMLElement | null>(null);
 const contentRef = ref<HTMLElement | null>(null);
 
 const rows = computed(() => buildMessageRows(props.messages));
+/**
+ * #587：`hasHiddenPending` 也必须一起判 —— 待读消息被摘出消息流后，`messages` 为 0
+ * 只说明「流里没内容」，房间里其实还有消息（在待读浮层里）。判据漏了这一条，
+ * 只有待读消息的房间就会在浮层上方同时出现「暂无消息」。（真·空房间两者都为 0，空态照旧。）
+ */
 const isEmpty = computed(
-  () => !props.loadingInitial && !props.loadError && props.messages.length === 0,
+  () => !props.loadingInitial
+    && !props.loadError
+    && props.messages.length === 0
+    && !props.hasHiddenPending,
 );
 
 /** 距底部多少像素内算「跟手状态」：这个范围内收到新消息才自动贴底。 */

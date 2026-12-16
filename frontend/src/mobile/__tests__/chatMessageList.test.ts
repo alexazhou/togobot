@@ -103,6 +103,16 @@ describe('mobile/components/chat/MobileMessageList', () => {
     expect(wrapper.find('.mx-stream__empty').exists()).toBe(true);
   });
 
+  it('#587 有待读消息被摘走时（hasHiddenPending）：列表空也不显示空态', async () => {
+    // 页面把待读消息摘出消息流后，入参就是空的；但内容在待读浮层里，房间不是空的。
+    const wrapper = await mountList({ messages: [], hasHiddenPending: true });
+    expect(wrapper.find('.mx-stream__empty').exists()).toBe(false);
+
+    // 待读解除（消息回到消息流 / 或浮层消失）后，真正的空房间照旧显示空态。
+    await wrapper.setProps({ hasHiddenPending: false });
+    expect(wrapper.find('.mx-stream__empty').exists()).toBe(true);
+  });
+
   it('有消息但加载失败时：不显示空态，显示错误与重试', async () => {
     const wrapper = await mountList({ messages: [message()], loadError: '加载消息失败' });
 

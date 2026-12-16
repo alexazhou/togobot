@@ -565,3 +565,106 @@ describe('#582 手机端私聊消息页的待读浮层与立即引导', () => {
     errorSpy.mockRestore();
   });
 });
+
+/**
+ * #587：与 PC 对齐 —— 手机端私聊的待读消息不再以气泡出现在消息流里，只在待读浮层显示
+ * （PC `MessageStream.streamMessages` 同一判据）；流被摘空时不弹「暂无消息」空态；
+ * Agent 读到后（读游标前进）消息回到消息流。
+ *
+ * 判定仍然只有一份（`realtime/readCursor.ts` 的共用纯函数），所以这里断言的是
+ * 「从气泡里摘掉的，恰好就是浮层里那几条」——不多摘、不少摘。
+ */
+describe('#587 待读消息摘出消息流（对齐 PC MessageStream.streamMessages）', () => {
+  const privateRoomWith = (readIndex: number) => room({
+    room_type: 'private',
+    agents: [-1, 3],
+    agent_read_index: { '3': readIndex },
+  });
+
+  const operatorSeq = (seq: number, content: string) => message({
+    db_id: 20 + seq,
+    sender_id: -1,
+    sender_display_name: 'OPERATOR',
+    content,
+    seq,
+    insert_immediately: false,
+  });
+
+  function serve(targetRoom: RoomState, messages: MessageInfo[]): void {
+    seedTeamRooms(TEAM_ID, [targetRoom]);
+    loadRoomMessagesStateMock.mockImplementation(async (_teamId: number, roomId: number) => {
+      seedRoomMessages(roomId, messages, { hasMoreHistory: false });
+      return messages;
+    });
+  }
+
+  it('待读消息不进气泡流：气泡只留已读历史，待读那条只在浮层里', async () => {
+    // 读游标 = 2：seq 1 已读（留在消息流）、seq 2 待读（摘到浮层）
+    serve(privateRoomWith(2), [
+      operatorSeq(1, '已读的历史消息'),
+      operatorSeq(2, '这条还在待读'),
+    ]);
+    const wrapper = await mountPage();
+
+    expect(renderedContents(wrapper)).toEqual(['已读的历史消息']);
+    expect(wrapper.findAll('.mx-msg')).toHaveLength(1);
+
+    const bars = wrapper.findAll('.pending-message-bar');
+    expect(bars).toHaveLength(1);
+    expect(bars[0].text()).toContain('这条还在待读');
+  });
+
+  it('只有待读消息时：气泡流被摘空，也不显示「暂无消息」空态', async () => {
+    serve(privateRoomWith(2), [operatorSeq(2, '房间里只有这条待读')]);
+    const wrapper = await mountPage();
+
+    expect(wrapper.findAll('.mx-msg')).toHaveLength(0);
+    // 关键判据：房间不是空的（内容在浮层里），不能弹「暂无消息」
+    expect(wrapper.find('.mx-stream__empty').exists()).toBe(false);
+    expect(wrapper.find('.pending-message-dock').exists()).toBe(true);
+    expect(wrapper.find('.pending-message-bar').text()).toContain('房间里只有这条待读');
+  });
+
+  it('Agent 读到之后（读游标前进）消息回到消息流，浮层随之消失', async () => {
+    serve(privateRoomWith(2), [operatorSeq(2, '等它读过之后就回来')]);
+    const wrapper = await mountPage();
+    expect(wrapper.findAll('.mx-msg')).toHaveLength(0);
+    expect(wrapper.find('.pending-message-dock').exists()).toBe(true);
+
+    // 读游标 2 → 3：seq 2 < 3 ⇒ 已读（同一份 readCursor 判据，PC 也是这么回流的）
+    seedTeamRooms(TEAM_ID, [privateRoomWith(3)]);
+    await flushPromises();
+
+    expect(renderedContents(wrapper)).toEqual(['等它读过之后就回来']);
+    expect(wrapper.find('.pending-message-dock').exists()).toBe(false);
+    expect(wrapper.find('.mx-stream__empty').exists()).toBe(false);
+  });
+
+  it('私聊里 AI 自己发出的消息不算待读，照旧留在消息流（不误摘）', async () => {
+    serve(privateRoomWith(5), [
+      operatorSeq(1, '我发的已读消息'),
+      message({
+        db_id: 30,
+        sender_id: 3,
+        sender_display_name: '小马哥',
+        content: 'AI 的回复',
+        seq: 6,
+      }),
+    ]);
+    const wrapper = await mountPage();
+
+    expect(renderedContents(wrapper)).toEqual(['我发的已读消息', 'AI 的回复']);
+    expect(wrapper.find('.pending-message-dock').exists()).toBe(false);
+  });
+
+  it('群聊房不摘消息：同样的消息仍在气泡流里（既有行为不变）', async () => {
+    serve(room({ room_type: 'group', agents: [-1, 3], agent_read_index: { '3': 2 } }), [
+      operatorSeq(1, '群里的第一条'),
+      operatorSeq(2, '群里的第二条'),
+    ]);
+    const wrapper = await mountPage();
+
+    expect(renderedContents(wrapper)).toEqual(['群里的第一条', '群里的第二条']);
+    expect(wrapper.find('.pending-message-dock').exists()).toBe(false);
+  });
+});
