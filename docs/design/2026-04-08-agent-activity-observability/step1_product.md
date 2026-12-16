@@ -318,7 +318,9 @@ V11 Step 1 的目标是先把**运行态可见**做扎实，而不是一次性�
 |------|------|
 | `GET /agents/{agent_id}/activities.json` | 查询某个 Agent 的活动记录 |
 | `GET /teams/{team_id}/activities.json` | 查询某个 Team 的活动记录 |
-| `GET /activities.json?room_id={room_id}` | 按 `metadata.room_id` 过滤与某个房间相关的活动记录 |
+| `GET /activities.json?room_id={room_id}` | ~~按 `metadata.room_id` 过滤与某个房间相关的活动记录~~（已移除：#600） |
+
+> **注（#600，2026-12-17）**：全局 `GET /activities.json` 接口已移除，活动记录仅保留上面的按 Agent / Team 查询接口。本文为 2026-04-08 历史设计稿，其余内容保留原文。
 
 ### 前端使用方式
 
