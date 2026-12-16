@@ -1,7 +1,7 @@
 {
  "__provenance__": {
-  "binary_md5": "1e713e90d199fb139efb9f5c31c44fc9",
-  "dumped_at": "2026-12-04",
+  "binary_md5": "b7f4cdd029cc7265ef7dea8f5564d488",
+  "dumped_at": "2026-12-17",
   "gtsp_version": "v0.6.0",
   "note": "真实远端 schema 快照；不由本仓库生成器产出",
   "source": "assets/execute/gtsp/gtsp-darwin-arm64 schema -o"
@@ -60,13 +60,13 @@
   },
   {
    "name": "read_file",
-   "description": "- Reads and returns the content of a specified file\n- Supports line-based slicing for reading specific portions of large files\n- Full reads of files larger than 25KB are truncated to the first ~1KB of content and marked with 'truncated: true' (plus a notice); use 'start_line'/'end_line' or 'grep_search' to page through large files\n- Detects and rejects binary files for safety\n- Each content line is prefixed with its 1-based line number (e.g. \"   12│code\") for reference\n- When using 'edit', provide the exact text WITHOUT the line-number prefix\n- Use this tool when you need to read the contents of a file to understand its logic or data",
+   "description": "- Reads and returns the content of a specified text file (max 16MB)\n- Supports line-based slicing for reading specific portions of large files\n- Full reads of files larger than 25KB are truncated to the first ~1KB of content and marked with 'truncated: true' (plus a notice); use 'start_line'/'end_line' or 'grep_search' to page through large files\n- Single lines longer than 2000 characters (in non-full-truncated reads) are truncated at rune boundaries with a notice\n- Strictly validates UTF-8 by default (rejects invalid byte sequences and binary files); supports explicit 'encoding' (utf-8, utf-16le, utf-16be, gbk/gb2312, gb18030, windows-1252/cp1252, iso-8859-1/latin1) with lossless round-trip verification\n- Each content line is prefixed with its 1-based line number (e.g. \"   12│code\") for reference\n- When using 'edit', provide the exact text WITHOUT the line-number prefix\n- Use this tool when you need to read the contents of a file to understand its logic or data",
    "input_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
     "properties": {
      "encoding": {
-      "description": "Optional: The file encoding to use. Defaults to utf-8.",
+      "description": "Optional: The file encoding to use (utf-8, utf-16le, utf-16be, gbk, gb2312, gb18030, windows-1252, cp1252, iso-8859-1, latin1). Defaults to utf-8.",
       "type": [
        "string",
        "null"
@@ -119,7 +119,7 @@
   },
   {
    "name": "write_file",
-   "description": "- Writes complete content to a specified file\n- Automatically creates missing parent directories\n- Uses atomic writing (temp file then rename) for safety\n- Enforces a size limit to prevent accidental large writes\n- Use this tool when you need to create a new file or fully overwrite an existing one",
+   "description": "- Writes complete content to a specified file\n- Automatically creates missing parent directories\n- Uses atomic writing (temp file then rename) for safety\n- Enforces a size limit to prevent accidental large writes\n- Supports explicit 'encoding' (utf-8, utf-16le, utf-16be, gbk/gb2312, gb18030, windows-1252/cp1252, iso-8859-1/latin1) with strict character encoding validation\n- Use this tool when you need to create a new file or fully overwrite an existing one",
    "input_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -129,7 +129,7 @@
       "type": "string"
      },
      "encoding": {
-      "description": "Optional: The file encoding to use. Defaults to utf-8.",
+      "description": "Optional: The file encoding to use (utf-8, utf-16le, utf-16be, gbk, gb2312, gb18030, windows-1252, cp1252, iso-8859-1, latin1). Defaults to utf-8.",
       "type": [
        "string",
        "null"
@@ -149,7 +149,7 @@
   },
   {
    "name": "edit",
-   "description": "- Performs precision string replacement in a file\n- Requires an exact, unique match for the 'old_string' unless 'allow_multiple' is set\n- Preserves indentation and line endings\n- Use this tool when you need to make surgical changes to specific parts of a file without rewriting it entirely",
+   "description": "- Performs precision string replacement in a text file (max 16MB)\n- Requires an exact, unique match for the 'old_string' unless 'allow_multiple' is set\n- Preserves indentation, BOM, and line endings (for CRLF files, include \\r\\n in old_string/new_string)\n- Strictly validates UTF-8 by default; supports explicit 'encoding' (utf-8, utf-16le, utf-16be, gbk/gb2312, gb18030, windows-1252/cp1252, iso-8859-1/latin1) with lossless round-trip verification\n- Use this tool when you need to make surgical changes to specific parts of a file without rewriting it entirely",
    "input_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -158,6 +158,13 @@
       "description": "Optional: If true, replace all occurrences of 'old_string'. Defaults to false.",
       "type": [
        "boolean",
+       "null"
+      ]
+     },
+     "encoding": {
+      "description": "Optional: The file encoding to use (utf-8, utf-16le, utf-16be, gbk, gb2312, gb18030, windows-1252, cp1252, iso-8859-1, latin1). Defaults to utf-8.",
+      "type": [
+       "string",
        "null"
       ]
      },
