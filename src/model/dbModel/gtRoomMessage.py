@@ -79,3 +79,11 @@ class GtRoomMessage(DbModelBase):
 
     class Meta:
         table_name = "room_messages"
+        # #599：`(room_id, seq, id)` 复合索引，与迁移
+        # `assets/migrate/0031_add_room_messages_index.sql` 里的
+        # `idx_room_messages_room_seq_id` 同一条（那条是线上真走的路，
+        # 这里是为了新库 `create_tables` 路径也带上）。
+        # 列序理由见迁移文件注释：room_id 等值 → seq 排序/下界 → id 兜 tiebreaker。
+        indexes = (
+            (("room_id", "seq", "id"), False),
+        )
