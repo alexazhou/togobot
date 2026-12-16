@@ -255,3 +255,53 @@ describe('#536 手机端「处理中」标记', () => {
     expect(page).toContain('roomMembers.value.find((member) => member.id === agentId)');
   });
 });
+
+/**
+ * #590：亮色下「处理中」条没有边界（Operator 08:56 报、截图 #140）。
+ *
+ * 原因：`.mx-working` 本来没有边框，靠 `--surface-panel` 与页面底色的明度差撑轮廓 ——
+ * 深色是 `#0d1b2a` 压 `#070e18`，亮色是 `rgba(255,255,255,.88)` 压**纯白** `#ffffff`
+ * （手机端 `--mx-page-bg`），实测边缘与页底同为 rgb(255,255,255)、对比 1.00:1。
+ * 修法是只给亮色补 1px 边框（`--border-default`），深色一个像素不动。
+ *
+ * 静态样式断言的理由同 `chatComposerWechat.test.ts`：happy-dom 没有布局/级联引擎，
+ * 「亮色下长什么样」由真浏览器像素采样取证（交付说明：边缘对比 1.00 → 1.32:1）。
+ */
+function styleBlockOf(file: string): string {
+  const raw = readFileSync(file, 'utf8');
+  const matched = raw.match(/<style[^>]*>([\s\S]*?)<\/style>/);
+  return matched ? matched[1].replace(/\/\*[\s\S]*?\*\//g, '') : '';
+}
+
+function ruleBody(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+}
+
+const workingStyle = styleBlockOf('src/components/chat/ChatWorkingIndicator.vue');
+const tokensCss = readFileSync('src/theme/tokens.css', 'utf8');
+
+describe('#590 亮色下「处理中」条的边界', () => {
+  it('亮色规则给 .mx-working 补了一圈 1px 边框（用既有 --border-default，不新增 token）', () => {
+    const body = ruleBody(workingStyle, ":root[data-theme='light'] .mx-working");
+
+    expect(body).not.toBe('');
+    expect(body).toContain('border: 1px solid var(--border-default)');
+  });
+
+  it('深色不变：基础 .mx-working 仍然是无边框（不借机改深色观感）', () => {
+    const body = ruleBody(workingStyle, '.mx-working');
+
+    expect(body).toContain('border: 0');
+    expect(body).toContain('background: var(--surface-panel)');
+  });
+
+  it('边框色 `--border-default` 在亮色主题里确有定义（且不靠页面底色去凑）', () => {
+    const lightBlock = /:root\[data-theme='light'\]\s*\{([\s\S]*?)\n\}/.exec(tokensCss)?.[1] ?? '';
+
+    expect(lightBlock).toContain('--border-default:');
+    // 修的是这条的边框，不是去改手机端页面底色（`--mx-page-bg` 仍是纯白）
+    const mobileCss = readFileSync('src/mobile/styles/mobile.css', 'utf8');
+    expect(mobileCss).toContain('--mx-page-bg: #ffffff;');
+  });
+});
