@@ -246,7 +246,10 @@ async def get_or_create_control_room(team_id: int, agent_id: int) -> tuple[ChatR
 
     # 不存在则创建新控制房间
     gt_agent = await gtAgentManager.get_agent_by_id(agent_id)
-    agent_name = gt_agent.name if gt_agent else str(agent_id)
+    # #608：控制房名用 agent 的**显示名**（`i18n.display_name` 按当前语言解析，缺省回退 `name`，
+    # 即 `GtAgent.display_name` 属性），不再用内部 `name`。只影响「新建」这一条路径 ——
+    # 已存在的控制房在上面 `gt_room is not None` 分支原样返回，不改名、不回填。
+    agent_name = gt_agent.display_name if gt_agent else str(agent_id)
 
     saved_room = await create_room(
         team_id=team_id,
