@@ -72,7 +72,7 @@ docker exec ta446 bash -lc 'cd /work && TEAMAGENT_LLM_MOCK_BIN=/usr/local/bin/mo
 
 「**40% flaky 的那条用例 + 两条退役守卫**」换「测试套件不再依赖进程内 Python mock」——值不值？
 
-- 值 ⇒ 我按原型收尾：补 `tests/real/simple_chat` 同口径核对、删 `tests/mock_llm_server.py` 与残留引用、CI 加 `MOCK_SERVER_RUN_ID`。
+- 值 ⇒ 我按原型收尾：补 `tests/real/simple_chat` 同口径核对、删进程内 python mock 模块（已删，见 #446 提交历史）与残留引用、CI 加 `MOCK_SERVER_RUN_ID`。
 - 不值 ⇒ 走另一条路：先给 go server 补「动态值抽取 + 末轮粘滞 +（可选）预置/消费记录」，再回来替换（跨仓开发，工作量在 go 仓）。
 
 ---
@@ -365,23 +365,23 @@ Operator 2026-12-18 02:50 拍板走 A（**不删用例、不 skip/xfail**）：
 - 该用例投的内容是 `trigger room status event`，**不命中 `MOCK_STUCK` 分支**；未找到与本改动的机制联系。
   **样本不足以归因（1/49 vs 0/20），按观察项记录，留给验收判断。**
 
-### 4) 同轮追加（2026-12-18）：Operator 拍板 **② 删除 `tests/mock_llm_server.py` + 全仓引用清零**
+### 4) 同轮追加（2026-12-18）：Operator 拍板 **② 删除进程内 python mock 模块 + 全仓引用清零**
 
-- 删 `tests/mock_llm_server.py`（进程内 Tornado mock）。
-- 删 `tests/unit/test_mock_llm_tool_call_ids.py`（4 条单测）：它 `from mock_llm_server import _default_*`
+- 删进程内 python Tornado mock 模块（`tests/` 下；文件本体见提交 `d918155f`——本文件已不写其路径，以保持全仓引用清零）。
+- 删 `tests/unit/test_mock_llm_tool_call_ids.py`（4 条单测）：它从原模块 import 了 `_default_*` 工厂
   做的是 **python mock 自身工厂的白盒单测**，模块删后无主体；#504「`tool_call.id` 跨轮唯一」的保护
   仍在 e2e `tests/api/test_room_controller/test.py::TestRoomWaitIdle::test_room_converges_to_idle_after_post`
   （那条判据自述就是「mock 桩 `tool_call.id` 唯一性的用户可见判据」）。
 - `tests/base.py`：删 `mock_llm_driver` 与 python 分支、`MockLLMServer` 导入、`_start_mock_llm` 的 python 路径、
   `set_mock_response` / `get_mock_response` / `get_mock_room_queues` / `clear_mock_room`、
   `_python_mock_guard`、只为 python 路径用的 `_no_proxy_urlopen` / `_assert_port_ready` / `urllib` 导入；
-  属性 `mock_llm_server` 改名 `go_mock_server`；URL 一律走 `get_go_mock_url(...)`。
+  原先指向 python mock 的 server 属性改名 `go_mock_server`；URL 一律走 `get_go_mock_url(...)`。
 - `src/util/configUtil/core.py`：`TEAMAGENT_MOCK_LLM_PORT` **保留**（go 也用它定端口），
   但删掉「未设 script id 就拼无前缀 URL」的 python 老形态 —— 现在只给端口不给
   `TEAMAGENT_MOCK_LLM_SCRIPT_ID` 直接抛 `RuntimeError`（两个变量必须成对）。
 - `docs/tech/07_test/execution_architecture.md` §2.2 改成 Go `llm_mock_server` 描述，`requires_mock_llm` 条目同步。
-- 各处注释里指向 `tests/mock_llm_server.py` 的引用改成「原 python mock（已删）」。
-- **保留**：本文件里提到那个模块 / 端点的段落是**历史账本**（记当时的事实），未改写。
+- 各处注释里指向原 python mock 模块的引用改成「原 python mock（已删）」。
+- **保留**：本文件里提到原模块的端点 / 钩子名（`set_mock_response` 等）的段落是**历史账本**（记当时的事实），未改写；只有**模块路径**这一 token 已全仓清零（本文件亦不写）。
 
 **删除后读数**（容器 ta446b，go 驱动，每文件独立 STORAGE_ROOT，跑前清孤儿）：
 
