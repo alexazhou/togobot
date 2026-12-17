@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getTeamRooms } from '../../realtime/runtimeStore';
+import { getTeamAgents, getTeamRooms } from '../../realtime/runtimeStore';
 import type { AgentActivity } from '../../types';
 import { useResizeObserver } from '../../composables/useResizeObserver';
 import AgentActivityToken from './AgentActivityToken.vue';
@@ -80,7 +80,7 @@ const activityView = computed(() => buildActivityView({
   activity: props.activity,
   t: t as unknown as Translate,
   resolveTaskRoomName: (teamId, taskRoomId) =>
-    resolveTaskRoomNameFromRooms(getTeamRooms(teamId), taskRoomId),
+    resolveTaskRoomNameFromRooms(getTeamRooms(teamId), taskRoomId, getTeamAgents(teamId)),
 }));
 
 /**

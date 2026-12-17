@@ -8,6 +8,7 @@ import {
   clearRuntimeStore,
   getRoomEntry,
   seedRoomMessages,
+  seedTeamAgents,
   seedTeamRooms,
 } from '../../realtime/runtimeStore';
 import type { MessageInfo, RoomState } from '../../types';
@@ -666,5 +667,47 @@ describe('#587 待读消息摘出消息流（对齐 PC MessageStream.streamMessa
 
     expect(renderedContents(wrapper)).toEqual(['群里的第一条', '群里的第二条']);
     expect(wrapper.find('.pending-message-dock').exists()).toBe(false);
+  });
+});
+
+/**
+ * #623（Operator 2026-12-18）：控制房间的房间名统一取所属 agent 的 display_name，忽略 room 自己的名字。
+ * 这里钉手机端**聊天页标题**（`h1.mx-page__title--detail`），与 PC 标题同口径。
+ */
+describe('#623 手机端聊天页标题：控制房取所属 agent 的 display_name', () => {
+  const AGENT = {
+    id: 3,
+    name: 'xiao_ma',
+    i18n: { display_name: { 'zh-CN': '小马哥' } },
+    model: 'm',
+    status: 'idle' as const,
+  };
+
+  it('控制房：标题显示 agent 的 display_name（不是 room_name，也不是 room.i18n 的旧名）', async () => {
+    seedTeamAgents(TEAM_ID, [AGENT]);
+    seedTeamRooms(TEAM_ID, [room({
+      room_name: '旧房名',
+      i18n: { display_name: { 'zh-CN': '旧显示名' } },
+      room_type: 'private',
+      agents: [-1, 3],
+    })]);
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('.mx-page__title--detail').text()).toBe('小马哥');
+  });
+
+  it('群聊：标题口径不变（房间自己的 i18n.display_name）', async () => {
+    seedTeamAgents(TEAM_ID, [AGENT]);
+    seedTeamRooms(TEAM_ID, [room({
+      room_name: '研发群',
+      i18n: { display_name: { 'zh-CN': '研发总群' } },
+      room_type: 'group',
+      agents: [-1, 3],
+    })]);
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('.mx-page__title--detail').text()).toBe('研发总群');
   });
 });

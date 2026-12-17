@@ -4,7 +4,7 @@ import { appendMemberPlaceholderRooms, isOnboardAgent } from '../realtime/member
 import { applyPinnedChange, sortRoomsForSidebar } from '../realtime/roomOrdering';
 import { seedTeamRooms } from '../realtime/runtimeStore';
 import type { AgentInfo, RoomState } from '../types';
-import { matchesRoomQuery } from '../utils/roomDisplay';
+import { matchesRoomQuery, type RoomOwnerAgent } from '../utils/roomDisplay';
 import { useLocalStorageState } from './useLocalStorageState';
 
 export const SHOW_AGENT_CHATS_STORAGE_KEY = 'console-show-agent-chats';
@@ -45,7 +45,7 @@ export function useShowAgentChatsPreference(rooms: MaybeRefOrGetter<RoomState[]>
 
 export function filterTeamRooms(
   rooms: RoomState[],
-  options: { searchQuery?: string; showAgentChats?: boolean },
+  options: { searchQuery?: string; showAgentChats?: boolean; agents?: readonly RoomOwnerAgent[] },
 ): RoomState[] {
   const needle = (options.searchQuery ?? '').trim().toLowerCase();
   const includeAgentChats = options.showAgentChats !== false;
@@ -53,7 +53,8 @@ export function filterTeamRooms(
     if (!includeAgentChats && !isHumanParticipatingRoom(room)) {
       return false;
     }
-    return matchesRoomQuery(room, needle);
+    // #623：搜索与展示同口径 —— 控制房按所属 agent 的 display_name 匹配。
+    return matchesRoomQuery(room, needle, options.agents);
   });
 }
 
@@ -70,7 +71,10 @@ export function filterAndSortRooms(
   options: { searchQuery?: string; showAgentChats?: boolean },
 ): RoomState[] {
   const withPlaceholders = appendMemberPlaceholderRooms(rooms, agents);
-  return sortRoomsForSidebar(filterTeamRooms(withPlaceholders, options), agents);
+  return sortRoomsForSidebar(
+    filterTeamRooms(withPlaceholders, { ...options, agents }),
+    agents,
+  );
 }
 
 export function useRoomPinActions(

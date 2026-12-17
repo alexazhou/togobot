@@ -108,7 +108,7 @@ const statusLabel = computed(() => {
   return statusDot.value === 'failed' ? t('mobile.agentFailed') : '';
 });
 
-const title = computed(() => roomDisplayName(props.room));
+const title = computed(() => roomDisplayName(props.room, props.agents));
 
 const pinned = computed(() => props.room.pin_order !== null && props.room.pin_order !== undefined);
 

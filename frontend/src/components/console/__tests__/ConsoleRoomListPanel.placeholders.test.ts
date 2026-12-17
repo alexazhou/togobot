@@ -103,8 +103,10 @@ describe('#568 成员占位条目：没有控制房的在职成员也要出现�
     const titles = cardTitles(wrapper);
 
     // Alice 真控制房 201、群聊、Bob 占位、Carol 占位
+    // #623：真控制房 201 的 room_name 还是旧值 'Alice'，展示名取所属 agent 1 的 display_name「爱丽丝」
     expect(titles).toHaveLength(4);
-    expect(titles.filter((name) => name === 'Alice')).toHaveLength(1);
+    expect(titles.filter((name) => name === '爱丽丝')).toHaveLength(1);
+    expect(titles).not.toContain('Alice');
     expect(titles).toContain('鲍勃');
     expect(titles).toContain('Carol');
     expect(titles).not.toContain('Dave');
@@ -133,8 +135,8 @@ describe('#568 成员占位条目：没有控制房的在职成员也要出现�
     expect(bob.find('[data-testid="room-pin-toggle"]').exists()).toBe(false);
     expect(bob.find('[data-testid="room-pin-cluster"]').exists()).toBe(false);
 
-    // 真控制房仍然有置顶入口
-    expect(cardByTitle(wrapper, 'Alice').find('[data-testid="room-pin-toggle"]').exists()).toBe(true);
+    // 真控制房仍然有置顶入口（#623：控制房标题 = 所属 agent 的 display_name「爱丽丝」）
+    expect(cardByTitle(wrapper, '爱丽丝').find('[data-testid="room-pin-toggle"]').exists()).toBe(true);
   });
 
   it('排序：忙碌/失败的上浮；占位条目无消息时间 ⇒ 落在所在段末尾，段内按 agent id 升序', () => {
@@ -142,8 +144,8 @@ describe('#568 成员占位条目：没有控制房的在职成员也要出现�
     const titles = cardTitles(wrapper);
 
     // 段 2（控制房 owner active/failed）：Bob(active) → Carol(failed)，都无消息 ⇒ 按 agent id：2 → 3
-    // 段 3：群里(12-02) → Alice 控制房(12-01)
-    expect(titles).toEqual(['鲍勃', 'Carol', '群里', 'Alice']);
+    // 段 3：群里(12-02) → Alice 控制房(12-01)；#623：控制房显示名 = agent 1 的 display_name「爱丽丝」
+    expect(titles).toEqual(['鲍勃', 'Carol', '群里', '爱丽丝']);
   });
 
   it('搜索能按 display_name / name 命中占位条目；同时不把真控制房误判成占位', () => {
@@ -199,7 +201,8 @@ describe('#568 成员占位条目：没有控制房的在职成员也要出现�
 
   it('点击真控制房走原路径：直接 selectRoom(room_id)，不调懒创建接口', async () => {
     const wrapper = mountPanel();
-    await cardByTitle(wrapper, 'Alice').trigger('click');
+    // #623：真控制房 201 显示所属 agent 1 的 display_name（「爱丽丝」），不再是 room_name 'Alice'
+    await cardByTitle(wrapper, '爱丽丝').trigger('click');
 
     expect(mockedControlRoom).not.toHaveBeenCalled();
     expect(wrapper.emitted('selectRoom')).toEqual([[201]]);
@@ -233,10 +236,10 @@ describe('#568 成员占位条目：没有控制房的在职成员也要出现�
     await flushPromises();
 
     const titles = cardTitles(wrapper);
-    // 真控制房叫 'Bob'（room_name），占位条目的显示名是 agent 的 display_name（鲍勃）——
-    // 同一个成员只出现一条：占位条目已消失。
-    expect(titles).toContain('Bob');
-    expect(titles).not.toContain('鲍勃');
+    // #623：真控制房 301 的 room_name 是 'Bob'（旧值），但展示名取 agent 2 的 display_name「鲍勃」——
+    // 与占位条目同口径，所以同一个成员只出现一条（标题仍是「鲍勃」，不是 'Bob'）。
+    expect(titles).toContain('鲍勃');
+    expect(titles).not.toContain('Bob');
     expect(wrapper.findAll('[data-testid="member-placeholder-row"]')).toHaveLength(1); // 只剩 Carol
   });
 });

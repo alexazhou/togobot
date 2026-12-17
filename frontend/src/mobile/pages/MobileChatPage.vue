@@ -65,7 +65,7 @@ const history = useRoomMessageHistory(() => props.roomId);
 const room = computed(() => rooms.value.find((item) => item.room_id === props.roomId) ?? null);
 
 const roomTitle = computed(() => (
-  room.value ? roomDisplayName(room.value) : ''
+  room.value ? roomDisplayName(room.value, agents.value) : ''
 ));
 
 const roomMembers = computed(() => {

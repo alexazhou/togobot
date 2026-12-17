@@ -17,7 +17,8 @@ import { loadDeptTree, loadRoleTemplates } from '../realtime/runtimeActions';
 import { getAgentControlRoom } from '../api';
 import { useDeptTree, useRoleTemplates } from '../realtime/selectors';
 import { findTeamById } from '../teamStore';
-import { displayName, i18nText } from '../utils';
+import { displayName } from '../utils';
+import { roomDisplayName } from '../utils/roomDisplay';
 
 type MobileSheetTab = 'rooms' | 'agents';
 type ConsoleMainView = 'chat' | 'tasks';
@@ -139,7 +140,7 @@ const mobileRoomLabel = computed(() => (
   currentConsoleView.value === 'tasks'
     ? t('console.viewTasks')
     : currentRoom.value
-    ? i18nText(currentRoom.value.i18n, 'display_name', currentRoom.value.room_name)
+    ? roomDisplayName(currentRoom.value, agents.value)
     : t('chat.noRoom')
 ));
 const mobileRoomStatusLabel = computed(() => (
