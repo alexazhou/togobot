@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { displayName, i18nText } from '../../utils';
+import { displayName } from '../../utils';
+import { roomDisplayName, type RoomOwnerAgent } from '../../utils/roomDisplay';
 import type { MessageInfo, RoomMemberProfile, RoomState } from '../../types';
 import type { PendingImageItem } from '../../composables/useChatImageAttachments';
 import { useAgentStatus } from '../../realtime/selectors';
@@ -20,6 +21,11 @@ import MessageStream from './MessageStream.vue';
 const props = defineProps<{
   currentRoom: RoomState | null;
   memberProfiles: RoomMemberProfile[];
+  /**
+   * #623：当前团队成员表，用来把**控制房**的标题解析成所属 agent 的 display_name
+   * （控制房忽略 room 自己的名字）。拿不到时回退到房间自己的名字。
+   */
+  agents?: readonly RoomOwnerAgent[] | null;
   controlAgentMeta?: {
     departmentPath?: string | null;
     roleName?: string | null;
@@ -180,7 +186,7 @@ function handleResizeStart(event: PointerEvent): void {
   >
     <div ref="chatHeadRef" class="chat-head">
       <div class="chat-head-title">
-        <h2>{{ currentRoom ? i18nText(currentRoom.i18n, 'display_name', currentRoom.room_name) : t('chat.noRoom') }}</h2>
+        <h2>{{ currentRoom ? roomDisplayName(currentRoom, agents) : t('chat.noRoom') }}</h2>
         <div
           v-if="controlAgentMeta && (controlAgentMeta.roleName || controlAgentMeta.departmentPath)"
           class="chat-head-agent-meta"

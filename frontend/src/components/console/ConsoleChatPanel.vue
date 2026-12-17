@@ -269,6 +269,7 @@ onBeforeUnmount(() => {
     <ChatPanel
       :current-room="currentRoom"
       :member-profiles="memberProfiles"
+      :agents="agents"
       :control-agent-meta="controlAgentMeta"
       :messages="messages"
       :has-more-history="hasMoreHistory"

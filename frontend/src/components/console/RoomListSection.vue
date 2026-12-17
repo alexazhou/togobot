@@ -7,8 +7,8 @@ import { getAgentAvatarUrl } from '../../avatar';
 import { useResizeObserver } from '../../composables/useResizeObserver';
 import { isPinnedRoom, placeholderAgentIdOf } from '../../realtime/roomOrdering';
 import type { AgentInfo, RoomState } from '../../types';
-import { displayName, formatRoomListTime, i18nText } from '../../utils';
-import { cleanRoomPreview } from '../../utils/roomDisplay';
+import { displayName, formatRoomListTime } from '../../utils';
+import { cleanRoomPreview, roomDisplayName } from '../../utils/roomDisplay';
 import RoomAvatarCollage from '../ui/RoomAvatarCollage.vue';
 
 const props = defineProps<{
@@ -366,7 +366,7 @@ function handleMovePin(room: RoomState, delta: number): void {
               <div class="room-content">
                 <div class="room-head">
                   <div class="room-title">
-                    <strong>{{ i18nText(room.i18n, 'display_name', room.room_name) }}</strong>
+                    <strong>{{ roomDisplayName(room, agents) }}</strong>
                     <span
                       v-if="privateRoomRoleBadge(room)"
                       class="room-tag-role"

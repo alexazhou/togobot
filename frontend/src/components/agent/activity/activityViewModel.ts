@@ -1,5 +1,6 @@
 import type { AgentActivity, RoomState } from '../../../types';
-import { displayName, stripAnsi } from '../../../utils';
+import { stripAnsi } from '../../../utils';
+import { roomDisplayName, type RoomOwnerAgent } from '../../../utils/roomDisplay';
 
 /**
  * AgentActivityItem 的视图模型层（#213 抽出）。
@@ -1076,11 +1077,18 @@ export function buildActivityView(input: ActivityViewInput): ActivityView {
   };
 }
 
-/** 房间名解析的默认实现依赖 runtimeStore；组件用它组装 resolveTaskRoomName。 */
-export function resolveTaskRoomNameFromRooms(rooms: readonly RoomState[], taskRoomId: number): string {
+/**
+ * 房间名解析的默认实现依赖 runtimeStore；组件用它组装 resolveTaskRoomName。
+ * #623：与列表 / 标题同口径 —— 控制房显示所属 agent 的 display_name（`agents` 传团队成员表）。
+ */
+export function resolveTaskRoomNameFromRooms(
+  rooms: readonly RoomState[],
+  taskRoomId: number,
+  agents?: readonly RoomOwnerAgent[] | null,
+): string {
   const room = rooms.find((item) => item.room_id === taskRoomId);
   if (!room) {
     return '';
   }
-  return displayName({ name: room.room_name, i18n: room.i18n });
+  return roomDisplayName(room, agents);
 }

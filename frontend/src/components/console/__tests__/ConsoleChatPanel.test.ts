@@ -273,3 +273,67 @@ describe('ConsoleChatPanel', () => {
     expect(deptTags[1].text()).toBe('总部 / ToGo开发部');
   });
 });
+
+/**
+ * #623（Operator 2026-12-18）：控制房间的房间名统一取所属 agent 的 display_name，忽略 room 自己的名字。
+ * 判据钉在**聊天页标题**（用户看得见的那行 `<h2>`）上：同一间控制房，room_name / room.i18n 都是历史旧值。
+ */
+describe('#623 聊天页标题：控制房取所属 agent 的 display_name，非控制房不变', () => {
+  const devAgent = {
+    id: 101,
+    name: 'dev_agent',
+    i18n: { display_name: { 'zh-CN': '开发' } },
+    model: 'gpt-4o',
+    status: 'idle' as const,
+  };
+
+  function mountWithRoom(currentRoom: RoomState) {
+    return mount(ConsoleChatPanel, {
+      props: {
+        currentRoom,
+        agents: [devAgent],
+        deptTree: null,
+        roleTemplates: [],
+        messages: [],
+        hasMoreHistory: false,
+        loadingOlderMessages: false,
+        errorMessage: '',
+        reloadingMessages: false,
+        teamEnabled: true,
+      },
+      global: { plugins: [i18n] },
+    });
+  }
+
+  it('控制房：标题显示 agent 的 display_name（不是 room_name，也不是 room.i18n 的旧名）', () => {
+    const wrapper = mountWithRoom(createRoom({
+      room_type: 'private',
+      room_name: '旧房名',
+      i18n: { display_name: { 'zh-CN': '旧显示名' } },
+      agents: [-1, 101],
+    }));
+
+    expect(wrapper.find('.chat-head-title h2').text()).toBe('开发');
+  });
+
+  it('群聊：标题口径不变（房间自己的 i18n.display_name）', () => {
+    const wrapper = mountWithRoom(createRoom({
+      room_type: 'group',
+      room_name: 'Team大群',
+      i18n: { display_name: { 'zh-CN': '研发总群' } },
+      agents: [-1, 101],
+    }));
+
+    expect(wrapper.find('.chat-head-title h2').text()).toBe('研发总群');
+  });
+
+  it('成员表里没有这名 agent 时回退到房间自己的名字（不空标题）', () => {
+    const wrapper = mountWithRoom(createRoom({
+      room_type: 'private',
+      room_name: '旧房名',
+      agents: [-1, 999],
+    }));
+
+    expect(wrapper.find('.chat-head-title h2').text()).toBe('旧房名');
+  });
+});
