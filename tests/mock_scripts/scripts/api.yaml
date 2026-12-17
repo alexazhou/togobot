@@ -12,6 +12,10 @@
 #
 # 房间名：固定房名走固定分支；动态房名（turn_status_<8hex>）用 `input.capture` 抓回来回它自己房间（A1）。
 # 时序：每个 output 显式 `wait 50ms` 再发送——对齐 python mock 的 `MOCK_LLM_RESPONSE_DELAY_SEC = 0.05`。
+#
+# 卡住态（#446 A 方案，2026-12-18）：最前面多了一条 `MOCK_STUCK` 分支 → `wait: infinite`（不响应），
+# 用来替代 python mock 的 `set_mock_response()` 预置队列；它排在所有分支之前（`when` 是 AND 且先匹配先用）。
+# 用它之后 test_room_controller 的 2 条 stuck 用例转绿，代价是该房间在本类运行内不再恢复（见分支上方注释）。
 version: 1
 id: api
 config:
@@ -28,6 +32,21 @@ rounds:
           key: request.body
           regex: '(turn_status_[0-9a-f]{8})'
     outputs:
+      # 卡住态（#446 A 方案，2026-12-18 Operator 拍板）：投递内容带 `MOCK_STUCK` 标记 ⇒
+      # 本回合**不响应**（`wait: infinite`，不 send / 不 end）⇒ 请求挂住、agent 永远不结束行动
+      # ⇒ 房间停在 SCHEDULING + has_unfinished_job=true。两条 stuck 用例靠它造「卡住」。
+      # 为什么用 marker 而不是房名/兜底：卡住态只在这两条用例里成立，不能让 alice_private 整个房间常驻卡住。
+      # ⚠ 代价（已知）：被挂住的请求占住该房间的 turn，**该房间在本类运行内不再恢复**（探针实测 60s 仍 timeout）
+      #   ⇒ 顺序依赖。所以停在这里的用例要排在「需要房间收敛回 IDLE」的用例之后（注释见测试侧）。
+      - when:
+          - name: stuck_marker
+            key: request.json_body
+            path: '$.messages[-1].content'
+            op: regex
+            expected: 'MOCK_STUCK'
+        steps:
+          - op: wait
+            duration: infinite
       - when:
           - name: room_alice_private
             key: request.body

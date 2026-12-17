@@ -13,6 +13,7 @@
 | 只有初始化消息 ⇒ 只 `finish_action`（不污染房间历史） | `outputs` 的 fallback 项 |
 | 房间名从请求文本推断 | **固定 `general`**（go 只能枚举、不能抽子串，见交付说明的缺口 G4） |
 | 与请求历史无关的队列/默认应答 | **一条 `default: true` 兜底轮覆盖所有 `output_count`**（含 0 与任意大；诊断里 `matched_by=default`） |
+| 「卡住态」：请求进来**一直不回**（原先 `set_mock_response()` 预置 20 条 send-only） | `outputs[0]`（最前）的 `MOCK_STUCK` 分支：`steps: [{op: wait, duration: infinite}]` —— 只认**投递内容里的标记**，不是整个房间 |
 
 ## 已知脆点（原型自述，不掩盖）
 
@@ -28,12 +29,22 @@
 3. **回复判定（A3，2026-12-11）**：所有回复分支都要求 `request.json_body` 的
    `$.messages[-1].content` 命中 `sender: (OPERATOR|操作者)`，即**只看最后一条消息**；
    房间分支也带同一条门（`when` 列表是 AND 语义）。历史上出现过 Operator 消息不再触发回复
-   ⇒ 不会自我繁殖，也不需要数字上界。stuck（只发不收尾）场景无法表达，见 RBIRED 清单。
+   ⇒ 不会自我繁殖，也不需要数字上界。
+   ~~stuck（只发不收尾）场景无法表达，见 RETIRED 清单~~ → **已可表达**（2026-12-18，A 方案，见第 4 条）。
    ~~（A2 曾用 `range: '0-1'` 上界，已废弃）~~
 3b. ~~**`general` 可能无界自我繁殖**~~ **已解决（2026-12-11，A2）**：`when: regex 'sender: (OPERATOR|操作者)'`
    会永久命中历史里的 Operator 消息，单一 `default` 轮会让 general 一直回复到 `max_rounds`，把调度占满。
    改为两轮：`range: '0-1'` 按房间回复 + `default: true` 只 `finish_action`（复刻 python「有限预置、耗尽即停」）。
    实测：单跑 mock 请求数 37–39 → 3–9（中位 6），红率 11.5%（9/78）→ **0/40**。
+4. **卡住态（stuck）= `wait: infinite`，代价是「房间本类运行内不再恢复」（2026-12-18，A 方案）**：
+   `outputs` 最前一条分支 —— `when: request.json_body $.messages[-1].content regex 'MOCK_STUCK'`
+   → `steps: [{op: wait, duration: infinite}]`（不 send / 不 end ⇒ 请求一直挂着，agent 永不结束行动）。
+   只认**该条投递内容的标记**，不是整个房间，所以不会把 `alice_private` 常驻卡住。
+   代价：被挂住的请求会占住该房间的 turn，**该房间在本类运行内不再恢复**（探针 60s 仍 timeout、
+   `has_unfinished_job=True`）。所以 `test_room_controller/test.py` 里用它的 2 条用例被放进
+   **独立类 `TestRoomWaitIdleStuck`**（一个类 = 一套独立后端与库）把残局关住；
+   换房间不可行：v6test 只有 `alice_private` 含 OPERATOR（`public_group` 成员是 alice/bob，sender 校验投不进），
+   房间数又被 `test_room_types_in_list` 锁死为 3。读数与换序实验见 `RETIRED_JUDGMENTS.md` 末节。
 
 ## 剧本维护
 

@@ -319,3 +319,48 @@ host 改完剧本文件后，容器内 bind mount 可能看到**旧内容**：�
 - `client_cancel` 32 次，均为用例结束关 WS 时在途请求被客户端取消，不是红。
 - 与 A2 的 40/40 的差别：A2 靠 `range: '0-1'` 限流（代价：复用房间第 3 轮起不回复，`room_convergence_504` 红），
   A3 是语义修正（只看最后一条消息），同口径 40 跑仍 0 红，且收敛文件转绿。
+
+---
+
+## 更新（2026-12-18）：Operator 拍板 **A（迁移）** —— stuck 两条转绿
+
+### 0) 决策与改法
+
+Operator 2026-12-18 02:50 拍板走 A（**不删用例、不 skip/xfail**）：
+
+1. `tests/mock_scripts/scripts/api.yaml`：`outputs` **最前**加一条
+   `when: request.json_body $.messages[-1].content regex 'MOCK_STUCK'` → `steps: [{op: wait, duration: infinite}]`
+   （不 send、不 end ⇒ 请求一直挂着，agent 永不结束行动）。只认**该条投递内容的标记**，不是房名。
+2. `tests/api/test_room_controller/test.py`：两条用例的投递内容加 `[MOCK_STUCK]` 标记；
+   删掉 `_queue_stuck_replies()`（`set_mock_response` ×20）与 `clear_mock_room()`（以及只为它用的 `import json`）。
+3. **两条用例移进独立类 `TestRoomWaitIdleStuck(_ApiServiceCase)`**（文件末尾）—— 原因见 §1。
+
+### 1) 残局（顺序依赖）实验：留在原类会外溢，独立类把它关住
+
+- **留在 `TestRoomWaitIdle` 里**（换序：显式 node id 把 stuck 两条排到类首）：
+  **1 failed / 5 passed / 2 skipped**（98.68s）—— `test_room_converges_to_idle_after_post` **20s 拿不到 idle 报红**，
+  `..._at_static_point` / `..._returns_idle_immediately` 两条 **skip**。
+  ⇒ 残局会外溢，只写在注释里不够。
+- **换房间不可行**：v6test 只有 `alice_private` 含 OPERATOR（`public_group` 成员是 alice/bob，sender 校验投不进），
+  房间数被 `test_room_types_in_list` 锁死为 3。
+- **独立类**（一个类 = 一套独立后端与库，`ServiceTestCase.setup_class`）⇒ 残局关在本类里。
+  换序复跑（stuck 类先跑 + `TestRoomWaitIdle` 6 条）：**8 passed / 0 skip** ⇒ 已不外溢。
+
+### 2) 读数（容器 ta446b，镜像 `ta446base:py311`，go 驱动，每文件独立 STORAGE_ROOT，跑前清孤儿）
+
+- `tests/api/test_room_controller/test.py`：**19 passed / 0 failed**（54s；原 **2 failed / 17 passed**），
+  整文件复跑 **3 次 = 19 passed ×3**
+- 15 个 `requires_mock_llm` 文件逐个单跑：**114 passed / 1 failed**（红是 ws 的偶发，见 §3）
+  其中**原 13 文件 = 92 passed / 1 failed**（原 91 passed / 2 failed）；ws 复跑转绿后 **93 passed / 0 failed**
+  （另 2 个文件是 `0.7_dev` 合并带进来的 `test_chat_image_attachments`(8)、`test_task_folder_controller`(14)）
+- 违规项：无（未 skip / 未 xfail / 未删用例 / 未放宽断言）
+- `mock-server validate`：`ok: 1 scripts`
+
+### 3) 观察项：ws 文件 49 跑 1 红（未归因，未能复现）
+
+- 在 15 文件逐个单跑里，`tests/api/test_ws_controller/test.py` 出现 **1 次**
+  `test_ws_room_status_contains_current_turn_agent_id` 失败（整文件 22.80s，正常 ~9s ⇒ 像是 8s 等 WS 超时）。
+- 之后同环境复跑该文件 **48 次全绿**（含 3 / 5 / 10 / 10 / 20 批）。
+- 对照：`45515d3e`（改动前）在独立容器复跑同文件 **20 次全绿**。
+- 该用例投的内容是 `trigger room status event`，**不命中 `MOCK_STUCK` 分支**；未找到与本改动的机制联系。
+  **样本不足以归因（1/49 vs 0/20），按观察项记录，留给验收判断。**
