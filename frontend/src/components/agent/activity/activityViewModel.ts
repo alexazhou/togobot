@@ -213,128 +213,7 @@ export function truncatePreview(value: string, maxChars: number, singleLine = fa
   return singleLine ? `${head}…` : `${head}\n…（已截断，共 ${value.length} 字符）`;
 }
 
-/**
- * #615：JSON 工具结果「展平」的最大嵌套层数（根对象自身算第 0 层）。
- *
- * 为什么要限深：tool_result 是后端存的 JSON，正常也就 3~4 层（`get_agent_info` 最深）；
- * 万一出现异常深的结构（自引用、递归 dump），不限深就会在渲染前吃掉整个主线程。
- * 到限的容器不再下钻，直接写一行 `路径: …（层级过深，已省略）`——**明写省略**，
- * 不能静默丢（否则"看不全"和"真没有"分不清）。
- */
-export const TOOL_RESULT_FLATTEN_MAX_DEPTH = 6;
-
-/** 路径拼接：数组下标直接贴在父路径后面（`agents[0]`），对象键用 `.` 连接。 */
-function joinResultPath(path: string, key: string): string {
-  if (key.startsWith('[')) {
-    return `${path}${key}`;
-  }
-  return path ? `${path}.${key}` : key;
-}
-
-/**
- * #622：多行字符串值的**续行缩进**（两个空格）。
- *
- * 续行缩进而不是顶格：字段行仍在第 0 列，续行一眼看出属于上一个字段，
- * 不会和后面紧跟的 `task.status: DONE` 混成一段。空格走 `white-space: pre-wrap`
- * 原样渲染，不需要额外样式。
- */
-export const TOOL_RESULT_CONTINUATION_INDENT = '  ';
-
-/**
- * 叶子值的展示文本：字符串不加引号（读起来像人话）。
- *
- * #622：**多行字符串保留真实换行**。#615 为保住「一个叶子一行」把换行转义成字面 `\n`，
- * 副作用是 `get_task_detail` 的 `task.description`（4891 字符、几十行 Markdown）被压成
- * 一坨 `\n` 串，屏幕上根本读不了（Operator 截图 resource_id=289）。现在：
- * - 单行值 ⇒ 与 #615 **逐字符一致**（`key: value` 一行一条，别的用例不受影响）；
- * - 多行值 ⇒ 首行跟在 `路径: ` 后面，**续行缩进两个空格**（`TOOL_RESULT_CONTINUATION_INDENT`）；
- * - `\r\n` 与裸 `\r` 归一成 `\n`（Windows 换行不会多出怪字符）。
- *
- * 仍然只做「原样展示」：不改写正文、不解析 Markdown、不丢空行。
- */
-function formatResultLeaf(value: unknown): string {
-  if (value === null) {
-    return 'null';
-  }
-  if (typeof value === 'string') {
-    if (value.length === 0) {
-      // 空串不加任何修饰会变成 `key: `，看着像"漏了值"；写 `""` 明确"值是空串"。
-      return '""';
-    }
-    const normalized = value.replace(/\r\n|\r/g, '\n');
-    return normalized.split('\n').join(`\n${TOOL_RESULT_CONTINUATION_INDENT}`);
-  }
-  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
-    return String(value);
-  }
-  if (typeof value === 'undefined') {
-    return 'undefined';
-  }
-  return String(value);
-}
-
-/**
- * 把 JSON 工具结果**展平成纯文本**：每个叶子一行 `路径: 值`。
- * （#622：**多行字符串值除外** —— 它的续行会真实换行并缩进两个空格，见 `formatResultLeaf`。）
- *
- * 治的失效形态（Operator 截图）：手机端活动卡片里 `get_agent_info` 的结果只剩
- * `{` / `"agents": [` / `{` / `"departments": [` / `{…` —— 一屏括号，一个字段都看不到。
- * 两个原因叠加：
- * 1. `JSON.stringify(v, null, 2)` 把预览预算花在缩进、引号、独立成行的括号上
- *    （2000 字符预算里能装下的真实字段没几个）；
- * 2. 卡片上的结果块 `-webkit-line-clamp: 5`，**只露 5 行** ⇒ 5 行全是括号就直接白给。
- *
- * 展平之后：括号和缩进没了、引号没了、键名只在路径里出现一次，
- * 「露出来的 5 行」每一行都是「字段名 + 值」。逐叶子的写法还有两个副作用是想要的：
- * - **不许静默吞数据**：空对象/空数组也要占一行（`key: {}` / `key: []`），
- *   而不是像某些展平实现那样直接跳过——跳过之后"字段是空"和"字段没返回"就分不清了；
- * - **可机验**：输出是确定性文本（无空格对齐、无颜色），验收侧可以直接对字符串断言。
- *
- * 不做的事：不排序（保持后端 JSON 的键序，和 `console` 里的读数一致）、
- * 不解析/格式化值的语义（`2026-12-17T03:05:38` 原样输出）、不改截断（仍由外层
- * `truncatePreview` 按 2000 字符预算收口，提示语不丢）。
- */
-export function flattenToolResult(
-  value: unknown,
-  t: Translate,
-  maxDepth: number = TOOL_RESULT_FLATTEN_MAX_DEPTH,
-): string {
-  const lines: string[] = [];
-  // 只标记**祖先链**上的对象（进入时加入、退出时移除）⇒ 真循环引用才判环；
-  // 若改成"见过就判环"，同一对象被两处引用（不是环）会被误标成循环引用。
-  const ancestors = new WeakSet<object>();
-
-  const walk = (node: unknown, path: string, depth: number): void => {
-    if (node !== null && typeof node === 'object') {
-      if (ancestors.has(node)) {
-        lines.push(`${path}: ${t('agent.toolResultCircular')}`);
-        return;
-      }
-      const isArray = Array.isArray(node);
-      const entries: Array<[string, unknown]> = isArray
-        ? (node as unknown[]).map((item, index) => [`[${index}]`, item] as [string, unknown])
-        : Object.entries(node as Record<string, unknown>);
-      if (entries.length === 0) {
-        lines.push(`${path}: ${isArray ? '[]' : '{}'}`);
-        return;
-      }
-      if (depth >= maxDepth) {
-        lines.push(`${path}: ${t('agent.toolResultTooDeep')}`);
-        return;
-      }
-      ancestors.add(node);
-      for (const [key, child] of entries) {
-        walk(child, joinResultPath(path, key), depth + 1);
-      }
-      ancestors.delete(node);
-      return;
-    }
-    lines.push(`${path || 'result'}: ${formatResultLeaf(node)}`);
-  };
-
-  walk(value, '', 0);
-  return lines.join('\n');
-}
+/** 通用结果块折叠阈值（行数 / 字符数）。 */
 
 /**
  * 工具结果块是否「被 5 行裁掉了」（决定要不要给「展开」按钮）。
@@ -789,12 +668,8 @@ function resolveRawToolResult(t: Translate, activity: AgentActivity, toolName: s
       }
       let dataText: string;
       try {
-        // #615：展平成「每行一个字段」的文本，不再 pretty JSON（括号与缩进会吃掉
-        // 2000 字符预览预算，手机端 5 行里一行真数据都露不出来）。
-        dataText = flattenToolResult(dataEntries, t);
+        dataText = JSON.stringify(dataEntries, null, 2);
       } catch {
-        // 业务数据里有取不出来的值（getter 抛错等）：退回只显示 message ——
-        // 宁可少显示数据，也不要把整张卡片变成"解析失败"。
         return messageText;
       }
       // ③ #445：message 与本条活动的 `error_message` 同源时，这句话已经由
@@ -807,9 +682,7 @@ function resolveRawToolResult(t: Translate, activity: AgentActivity, toolName: s
       return `${messageText}\n${dataText}`;
     }
     try {
-      // #615：同上。没有 message 的结果（如 `get_agent_info` 的 `{success, agents}`）
-      // 走的正是这一支——就是 Operator 截图里「只剩括号」的那条路径。
-      return flattenToolResult(toolResult, t);
+      return JSON.stringify(toolResult, null, 2);
     } catch {
       return t('agent.parseFailed');
     }

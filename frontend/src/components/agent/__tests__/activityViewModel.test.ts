@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   META_KEYS,
   buildActivityView,
-  flattenToolResult,
   isToolResultCollapsible,
   type Translate,
 } from '../activity/activityViewModel';
@@ -270,8 +269,8 @@ describe('#376 模块 3：工具结果预览（正文优先 / message 不遮蔽�
     const v = toolView('console', { success: true, message: '共 2 个任务', tasks });
 
     expect(v.toolResult.startsWith('共 2 个任务\n')).toBe(true);
-    expect(v.toolResult).toContain('tasks[0].title: 甲');
-    expect(v.toolResult).toContain('tasks[1].title: 乙');
+    expect(v.toolResult).toContain('"title": "甲"');
+    expect(v.toolResult).toContain('"title": "乙"');
   });
 
   it('`rm --dry-run`：`would_delete` 属于业务数据，必须显示', () => {
@@ -283,11 +282,10 @@ describe('#376 模块 3：工具结果预览（正文优先 / message 不遮蔽�
     });
 
     expect(v.toolResult.startsWith('将删除 1 个成员')).toBe(true);
-    expect(v.toolResult).toContain('would_delete[0].id: 7');
+    expect(v.toolResult).toContain('"would_delete"');
     expect(v.toolResult).toContain('togo2_dev');
     // `dry_run` 是元信息：卡片正文里不重复出现它自己
-    // （md 正文里本来就带「dry_run」这个词，所以判的是键形态 `dry_run:`。）
-    expect(v.toolResult).not.toContain('dry_run:');
+    expect(v.toolResult).not.toContain('"dry_run"');
   });
 
   it('纯 message 回执（无业务数据）保持原样：不多出 JSON 尾巴', () => {
@@ -308,14 +306,10 @@ describe('#376 模块 3：工具结果预览（正文优先 / message 不遮蔽�
     expect(v.toolResult).toBe('正文');
   });
 
-  it('只有业务数据、没有 message 时同样展平（不再是 pretty JSON）', () => {
+  it('只有业务数据、没有 message 时回退为格式化 JSON', () => {
     const v = toolView('console', { success: true, count: 3, total: 9 });
 
-    expect(v.toolResult).toContain('count: 3');
-    expect(v.toolResult).toContain('total: 9');
-    // 展平的两个可观察特征：没有括号、没有引号
-    expect(v.toolResult).not.toContain('{');
-    expect(v.toolResult).not.toContain('"');
+    expect(v.toolResult).toBe(JSON.stringify({ success: true, count: 3, total: 9 }, null, 2));
   });
 });
 
@@ -356,7 +350,7 @@ describe('#376 模块 3：META_KEYS 键集（契约）', () => {
 // 治的失效形态（Operator 2026-12-17 截图）：手机端活动卡片里 `get_agent_info` 的结果
 // 只剩 `{` / `"agents": [` / `{` / `"departments": [` / `{…`——2000 字符预览预算被
 // pretty JSON 的缩进、引号、独立成行的括号吃光，结果块上的 5 行裁切里一行真字段都没有。
-describe('#615 JSON 工具结果展平为可读文本', () => {
+describe('未知结构工具结果回退 JSON.stringify 与折叠判定', () => {
   function toolView(toolName: string, toolResult: unknown) {
     return view({
       activity_type: 'tool_call',
@@ -365,274 +359,28 @@ describe('#615 JSON 工具结果展平为可读文本', () => {
     });
   }
 
-  // 后端 `get_agent_info`（tools.py L1353-1365）实际返回的形状：列表模式没有 message，
-  // 走的是 `resolveRawToolResult` 的「无 message」分支——正是截图里那条路径。
-  const AGENT_LIST = {
-    success: true,
-    agents: [
-      {
-        id: 29,
-        name: 'xiao_ming',
-        display_name: '小明',
-        status: 'ON_BOARD',
-        departments: [{ name: '总部 / 体验部', position: 'member' }],
-      },
-      {
-        id: 27,
-        name: 'xiao_mei',
-        display_name: '小美',
-        status: 'BUSY',
-        departments: null,
-      },
-    ],
-  };
+  it('无专用排版的对象结果回退为格式化 JSON（JSON.stringify）', () => {
+    const payload = { success: true, items: [{ id: 1, name: 'alpha' }] };
+    const v = toolView('console', payload);
 
-  // #622 起 `get_agent_info` 走**专用排版**（见下方 #622 段）。这里守的是「通用展平路径」
-  // 的契约，所以换一个不走专用排版的工具名（`console` 结果是任意 JSON）——同一份夹具。
-  it('通用路径：逐行「路径: 值」，键序与后端 JSON 一致', () => {
-    const v = toolView('console', AGENT_LIST);
-
-    expect(v.toolResult.split('\n')).toEqual([
-      'success: true',
-      'agents[0].id: 29',
-      'agents[0].name: xiao_ming',
-      'agents[0].display_name: 小明',
-      'agents[0].status: ON_BOARD',
-      'agents[0].departments[0].name: 总部 / 体验部',
-      'agents[0].departments[0].position: member',
-      'agents[1].id: 27',
-      'agents[1].name: xiao_mei',
-      'agents[1].display_name: 小美',
-      'agents[1].status: BUSY',
-      'agents[1].departments: null',
-    ]);
-    // 括号与引号不占篇幅
-    expect(v.toolResult).not.toContain('{');
-    expect(v.toolResult).not.toContain('"');
+    expect(v.toolResult).toBe(JSON.stringify(payload, null, 2));
   });
 
-  it('判据有鉴别力：同一夹具走旧 pretty JSON 时，前 5 行（卡片可见区）一个值都没有', () => {
-    const fixture = AGENT_LIST;
-    const prettyHead = JSON.stringify(fixture, null, 2).split('\n').slice(0, 5).join('\n');
-    expect(prettyHead).not.toContain('小明');
-    expect(prettyHead).not.toContain('xiao_ming');
+  it('带 message 与额外字段时保留 message 并附带格式化 JSON，超长吃 2000 字符预算', () => {
+    const longBody = 'x'.repeat(2500);
+    const v = toolView('console', { success: true, message: '摘要', body: longBody });
 
-    const v = toolView('console', fixture);
-    const flatHead = v.toolResult.split('\n').slice(0, 5).join('\n');
-    expect(flatHead).toContain('agents[0].display_name: 小明');
-  });
-
-  it('同样内容展平后：行数减半、字节更少、没有独占一行的括号（5 行裁切线内全是字段）', () => {
-    const fixture = {
-      success: true,
-      agents: Array.from({ length: 10 }, (_, i) => ({
-        id: 100 + i,
-        name: `agent_${i}`,
-        display_name: `成员${i}`,
-        status: 'ON_BOARD',
-        departments: [],
-      })),
-    };
-
-    const flat = flattenToolResult(fixture, t);
-    const pretty = JSON.stringify(fixture, null, 2);
-
-    // 行数（卡片真正稀缺的资源：结果块只露 5 行）≈ 减半
-    expect(flat.split('\n').length).toBeLessThan(pretty.split('\n').length);
-    // 字节也省下来（省下的额度就是后面多露出来的字段）
-    expect(flat.length).toBeLessThan(pretty.length);
-    // 展平后每行都是「字段名: 值」；pretty 里有独占一行的括号
-    expect(flat.split('\n').every((line) => line.includes(': '))).toBe(true);
-    expect(pretty.split('\n').filter((line) => !line.includes(':')).length).toBeGreaterThanOrEqual(4);
-
-    // 5 行裁切线以内能看到的字段数：展平 5 个 / pretty 2 个
-    // （`{`、`"agents": [`、`    {` 这 3 行是容器开括号，不含值）
-    const withValue = (text: string) =>
-      text.split('\n').slice(0, 5).filter((line) => {
-        const trimmed = line.trim().replace(/,$/, '');
-        if (!trimmed.includes(': ')) {
-          return false;
-        }
-        // 行尾是 `{` / `[` ⇒ 这行只是容器开头，值在下面的行里
-        return !trimmed.endsWith('{') && !trimmed.endsWith('[');
-      }).length;
-    expect(withValue(flat)).toBe(5);
-    expect(withValue(pretty)).toBe(2);
-
-    // 空数组也占一行（"字段是空" ≠ "字段没返回"）
-    expect(flat).toContain('agents[0].departments: []');
-  });
-
-  it('空对象 / 空数组不静默消失', () => {
-    const v = toolView('console', { success: true, agents: [], meta: {} });
-
-    expect(v.toolResult.split('\n')).toEqual(['success: true', 'agents: []', 'meta: {}']);
-  });
-
-  // #622：多行字符串值保留**真实换行**（#615 曾转义成字面 `\n`，把 4891 字符的
-  // `task.description` 压成一坨）。续行缩进两个空格 —— 字段行仍在第 0 列。
-  it('多行字符串值真实分段：首行跟在 `路径: ` 后面，续行缩进两格', () => {
-    const v = toolView('console', { success: true, message: '摘要', rows: [{ note: '第一行\n第二行\n第三行' }] });
-
-    expect(v.toolResult.split('\n')).toEqual([
-      '摘要',
-      'rows[0].note: 第一行',
-      '  第二行',
-      '  第三行',
-    ]);
-    // 判据能红：字面 `\n` 不许再出现
-    expect(v.toolResult).not.toContain('\\n');
-  });
-
-  it('字符串值不加引号、空串写 ""（不能看着像漏了值）', () => {
-    const v = toolView('console', { success: true, message: '摘要', name: '甲', empty: '' });
-
-    expect(v.toolResult).toContain('name: 甲');
-    expect(v.toolResult).toContain('empty: ""');
-  });
-
-  it('超过最大层数的容器明写省略，不静默丢', () => {
-    let deep: Record<string, unknown> = { leaf: '底' };
-    for (let i = 0; i < 8; i += 1) {
-      deep = { [`lv${8 - i}`]: deep };
-    }
-    const text = flattenToolResult(deep, t);
-
-    // 假 t 回显 key ⇒ 断言就是「省略提示确实输出到了文本里」
-    expect(text).toContain('agent.toolResultTooDeep');
-    expect(text).not.toContain('底');
-  });
-
-  it('循环引用判死并输出标记，不抛错、不栈溢出', () => {
-    const node: Record<string, unknown> = { name: '甲' };
-    node.self = node;
-    const text = flattenToolResult(node, t);
-
-    expect(text).toContain('name: 甲');
-    expect(text).toContain('self: agent.toolResultCircular');
-  });
-
-  it('同一对象被两处引用（不是环）不误判成循环引用', () => {
-    const shared = { id: 1 };
-    const text = flattenToolResult({ a: shared, b: shared }, t);
-
-    expect(text).toBe('a.id: 1\nb.id: 1');
-  });
-
-  it('超长结果仍由 truncatePreview 收口，截断提示不丢', () => {
-    const long = {
-      success: true,
-      agents: Array.from({ length: 200 }, (_, i) => ({
-        id: i,
-        display_name: `成员${i}`,
-      })),
-    };
-    const v = toolView('console', long);
-
+    expect(v.toolResult).toContain('摘要\n{');
     expect(v.toolResult.length).toBeLessThan(2_100);
-    expect(v.toolResult).toContain('已截断，共');
-    // 截断提示里的总数是全量展平后的长度，不是被裁过的子集
-    const full = flattenToolResult(long, t);
-    expect(v.toolResult).toContain(`共 ${full.length} 字符`);
+    expect(v.toolResult).toContain('已截断');
   });
 
-  it('结果块 5 行裁切：超过阈值才需要「展开」入口', () => {
+  it('isToolResultCollapsible：超过 5 行或 120 字才给展开按钮', () => {
     expect(isToolResultCollapsible('')).toBe(false);
     expect(isToolResultCollapsible('1\n2\n3\n4\n5')).toBe(false);
     expect(isToolResultCollapsible('1\n2\n3\n4\n5\n6')).toBe(true);
     expect(isToolResultCollapsible('字'.repeat(120))).toBe(false);
     expect(isToolResultCollapsible('字'.repeat(121))).toBe(true);
-  });
-});
-
-// #622：多行字符串值不再被转义成字面 `\n`。
-//
-// 治的失效形态（Operator 截图 resource_id=289）：`get_task_detail {"task_id":617}` 的
-// `task.description`（4891 字符、几十行 Markdown）被 #615 的 `formatResultLeaf` 转义成
-// 一整行 `## 来源（…）\n\n「2和3都修复下」 —— 即：\n- ② …` —— 屏幕上是一坨读不完的串。
-describe('#622 多行字符串值：真实分段 + 续行缩进', () => {
-  function toolView(toolName: string, toolResult: unknown) {
-    return view({
-      activity_type: 'tool_call',
-      detail: toolName,
-      metadata: { tool_name: toolName, tool_result: toolResult },
-    });
-  }
-
-  // 后端 get_task_detail 的实际形状（taskService.get_task 的 task_dict，键序按字母）：
-  // {success, task: {…}}，description 是带换行的 Markdown。
-  const TASK_DETAIL = {
-    success: true,
-    task: {
-      assignee_id: 37,
-      current_block_reason: null,
-      depends_on: [],
-      description: '## 来源\n\n「2和3都修复下」 —— 即：\n- ② `POST /teams/<id>/modify.json`\n- ③ `PUT …`\n\n## 要交付的可观察结果\n1. 第一条',
-      id: 617,
-      status: 'DONE',
-      title: 'webfetch 支持 JSON',
-    },
-  };
-
-  // #622 里 `get_task_detail` 已改走**专用排版**（见下一个 describe）。这里守的是
-  // c16763de 那条通用修法（多行值保留真换行），所以用不走专用排版的工具名 + 同一份夹具。
-  it('通用路径：描述按行分段、续行缩进两格，后面的字段仍在第 0 列', () => {
-    const v = toolView('console', TASK_DETAIL);
-    const lines = v.toolResult.split('\n');
-
-    expect(lines.slice(0, 3)).toEqual([
-      'success: true',
-      'task.assignee_id: 37',
-      'task.current_block_reason: null',
-    ]);
-    // 多行值的首行跟在自己的 `路径: ` 后面
-    expect(lines).toContain('task.description: ## 来源');
-    // 续行缩进两格（含空行 —— 空行也缩进，才能看出它属于这段值）
-    expect(lines).toContain('  「2和3都修复下」 —— 即：');
-    expect(lines).toContain('  - ② `POST /teams/<id>/modify.json`');
-    expect(lines).toContain('  ');
-    // 值后面的字段回到第 0 列：不会和描述正文混在一起
-    expect(lines).toContain('task.id: 617');
-    expect(lines).toContain('task.status: DONE');
-    // 判据能红：字面 `\n` 不再出现（改回转义就红）
-    expect(v.toolResult).not.toContain('\\n');
-  });
-
-  it('值里的空行原样保留（不吞段落）', () => {
-    const v = toolView('console', { success: true, message: '摘要', body: '第一段\n\n第二段' });
-
-    expect(v.toolResult.split('\n')).toEqual(['摘要', 'body: 第一段', '  ', '  第二段']);
-  });
-
-  it('`\\r\\n` 与裸 `\\r` 归一成 `\\n`，值里不留回车', () => {
-    const v = toolView('console', { success: true, message: '摘要', crlf: '甲\r\n乙', cr: '丙\r丁' });
-
-    expect(v.toolResult).not.toContain('\r');
-    expect(v.toolResult.split('\n')).toEqual(['摘要', 'crlf: 甲', '  乙', 'cr: 丙', '  丁']);
-  });
-
-  it('单行值逐字符不变：不引入缩进、不加引号', () => {
-    const v = toolView('console', { success: true, message: '摘要', a: '甲', b: 'a b', c: '' });
-
-    expect(v.toolResult.split('\n')).toEqual(['摘要', 'a: 甲', 'b: a b', 'c: ""']);
-  });
-
-  it('多行值同样吃 2000 字符预算，截断提示带全量长度', () => {
-    const longDesc = Array.from({ length: 200 }, (_, i) => `- 第 ${i} 条：${'x'.repeat(40)}`).join('\n');
-    const v = toolView('console', { success: true, task: { description: longDesc } });
-
-    expect(v.toolResult.length).toBeLessThan(2_100);
-    expect(v.toolResult).toContain('已截断，共');
-    const full = flattenToolResult({ success: true, task: { description: longDesc } }, t);
-    expect(v.toolResult).toContain(`共 ${full.length} 字符`);
-    // 截断是按展平后的全量文本算的（续行缩进的 2 个空格也算在内）
-    expect(full.length).toBeGreaterThan(longDesc.length);
-  });
-
-  it('通用路径的多行值不会被误判成「不用展开」（行数变多 ⇒ 一定可折叠）', () => {
-    const v = toolView('console', TASK_DETAIL);
-
-    expect(isToolResultCollapsible(v.toolResult)).toBe(true);
   });
 });
 

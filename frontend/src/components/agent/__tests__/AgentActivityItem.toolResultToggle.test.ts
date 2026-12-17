@@ -55,7 +55,7 @@ const AGENT_LIST = {
 describe('#615 工具结果块默认折叠 → 可展开', () => {
   // #622 起 `get_agent_info` 走**专用排版**（见文件末尾那组用例）。这里守的是通用展平路径
   // 的「5 行裁切 + 展开/收起」契约，所以换一个不走专用排版的工具名（同一份夹具）。
-  it('结果按「字段名: 值」逐行渲染，默认折叠且可展开、可收起', async () => {
+  it('未知结构结果默认折叠且可展开、可收起', async () => {
     const wrapper = mountItem(activity({
       detail: 'console',
       metadata: { tool_name: 'console', tool_result: AGENT_LIST },
@@ -64,9 +64,7 @@ describe('#615 工具结果块默认折叠 → 可展开', () => {
 
     const block = () => wrapper.find('.agent-activity-item__tool-result');
     expect(block().exists()).toBe(true);
-    // 露出来的是真字段，不再是括号
-    expect(block().text()).toContain('agents[0].display_name: 小明');
-    expect(block().text()).not.toContain('{');
+    expect(block().text()).toContain('"agents"');
     expect(block().classes()).not.toContain('agent-activity-item__tool-result--expanded');
 
     const toggle = wrapper.find('.agent-activity-item__tool-result-toggle');
@@ -188,6 +186,6 @@ describe('#622 专用排版：不裁切、不给展开按钮', () => {
 
     const block = wrapper.find('.agent-activity-item__tool-result');
     expect(block.classes()).not.toContain('agent-activity-item__tool-result--dedicated');
-    expect(block.text()).toContain('rows[0].note: 第一行');
+    expect(block.text()).toContain('"rows"');
   });
 });
