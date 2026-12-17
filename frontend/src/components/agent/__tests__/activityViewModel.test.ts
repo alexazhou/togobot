@@ -7,6 +7,7 @@ import {
   type Translate,
 } from '../activity/activityViewModel';
 import type { AgentActivity } from '../../../types';
+import { t as tReal } from '../../../i18n';
 
 // #213 ③ S-2② 判据：view-model 对 9 种 Activity 类型的字段映射逐项单测。
 // 与 activityStyleHitSet.test.ts 的分工（原 activityDomEquivalence 整树等价快照已按计划删除）：
@@ -386,8 +387,10 @@ describe('#615 JSON 工具结果展平为可读文本', () => {
     ],
   };
 
-  it('get_agent_info：逐行「路径: 值」，键序与后端 JSON 一致', () => {
-    const v = toolView('get_agent_info', AGENT_LIST);
+  // #622 起 `get_agent_info` 走**专用排版**（见下方 #622 段）。这里守的是「通用展平路径」
+  // 的契约，所以换一个不走专用排版的工具名（`console` 结果是任意 JSON）——同一份夹具。
+  it('通用路径：逐行「路径: 值」，键序与后端 JSON 一致', () => {
+    const v = toolView('console', AGENT_LIST);
 
     expect(v.toolResult.split('\n')).toEqual([
       'success: true',
@@ -414,7 +417,7 @@ describe('#615 JSON 工具结果展平为可读文本', () => {
     expect(prettyHead).not.toContain('小明');
     expect(prettyHead).not.toContain('xiao_ming');
 
-    const v = toolView('get_agent_info', fixture);
+    const v = toolView('console', fixture);
     const flatHead = v.toolResult.split('\n').slice(0, 5).join('\n');
     expect(flatHead).toContain('agents[0].display_name: 小明');
   });
@@ -524,7 +527,7 @@ describe('#615 JSON 工具结果展平为可读文本', () => {
         display_name: `成员${i}`,
       })),
     };
-    const v = toolView('get_agent_info', long);
+    const v = toolView('console', long);
 
     expect(v.toolResult.length).toBeLessThan(2_100);
     expect(v.toolResult).toContain('已截断，共');
@@ -571,8 +574,10 @@ describe('#622 多行字符串值：真实分段 + 续行缩进', () => {
     },
   };
 
-  it('get_task_detail：描述按行分段、续行缩进两格，后面的字段仍在第 0 列', () => {
-    const v = toolView('get_task_detail', TASK_DETAIL);
+  // #622 里 `get_task_detail` 已改走**专用排版**（见下一个 describe）。这里守的是
+  // c16763de 那条通用修法（多行值保留真换行），所以用不走专用排版的工具名 + 同一份夹具。
+  it('通用路径：描述按行分段、续行缩进两格，后面的字段仍在第 0 列', () => {
+    const v = toolView('console', TASK_DETAIL);
     const lines = v.toolResult.split('\n');
 
     expect(lines.slice(0, 3)).toEqual([
@@ -614,7 +619,7 @@ describe('#622 多行字符串值：真实分段 + 续行缩进', () => {
 
   it('多行值同样吃 2000 字符预算，截断提示带全量长度', () => {
     const longDesc = Array.from({ length: 200 }, (_, i) => `- 第 ${i} 条：${'x'.repeat(40)}`).join('\n');
-    const v = toolView('get_task_detail', { success: true, task: { description: longDesc } });
+    const v = toolView('console', { success: true, task: { description: longDesc } });
 
     expect(v.toolResult.length).toBeLessThan(2_100);
     expect(v.toolResult).toContain('已截断，共');
@@ -624,9 +629,409 @@ describe('#622 多行字符串值：真实分段 + 续行缩进', () => {
     expect(full.length).toBeGreaterThan(longDesc.length);
   });
 
-  it('多行值不会被误判成「不用展开」（行数变多 ⇒ 一定可折叠）', () => {
-    const v = toolView('get_task_detail', TASK_DETAIL);
+  it('通用路径的多行值不会被误判成「不用展开」（行数变多 ⇒ 一定可折叠）', () => {
+    const v = toolView('console', TASK_DETAIL);
 
     expect(isToolResultCollapsible(v.toolResult)).toBe(true);
+  });
+});
+
+
+// #622（Operator 01:16 口径）：**查询类工具不再走通用展平 + 展开/收起**，
+// 8 个 `get_*` + `list_tasks` 各按自己的返回结构给一份可读排版。
+//
+// 这一组用**真 i18n**（zh-CN）：断言的既是排版也是最终上屏的中文文案
+// （假 t 只回显 key，看不出「字段名有没有翻成中文」）。
+describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
+  const tZh: Translate = (key, named) => tReal(key, named as Record<string, string | number>);
+
+  function dedicatedView(toolName: string, toolResult: unknown) {
+    return buildActivityView({
+      activity: act({
+        activity_type: 'tool_call',
+        detail: toolName,
+        metadata: { tool_name: toolName, tool_result: toolResult },
+      }),
+      t: tZh,
+      resolveTaskRoomName,
+    });
+  }
+
+  const DASH = '—';
+
+  it('get_task_detail：头部 + 一行一组的字段 + 步骤链 + 任务说明原样分段 + 事件/最后备注', () => {
+    const description = '## 来源\n\n「2和3都修复下」\n- ② 第一条';
+    const v = dedicatedView('get_task_detail', {
+      success: true,
+      task: {
+        assignee_id: 37,
+        created_at: '2026-12-18 01:16:00.123456',
+        creator_id: 6,
+        current_block_reason: null,
+        current_owner_id: 38,
+        current_owner_name: '二部测试',
+        current_stage: 1,
+        depends_on: [615, 621],
+        description,
+        events: [],
+        events_total: 0,
+        folder_id: null,
+        id: 617,
+        last_note: '已交付，等验收',
+        parent_id: null,
+        priority: 'HIGH',
+        reviewer_id: 38,
+        room_id: 70,
+        stages: [
+          { node_type: 'EXECUTION', owner_id: 6, owner_name: '小马哥', stage_index: 0, stage_status: 'APPROVED' },
+          { node_type: 'REVIEW', owner_id: 38, owner_name: '二部测试', stage_index: 1, stage_status: 'ACTIVE' },
+        ],
+        stages_missing: false,
+        status: 'IN_PROGRESS',
+        title: 'webfetch 支持 application/json',
+        updated_at: '2026-12-18 01:20:00',
+      },
+    });
+
+    expect(v.toolResult.split('\n')).toEqual([
+      '任务 #617：webfetch 支持 application/json',
+      '状态：进行中 · 优先级：高 · 阶段：2/2',
+      '处理人：#37 · 验收人：#38 · 创建人：#6 · 当前持棒：二部测试（#38）',
+      '创建时间：2026-12-18 01:16:00 · 更新时间：2026-12-18 01:20:00',
+      '所属目录：未归类 · 父任务：— · 依赖任务：#615、#621 · 房间：#70',
+      '任务步骤：1) 执行·小马哥（已通过） → 2) 验收·二部测试（进行中）',
+      `任务说明（${description.length} 字符）：`,
+      '## 来源',
+      '',
+      '「2和3都修复下」',
+      '- ② 第一条',
+      '最后备注：已交付，等验收',
+    ]);
+    // 正文是**原样接着**贴在提示行后面的（不是缩进块、不是重新排版）
+    expect(v.toolResult).toContain(`任务说明（${description.length} 字符）：\n${description}`);
+    // 任务说明是「原样多行」：不转义成字面 \n（#622 的老毛病）
+    expect(v.toolResult).not.toContain('\\n');
+    expect(v.toolResultDedicated).toBe(true);
+  });
+
+  it('get_task_detail：事件多时每条一行（id/动作/操作者/时间/内容截 80），不再单出「最后备注」', () => {
+    const v = dedicatedView('get_task_detail', {
+      success: true,
+      task: {
+        description: '',
+        events: [
+          {
+            id: 3781,
+            action_type: 'COMMENT',
+            actor_id: 29,
+            content: 'x'.repeat(120),
+            created_at: '2026-12-18 01:16:00.000000',
+          },
+        ],
+        events_total: 12,
+        id: 622,
+        last_note: '不该出现',
+        stages_missing: true,
+        title: '查询类工具专用排版',
+      },
+    });
+    const lines = v.toolResult.split('\n');
+
+    expect(lines).toContain('任务说明：暂无任务说明。');
+    expect(lines).toContain('任务步骤：节点链缺失');
+    expect(lines).toContain('事件时间线（共 12 条）：');
+    expect(lines).toContain(`  #3781 COMMENT · #29 · 2026-12-18 01:16:00 · ${'x'.repeat(80)}…`);
+    expect(v.toolResult).not.toContain('最后备注');
+  });
+
+  it('get_task_detail：缺字段一律写 —（「没返回」和「是 0」能分辨），不静默省行', () => {
+    const v = dedicatedView('get_task_detail', { success: true, task: { id: 1, title: '只有标题' } });
+
+    expect(v.toolResult.split('\n').slice(0, 6)).toEqual([
+      '任务 #1：只有标题',
+      `状态：${DASH} · 优先级：${DASH} · 阶段：${DASH}`,
+      `处理人：${DASH} · 验收人：${DASH} · 创建人：${DASH} · 当前持棒：${DASH}`,
+      `创建时间：${DASH} · 更新时间：${DASH}`,
+      `所属目录：未归类 · 父任务：${DASH} · 依赖任务：${DASH} · 房间：${DASH}`,
+      '任务说明：暂无任务说明。',
+    ]);
+  });
+
+  it('get_agent_info 列表：一人一行「#id 显示名（name）· 状态 · 部门」', () => {
+    const v = dedicatedView('get_agent_info', {
+      success: true,
+      agents: [
+        {
+          id: 29,
+          name: 'xiao_ming',
+          display_name: '小明',
+          status: 'IDLE',
+          departments: [{ name: '总部 / 体验部', position: 'member' }],
+        },
+        { id: 27, name: 'xiao_mei', display_name: '小美', status: 'ACTIVE', departments: null },
+      ],
+    });
+
+    expect(v.toolResult.split('\n')).toEqual([
+      '成员列表（共 2 人）：',
+      '  #29 小明（xiao_ming） · 状态：空闲 · 部门：总部 / 体验部（member）',
+      '  #27 小美（xiao_mei） · 状态：忙碌 · 部门：—',
+    ]);
+  });
+
+  it('get_agent_info 单查：多出模型/在职状态/驱动/可唤醒/授权面/房间', () => {
+    const v = dedicatedView('get_agent_info', {
+      success: true,
+      agent: {
+        id: 29,
+        name: 'xiao_ming',
+        display_name: '小明',
+        status: 'IDLE',
+        departments: [{ name: '总部 / 体验部', position: 'member' }],
+        model: 'claude-opus-4',
+        effective_model: 'claude-opus-4-1',
+        employ_status: 'ON_BOARD',
+        driver: 'claude',
+        allow_tools: null,
+        allow_skills: ['frontend-design', 'multi-agent-collab-dev-test'],
+        rooms: ['xiao_ming', 'xiao_mei_xiao_ming'],
+        can_wake_up: false,
+      },
+    });
+
+    expect(v.toolResult.split('\n')).toEqual([
+      '#29 小明（xiao_ming） · 状态：空闲 · 部门：总部 / 体验部（member）',
+      '模型：claude-opus-4 · 生效模型：claude-opus-4-1',
+      '在职状态：ON_BOARD · 驱动：claude · 可唤醒：否',
+      '允许工具：全部',
+      '技能：frontend-design、multi-agent-collab-dev-test',
+      '房间：xiao_ming、xiao_mei_xiao_ming',
+    ]);
+  });
+
+  it('get_agent_info 空结果（agents: []）明写「共 0 人」，不掉回通用展平', () => {
+    const v = dedicatedView('get_agent_info', { success: true, agents: [] });
+
+    expect(v.toolResult).toBe('成员列表（共 0 人）');
+    expect(v.toolResultDedicated).toBe(true);
+  });
+
+  it('get_dept_info：部门树逐层缩进，责任/主管/成员齐全', () => {
+    const v = dedicatedView('get_dept_info', {
+      success: true,
+      dept: {
+        dept_id: 1,
+        dept_name: '总部',
+        dept_responsibility: '',
+        manager: '小美',
+        members: ['小明', '小美'],
+        member_count: 2,
+        children: [
+          {
+            dept_id: 2,
+            dept_name: '体验部',
+            dept_responsibility: '负责用户体验研究、界面设计及产品体验优化',
+            manager: 'xiao_mei',
+            members: ['小明'],
+            member_count: 1,
+            children: [],
+          },
+        ],
+      },
+    });
+
+    expect(v.toolResult.split('\n')).toEqual([
+      '#1 总部',
+      '主管：小美 · 成员（2 人）：小明、小美',
+      '子部门（1）：',
+      '  #2 体验部',
+      '  部门责任：负责用户体验研究、界面设计及产品体验优化',
+      '  主管：xiao_mei · 成员（1 人）：小明',
+    ]);
+  });
+
+  it('get_room_info 单查：带当前轮次与消息数', () => {
+    const v = dedicatedView('get_room_info', {
+      success: true,
+      room: {
+        room_id: 70,
+        room_name: 'togo2_test_xiao_ming',
+        room_type: 'PRIVATE',
+        state: 'IDLE',
+        members: ['小明', '二部测试'],
+        member_count: 2,
+        tags: ['CONTROL'],
+        current_turn: 12,
+        total_messages: 128,
+      },
+    });
+
+    expect(v.toolResult.split('\n')).toEqual([
+      '#70 togo2_test_xiao_ming · PRIVATE · IDLE · 成员（2 人）：小明、二部测试 · 标签：CONTROL',
+      '当前轮次：12 · 消息数：128',
+    ]);
+  });
+
+  it('get_role_template：提示词（soul）像任务说明一样原样分段', () => {
+    const soul = '你是资深 UI 设计师。\n\n要点一\n要点二';
+    const v = dedicatedView('get_role_template', {
+      success: true,
+      role_template: {
+        id: 5,
+        name: 'ui_designer',
+        display_name: 'UI 设计师',
+        type: 'BUILTIN',
+        soul,
+        updated_at: '2026-12-01 10:00:00.000000',
+      },
+    });
+
+    expect(v.toolResult.split('\n')).toEqual([
+      '角色模板 ui_designer（UI 设计师）',
+      '类型：BUILTIN · ID：#5 · 更新时间：2026-12-01 10:00:00',
+      `提示词（${soul.length} 字符）：`,
+      '你是资深 UI 设计师。',
+      '',
+      '要点一',
+      '要点二',
+    ]);
+    expect(v.toolResult).toContain(`提示词（${soul.length} 字符）：\n${soul}`);
+  });
+
+  it('get_resource：头部 + 类型/大小/创建者 + 说明 + 创建时间/sha256 短码', () => {
+    const v = dedicatedView('get_resource', {
+      success: true,
+      resource: {
+        id: 289,
+        resource_path: '/reports/622.md',
+        mime_type: 'text/markdown',
+        description: '交付说明',
+        creator_id: 29,
+        size_bytes: 2048,
+        sha256: 'abcdef0123456789abcdef',
+        created_at: '2026-12-18 01:40:00.000000',
+      },
+    });
+
+    expect(v.toolResult.split('\n')).toEqual([
+      '资源 #289 /reports/622.md',
+      '类型：text/markdown · 大小：2.0 KB · 创建者：#29',
+      '说明：交付说明',
+      '创建时间：2026-12-18 01:40:00 · sha256：abcdef0123456789…',
+    ]);
+  });
+
+  it('get_task_event：操作者/时间/任务 + 状态流转 + 内容原文分段', () => {
+    const content = '第一行\n第二行';
+    const v = dedicatedView('get_task_event', {
+      success: true,
+      event: {
+        id: 3781,
+        action_type: 'COMMENT',
+        actor_id: 29,
+        actor_name: '小明',
+        created_at: '2026-12-18 01:16:00.000000',
+        task_id: 622,
+        from_status: 'IN_PROGRESS',
+        to_status: 'WAIT_REVIEW',
+        from_stage: 0,
+        to_stage: 1,
+        content,
+      },
+    });
+
+    expect(v.toolResult.split('\n')).toEqual([
+      '事件 #3781（COMMENT）',
+      '操作者：小明（#29） · 时间：2026-12-18 01:16:00 · 所属任务：#622',
+      '状态流转：进行中 → 待验收',
+      '阶段流转：0 → 1',
+      `内容（${content.length} 字符）：`,
+      '第一行',
+      '第二行',
+    ]);
+    expect(v.toolResult).toContain(`内容（${content.length} 字符）：\n${content}`);
+  });
+
+  it('get_time：返回的 message 原样上屏（成功/未知时区都只有一句 message）', () => {
+    const v = dedicatedView('get_time', { success: true, message: '当前时间：2026-12-18 01:50:00 Asia/Shanghai' });
+
+    expect(v.toolResult).toBe('当前时间：2026-12-18 01:50:00 Asia/Shanghai');
+    expect(v.toolResultDedicated).toBe(true);
+  });
+
+  it('list_tasks：一条任务两行（状态/优先级/标题 + 处理人/验收人/当前持棒），空列表写「（空）」', () => {
+    const v = dedicatedView('list_tasks', {
+      success: true,
+      count: 2,
+      total: 9,
+      limit: 20,
+      view: 'holding',
+      tasks: [
+        {
+          id: 622,
+          status: 'IN_PROGRESS',
+          priority: 'HIGH',
+          title: '查询类工具专用排版',
+          assignee_name: '小明',
+          reviewer_name: '二部测试',
+          current_owner_name: '小明',
+        },
+        { id: 615, status: 'DONE', priority: 'NORMAL', title: '工具结果展平' },
+      ],
+    });
+
+    expect(v.toolResult.split('\n')).toEqual([
+      '任务列表（本页 2 条 / 共 9 条） · 视角：holding：',
+      '  #622 进行中 · 高 · 查询类工具专用排版',
+      '    处理人：小明 · 验收人：二部测试 · 当前持棒：小明',
+      '  #615 已完成 · 普通 · 工具结果展平',
+      `    处理人：${DASH} · 验收人：${DASH} · 当前持棒：${DASH}`,
+    ]);
+
+    const empty = dedicatedView('list_tasks', { success: true, count: 0, total: 0, limit: 20, tasks: [] });
+    expect(empty.toolResult.split('\n')).toEqual(['任务列表（本页 0 条 / 共 0 条）：', '  （空）']);
+  });
+
+  it('专用排版同样吃 2000 字符预算：截断提示带全量长度，且仍标 dedicated', () => {
+    const longDesc = Array.from({ length: 200 }, (_, i) => `- 第 ${i} 条：${'x'.repeat(40)}`).join('\n');
+    const v = dedicatedView('get_task_detail', { success: true, task: { id: 617, title: '长说明', description: longDesc } });
+
+    expect(v.toolResult.length).toBeLessThan(2_100);
+    expect(v.toolResult).toContain('…（已截断，共');
+    expect(v.toolResult).toMatch(/…（已截断，共 \d+ 字符）$/);
+    // 全量长度要大于正文本身（头部字段也算进去了）
+    const total = Number(/共 (\d+) 字符/.exec(v.toolResult.split('\n').pop() ?? '')?.[1] ?? '0');
+    expect(total).toBeGreaterThan(longDesc.length);
+    expect(v.toolResultDedicated).toBe(true);
+  });
+
+  it('失败回执（success: false）交回通用路径：只有 message，不吞错误信息', () => {
+    const v = dedicatedView('get_task_detail', { success: false, message: '任务不存在 #999' });
+
+    expect(v.toolResultDedicated).toBe(false);
+    expect(v.toolResult).toBe('任务不存在 #999');
+  });
+
+  it('结构对不上（缺 task/agent/room…）也回落到通用路径，不硬排版', () => {
+    for (const [tool, payload] of [
+      ['get_task_detail', { success: true }],
+      ['get_agent_info', { success: true }],
+      ['get_dept_info', { success: true }],
+      ['get_room_info', { success: true }],
+      ['get_role_template', { success: true }],
+      ['get_resource', { success: true }],
+      ['get_task_event', { success: true }],
+      ['list_tasks', { success: true }],
+    ] as [string, unknown][]) {
+      const v = dedicatedView(tool, payload);
+      expect(v.toolResultDedicated, tool).toBe(false);
+    }
+  });
+
+  it('不在名单里的工具一律走通用路径（不回退 #615/#622 的展平能力）', () => {
+    const v = dedicatedView('console', { success: true, message: '已结束本轮行动。' });
+
+    expect(v.toolResult).toBe('已结束本轮行动。');
+    expect(v.toolResultDedicated).toBe(false);
   });
 });

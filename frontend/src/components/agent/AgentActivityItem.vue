@@ -95,6 +95,10 @@ const toolResultCollapsible = computed(() => {
   if (view.executeBashResult || !view.expandedToolResult) {
     return false;
   }
+  // #622：查询类工具的专用排版**不给展开按钮**（也不受 5 行裁切，见 `--dedicated`）。
+  if (view.toolResultDedicated) {
+    return false;
+  }
   return isToolResultCollapsible(view.toolResult);
 });
 </script>
@@ -251,6 +255,7 @@ const toolResultCollapsible = computed(() => {
       :content="activityView.toolResult"
       :image="activityView.image"
       :expanded="!toolResultCollapsed"
+      :dedicated="activityView.toolResultDedicated"
     />
     <button
       v-if="toolResultCollapsible"
@@ -746,6 +751,14 @@ const toolResultCollapsible = computed(() => {
 /* #615：展开态解除 5 行裁剪。默认态（无修饰类）与改动前完全一致，
    bash 的 stdout/stderr 仍沿用基类的 5 行裁剪，不受影响。 */
 :deep(.agent-activity-item__tool-result--expanded) {
+  display: block;
+  -webkit-line-clamp: unset;
+}
+
+/* #622：查询类工具的**专用排版**整段直接展示（`get_task_detail` 的任务说明等），
+   不受 5 行裁切、也不给展开按钮 —— Operator 01:16 口径「不需要用展开这种通用的方式」。
+   预算仍由外层 2000 字符截断兜住（`resolveActivityToolResult`），所以不会无限长。 */
+:deep(.agent-activity-item__tool-result--dedicated) {
   display: block;
   -webkit-line-clamp: unset;
 }

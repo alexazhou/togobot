@@ -1,5 +1,6 @@
 import type { AgentActivity, RoomState } from '../../../types';
 import { displayName, stripAnsi } from '../../../utils';
+import { formatDedicatedToolResult } from './toolResultFormat';
 
 /**
  * AgentActivityItem 的视图模型层（#213 抽出）。
@@ -31,6 +32,8 @@ export type ActivityView = {
   expandedContent: boolean;
   expandedMessage: boolean;
   expandedToolResult: boolean;
+  /** #622：工具结果走了查询类专用排版（无展开按钮、不受 5 行裁切） */
+  toolResultDedicated: boolean;
   execEnvBadge: string;
   execEnvBadgeTitle: string;
   taskRoomLabel: string;
@@ -695,6 +698,37 @@ export function getActivityToolResult(t: Translate, activity: AgentActivity, too
   return truncatePreview(resolveRawToolResult(t, activity, toolName), TOOL_RESULT_PREVIEW_MAX_CHARS);
 }
 
+export type ActivityToolResult = {
+  /** 已按 2000 字符预算截断好的展示文本 */
+  text: string;
+  /** 是否走了「查询类工具专用排版」（#622）——决定要不要解除 5 行裁切 / 给展开按钮 */
+  dedicated: boolean;
+};
+
+/**
+ * 工具结果展示的唯一入口：先试**专用排版**（`get_*` 8 个 + `list_tasks`，见
+ * `toolResultFormat.ts`），没命中再回落到通用展平路径。
+ *
+ * 两条路的预算与截断提示完全一致（都过 `truncatePreview(…, 2000)`）；区别只在文本形态，
+ * 以及专用排版**不给展开按钮**、也**不受 5 行裁切**（Operator 01:16 口径）。
+ */
+export function resolveActivityToolResult(
+  t: Translate,
+  activity: AgentActivity,
+  toolName: string,
+): ActivityToolResult {
+  if (activity.activity_type === 'tool_call') {
+    const dedicated = formatDedicatedToolResult(t, toolName, activity.metadata?.tool_result);
+    if (dedicated !== null) {
+      return {
+        text: truncatePreview(dedicated, TOOL_RESULT_PREVIEW_MAX_CHARS),
+        dedicated: true,
+      };
+    }
+  }
+  return { text: getActivityToolResult(t, activity, toolName), dedicated: false };
+}
+
 function resolveRawToolResult(t: Translate, activity: AgentActivity, toolName: string): string {
   if (toolName === 'execute_bash') {
     return [getExecuteBashStdout(activity), getExecuteBashStderr(activity)].filter(Boolean).join('\n');
@@ -989,7 +1023,9 @@ export function buildActivityView(input: ActivityViewInput): ActivityView {
     : '';
   const currentExitCode = executeBashResult ? getExecuteBashExitCode(activity) : '';
   const currentImage = getActivityImage(activity);
-  const currentToolResult = getActivityToolResult(t, activity, currentToolName);
+  const resolvedToolResult = resolveActivityToolResult(t, activity, currentToolName);
+  const currentToolResult = resolvedToolResult.text;
+  const currentToolResultDedicated = resolvedToolResult.dedicated;
   const currentErrorMessage = readTrimmedString(activity.error_message);
   const currentRetryText = getActivityRetryText(t, activity);
   const currentRetryHistoryText = getActivityRetryHistoryText(t, activity);
@@ -1056,6 +1092,7 @@ export function buildActivityView(input: ActivityViewInput): ActivityView {
     expandedContent,
     expandedMessage,
     expandedToolResult,
+    toolResultDedicated: currentToolResultDedicated,
     execEnvBadge: currentExecEnvBadge,
     execEnvBadgeTitle: currentExecEnvBadgeTitle,
     taskRoomLabel: currentTaskRoomLabel,

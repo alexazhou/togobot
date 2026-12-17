@@ -3,7 +3,10 @@
   <p
     v-else
     class="agent-activity-item__tool-result"
-    :class="{ 'agent-activity-item__tool-result--expanded': expanded }"
+    :class="{
+      'agent-activity-item__tool-result--expanded': expanded,
+      'agent-activity-item__tool-result--dedicated': dedicated,
+    }"
   >{{ content }}</p>
 </template>
 
@@ -23,6 +26,9 @@
  * （与改动前**一模一样**，不加 class 时 DOM 与样式都没变），展开时加
  * `--expanded` 修饰类解除裁剪。不把「折叠」写进子组件：折叠状态的开关按钮在父组件
  * 模板里（和思考内容的展开按钮同处），这里只按传入的布尔值渲染。
+ *
+ * #622 再加一个 `dedicated`：查询类工具走**专用排版**（`get_*` / `list_tasks`），
+ * 那类结果不受 5 行裁切、也不给展开按钮 —— 修饰类只负责解除裁切。
  */
 import ActivityImageResult from './ActivityImageResult.vue';
 import type { ActivityImage } from './activityViewModel';
@@ -31,8 +37,10 @@ withDefaults(defineProps<{
   content: string;
   image?: ActivityImage | null;
   expanded?: boolean;
+  dedicated?: boolean;
 }>(), {
   image: null,
   expanded: false,
+  dedicated: false,
 });
 </script>
