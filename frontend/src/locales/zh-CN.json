@@ -479,6 +479,7 @@
     "escalateFailed": "立即引导失败。",
     "waitingSpeaker": "等待 {name} 发言",
     "processing": "{name} 处理中",
+    "processingWithActivity": "{name} 处理中 · {activity}",
     "insertImmediately": "立即注入",
     "insertImmediatelyTip": "消息将在 Agent 下次读取前注入到对话流",
     "queuedMessageLabel": "排队中",

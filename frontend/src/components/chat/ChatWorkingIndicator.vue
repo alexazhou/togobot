@@ -1,7 +1,11 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useAgentActivities } from '../../realtime/selectors';
+import type { Translate } from '../agent/activity/activityViewModel';
+import { latestActivityLabelFromList } from './workingActivityLabel';
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   agentId: number;
   name: string;
   avatarUrl: string;
@@ -19,6 +23,25 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+
+/**
+ * #626：指示条上再加一段「最新一条运行活动的说明」（Operator：「只看到谁在处理中，
+ * 看不出它在干什么」，如「执行命令 · 追加值守记录」里的「追加值守记录」）。
+ *
+ * 数据走已有的按 agentId 的实时活动通道（`useAgentActivities` → runtimeStore 的
+ * WS `agent_activity` 写入）——不新增接口、不改 WS 协议，新活动到达即随 computed 更新。
+ * 只读**最新一条**（不回翻历史），取不到说明 / 说明为空就回退今天的「{name} 处理中」。
+ * 取值口径（哪种活动说什么）全在 `workingActivityLabel.ts`，可单独单测。
+ */
+const activities = useAgentActivities(() => props.agentId);
+const activityLabel = computed(() =>
+  latestActivityLabelFromList(t as unknown as Translate, activities.value),
+);
+const processingText = computed(() =>
+  activityLabel.value
+    ? t('chat.processingWithActivity', { name: props.name, activity: activityLabel.value })
+    : t('chat.processing', { name: props.name }),
+);
 </script>
 
 <template>
@@ -26,7 +49,8 @@ const { t } = useI18n();
     v-if="variant === 'bar'"
     type="button"
     class="mx-working"
-    :aria-label="t('chat.processing', { name })"
+    :aria-label="processingText"
+    :title="processingText"
     @click="emit('click', agentId)"
   >
     <img
@@ -36,7 +60,7 @@ const { t } = useI18n();
       width="22"
       height="22"
     />
-    <span class="mx-working__text">{{ t('chat.processing', { name }) }}</span>
+    <span class="mx-working__text">{{ processingText }}</span>
     <span class="mx-working__dots" aria-hidden="true">
       <i></i><i></i><i></i>
     </span>
@@ -52,6 +76,7 @@ const { t } = useI18n();
     }"
     role="button"
     tabindex="0"
+    :title="processingText"
     @click="emit('click', agentId)"
     @keydown.enter="emit('click', agentId)"
   >
@@ -60,7 +85,7 @@ const { t } = useI18n();
       :src="avatarUrl"
       :alt="`${name} avatar`"
     />
-    <span class="working-indicator-text">{{ t('chat.processing', { name }) }}</span>
+    <span class="working-indicator-text">{{ processingText }}</span>
     <span class="working-indicator-dots">
       <span class="dot"></span>
       <span class="dot"></span>
@@ -115,12 +140,20 @@ html.bp-compact .working-indicator {
   background: color-mix(in srgb, var(--surface-elevated) 84%, var(--border-default) 16%);
 }
 
+/* #626：文字里加进最新活动的说明后会变长 —— 限定单行、超出省略，不许换行 / 把条撑高；
+   点与箭头固定不缩，缩的只有中间那段文字（与手机端 `.mx-working__text` 同口径）。 */
 .working-indicator-text {
   color: var(--text-primary);
   font-weight: 500;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .working-indicator-dots {
+  flex: 0 0 auto;
   display: inline-flex;
   gap: 3px;
   align-items: center;
@@ -143,6 +176,7 @@ html.bp-compact .working-indicator {
 }
 
 .working-indicator-icon {
+  flex: 0 0 auto;
   margin-left: 6px;
   font-size: 1rem;
   line-height: 1;

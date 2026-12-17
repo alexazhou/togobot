@@ -479,6 +479,7 @@
     "escalateFailed": "Failed to guide message immediately.",
     "waitingSpeaker": "Waiting for {name} to speak",
     "processing": "{name} processing",
+    "processingWithActivity": "{name} processing · {activity}",
     "insertImmediately": "Insert Immediately",
     "insertImmediatelyTip": "Message will be injected before the agent reads next",
     "queuedMessageLabel": "Queued",
