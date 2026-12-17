@@ -11,7 +11,7 @@ from dal.db import gtAgentManager
 from model.dbModel.gtRoomMessage import GtRoomMessage
 from service.agentService.promptRenderer import render_prompt
 from service.agentService.prompts import TURN_CONTEXT_SUFFIX
-from util import configUtil
+from util import configUtil, sysInfoUtil
 
 logger = logging.getLogger(__name__)
 
@@ -348,6 +348,8 @@ async def build_agent_system_prompt(
         base_prompt=custom_base_prompt,
         identity_prompt=custom_identity,
         language=configUtil.get_language(),
+        # #618：运行时实测的运行平台 / 时区（不是配置项）；取值永不抛异常。
+        system_info=sysInfoUtil.get_system_info(),
         agent_id=agent_id,
         agent_name=agent_display_name,
         template_name=template_display_name,

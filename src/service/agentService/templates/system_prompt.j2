@@ -69,6 +69,15 @@
 - 优先跟随上一条 Agent/Operator 消息的正文语言
 - 系统通知不参与语言判断
 - 如果上一条 Agent/Operator 消息不存在，则使用当前系统语言设置
+{% if system_info %}
+
+# 系统信息
+
+- 运行平台：{{ system_info.os }}（{{ system_info.arch }}）
+- 本地时区：{{ system_info.timezone }}（{{ system_info.utc_offset }}）
+
+本段是运行时实际取值（不是配置项）；需要其它时区的当前时间，用 `get_time` 工具并传 IANA 时区名。
+{% endif %}
 {% if identity_prompt %}
 
 {{ identity_prompt }}

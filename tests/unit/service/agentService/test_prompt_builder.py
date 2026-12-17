@@ -645,6 +645,68 @@ async def test_build_agent_system_prompt_native_render_without_custom_tmpls(monk
     assert "/workspace/bob" in result
 
 
+# ─── 系统信息段（#618）──────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_build_agent_system_prompt_injects_runtime_system_info(monkeypatch):
+    """系统 prompt 必须带「系统信息」段（运行平台 + 时区），且取值走运行时（改取值跟着变）。"""
+
+    async def _build_dept_context(team_id: int, agent_name: str) -> str:
+        return ""
+
+    monkeypatch.setattr(promptBuilder, "_build_dept_context", _build_dept_context)
+    monkeypatch.setattr(promptBuilder.configUtil, "get_language", lambda: "zh-CN")
+    monkeypatch.setattr(
+        promptBuilder.sysInfoUtil,
+        "get_system_info",
+        lambda: {"os": "TestOS 9.9", "arch": "riscv64", "timezone": "Mars/Olympus", "utc_offset": "UTC+07:30"},
+    )
+
+    result = await promptBuilder.build_agent_system_prompt(
+        team_id=1,
+        agent_id=10,
+        agent_name="bob",
+        agent_display_name="Bob",
+        template_name="dev",
+        template_display_name="后端开发",
+        template_soul="写出高质量代码",
+        workdir="/workspace/bob",
+    )
+
+    assert "# 系统信息" in result
+    assert "运行平台：TestOS 9.9（riscv64）" in result
+    assert "本地时区：Mars/Olympus（UTC+07:30）" in result
+
+
+@pytest.mark.asyncio
+async def test_build_agent_system_prompt_system_info_matches_current_runtime(monkeypatch):
+    """不 monkeypatch 取值：渲染出来的系统信息必须等于当前进程的真实平台/时区。"""
+    from util import sysInfoUtil
+
+    async def _build_dept_context(team_id: int, agent_name: str) -> str:
+        return ""
+
+    monkeypatch.setattr(promptBuilder, "_build_dept_context", _build_dept_context)
+    monkeypatch.setattr(promptBuilder.configUtil, "get_language", lambda: "zh-CN")
+    info = sysInfoUtil.get_system_info()
+
+    result = await promptBuilder.build_agent_system_prompt(
+        team_id=1,
+        agent_id=10,
+        agent_name="bob",
+        agent_display_name="Bob",
+        template_name="dev",
+        template_display_name="后端开发",
+        template_soul="写出高质量代码",
+        workdir="/workspace/bob",
+    )
+
+    assert f"运行平台：{info['os']}（{info['arch']}）" in result
+    assert f"本地时区：{info['timezone']}（{info['utc_offset']}）" in result
+    assert info["timezone"] != sysInfoUtil.UNKNOWN, "本机时区必须能取到名字"
+    assert info["utc_offset"].startswith("UTC")
+
 
 # ─── SYSTEM_PROMPT_TEMPLATE 结构完整性 tests ──────────────────────
 
