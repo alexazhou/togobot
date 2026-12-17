@@ -65,6 +65,23 @@ _MARKDOWN_SOURCE = (
     "末尾一行没有换行符"
 )
 
+#: JSON 直通判据的样本（#621）。刻意把 HTML / Markdown 语法字符放进**字符串值**里：
+#: 一旦被丢给 `html_to_markdown`，`<div>` 会被当标签丢掉、`*`/`#` 会被当强调/标题处理
+#: ⇒ 只有「原样直通」才能与源文本逐字符相同。
+_JSON_SOURCE = (
+    "{\n"
+    '  "name": "wireproxy",\n'
+    '  "description": "a user-space WireGuard proxy <div class=\\"note\\">raw html</div>",\n'
+    '  "notes": ["# not a heading", "**not bold**", "- not a list"],\n'
+    '  "count": 5\n'
+    "}"
+)
+
+_PROBLEM_JSON_SOURCE = (
+    '{"type":"about:blank","title":"Bad Request <b>x</b>","status":400,'
+    '"detail":"# not a heading *not emphasis*"}'
+)
+
 
 class _Handler(BaseHTTPRequestHandler):
     """按路径返回固定响应的最小服务器。"""
@@ -118,6 +135,20 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/text-csv":
             # 白名单逐项枚举的哨兵：绝不能被放宽成 `text/*`
             self._send(200, "text/csv; charset=utf-8", b"a,b\n1,2\n")
+        elif path == "/json":
+            self._send(200, "application/json; charset=utf-8", _JSON_SOURCE.encode("utf-8"))
+        elif path == "/problem-json":
+            self._send(200, "application/problem+json; charset=utf-8", _PROBLEM_JSON_SOURCE.encode("utf-8"))
+        elif path == "/vnd-api-json":
+            # 无 charset 的 +json 写法（JSON:API）
+            self._send(200, "application/vnd.api+json", _JSON_SOURCE.encode("utf-8"))
+        elif path == "/ld-json":
+            self._send(200, "application/ld+json", _JSON_SOURCE.encode("utf-8"))
+        elif path == "/octet-stream":
+            self._send(200, "application/octet-stream", b"\x00\x01\x02\x03")
+        elif path == "/text-foo-json":
+            # 后缀是 `+json` 但不在 `application/` 下：按本单口径不放行
+            self._send(200, "text/foo+json; charset=utf-8", _JSON_SOURCE.encode("utf-8"))
         elif path == "/404":
             self._send(404, "text/html; charset=utf-8", b"<html><body>not found</body></html>")
         elif path == "/500":
@@ -461,6 +492,104 @@ async def test_fetch_markdown_rejects_other_text_subtypes(base_url, allow_local_
     assert result["error_code"] == "fetch_unsupported_content_type"
 
 
+# ---------------------------------------------------------------------------
+# 2c. `application/json` 与 `+json` 变体直通（#621）
+# ---------------------------------------------------------------------------
+
+
+async def test_fetch_markdown_passes_application_json_through_char_exact(base_url, allow_local_requests):
+    """`application/json` 不再 `fetch_unsupported_content_type`，且原样返回（不做 HTML 转换）。"""
+    result = await webFetchTool.fetch_markdown(f"{base_url}/json")
+
+    assert result["success"] is True, result
+    assert result["content_type"] == "application/json"
+    assert result["message"] == _JSON_SOURCE, "JSON 正文被改写（多半是走了 HTML 转换）"
+    assert result["original_chars"] == len(_JSON_SOURCE)
+
+
+async def test_fetch_markdown_json_never_calls_html_converter(base_url, allow_local_requests, monkeypatch):
+    """比"正文相同"更硬：JSON 分支**不得调用** `html_to_markdown`（含 `+json` 变体）。"""
+
+    def _forbidden(text: str) -> str:
+        raise AssertionError("JSON 不得进 HTML 转换")
+
+    monkeypatch.setattr(webFetchTool, "html_to_markdown", _forbidden)
+
+    for path in ("/json", "/problem-json", "/vnd-api-json", "/ld-json"):
+        result = await webFetchTool.fetch_markdown(f"{base_url}{path}")
+        assert result["success"] is True, (path, result)
+
+
+@pytest.mark.parametrize(
+    ("path", "mime"),
+    [
+        ("/problem-json", "application/problem+json"),
+        ("/vnd-api-json", "application/vnd.api+json"),
+        ("/ld-json", "application/ld+json"),
+    ],
+)
+async def test_fetch_markdown_accepts_application_plus_json_variants(
+    base_url, allow_local_requests, path, mime
+):
+    """`+json` 结构化语法后缀（RFC 6839）按 JSON 收：`content_type` 回显实际 MIME。"""
+    result = await webFetchTool.fetch_markdown(f"{base_url}{path}")
+
+    assert result["success"] is True, result
+    assert result["content_type"] == mime
+    assert result["message"].startswith("{")
+
+
+async def test_fetch_markdown_rejects_octet_stream_still(base_url, allow_local_requests):
+    """没有顺手放宽：`application/octet-stream` 仍被拒。"""
+    result = await webFetchTool.fetch_markdown(f"{base_url}/octet-stream")
+
+    assert result["success"] is False
+    assert result["error_code"] == "fetch_unsupported_content_type"
+
+
+async def test_fetch_markdown_rejects_plus_json_outside_application_tree(base_url, allow_local_requests):
+    """口径边界：`+json` 只认 `application/` 之下；`text/foo+json` 不放行（不按后缀通吃）。"""
+    result = await webFetchTool.fetch_markdown(f"{base_url}/text-foo-json")
+
+    assert result["success"] is False
+    assert result["error_code"] == "fetch_unsupported_content_type"
+
+
+async def test_unsupported_content_type_message_lists_json(base_url, allow_local_requests):
+    """错误提示里的类型清单要含 JSON（模型据此知道能读什么）。"""
+    result = await webFetchTool.fetch_markdown(f"{base_url}/text-csv")
+
+    assert result["error_code"] == "fetch_unsupported_content_type"
+    assert "只支持 HTML / XHTML / 纯文本 / Markdown / JSON" in result["message"]
+
+
+@pytest.mark.parametrize(
+    ("mime", "expected"),
+    [
+        ("application/json", True),
+        ("application/problem+json", True),
+        ("application/vnd.api+json", True),
+        ("application/ld+json", True),
+        ("application/manifest+json", True),
+        ("text/html", False),
+        ("text/plain", False),
+        ("text/markdown", False),
+        ("application/xhtml+xml", False),
+        ("application/pdf", False),
+        ("application/octet-stream", False),
+        ("image/png", False),
+        ("application/jsonx", False),
+        ("application/x+jsonx", False),
+        ("application/json+", False),
+        ("text/foo+json", False),
+        ("", False),
+    ],
+)
+def test_is_json_content_type_predicate(mime, expected):
+    """判定函数逐项：只有 `application/json` 与 `application/*+json` 命中。"""
+    assert webFetchTool.is_json_content_type(mime) is expected
+
+
 async def test_fetch_markdown_http_html_still_converted(base_url, allow_local_requests):
     """判据 2：`text/html` 行为不变——仍进 HTML 转换（`<script>` 丢弃、标题保留）。"""
     result = await webFetchTool.fetch_markdown(f"{base_url}/ok")
@@ -758,3 +887,21 @@ async def test_real_spa_shell_is_near_empty():
     assert result["success"] is True, result
     digest = hashlib.md5(result["message"].encode("utf-8")).hexdigest()
     assert result["original_chars"] < 100_000, digest
+
+
+@_network
+async def test_real_github_api_releases_json_is_supported():
+    """#621 报错原文用的**那个 URL**：`application/json` 现在能读（不再 unsupported）。
+
+    实测（2026-12-17）：该 URL 现返回 301 → 跟随到 `/repositories/468743437/releases`，
+    终态 200、`content-type: application/json; charset=utf-8`。这里只钉「能读 + 原样 JSON」，
+    不钉重定向后的具体路径（那是 GitHub 侧的现状，不是本工具的判据）。
+    """
+    url = "https://api.github.com/repos/octeep/wireproxy/releases?per_page=5"
+
+    result = await webFetchTool.fetch_markdown(url)
+
+    assert result["success"] is True, result
+    assert result["content_type"] == "application/json"
+    assert result["message"].lstrip().startswith("["), "正文应是原样 JSON 数组"
+    assert "<" not in result["message"][:64], "JSON 疑似被送进了 HTML 转换"

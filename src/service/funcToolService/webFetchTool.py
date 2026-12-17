@@ -1,5 +1,8 @@
 """`webfetch` 的实现：取 HTML 转成 Markdown，不执行 JavaScript。
 
+JSON（`application/json` 与 `application/*+json`，RFC 6839 后缀）与纯文本 / Markdown 一样**直通**返回原文
+（不做 HTML 转换）；PDF / 图片 / octet-stream 仍拒（`fetch_unsupported_content_type`）。
+
 单页读取只用 `beautifulsoup4` 解析服务端返回的 HTML，清洗固定用 `DROP_TAGS` 并丢弃整块 `<head>`，接受残留的导航文字——为去噪加复杂度不划算。用浏览器渲染或按站点写清洗规则，就会引入 Playwright 这类重依赖。
 
 校验域名和建立连接不能分成两步：中间那段正是 DNS rebinding 的时间窗，请求能被打到内网。所以要拦内网 / 回环 / 链路本地地址、先解析域名再判 IP；`_assert_host_allowed` 只是早拒，真正生效的是注入 `TCPConnector` 的 `_GuardedResolver`（它自己解析、自己校验、只把通过校验的 IP 交给 connector），别用「连接前再校验一次」替代。
@@ -42,6 +45,16 @@ USER_AGENT = (
 #: Markdown 里 `#` / `*` / `<div>` / `1. ` 都是正文语法，丢给 HTML 转换会被当标签/实体处理，
 #: 原文会被改写（`<div>` 丢失、`*` 变成列表项、`#` 变成标题）。
 PASSTHROUGH_CONTENT_TYPES = ("text/plain", "text/markdown")
+
+#: JSON 响应（#621）：`application/json` 与带 `+json` 结构化语法后缀的类型。
+#: 为什么按后缀收而不是逐项枚举：RFC 6839 注册的 `+json` 后缀语义就是「底层表示按
+#: `application/json` 处理」，现实写法（`application/problem+json`、`application/ld+json`、
+#: `application/vnd.api+json`、`application/manifest+json`、`application/geo+json`…）逐项枚举
+#: 永远会漏。**仍限定在 `application/` 之下**：`image/*` / `text/*` 不会靠后缀蒙混过关。
+#: 与文本类一样**直通**（不进 `html_to_markdown`）：JSON 里的 `<`、`#`、`*` 是数据不是语法，
+#: 进 HTML 转换会被改写（值里的 `<div>` 被当标签丢掉、字符串里的 `*` 变列表项）。
+JSON_CONTENT_TYPE = "application/json"
+JSON_STRUCTURED_SUFFIX = "+json"
 
 #: 允许处理的 Content-Type（小写、已去掉 charset 部分）。
 ALLOWED_CONTENT_TYPES = ("text/html", "application/xhtml+xml") + PASSTHROUGH_CONTENT_TYPES
@@ -299,6 +312,18 @@ def _content_type_of(response: aiohttp.ClientResponse) -> tuple[str, str | None]
     return mime, charset
 
 
+def is_json_content_type(mime: str) -> bool:
+    """是不是 JSON 响应：`application/json`，或 `application/*+json`（RFC 6839 结构化后缀）。
+
+    `mime` 须是 `_content_type_of` 归一化后的形态（小写、去掉 `; charset=…`）。
+    只认 `application/` 下的 `+json`：`image/foo+json`、`text/foo+json` 不属于
+    「JSON 数据响应」的实际写法，不放进来（白名单逐项枚举，不是按后缀大放水）。
+    """
+    return mime == JSON_CONTENT_TYPE or (
+        mime.startswith("application/") and mime.endswith(JSON_STRUCTURED_SUFFIX)
+    )
+
+
 async def _read_limited(response: aiohttp.ClientResponse, url: str) -> bytes:
     """按块读响应体，超 `MAX_BODY_BYTES` 立即中止。"""
     chunks: list[bytes] = []
@@ -427,6 +452,9 @@ async def fetch_markdown(url: str) -> dict[str, Any]:
     Notes:
         **不执行 JavaScript**。SPA / 纯客户端渲染的站点只能取到空壳，此时通常
         返回 `fetch_empty_content`。
+        JSON（`application/json` 及 `application/*+json`，如 `application/problem+json`）
+        与纯文本 / Markdown 一样**原样直通**返回文本（`content_type` 是实际 MIME），
+        不做 HTML→Markdown 转换。
     """
     if not isinstance(url, str) or not url.strip():
         return _error("fetch_invalid_url", "url 不能为空")
@@ -462,16 +490,16 @@ async def fetch_markdown(url: str) -> dict[str, Any]:
                 except _FetchAbort as abort:
                     return abort.payload
 
-                if mime not in ALLOWED_CONTENT_TYPES:
+                if mime not in ALLOWED_CONTENT_TYPES and not is_json_content_type(mime):
                     return _error(
                         "fetch_unsupported_content_type",
-                        f"不支持的内容类型: {mime or '未声明'}（只支持 HTML / XHTML / 纯文本 / Markdown）",
+                        f"不支持的内容类型: {mime or '未声明'}（只支持 HTML / XHTML / 纯文本 / Markdown / JSON）",
                     )
 
                 text = _decode_body(body, charset)
 
-                if mime in PASSTHROUGH_CONTENT_TYPES:
-                    # 纯文本 / Markdown 直通：不做任何转换，避免 HTML 转换改写正文语法。
+                if mime in PASSTHROUGH_CONTENT_TYPES or is_json_content_type(mime):
+                    # 纯文本 / Markdown / JSON 直通：不做任何转换，避免 HTML 转换改写正文语法。
                     markdown = text.strip()
                 else:
                     try:
