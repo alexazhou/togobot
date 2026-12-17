@@ -190,8 +190,8 @@ pub fn start(app: &tauri::AppHandle) -> Result<(), String> {
         // （中文系统是 cp936）写管道，中文日志会产生非法 UTF-8 字节，行会整条丢失。
         .env("PYTHONIOENCODING", "utf-8");
 
-    // GUI 启动拿不到登录 shell 的 PATH；只注入 PATH，不覆盖上面的启动器变量。
-    login_shell::inject_path(&mut command);
+    // GUI 启动拿不到登录 shell 的 PATH 与 LC_* 环境变量；只注入这些变量，不覆盖上面的启动器变量。
+    login_shell::inject_env(&mut command);
 
     logger::log(
         "shell",

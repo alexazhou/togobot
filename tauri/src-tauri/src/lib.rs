@@ -506,7 +506,7 @@ pub fn run() {
                 format!("setup started, storage_root={:?}", storage_root),
             );
 
-            // 与 splash 加载并行预热登录 shell PATH 探测；backend::start 首次调用时直接读缓存。
+            // 与 splash 加载并行预热登录 shell 环境探测（PATH 与 LC_*）；backend::start 首次调用时直接读缓存。
             if let Err(error) = std::thread::Builder::new()
                 .name("login-shell-probe".to_string())
                 .spawn(|| {

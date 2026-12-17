@@ -1,7 +1,8 @@
-//! 桌面端登录 shell PATH 读取。
+//! 桌面端登录 shell 环境变量读取（`PATH` 与 `LC_*`）。
 //!
-//! GUI 启动的 Tauri 外壳拿不到用户 shell 启动文件里的 `PATH`，而 sidecar 会继承同一份最小环境。
-//! 本模块在应用启动时探测一次登录 shell 的 `PATH`，缓存后注入 Python sidecar。
+//! GUI 启动的 Tauri 外壳拿不到用户 shell 启动文件里的 `PATH` 与 `LC_*`（如 `LC_ALL`、`LC_CTYPE`），
+//! 而 sidecar 会继承同一份最小环境。
+//! 本模块在应用启动时探测一次登录 shell 的 `PATH` 与 `LC_*` 变量，缓存后注入 Python sidecar。
 //!
 //! 设计文档：`docs/design/2026-11-08-desktop-login-shell-path/step2_technical.md`。
 
@@ -9,37 +10,57 @@ use std::ffi::{OsStr, OsString};
 use std::process::Command;
 use std::sync::OnceLock;
 
-static CACHE: OnceLock<Option<OsString>> = OnceLock::new();
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LoginShellEnv {
+    path: OsString,
+    extra_vars: Vec<(OsString, OsString)>,
+}
+
+static CACHE: OnceLock<Option<LoginShellEnv>> = OnceLock::new();
 
 /// 返回登录 shell 的 `PATH`。
 ///
 /// 首次调用会同步完成探测（受总预算约束）；允许阻塞调用线程，调用方应确保不在 Tauri 主线程上
 /// 首次调用（生产路径由 `setup` 中的预热线程先触发）。
 pub fn path() -> Option<&'static OsStr> {
-    cached_path(&CACHE, resolve_path).as_deref()
+    cached_env(&CACHE, resolve_env)
+        .as_ref()
+        .map(|env| env.path.as_os_str())
 }
 
-/// 若探测到登录 shell 的 `PATH`，注入到 sidecar 命令。
-pub fn inject_path(command: &mut Command) {
-    apply_path(command, path());
+/// 返回登录 shell 中除 `PATH` 外捕获到的环境变量列表（当前为 `LC_*`）。
+#[allow(dead_code)]
+pub fn extra_vars() -> &'static [(OsString, OsString)] {
+    cached_env(&CACHE, resolve_env)
+        .as_ref()
+        .map(|env| env.extra_vars.as_slice())
+        .unwrap_or(&[])
 }
 
-fn apply_path(command: &mut Command, path: Option<&OsStr>) {
-    if let Some(path) = path {
-        command.env("PATH", path);
+/// 若探测到登录 shell 环境，将 `PATH` 与白名单环境变量注入到 sidecar 命令。
+pub fn inject_env(command: &mut Command) {
+    apply_env(command, cached_env(&CACHE, resolve_env).as_ref());
+}
+
+fn apply_env(command: &mut Command, env: Option<&LoginShellEnv>) {
+    if let Some(env) = env {
+        command.env("PATH", &env.path);
+        for (key, value) in &env.extra_vars {
+            command.env(key, value);
+        }
     }
 }
 
 /// 可注入的记忆化入口：生产使用进程级 `CACHE`，单测使用局部 `OnceLock` 验证只执行一次。
-fn cached_path<T>(cache: &OnceLock<Option<T>>, init: impl FnOnce() -> Option<T>) -> &Option<T> {
+fn cached_env<T>(cache: &OnceLock<Option<T>>, init: impl FnOnce() -> Option<T>) -> &Option<T> {
     cache.get_or_init(init)
 }
 
 #[cfg(unix)]
-use unix::resolve_path;
+use unix::resolve_env;
 
 #[cfg(not(unix))]
-fn resolve_path() -> Option<OsString> {
+fn resolve_env() -> Option<LoginShellEnv> {
     // Windows 不读取登录 shell：沿用继承环境。
     None
 }
@@ -55,6 +76,7 @@ mod unix {
     use std::sync::mpsc::{self, SyncSender};
     use std::time::{Duration, Instant};
 
+    use super::LoginShellEnv;
     use crate::logger;
 
     const TIMEOUT_ENV: &str = "TOGOSPACE_LOGIN_SHELL_TIMEOUT_MS";
@@ -69,9 +91,15 @@ mod unix {
 
     const SYSTEM_SHELLS: [&str; 3] = ["/bin/zsh", "/bin/bash", "/bin/sh"];
 
-    /// 单条 `printf` 同时输出首尾定界符与 `$PATH`；拆成两次会扩大并发写 stdout 的插入窗口。
-    const PROBE_COMMAND: &str = "printf '\\0__TOGOSPACE_LOGIN_SHELL_PATH__\\0%s\\0__TOGOSPACE_LOGIN_SHELL_PATH__\\0' \"$PATH\"; exit";
-    const MARKER: &[u8] = b"\0__TOGOSPACE_LOGIN_SHELL_PATH__\0";
+    /// 单条 `printf` 同时输出首尾定界符与完整 `env` 表，由 Rust 侧统一解析与白名单过滤；
+    /// 拆成多次输出会扩大并发写 stdout 的插入窗口。
+    const PROBE_COMMAND: &str = "__ts_env=$(env 2>/dev/null || true); printf '\\0__TOGOSPACE_LOGIN_SHELL_ENV__\\0%s\\0__TOGOSPACE_LOGIN_SHELL_ENV__\\0' \"$__ts_env\"; exit";
+    const MARKER: &[u8] = b"\0__TOGOSPACE_LOGIN_SHELL_ENV__\0";
+
+    /// 精确匹配的环境变量白名单（后续扩展其他变量直接追加）。
+    const EXACT_ENV_ALLOWLIST: &[&[u8]] = &[b"PATH"];
+    /// 前缀匹配的环境变量白名单（后续扩展其他前缀直接追加）。
+    const PREFIX_ENV_ALLOWLIST: &[&[u8]] = &[b"LC_"];
 
     #[derive(Debug)]
     enum ProbeError {
@@ -94,7 +122,7 @@ mod unix {
             match self {
                 ProbeError::Incomplete => "incomplete output".to_string(),
                 ProbeError::OutputLimit => "output exceeded limit".to_string(),
-                ProbeError::Invalid(reason) => format!("invalid or unframed PATH ({})", reason),
+                ProbeError::Invalid(reason) => format!("invalid or unframed env ({})", reason),
                 ProbeError::Spawn(reason) => format!("spawn error ({})", reason),
                 ProbeError::Timeout => "timeout".to_string(),
                 ProbeError::Quitting => "quit requested".to_string(),
@@ -110,8 +138,16 @@ mod unix {
         deduped: usize,
     }
 
+    #[derive(Debug)]
+    struct SanitizedEnv {
+        env: LoginShellEnv,
+        kept: usize,
+        dropped: usize,
+        deduped: usize,
+    }
+
     /// 生产入口：读环境变量、账户信息，生成候选并执行探测。
-    pub(super) fn resolve_path() -> Option<OsString> {
+    pub(super) fn resolve_env() -> Option<LoginShellEnv> {
         let probe_env = std::env::var(PROBE_ENV).ok();
         if !should_probe(probe_env.as_deref(), cfg!(debug_assertions)) {
             logger::log(
@@ -123,7 +159,7 @@ mod unix {
 
         let total_budget = resolve_timeout_budget();
         let candidates = login_shell_candidates();
-        resolve_path_from(&candidates, total_budget)
+        resolve_env_from(&candidates, total_budget)
     }
 
     fn should_probe(raw_env: Option<&str>, is_debug: bool) -> bool {
@@ -275,7 +311,7 @@ mod unix {
         account_home().unwrap_or_else(|| PathBuf::from("/"))
     }
 
-    fn resolve_path_from(candidates: &[PathBuf], total_budget: Duration) -> Option<OsString> {
+    fn resolve_env_from(candidates: &[PathBuf], total_budget: Duration) -> Option<LoginShellEnv> {
         let started = Instant::now();
 
         for shell in candidates {
@@ -302,11 +338,11 @@ mod unix {
                     logger::log(
                         "shell",
                         format!(
-                            "desktop login shell: resolved PATH from {:?} (kept {} entries, dropped {} non-absolute, deduped {} duplicate entries)",
-                            shell, result.kept, result.dropped, result.deduped
+                            "desktop login shell: resolved env from {:?} (PATH kept {} entries, dropped {} non-absolute, deduped {} duplicate entries, {} extra vars)",
+                            shell, result.kept, result.dropped, result.deduped, result.env.extra_vars.len()
                         ),
                     );
-                    return Some(result.value);
+                    return Some(result.env);
                 }
                 Err(ProbeError::Quitting) => {
                     logger::log("shell", "desktop login shell: quit requested, stop probing");
@@ -332,7 +368,7 @@ mod unix {
         None
     }
 
-    fn probe_shell(shell: &Path, timeout: Duration) -> Result<SanitizedPath, ProbeError> {
+    fn probe_shell(shell: &Path, timeout: Duration) -> Result<SanitizedEnv, ProbeError> {
         if crate::is_quitting() {
             return Err(ProbeError::Quitting);
         }
@@ -413,7 +449,7 @@ mod unix {
             }
         };
 
-        extract_framed_path(&raw)
+        extract_framed_env(&raw)
     }
 
     fn spawn_stdout_reader(mut stdout: ChildStdout, tx: SyncSender<Result<Vec<u8>, ProbeError>>) {
@@ -483,8 +519,77 @@ mod unix {
         }
     }
 
-    fn extract_framed_path(raw: &[u8]) -> Result<SanitizedPath, ProbeError> {
-        sanitize_path_bytes(extract_framed_region(raw)?)
+    fn extract_framed_env(raw: &[u8]) -> Result<SanitizedEnv, ProbeError> {
+        let framed = extract_framed_region(raw)?;
+        parse_env_output(framed)
+    }
+
+    fn is_valid_env_key(key: &[u8]) -> bool {
+        !key.is_empty()
+            && key
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+    }
+
+    fn should_capture_env_var(key: &[u8]) -> bool {
+        EXACT_ENV_ALLOWLIST.contains(&key)
+            || PREFIX_ENV_ALLOWLIST
+                .iter()
+                .any(|prefix| key.starts_with(prefix) && key.len() > prefix.len())
+    }
+
+    fn parse_env_output(raw: &[u8]) -> Result<SanitizedEnv, ProbeError> {
+        if raw.is_empty() {
+            return Err(ProbeError::Invalid("empty env output".to_string()));
+        }
+        if raw.iter().any(|byte| *byte == 0) {
+            return Err(ProbeError::Invalid("env output contains NUL".to_string()));
+        }
+
+        let mut raw_path: Option<&[u8]> = None;
+        let mut extra_vars: Vec<(OsString, OsString)> = Vec::new();
+
+        for line in raw.split(|byte| *byte == b'\n') {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if line.is_empty() {
+                continue;
+            }
+            let Some(eq) = line.iter().position(|byte| *byte == b'=') else {
+                continue;
+            };
+            let key = &line[..eq];
+            let value = &line[eq + 1..];
+
+            if !is_valid_env_key(key) || !should_capture_env_var(key) {
+                continue;
+            }
+
+            if key == b"PATH" {
+                raw_path = Some(value);
+                continue;
+            }
+
+            let key_os = OsString::from_vec(key.to_vec());
+            let val_os = OsString::from_vec(value.to_vec());
+            if let Some((_, existing)) = extra_vars.iter_mut().find(|(k, _)| *k == key_os) {
+                *existing = val_os;
+            } else {
+                extra_vars.push((key_os, val_os));
+            }
+        }
+
+        let path_bytes = raw_path.ok_or_else(|| ProbeError::Invalid("missing PATH".to_string()))?;
+        let path_result = sanitize_path_bytes(path_bytes)?;
+
+        Ok(SanitizedEnv {
+            env: LoginShellEnv {
+                path: path_result.value,
+                extra_vars,
+            },
+            kept: path_result.kept,
+            dropped: path_result.dropped,
+            deduped: path_result.deduped,
+        })
     }
 
     fn extract_framed_region(raw: &[u8]) -> Result<&[u8], ProbeError> {
@@ -554,7 +659,7 @@ mod unix {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use crate::login_shell::cached_path;
+        use crate::login_shell::cached_env;
         use std::ffi::OsStr;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::OnceLock;
@@ -695,48 +800,82 @@ mod unix {
 
         // ── 定界符提取与 PATH 清洗 ──────────────────────────────────────────
 
-        fn framed(path: &[u8]) -> Vec<u8> {
+        fn framed_env(env_body: &[u8]) -> Vec<u8> {
             let mut raw = Vec::new();
             raw.extend_from_slice(b"rc noise before\n");
             raw.extend_from_slice(MARKER);
-            raw.extend_from_slice(path);
+            raw.extend_from_slice(env_body);
             raw.extend_from_slice(MARKER);
             raw.extend_from_slice(b"rc noise after");
             raw
         }
 
+        fn framed_path(path: &[u8]) -> Vec<u8> {
+            let mut body = Vec::from(b"PATH=".as_slice());
+            body.extend_from_slice(path);
+            framed_env(&body)
+        }
+
         #[test]
         fn extract_ignores_noise_around_markers() {
-            let result = extract_framed_path(&framed(b"/opt/homebrew/bin:/usr/bin")).unwrap();
-            assert_eq!(result.value, OsString::from("/opt/homebrew/bin:/usr/bin"));
+            let result = extract_framed_env(&framed_path(b"/opt/homebrew/bin:/usr/bin")).unwrap();
+            assert_eq!(result.env.path, OsString::from("/opt/homebrew/bin:/usr/bin"));
+            assert!(result.env.extra_vars.is_empty());
             assert_eq!(result.kept, 2);
             assert_eq!(result.dropped, 0);
             assert_eq!(result.deduped, 0);
         }
 
         #[test]
+        fn extract_filters_allowlisted_vars_and_ignores_others() {
+            let result = extract_framed_env(&framed_env(
+                b"HOME=/Users/test\nPATH=/opt/homebrew/bin:/usr/bin\nLC_ALL=en_US.UTF-8\nLC_CTYPE=UTF-8\r\nNOISE_LINE\nLANG=zh_CN.UTF-8\nLC_=empty\nLC_BAD-NAME=1\nLC_CTYPE=C\nLC_NUMERIC=\nSECRET=token\n",
+            ))
+            .unwrap();
+            assert_eq!(result.env.path, OsString::from("/opt/homebrew/bin:/usr/bin"));
+            assert_eq!(
+                result.env.extra_vars,
+                vec![
+                    (OsString::from("LC_ALL"), OsString::from("en_US.UTF-8")),
+                    (OsString::from("LC_CTYPE"), OsString::from("C")),
+                    (OsString::from("LC_NUMERIC"), OsString::from("")),
+                ]
+            );
+        }
+
+        #[test]
+        fn extract_rejects_missing_path_or_nul_in_env() {
+            assert!(extract_framed_env(&framed_env(b"LC_ALL=en_US.UTF-8\n")).is_err());
+            assert!(extract_framed_env(&framed_env(
+                b"PATH=/usr/bin\nLC_ALL=en_US.UTF-8\0LC_CTYPE=UTF-8",
+            ))
+            .is_err());
+        }
+
+        #[test]
         fn extract_rejects_single_marker_or_empty_output() {
             let mut single = Vec::new();
             single.extend_from_slice(MARKER);
-            single.extend_from_slice(b"/usr/bin");
-            assert!(extract_framed_path(&single).is_err());
-            assert!(extract_framed_path(b"").is_err());
+            single.extend_from_slice(b"PATH=/usr/bin");
+            assert!(extract_framed_env(&single).is_err());
+            assert!(extract_framed_env(b"").is_err());
+            assert!(extract_framed_env(&framed_env(b"")).is_err());
         }
 
         #[test]
         fn sanitize_rejects_control_bytes() {
-            assert!(extract_framed_path(&framed(b"/usr/bin\n/bin")).is_err());
-            assert!(extract_framed_path(&framed(b"/usr/bin\r/bin")).is_err());
-            assert!(extract_framed_path(&framed(b"/usr/bin\0/bin")).is_err());
+            assert!(sanitize_path_bytes(b"/usr/bin\n/bin").is_err());
+            assert!(sanitize_path_bytes(b"/usr/bin\r/bin").is_err());
+            assert!(sanitize_path_bytes(b"/usr/bin\0/bin").is_err());
         }
 
         #[test]
         fn sanitize_drops_relative_entries_and_keeps_absolute() {
-            let result = extract_framed_path(&framed(
+            let result = extract_framed_env(&framed_path(
                 b".:./node_modules/.bin:/opt/homebrew/bin:/usr/bin:",
             ))
             .unwrap();
-            assert_eq!(result.value, OsString::from("/opt/homebrew/bin:/usr/bin"));
+            assert_eq!(result.env.path, OsString::from("/opt/homebrew/bin:/usr/bin"));
             assert_eq!(result.kept, 2);
             assert_eq!(result.dropped, 2);
             assert_eq!(result.deduped, 0);
@@ -744,12 +883,12 @@ mod unix {
 
         #[test]
         fn sanitize_dedupes_repeated_absolute_entries() {
-            let result = extract_framed_path(&framed(
+            let result = extract_framed_env(&framed_path(
                 b"/opt/homebrew/bin:/usr/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin",
             ))
             .unwrap();
             assert_eq!(
-                result.value,
+                result.env.path,
                 OsString::from("/opt/homebrew/bin:/usr/bin:/usr/local/bin")
             );
             assert_eq!(result.kept, 3);
@@ -759,21 +898,21 @@ mod unix {
 
         #[test]
         fn sanitize_rejects_all_relative_entries() {
-            assert!(extract_framed_path(&framed(b".:./bin")).is_err());
-            assert!(extract_framed_path(&framed(b":")).is_err());
+            assert!(extract_framed_env(&framed_path(b".:./bin")).is_err());
+            assert!(extract_framed_env(&framed_path(b":")).is_err());
         }
 
         #[test]
         fn sanitize_accepts_single_path_and_spaces() {
-            let single = extract_framed_path(&framed(b"/usr/bin")).unwrap();
-            assert_eq!(single.value, OsString::from("/usr/bin"));
+            let single = extract_framed_env(&framed_path(b"/usr/bin")).unwrap();
+            assert_eq!(single.env.path, OsString::from("/usr/bin"));
 
-            let spaced = extract_framed_path(&framed(
+            let spaced = extract_framed_env(&framed_path(
                 b"/Applications/Visual Studio Code.app/Contents/Resources/app/bin",
             ))
             .unwrap();
             assert_eq!(
-                spaced.value,
+                spaced.env.path,
                 OsString::from("/Applications/Visual Studio Code.app/Contents/Resources/app/bin")
             );
         }
@@ -781,59 +920,91 @@ mod unix {
         // ── 缓存与注入契约 ──────────────────────────────────────────────────
 
         #[test]
-        fn cached_path_executes_init_only_once_for_some() {
+        fn cached_env_executes_init_only_once_for_some() {
             let cache = OnceLock::new();
             let calls = AtomicUsize::new(0);
 
-            let first = cached_path(&cache, || {
+            let first = cached_env(&cache, || {
                 calls.fetch_add(1, Ordering::SeqCst);
-                Some(OsString::from("/first"))
+                Some(LoginShellEnv {
+                    path: OsString::from("/first"),
+                    extra_vars: vec![(OsString::from("LC_ALL"), OsString::from("en_US.UTF-8"))],
+                })
             });
-            assert_eq!(first.as_deref(), Some(OsStr::new("/first")));
+            assert_eq!(
+                first.as_ref().map(|e| e.path.as_os_str()),
+                Some(OsStr::new("/first"))
+            );
 
-            let second = cached_path(&cache, || {
+            let second = cached_env(&cache, || {
                 calls.fetch_add(1, Ordering::SeqCst);
-                Some(OsString::from("/second"))
+                Some(LoginShellEnv {
+                    path: OsString::from("/second"),
+                    extra_vars: Vec::new(),
+                })
             });
-            assert_eq!(second.as_deref(), Some(OsStr::new("/first")));
+            assert_eq!(
+                second.as_ref().map(|e| e.path.as_os_str()),
+                Some(OsStr::new("/first"))
+            );
             assert_eq!(calls.load(Ordering::SeqCst), 1);
         }
 
         #[test]
-        fn cached_path_executes_init_only_once_for_none() {
+        fn cached_env_executes_init_only_once_for_none() {
             let cache = OnceLock::new();
             let calls = AtomicUsize::new(0);
 
-            assert!(cached_path(&cache, || {
+            assert!(cached_env(&cache, || {
                 calls.fetch_add(1, Ordering::SeqCst);
                 None
             })
             .is_none());
-            assert!(cached_path(&cache, || {
+            assert!(cached_env(&cache, || {
                 calls.fetch_add(1, Ordering::SeqCst);
-                Some(OsString::from("/late"))
+                Some(LoginShellEnv {
+                    path: OsString::from("/late"),
+                    extra_vars: Vec::new(),
+                })
             })
             .is_none());
             assert_eq!(calls.load(Ordering::SeqCst), 1);
         }
 
         #[test]
-        fn apply_path_sets_env_when_present() {
+        fn apply_env_sets_path_and_lc_vars_when_present() {
             let mut command = Command::new("/bin/echo");
-            super::super::apply_path(&mut command, Some(OsStr::new("/opt/homebrew/bin:/usr/bin")));
+            let env = LoginShellEnv {
+                path: OsString::from("/opt/homebrew/bin:/usr/bin"),
+                extra_vars: vec![
+                    (OsString::from("LC_ALL"), OsString::from("en_US.UTF-8")),
+                    (OsString::from("LC_CTYPE"), OsString::from("UTF-8")),
+                ],
+            };
+            super::super::apply_env(&mut command, Some(&env));
 
-            let value = command
-                .get_envs()
-                .find(|(key, _)| *key == OsStr::new("PATH"))
-                .and_then(|(_, value)| value);
-            assert_eq!(value, Some(OsStr::new("/opt/homebrew/bin:/usr/bin")));
+            let find_env = |name: &str| {
+                command
+                    .get_envs()
+                    .find(|(key, _)| *key == OsStr::new(name))
+                    .and_then(|(_, value)| value)
+            };
+            assert_eq!(
+                find_env("PATH"),
+                Some(OsStr::new("/opt/homebrew/bin:/usr/bin"))
+            );
+            assert_eq!(find_env("LC_ALL"), Some(OsStr::new("en_US.UTF-8")));
+            assert_eq!(find_env("LC_CTYPE"), Some(OsStr::new("UTF-8")));
         }
 
         #[test]
-        fn apply_path_does_nothing_when_absent() {
+        fn apply_env_does_nothing_when_absent() {
             let mut command = Command::new("/bin/echo");
-            super::super::apply_path(&mut command, None);
+            super::super::apply_env(&mut command, None);
             assert!(command.get_envs().all(|(key, _)| key != OsStr::new("PATH")));
+            assert!(command
+                .get_envs()
+                .all(|(key, _)| key != OsStr::new("LC_ALL")));
         }
 
         // ── 进程级行为（spawn / 读取 / 回收）────────────────────────────────
@@ -857,26 +1028,33 @@ mod unix {
         }
 
         #[test]
-        fn probe_shell_extracts_custom_path() {
+        fn probe_shell_extracts_custom_path_and_lc_vars() {
             let script = temp_script(
                 "success",
-                "#!/bin/sh\nprintf '\\0__TOGOSPACE_LOGIN_SHELL_PATH__\\0%s\\0__TOGOSPACE_LOGIN_SHELL_PATH__\\0' '/opt/homebrew/bin:/usr/bin'\nexit 0\n",
+                "#!/bin/sh\nprintf '\\0__TOGOSPACE_LOGIN_SHELL_ENV__\\0%s\\0__TOGOSPACE_LOGIN_SHELL_ENV__\\0' 'HOME=/Users/test\nPATH=/opt/homebrew/bin:/usr/bin\nLC_ALL=en_US.UTF-8\nLC_CTYPE=UTF-8\nOTHER=ignored'\nexit 0\n",
             );
 
             let result = probe_shell(&script, Duration::from_millis(5_000)).expect("probe success");
-            assert_eq!(result.value, OsString::from("/opt/homebrew/bin:/usr/bin"));
+            assert_eq!(result.env.path, OsString::from("/opt/homebrew/bin:/usr/bin"));
+            assert_eq!(
+                result.env.extra_vars,
+                vec![
+                    (OsString::from("LC_ALL"), OsString::from("en_US.UTF-8")),
+                    (OsString::from("LC_CTYPE"), OsString::from("UTF-8")),
+                ]
+            );
             assert_eq!(result.kept, 2);
             assert_eq!(result.dropped, 0);
             assert_eq!(result.deduped, 0);
         }
 
         #[test]
-        fn resolve_path_from_falls_back_to_next_candidate() {
+        fn resolve_env_from_falls_back_to_next_candidate() {
             let nonzero = temp_script("nonzero", "#!/bin/sh\nexit 1\n");
-            let invalid = temp_script("invalid", "#!/bin/sh\nprintf '/usr/bin'\nexit 0\n");
+            let invalid = temp_script("invalid", "#!/bin/sh\nprintf 'PATH=/usr/bin'\nexit 0\n");
             let good = temp_script(
                 "fallback",
-                "#!/bin/sh\nprintf '\\0__TOGOSPACE_LOGIN_SHELL_PATH__\\0%s\\0__TOGOSPACE_LOGIN_SHELL_PATH__\\0' '/usr/bin'\nexit 0\n",
+                "#!/bin/sh\nprintf '\\0__TOGOSPACE_LOGIN_SHELL_ENV__\\0%s\\0__TOGOSPACE_LOGIN_SHELL_ENV__\\0' 'PATH=/usr/bin'\nexit 0\n",
             );
             let candidates = vec![
                 PathBuf::from("/nonexistent/togospace-login-shell"),
@@ -886,19 +1064,25 @@ mod unix {
             ];
 
             // 预算放宽，避免并行测试负载下回退链耗尽 1000ms 下限。
-            let result = resolve_path_from(&candidates, Duration::from_millis(10_000));
-            assert_eq!(result, Some(OsString::from("/usr/bin")));
+            let result = resolve_env_from(&candidates, Duration::from_millis(10_000));
+            assert_eq!(
+                result,
+                Some(LoginShellEnv {
+                    path: OsString::from("/usr/bin"),
+                    extra_vars: Vec::new(),
+                })
+            );
         }
 
         #[test]
-        fn resolve_path_from_stops_when_remaining_budget_is_too_small() {
+        fn resolve_env_from_stops_when_remaining_budget_is_too_small() {
             let candidates = vec![
                 PathBuf::from("/nonexistent/togospace-login-shell-1"),
                 PathBuf::from("/nonexistent/togospace-login-shell-2"),
             ];
 
             let started = Instant::now();
-            let result = resolve_path_from(&candidates, Duration::from_millis(500));
+            let result = resolve_env_from(&candidates, Duration::from_millis(500));
             assert!(result.is_none());
             assert!(
                 started.elapsed() < Duration::from_secs(5),
@@ -940,12 +1124,12 @@ mod unix {
             // 后台子进程持有 stdout；探测必须在第二个定界符出现后立刻返回。
             let script = temp_script(
                 "detached-drain",
-                "#!/bin/sh\nprintf '\\0__TOGOSPACE_LOGIN_SHELL_PATH__\\0%s\\0__TOGOSPACE_LOGIN_SHELL_PATH__\\0' '/usr/bin'\nsleep 10 &\nexit 0\n",
+                "#!/bin/sh\nprintf '\\0__TOGOSPACE_LOGIN_SHELL_ENV__\\0%s\\0__TOGOSPACE_LOGIN_SHELL_ENV__\\0' 'PATH=/usr/bin'\nsleep 10 &\nexit 0\n",
             );
 
             let started = Instant::now();
             let result = probe_shell(&script, Duration::from_millis(5_000)).expect("probe success");
-            assert_eq!(result.value, OsString::from("/usr/bin"));
+            assert_eq!(result.env.path, OsString::from("/usr/bin"));
             assert!(
                 started.elapsed() < Duration::from_secs(5),
                 "probe waited for stdout EOF: {:?}",
