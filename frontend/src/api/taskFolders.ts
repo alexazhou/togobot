@@ -3,8 +3,10 @@ import { requestJson } from './client';
 import { normalizeAgentTask } from './normalizers/task';
 import {
   normalizeFolderTaskCounts,
+  normalizeStatusCounts,
   normalizeTaskFolder,
   normalizeTaskFolderList,
+  summarizeStatusCounts,
 } from './normalizers/taskFolder';
 import type { AgentTask, TaskFolder, TaskFolderTaskCounts } from '../types';
 
@@ -221,11 +223,24 @@ export async function getTeamTaskFolderCountsBundle(teamId: number): Promise<Tas
     unfiled?: unknown;
     all?: unknown;
   }>(`/teams/${teamId}/task_folders/counts.json`);
+  const rawList = Array.isArray(data.folders ?? data.counts) ? (data.folders ?? data.counts) as unknown[] : [];
+  const noFolderEntry = rawList.find((item) => {
+    const raw = (item ?? {}) as Record<string, unknown>;
+    return raw.folder_id === null || raw.id === null;
+  }) as Record<string, unknown> | undefined;
+  const unfiledStatusCounts = noFolderEntry
+    ? (normalizeStatusCounts(noFolderEntry.status_counts) ?? {})
+    : optionalStatusCounts(data.unfiled_status_counts);
+  const unfiledDerived = unfiledStatusCounts ? summarizeStatusCounts(unfiledStatusCounts) : null;
   return {
-    counts: normalizeFolderTaskCounts(data.folders ?? data.counts),
-    unfiledActive: optionalCount(data.unfiled_active_count) ?? optionalCount(data.unfiled) ?? optionalCount(data.all),
-    unfiledTotal: optionalCount(data.unfiled_task_count),
-    unfiledCancelled: optionalCount(data.unfiled_cancelled_count),
-    unfiledStatusCounts: optionalStatusCounts(data.unfiled_status_counts),
+    counts: normalizeFolderTaskCounts(rawList),
+    unfiledActive: optionalCount(data.unfiled_active_count)
+      ?? optionalCount(data.unfiled)
+      ?? optionalCount(data.all)
+      ?? unfiledDerived?.activeCount
+      ?? null,
+    unfiledTotal: optionalCount(data.unfiled_task_count) ?? unfiledDerived?.taskCount ?? null,
+    unfiledCancelled: optionalCount(data.unfiled_cancelled_count) ?? unfiledDerived?.cancelledCount ?? null,
+    unfiledStatusCounts,
   };
 }

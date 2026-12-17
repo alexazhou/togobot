@@ -58,8 +58,8 @@ class TaskFolderCountsHandler(BaseHandler):
     **为什么不是「前端自己数」**：`tasks.json` 默认 `limit=500`、上限 1000 且默认
     `include_closed=false`，任务破千后前端自数必然偏小；删除确认框的数字必须准。
 
-    只读接口：不写库、不发 WS 事件。字段：`folders[{folder_id, task_count, active_count}]`
-    （`task_count` 含终态、`active_count` 排除终态，都是子树聚合）+ `unfiled_*` 两个数。
+    只读接口：不写库、不发 WS 事件。字段：`folders[{folder_id, status_counts}]`
+    （`folder_id=null` 表示无目录任务，其余为各目录子树聚合）。
     """
 
     async def get(self, team_id_str: str) -> None:

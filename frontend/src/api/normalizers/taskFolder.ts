@@ -60,7 +60,7 @@ function countValue(value: unknown): number {
  * 说明：**不用它算「子目录数」**——那由前端 `collectFolderSubtreeIds` 从已加载的
  * 目录列表算，避免多一处口径与后端字段语义假设。
  */
-function normalizeStatusCounts(value: unknown): Record<string, number> | undefined {
+export function normalizeStatusCounts(value: unknown): Record<string, number> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return undefined;
   }
@@ -71,6 +71,25 @@ function normalizeStatusCounts(value: unknown): Record<string, number> | undefin
     }
   }
   return normalized;
+}
+
+export function summarizeStatusCounts(statusCounts: Record<string, number>): {
+  taskCount: number;
+  activeCount: number;
+  cancelledCount: number;
+} {
+  let taskCount = 0;
+  let activeCount = 0;
+  let cancelledCount = 0;
+  for (const [status, cnt] of Object.entries(statusCounts)) {
+    taskCount += cnt;
+    if (status === 'CANCELLED') {
+      cancelledCount += cnt;
+    } else if (status !== 'DONE') {
+      activeCount += cnt;
+    }
+  }
+  return { taskCount, activeCount, cancelledCount };
 }
 
 export function normalizeFolderTaskCounts(value: unknown): TaskFolderTaskCounts[] {
@@ -85,11 +104,16 @@ export function normalizeFolderTaskCounts(value: unknown): TaskFolderTaskCounts[
       continue;
     }
     const statusCounts = normalizeStatusCounts(raw.status_counts);
+    const derived = statusCounts ? summarizeStatusCounts(statusCounts) : null;
     result.push({
       folder_id: folderId,
-      task_count: countValue(raw.task_count),
-      active_count: countValue(raw.active_count),
-      ...(raw.cancelled_count !== undefined ? { cancelled_count: countValue(raw.cancelled_count) } : {}),
+      task_count: raw.task_count !== undefined ? countValue(raw.task_count) : (derived?.taskCount ?? 0),
+      active_count: raw.active_count !== undefined ? countValue(raw.active_count) : (derived?.activeCount ?? 0),
+      ...(raw.cancelled_count !== undefined
+        ? { cancelled_count: countValue(raw.cancelled_count) }
+        : derived
+          ? { cancelled_count: derived.cancelledCount }
+          : {}),
       ...(statusCounts !== undefined ? { status_counts: statusCounts } : {}),
     });
   }

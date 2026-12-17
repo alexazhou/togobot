@@ -150,16 +150,13 @@ class TestTaskFolderController(ServiceTestCase):
                 data = await resp.json()
 
         assert isinstance(data["folders"], list)
-        assert data["count"] == len(data["folders"])
         by_id = {row["folder_id"]: row for row in data["folders"]}
-        assert set(by_id[parent_id]) >= {"folder_id", "task_count", "active_count"}
-        assert by_id[parent_id]["task_count"] == 3, "父含子：父1 + 子1 + 子已完成"
-        assert by_id[parent_id]["active_count"] == 2, "已完成不进 active_count"
-        assert by_id[child_id]["task_count"] == 2
-        assert by_id[child_id]["active_count"] == 1
-        assert isinstance(data["unfiled_task_count"], int)
-        assert data["unfiled_task_count"] >= 1, "至少含我刚才写的那条未归类任务"
-        assert "unfiled_active_count" in data
+        assert None in by_id
+        assert set(by_id[parent_id]) == {"folder_id", "status_counts"}
+        assert sum(by_id[parent_id]["status_counts"].values()) == 3, "父含子：父1 + 子1 + 子已完成"
+        assert by_id[parent_id]["status_counts"].get("DONE") == 1
+        assert sum(by_id[child_id]["status_counts"].values()) == 2
+        assert sum(by_id[None]["status_counts"].values()) >= 1, "至少含我刚才写的那条未归类任务"
 
     async def test_counts_unknown_team_returns_team_not_found(self):
         async with aiohttp.ClientSession() as client:

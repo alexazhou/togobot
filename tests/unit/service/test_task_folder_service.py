@@ -567,44 +567,51 @@ async def _root_folder_ids(team_id: int) -> set[int]:
     return {f["id"] for f in folders["folders"] if f["parent_id"] is None}
 
 
+def _total(row: dict) -> int:
+    return sum(row["status_counts"].values())
+
+
+def _active(row: dict) -> int:
+    return sum(cnt for status, cnt in row["status_counts"].items() if status not in {"DONE", "CANCELLED"})
+
+
 @pytest.mark.asyncio
 async def test_count_by_folder_aggregates_subtree(tree):
-    """每个目录的数是**子树聚合**（该目录 + 全部后代），未归类单独给一格。"""
+    """每个目录的数是**子树聚合**（该目录 + 全部后代），`folder_id=None` 表示无目录任务。"""
     result = await taskFolderService.count_by_folder(TEAM_ID)
     by_id = {row["folder_id"]: row for row in result["folders"]}
 
-    assert set(by_id) == {tree.A, tree.A1, tree.A1a, tree.B}, "空目录也要出现（值为 0），不能漏项"
-    assert result["count"] == 4
-    assert by_id[tree.A]["task_count"] == 3      # tA + tA1 + tA1a（后两条在子目录里）
-    assert by_id[tree.A1]["task_count"] == 2     # tA1 + tA1a
-    assert by_id[tree.A1a]["task_count"] == 1
-    assert by_id[tree.B]["task_count"] == 1
-    assert result["unfiled_task_count"] == 2     # tNone + tChild
-    # 守恒：**根级目录**的子树数 + 未归类 = 本团队全部任务（6 条），一条都不能在统计里消失。
-    # 注意不能把所有目录的 `task_count` 直接相加 —— 子树聚合里 A 已经含了 A1 / A1a 的数。
+    assert set(by_id) == {None, tree.A, tree.A1, tree.A1a, tree.B}, "空目录与无目录项都要出现，不能漏项"
+    assert _total(by_id[tree.A]) == 3      # tA + tA1 + tA1a（后两条在子目录里）
+    assert _total(by_id[tree.A1]) == 2     # tA1 + tA1a
+    assert _total(by_id[tree.A1a]) == 1
+    assert _total(by_id[tree.B]) == 1
+    assert _total(by_id[None]) == 2        # tNone + tChild
+    # 守恒：**根级目录**的子树数 + 无目录 = 本团队全部任务（6 条），一条都不能在统计里消失。
     roots = await _root_folder_ids(TEAM_ID)
     assert (
-        sum(row["task_count"] for row in result["folders"] if row["folder_id"] in roots)
-        + result["unfiled_task_count"]
+        sum(_total(row) for row in result["folders"] if row["folder_id"] in roots)
+        + _total(by_id[None])
         == 6
     )
 
 
 @pytest.mark.asyncio
 async def test_count_by_folder_separates_terminal_from_active(tree):
-    """`task_count` 含终态（删除确认用）、`active_count` 排除终态（徽标用），两者都要子树聚合。"""
+    """`status_counts` 分状态给出，终态与活跃可据此精确区分，两者都要子树聚合。"""
     await _task(title="已完结", folder_id=tree.A1a, status=TaskStatus.DONE)
     await _task(title="已取消", folder_id=tree.B, status=TaskStatus.CANCELLED)
 
     result = await taskFolderService.count_by_folder(TEAM_ID)
     by_id = {row["folder_id"]: row for row in result["folders"]}
 
-    assert by_id[tree.A]["task_count"] == 4, "A 子树含 A1a 里那条 DONE"
-    assert by_id[tree.A]["active_count"] == 3, "终态不进 active_count"
-    assert by_id[tree.A1a]["task_count"] == 2
-    assert by_id[tree.A1a]["active_count"] == 1
-    assert by_id[tree.B]["task_count"] == 2
-    assert by_id[tree.B]["active_count"] == 1
+    assert _total(by_id[tree.A]) == 4, "A 子树含 A1a 里那条 DONE"
+    assert _active(by_id[tree.A]) == 3, "终态不进活跃数"
+    assert _total(by_id[tree.A1a]) == 2
+    assert _active(by_id[tree.A1a]) == 1
+    assert _total(by_id[tree.B]) == 2
+    assert _active(by_id[tree.B]) == 1
+    assert by_id[tree.B]["status_counts"].get("CANCELLED") == 1
 
 
 @pytest.mark.asyncio
@@ -617,21 +624,22 @@ async def test_count_by_folder_is_not_affected_by_list_limit(tree):
 
     result = await taskFolderService.count_by_folder(TEAM_ID)
     by_id = {row["folder_id"]: row for row in result["folders"]}
-    assert by_id[tree.A]["task_count"] == 4, "A 子树全量 4 条（tA + tA1 + tA1a + DONE），不受 limit=1 影响"
+    assert _total(by_id[tree.A]) == 4, "A 子树全量 4 条（tA + tA1 + tA1a + DONE），不受 limit=1 影响"
 
 
 @pytest.mark.asyncio
 async def test_count_by_folder_counts_dirty_folder_id_as_unfiled(tree):
-    """`folder_id` 指向不存在目录（脏数据）的任务按「未归类」算，不许在任何格子里消失。"""
+    """`folder_id` 指向不存在目录（脏数据）的任务按 `folder_id=None` 算，不许在任何格子里消失。"""
     await _task(title="孤儿", folder_id=999999)
 
     result = await taskFolderService.count_by_folder(TEAM_ID)
+    by_id = {row["folder_id"]: row for row in result["folders"]}
 
-    assert result["unfiled_task_count"] == 3, "tNone + tChild + 孤儿"
+    assert _total(by_id[None]) == 3, "tNone + tChild + 孤儿"
     roots = await _root_folder_ids(TEAM_ID)
     assert (
-        sum(row["task_count"] for row in result["folders"] if row["folder_id"] in roots)
-        + result["unfiled_task_count"]
+        sum(_total(row) for row in result["folders"] if row["folder_id"] in roots)
+        + _total(by_id[None])
         == 7
     )
 
@@ -640,10 +648,11 @@ async def test_count_by_folder_counts_dirty_folder_id_as_unfiled(tree):
 async def test_count_by_folder_is_team_isolated(tree):
     """别的团队的目录与其任务一律不出现在本团队的计数里。"""
     result = await taskFolderService.count_by_folder(OTHER_TEAM_ID)
+    by_id = {row["folder_id"]: row for row in result["folders"]}
 
-    assert [row["folder_id"] for row in result["folders"]] == [tree.A_other]
-    assert result["folders"][0]["task_count"] == 1
-    assert result["unfiled_task_count"] == 0
+    assert [row["folder_id"] for row in result["folders"]] == [None, tree.A_other]
+    assert _total(by_id[tree.A_other]) == 1
+    assert _total(by_id[None]) == 0
     assert all(row["folder_id"] != tree.A_other for row in
                (await taskFolderService.count_by_folder(TEAM_ID))["folders"])
 
@@ -659,16 +668,11 @@ async def test_count_by_folder_publishes_no_events(tree):
 
 @pytest.mark.asyncio
 async def test_count_by_folder_without_folders_returns_empty_list(env):
-    """一条目录都没有时：`folders: []` 且未归类也为 0（不报错、不返回 None）。"""
+    """一条目录都没有时：只返回 `folder_id=None` 的空统计项（不报错、不返回 None）。"""
     result = await taskFolderService.count_by_folder(TEAM_ID)
 
     assert result == {
-        "folders": [],
-        "count": 0,
-        "unfiled_task_count": 0,
-        "unfiled_active_count": 0,
-        "unfiled_cancelled_count": 0,
-        "unfiled_status_counts": {},
+        "folders": [{"folder_id": None, "status_counts": {}}],
     }
 
 
@@ -691,5 +695,5 @@ async def test_count_by_folder_counts_beyond_tasks_page_limit(tree):
 
     result = await taskFolderService.count_by_folder(TEAM_ID)
     by_id = {row["folder_id"]: row for row in result["folders"]}
-    assert by_id[tree.B]["task_count"] == 1 + bulk, "B 目录必须报 502（全量），不能跟分页一起被截到 500"
-    assert by_id[tree.B]["active_count"] == 1, "501 条都是 DONE ⇒ 只有 tB 算活跃"
+    assert _total(by_id[tree.B]) == 1 + bulk, "B 目录必须报 502（全量），不能跟分页一起被截到 500"
+    assert _active(by_id[tree.B]) == 1, "501 条都是 DONE ⇒ 只有 tB 算活跃"

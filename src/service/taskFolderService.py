@@ -325,82 +325,40 @@ TERMINAL_TASK_STATUSES: frozenset = frozenset({TaskStatus.DONE, TaskStatus.CANCE
 
 
 async def count_by_folder(team_id: int) -> dict:
-    """每个目录的**子树**任务数（该目录 + 全部后代）。
+    """每个目录的**子树**任务数（该目录 + 全部后代），以及 `folder_id=None` 的无目录任务数。
 
-    **只读**：不写任何状态、不产生 WS 事件（小马哥的硬约束①）。
-
-    **服务端全量口径**（硬约束②，加这个接口就是为了它）：走一次 `GROUP BY (folder_id, status)`
-    分组统计，与 `list_tasks` 的 `limit` / `include_closed` **无关** —— 前端不需要拉全量任务
-    也能拿到准数。
-
-    三个数分开给，是因为它们的用途不同、**不保证相等**：
-
-    - `task_count`：**含** `DONE` / `CANCELLED`。删除确认框要的是「删这个目录会一起删掉多少条」，
-      终态任务同样会被级联删除，所以必须含。
-    - `active_count`：**排除**终态。目录徽标（step1 §3.2）只显示还要处理的任务数。
-    - `unfiled_*`：`folder_id IS NULL` 的任务。**指向不存在目录的脏数据也按未归类算**
-      （`folder_id` 落在一个不在本团队目录树里的值），否则那批任务会在任何统计里都消失。
-
-    **team 隔离**（硬约束③）：分组查询带 `team_id`，目录树也只取本团队 —— 跨团队目录
-    既不会出现在 `folders` 里，其下任务也不会被算进任何一格。
+    **只读**：不写任何状态、不产生 WS 事件。
+    **服务端全量口径**：走一次 `GROUP BY (folder_id, status)` 分组统计，与 `list_tasks` 的
+    `limit` / `include_closed` **无关**。每个条目只返回原子字段 `status_counts`
+    （`{status: count}`），前端可据此一次推导出总数、活跃数、已取消数与各列计数。
+    **指向不存在目录的脏数据**也归入 `folder_id=None`，避免在统计里消失。
     """
     folders = await gtTaskFolderManager.list_folders_by_team(team_id)
     tree = {int(folder.id): folder for folder in folders}
     rows = await gtAgentTaskManager.count_tasks_by_folder(team_id)
 
     # 先按「直接归属」累加，再做子树聚合 —— 两步分开，避免同一批任务被重复计入。
-    direct_total: dict[int, int] = {folder_id: 0 for folder_id in tree}
-    direct_active: dict[int, int] = {folder_id: 0 for folder_id in tree}
-    direct_cancelled: dict[int, int] = {folder_id: 0 for folder_id in tree}
     direct_by_status: dict[int, dict[str, int]] = {folder_id: {} for folder_id in tree}
-    unfiled_total = 0
-    unfiled_active = 0
-    unfiled_cancelled = 0
-    unfiled_by_status: dict[str, int] = {}
+    no_folder_by_status: dict[str, int] = {}
     for folder_id, status, count in rows:
         status_key = status.value if isinstance(status, TaskStatus) else str(status)
-        active = status not in TERMINAL_TASK_STATUSES
-        cancelled = status == TaskStatus.CANCELLED
-        if folder_id is not None and folder_id in tree:
-            direct_total[folder_id] += count
-            direct_by_status[folder_id][status_key] = direct_by_status[folder_id].get(status_key, 0) + count
-            if active:
-                direct_active[folder_id] += count
-            if cancelled:
-                direct_cancelled[folder_id] += count
-        else:
-            unfiled_total += count
-            unfiled_by_status[status_key] = unfiled_by_status.get(status_key, 0) + count
-            if active:
-                unfiled_active += count
-            if cancelled:
-                unfiled_cancelled += count
+        bucket = (
+            direct_by_status[folder_id]
+            if folder_id is not None and folder_id in tree
+            else no_folder_by_status
+        )
+        bucket[status_key] = bucket.get(status_key, 0) + count
 
-    payload = []
+    payload: list[dict] = [{"folder_id": None, "status_counts": no_folder_by_status}]
     for folder_id in sorted(tree):
         subtree = _subtree_ids(folder_id, tree)
         status_counts: dict[str, int] = {}
         for node_id in subtree:
             for status_key, cnt in direct_by_status.get(node_id, {}).items():
                 status_counts[status_key] = status_counts.get(status_key, 0) + cnt
-        payload.append(
-            {
-                "folder_id": folder_id,
-                "task_count": sum(direct_total.get(i, 0) for i in subtree),
-                "active_count": sum(direct_active.get(i, 0) for i in subtree),
-                "cancelled_count": sum(direct_cancelled.get(i, 0) for i in subtree),
-                "status_counts": status_counts,
-            }
-        )
+        payload.append({"folder_id": folder_id, "status_counts": status_counts})
 
-    return {
-        "folders": payload,
-        "count": len(payload),
-        "unfiled_task_count": unfiled_total,
-        "unfiled_active_count": unfiled_active,
-        "unfiled_cancelled_count": unfiled_cancelled,
-        "unfiled_status_counts": unfiled_by_status,
-    }
+    return {"folders": payload}
 
 
 # ---------------------------------------------------------------------------
