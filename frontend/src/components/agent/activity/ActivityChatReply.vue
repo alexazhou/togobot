@@ -4,7 +4,7 @@
     :class="{ 'agent-activity-item__chat-reply--collapsed': collapsed && collapsible }"
   >
     <MarkdownContent :content="content" />
-    <!-- #614 折叠控件放进正文块内：折叠态叠在正文右下角（不另起一整行），展开态右对齐跟在正文后 -->
+    <!-- #614 折叠控件放进正文块内；#620 折叠态/展开态都绝对定位贴正文块右下角（都不另起一行） -->
     <ActivityCollapseToggle
       v-if="collapsible"
       :collapsed="collapsed"
@@ -25,6 +25,8 @@ import ActivityCollapseToggle from './ActivityCollapseToggle.vue';
  *
  * #614：折叠控件从「正文块外的一整行文字按钮」改成块内右下角的箭头图标
  * （`ActivityCollapseToggle`），折叠态不再额外占一行。
+ * #620：展开态那种「块级 + margin-left:auto」排布会单独占一整行，改成与折叠态一样
+ * 绝对定位贴正文块右下角（本块的 `position: relative` 由父组件 `:deep` 规则提供）。
  */
 defineProps<{
   content: string;

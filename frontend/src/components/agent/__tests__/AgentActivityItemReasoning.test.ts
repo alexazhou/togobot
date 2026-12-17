@@ -190,16 +190,31 @@ describe('AgentActivityItem 发言内容默认展开', () => {
     expect(wrapper.find('.agent-activity-item__chat-reply-toggle').attributes('aria-label')).toBe('收起');
   });
 
-  it('折叠控件长在正文块内部（折叠态不另起一行）', async () => {
+  it('折叠控件长在正文块内部（折叠态与展开态都不另起一行）', async () => {
     const wrapper = mountItem(activity({
       activity_type: 'chat_reply',
       detail: LONG_TEXT,
     }));
 
+    // 展开态（默认）：控件已经是正文块的子节点，不是并列的兄弟节点 —— #620 现场就是
+    // 展开态那会儿「块级 + margin-left:auto」把控件顶成了单独一整行。
+    const expandedBlock = wrapper.find('.agent-activity-item__chat-reply');
+    expect(expandedBlock.classes()).not.toContain('agent-activity-item__chat-reply--collapsed');
+    expect(expandedBlock.find('.agent-activity-item__chat-reply-toggle').exists()).toBe(true);
+
     await wrapper.find('.agent-activity-item__chat-reply-toggle').trigger('click');
     const block = wrapper.find('.agent-activity-item__chat-reply');
     expect(block.classes()).toContain('agent-activity-item__chat-reply--collapsed');
-    // 控件是正文块的子节点（原来是与正文块并列的兄弟节点，独占一整行）
     expect(block.find('.agent-activity-item__chat-reply-toggle').exists()).toBe(true);
+  });
+
+  it('思考侧的折叠控件也长在正文定位块内（同一形态）', async () => {
+    const wrapper = mountItem(activity({ detail: LONG_TEXT }));
+    await flushPromises();
+
+    const wrap = wrapper.find('.agent-activity-item__reasoning-wrap');
+    expect(wrap.exists()).toBe(true);
+    expect(wrap.find('.agent-activity-item__reasoning').exists()).toBe(true);
+    expect(wrap.find('.agent-activity-item__reasoning-toggle').exists()).toBe(true);
   });
 });

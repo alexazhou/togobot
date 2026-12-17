@@ -132,12 +132,11 @@ const toolResultCollapsible = computed(() => {
           </span>
         </span>
       </span>
-      <!-- #614 思考正文 + 折叠控件包一层（position: relative）：折叠态箭头叠在正文右下角，
-           展开态在正文末尾右对齐；不再为「展开」两字单独占一行。 -->
+      <!-- #614 思考正文 + 折叠控件包一层（position: relative）：折叠态/展开态箭头都贴正文右下角，
+           不另起一行（#620 把展开态的「块级右对齐」也改成定位贴合）。 -->
       <div
         v-if="activityView.reasoningContent"
         class="agent-activity-item__reasoning-wrap"
-        :class="{ 'agent-activity-item__reasoning-wrap--collapsed': reasoningCollapsed }"
       >
         <div
           ref="reasoningBodyRef"
@@ -807,11 +806,15 @@ const toolResultCollapsible = computed(() => {
 
 :deep(.agent-activity-item__chat-reply) {
   padding-left: 22px;
-  padding-right: 4px;
+  /* #620 右侧留出折叠箭头的窄栏（36px = 手机端 32px 按钮 + 2px 边距）：
+     箭头绝对定位贴这块的右下角，正文永远排在栏左侧，两个状态都不占行、也不压字。 */
+  padding-right: 36px;
   font-size: 0.8rem;
   line-height: 1.55;
   min-width: 0;
   color: var(--text);
+  /* #620 折叠控件（绝对定位）的定位块：折叠态/展开态都贴这个块的右下角 */
+  position: relative;
 }
 
 /* 思考内容：与对勾同一行（不在下面另起一行），默认只露四行、超出可展开。
@@ -824,8 +827,8 @@ const toolResultCollapsible = computed(() => {
   margin-top: 0.18rem;
 }
 
-/* #614 思考正文与折叠控件同处一个定位块：折叠态箭头叠在正文右下角（不另起一行），
-   展开态箭头跟在正文末尾右对齐。 */
+/* #614 思考正文与折叠控件同处一个定位块：控件绝对定位贴这个块的右下角（#620：展开态也一样），
+   折叠态叠在正文末行上、展开态贴在正文末行右下角，都不另起一行。 */
 .agent-activity-item__reasoning-wrap {
   position: relative;
   flex: 1 1 auto;
@@ -837,7 +840,8 @@ const toolResultCollapsible = computed(() => {
 .agent-activity-item__reasoning {
   flex: 1 1 auto;
   padding-left: 0;
-  padding-right: 4px;
+  /* #620 与 .chat-reply 同口径：右侧同样留出箭头的窄栏，正文不排到箭头底下。 */
+  padding-right: 36px;
   font-size: 0.78rem;
   line-height: 1.5;
   min-width: 0;
@@ -859,10 +863,10 @@ const toolResultCollapsible = computed(() => {
 }
 
 :deep(.agent-activity-item__chat-reply--collapsed) {
-  /* #614 7.5em → 10em：折叠控件不再占一行，省下的空间还给正文（≈4.8 行 → ≈6.4 行）。 */
+  /* #614 7.5em → 10em：折叠控件不再占一行，省下的空间还给正文（≈4.8 行 → ≈6.4 行）。
+     #620 起 `position: relative` 已提到 `.chat-reply` 基础规则（定位块两个状态都要用）。 */
   max-height: 10em;
   overflow: hidden;
-  position: relative;
 }
 
 :deep(.agent-activity-item__chat-reply--collapsed)::after {
@@ -876,22 +880,30 @@ const toolResultCollapsible = computed(() => {
   pointer-events: none;
 }
 
-/* #614 折叠控件：菱形箭头图标按钮（`ActivityCollapseToggle`），不再是一行「展开」文字。
-   - 展开态：跟在正文末尾右对齐（块级 + margin-left: auto）；
-   - 折叠态：绝对定位到正文右下角，叠在渐隐层上（z-index 压过 ::after），不占行；
-   - 视觉 28px（手机端由面板 CSS 放到 32px 并把命中区撑到 44px）。 */
+/* #620 折叠控件：菱形箭头图标按钮（`ActivityCollapseToggle`），不再是一行「展开」文字。
+   **折叠态 / 展开态都绝对定位在正文块右下角**（`right: 2px; bottom: 0`），两个状态都不占行：
+   - 折叠态：叠在渐隐层上（`z-index` 压过 `::after`）；
+   - 展开态：贴在正文块右下角（#614 里它是块级 + `margin-left: auto`，正文下面会多出
+     一整行、一行里只有箭头 —— Operator 现场 —— #620 改成定位贴合）。
+   正文块右侧留 36px 窄栏（`.chat-reply` / `.reasoning` 的 `padding-right`），箭头就落在栏里：
+   既不另起一行，也不会压住末行文字。
+   定位块由承载它的正文块提供：`.chat-reply` 与 `.reasoning-wrap` 都是 `position: relative`。
+   视觉 28px（手机端由面板 CSS 放到 32px 并把命中区撑到 44px）。 */
 :deep(.agent-activity-item__chat-reply-toggle) {
-  position: relative;
+  position: absolute;
+  /* 落在正文块右侧 36px 窄栏里（见 .chat-reply / .reasoning 的 padding-right） */
+  right: 2px;
+  bottom: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
-  margin-left: auto;
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: none;
+  /* 底色取卡片底色：折叠态压在渐隐层上也不糊字 */
+  background: var(--surface-activity-item);
   color: var(--accent);
   cursor: pointer;
   line-height: 0;
@@ -901,17 +913,6 @@ const toolResultCollapsible = computed(() => {
 :deep(.agent-activity-item__chat-reply-toggle:hover),
 :deep(.agent-activity-item__chat-reply-toggle:focus-visible) {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-
-/* 折叠态：箭头叠在正文块右下角；底色取卡片底色，压在正文末行上也不糊字。
-   两处折叠共用（发言/回复正文块 + 思考正文块），选择器必须成对出现保持同形。 */
-:deep(.agent-activity-item__chat-reply--collapsed .agent-activity-item__chat-reply-toggle),
-.agent-activity-item__reasoning-wrap--collapsed .agent-activity-item__reasoning-toggle {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  margin-left: 0;
-  background: var(--surface-activity-item);
 }
 
 </style>
