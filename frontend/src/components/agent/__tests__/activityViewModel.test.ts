@@ -466,10 +466,19 @@ describe('#615 JSON 工具结果展平为可读文本', () => {
     expect(v.toolResult.split('\n')).toEqual(['success: true', 'agents: []', 'meta: {}']);
   });
 
-  it('值里的换行转义成 \\n，保住「一个叶子一行」', () => {
-    const v = toolView('console', { success: true, message: '摘要', rows: [{ note: '第一行\n第二行' }] });
+  // #622：多行字符串值保留**真实换行**（#615 曾转义成字面 `\n`，把 4891 字符的
+  // `task.description` 压成一坨）。续行缩进两个空格 —— 字段行仍在第 0 列。
+  it('多行字符串值真实分段：首行跟在 `路径: ` 后面，续行缩进两格', () => {
+    const v = toolView('console', { success: true, message: '摘要', rows: [{ note: '第一行\n第二行\n第三行' }] });
 
-    expect(v.toolResult.split('\n')).toEqual(['摘要', 'rows[0].note: 第一行\\n第二行']);
+    expect(v.toolResult.split('\n')).toEqual([
+      '摘要',
+      'rows[0].note: 第一行',
+      '  第二行',
+      '  第三行',
+    ]);
+    // 判据能红：字面 `\n` 不许再出现
+    expect(v.toolResult).not.toContain('\\n');
   });
 
   it('字符串值不加引号、空串写 ""（不能看着像漏了值）', () => {
@@ -530,5 +539,94 @@ describe('#615 JSON 工具结果展平为可读文本', () => {
     expect(isToolResultCollapsible('1\n2\n3\n4\n5\n6')).toBe(true);
     expect(isToolResultCollapsible('字'.repeat(120))).toBe(false);
     expect(isToolResultCollapsible('字'.repeat(121))).toBe(true);
+  });
+});
+
+// #622：多行字符串值不再被转义成字面 `\n`。
+//
+// 治的失效形态（Operator 截图 resource_id=289）：`get_task_detail {"task_id":617}` 的
+// `task.description`（4891 字符、几十行 Markdown）被 #615 的 `formatResultLeaf` 转义成
+// 一整行 `## 来源（…）\n\n「2和3都修复下」 —— 即：\n- ② …` —— 屏幕上是一坨读不完的串。
+describe('#622 多行字符串值：真实分段 + 续行缩进', () => {
+  function toolView(toolName: string, toolResult: unknown) {
+    return view({
+      activity_type: 'tool_call',
+      detail: toolName,
+      metadata: { tool_name: toolName, tool_result: toolResult },
+    });
+  }
+
+  // 后端 get_task_detail 的实际形状（taskService.get_task 的 task_dict，键序按字母）：
+  // {success, task: {…}}，description 是带换行的 Markdown。
+  const TASK_DETAIL = {
+    success: true,
+    task: {
+      assignee_id: 37,
+      current_block_reason: null,
+      depends_on: [],
+      description: '## 来源\n\n「2和3都修复下」 —— 即：\n- ② `POST /teams/<id>/modify.json`\n- ③ `PUT …`\n\n## 要交付的可观察结果\n1. 第一条',
+      id: 617,
+      status: 'DONE',
+      title: 'webfetch 支持 JSON',
+    },
+  };
+
+  it('get_task_detail：描述按行分段、续行缩进两格，后面的字段仍在第 0 列', () => {
+    const v = toolView('get_task_detail', TASK_DETAIL);
+    const lines = v.toolResult.split('\n');
+
+    expect(lines.slice(0, 3)).toEqual([
+      'success: true',
+      'task.assignee_id: 37',
+      'task.current_block_reason: null',
+    ]);
+    // 多行值的首行跟在自己的 `路径: ` 后面
+    expect(lines).toContain('task.description: ## 来源');
+    // 续行缩进两格（含空行 —— 空行也缩进，才能看出它属于这段值）
+    expect(lines).toContain('  「2和3都修复下」 —— 即：');
+    expect(lines).toContain('  - ② `POST /teams/<id>/modify.json`');
+    expect(lines).toContain('  ');
+    // 值后面的字段回到第 0 列：不会和描述正文混在一起
+    expect(lines).toContain('task.id: 617');
+    expect(lines).toContain('task.status: DONE');
+    // 判据能红：字面 `\n` 不再出现（改回转义就红）
+    expect(v.toolResult).not.toContain('\\n');
+  });
+
+  it('值里的空行原样保留（不吞段落）', () => {
+    const v = toolView('console', { success: true, message: '摘要', body: '第一段\n\n第二段' });
+
+    expect(v.toolResult.split('\n')).toEqual(['摘要', 'body: 第一段', '  ', '  第二段']);
+  });
+
+  it('`\\r\\n` 与裸 `\\r` 归一成 `\\n`，值里不留回车', () => {
+    const v = toolView('console', { success: true, message: '摘要', crlf: '甲\r\n乙', cr: '丙\r丁' });
+
+    expect(v.toolResult).not.toContain('\r');
+    expect(v.toolResult.split('\n')).toEqual(['摘要', 'crlf: 甲', '  乙', 'cr: 丙', '  丁']);
+  });
+
+  it('单行值逐字符不变：不引入缩进、不加引号', () => {
+    const v = toolView('console', { success: true, message: '摘要', a: '甲', b: 'a b', c: '' });
+
+    expect(v.toolResult.split('\n')).toEqual(['摘要', 'a: 甲', 'b: a b', 'c: ""']);
+  });
+
+  it('多行值同样吃 2000 字符预算，截断提示带全量长度', () => {
+    const longDesc = Array.from({ length: 200 }, (_, i) => `- 第 ${i} 条：${'x'.repeat(40)}`).join('\n');
+    const v = toolView('get_task_detail', { success: true, task: { description: longDesc } });
+
+    expect(v.toolResult.length).toBeLessThan(2_100);
+    expect(v.toolResult).toContain('已截断，共');
+    const full = flattenToolResult({ success: true, task: { description: longDesc } }, t);
+    expect(v.toolResult).toContain(`共 ${full.length} 字符`);
+    // 截断是按展平后的全量文本算的（续行缩进的 2 个空格也算在内）
+    expect(full.length).toBeGreaterThan(longDesc.length);
+  });
+
+  it('多行值不会被误判成「不用展开」（行数变多 ⇒ 一定可折叠）', () => {
+    const v = toolView('get_task_detail', TASK_DETAIL);
+
+    expect(isToolResultCollapsible(v.toolResult)).toBe(true);
   });
 });
