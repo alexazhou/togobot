@@ -1021,7 +1021,11 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 #: 未夹带历史漂移；交付树 digest 即下方 `BASELINE_TEXT_DIGEST` 常量（此处不写死具体值，
 #: 免得下次常量一动注释又陈旧）。两侧快照 flatten 后逐键比对 = 内容变更 9 项
 #: （上述 9 句）/ 新增 `[]` / 删除 `[]`；工具数 55、参数数 176、`required` 全部不变。
-BASELINE_TEXT_DIGEST = "e9aeb989d57868269ddc3a985baad8fac4ad4d70833b01453023f426cd0add66"
+# #621：digest 变更（`e9aeb989…` → `2fcd88cf…`）—— **只改 `webfetch.description` 一处**
+# （追加「JSON（含 +json）原样返回」，守住 200 字上限），零新增工具/参数（工具数 55、
+# 参数数 176、`required` 全部不变）。模型确实该看到：此前描述里没提 JSON，模型不知道
+# `application/json` 响应能读——这次就是把该类响应的失败去掉并写进说明。
+BASELINE_TEXT_DIGEST = "2fcd88cf2884033ace30ad5b3dedba85c82aa5379474dce5b5380959edfca1bf"
 
 
 def _text_digest() -> tuple[str, int, int]:
