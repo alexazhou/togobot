@@ -64,6 +64,7 @@ const props = defineProps<{
   editingName: string;
   editingError: string;
   labels: FolderNodeLabels;
+  showCancelled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -86,7 +87,13 @@ const childDraftStyle = computed(() => ({ paddingLeft: `${(props.node.depth + 1)
  */
 const activeCount = computed<number | null>(() => {
   const entry = props.counts.get(folder.value.id);
-  return typeof entry?.task_count === 'number' ? entry.task_count : null;
+  if (typeof entry?.task_count !== 'number') {
+    return null;
+  }
+  if (props.showCancelled) {
+    return entry.task_count;
+  }
+  return Math.max(0, entry.task_count - (entry.cancelled_count ?? 0));
 });
 
 const dragOver = ref(false);
@@ -297,6 +304,7 @@ function onDrop(event: DragEvent): void {
         :editing-name="editingName"
         :editing-error="editingError"
         :labels="labels"
+        :show-cancelled="showCancelled"
         @action="emit('action', $event)"
       />
     </div>

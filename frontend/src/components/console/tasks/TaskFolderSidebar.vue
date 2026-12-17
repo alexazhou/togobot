@@ -46,6 +46,7 @@ const props = defineProps<{
    * 客户端只统计已加载的任务（受 `tasks.json` limit 影响），与服务端全量口径不等价。
    */
   systemCountsDegraded?: boolean;
+  showCancelled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -571,6 +572,7 @@ defineExpose({ expandedIds });
           :node="node"
           :scope="scope"
           :counts="countsMap"
+          :show-cancelled="showCancelled"
           :expanded="expandedIds"
           :renaming-id="renamingId"
           :creating-parent-id="creatingParentId"

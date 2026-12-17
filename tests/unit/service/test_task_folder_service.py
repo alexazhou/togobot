@@ -667,6 +667,8 @@ async def test_count_by_folder_without_folders_returns_empty_list(env):
         "count": 0,
         "unfiled_task_count": 0,
         "unfiled_active_count": 0,
+        "unfiled_cancelled_count": 0,
+        "unfiled_status_counts": {},
     }
 
 

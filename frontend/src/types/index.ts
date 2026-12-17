@@ -303,6 +303,10 @@ export interface TaskFolderTaskCounts {
   task_count: number;
   /** 同范围内活跃任务数（排除 DONE / CANCELLED），用于侧边栏徽标。 */
   active_count: number;
+  /** 同范围内已取消任务数（CANCELLED）；缺省按 0 处理。 */
+  cancelled_count?: number;
+  /** 同范围内按任务状态分组的子树计数（服务端全量口径）。 */
+  status_counts?: Record<string, number>;
 }
 
 export interface RoomInfo {

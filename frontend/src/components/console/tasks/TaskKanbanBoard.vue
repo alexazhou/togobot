@@ -8,7 +8,7 @@
  */
 import { useI18n } from 'vue-i18n';
 import type { AgentTask } from '../../../types';
-import type { ChildProgress, TaskBoardColumn } from '../../../utils/taskBoard';
+import type { ChildProgress, TaskBoardColumn, TaskBoardColumnKey } from '../../../utils/taskBoard';
 import TaskKanbanColumn from './TaskKanbanColumn.vue';
 
 withDefaults(defineProps<{
@@ -18,9 +18,12 @@ withDefaults(defineProps<{
   childProgress: Map<number, ChildProgress>;
   /** 单列保底可读宽度。 */
   columnMinWidth?: number;
+  /** 各列的服务端全量计数（缺省回退各列已加载 tasks.length）。 */
+  columnCounts?: Partial<Record<TaskBoardColumnKey, number>>;
 }>(), {
   agentAvatars: () => ({}),
   columnMinWidth: 248,
+  columnCounts: undefined,
 });
 
 const emit = defineEmits<{
@@ -44,6 +47,7 @@ const { t } = useI18n();
         :agent-labels="agentLabels"
         :agent-avatars="agentAvatars"
         :child-progress="childProgress"
+        :total-count="columnCounts?.[item.column.key] ?? null"
         @open="emit('open', $event)"
         @open-agent="emit('open-agent', $event)"
       />

@@ -351,27 +351,45 @@ async def count_by_folder(team_id: int) -> dict:
     # 先按「直接归属」累加，再做子树聚合 —— 两步分开，避免同一批任务被重复计入。
     direct_total: dict[int, int] = {folder_id: 0 for folder_id in tree}
     direct_active: dict[int, int] = {folder_id: 0 for folder_id in tree}
+    direct_cancelled: dict[int, int] = {folder_id: 0 for folder_id in tree}
+    direct_by_status: dict[int, dict[str, int]] = {folder_id: {} for folder_id in tree}
     unfiled_total = 0
     unfiled_active = 0
+    unfiled_cancelled = 0
+    unfiled_by_status: dict[str, int] = {}
     for folder_id, status, count in rows:
+        status_key = status.value if isinstance(status, TaskStatus) else str(status)
         active = status not in TERMINAL_TASK_STATUSES
+        cancelled = status == TaskStatus.CANCELLED
         if folder_id is not None and folder_id in tree:
             direct_total[folder_id] += count
+            direct_by_status[folder_id][status_key] = direct_by_status[folder_id].get(status_key, 0) + count
             if active:
                 direct_active[folder_id] += count
+            if cancelled:
+                direct_cancelled[folder_id] += count
         else:
             unfiled_total += count
+            unfiled_by_status[status_key] = unfiled_by_status.get(status_key, 0) + count
             if active:
                 unfiled_active += count
+            if cancelled:
+                unfiled_cancelled += count
 
     payload = []
     for folder_id in sorted(tree):
         subtree = _subtree_ids(folder_id, tree)
+        status_counts: dict[str, int] = {}
+        for node_id in subtree:
+            for status_key, cnt in direct_by_status.get(node_id, {}).items():
+                status_counts[status_key] = status_counts.get(status_key, 0) + cnt
         payload.append(
             {
                 "folder_id": folder_id,
                 "task_count": sum(direct_total.get(i, 0) for i in subtree),
                 "active_count": sum(direct_active.get(i, 0) for i in subtree),
+                "cancelled_count": sum(direct_cancelled.get(i, 0) for i in subtree),
+                "status_counts": status_counts,
             }
         )
 
@@ -380,6 +398,8 @@ async def count_by_folder(team_id: int) -> dict:
         "count": len(payload),
         "unfiled_task_count": unfiled_total,
         "unfiled_active_count": unfiled_active,
+        "unfiled_cancelled_count": unfiled_cancelled,
+        "unfiled_status_counts": unfiled_by_status,
     }
 
 

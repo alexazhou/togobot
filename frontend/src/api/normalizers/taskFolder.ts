@@ -60,6 +60,19 @@ function countValue(value: unknown): number {
  * 说明：**不用它算「子目录数」**——那由前端 `collectFolderSubtreeIds` 从已加载的
  * 目录列表算，避免多一处口径与后端字段语义假设。
  */
+function normalizeStatusCounts(value: unknown): Record<string, number> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const normalized: Record<string, number> = {};
+  for (const [key, rawCount] of Object.entries(value as Record<string, unknown>)) {
+    if (key) {
+      normalized[key] = countValue(rawCount);
+    }
+  }
+  return normalized;
+}
+
 export function normalizeFolderTaskCounts(value: unknown): TaskFolderTaskCounts[] {
   if (!Array.isArray(value)) {
     return [];
@@ -71,10 +84,13 @@ export function normalizeFolderTaskCounts(value: unknown): TaskFolderTaskCounts[
     if (!Number.isFinite(folderId) || folderId <= 0) {
       continue;
     }
+    const statusCounts = normalizeStatusCounts(raw.status_counts);
     result.push({
       folder_id: folderId,
       task_count: countValue(raw.task_count),
       active_count: countValue(raw.active_count),
+      ...(raw.cancelled_count !== undefined ? { cancelled_count: countValue(raw.cancelled_count) } : {}),
+      ...(statusCounts !== undefined ? { status_counts: statusCounts } : {}),
     });
   }
   return result.sort((left, right) => left.folder_id - right.folder_id);

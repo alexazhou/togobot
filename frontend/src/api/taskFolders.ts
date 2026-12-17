@@ -182,6 +182,10 @@ export interface TaskFolderCountsBundle {
   unfiledActive: number | null;
   /** 未归类任务总数（含终态，服务端）；后端未提供时为 null。 */
   unfiledTotal: number | null;
+  /** 未归类任务中已取消的数量（服务端）；后端未提供时为 null。 */
+  unfiledCancelled: number | null;
+  /** 未归类任务按状态分组的数量（服务端）；后端未提供时为 null。 */
+  unfiledStatusCounts?: Record<string, number> | null;
 }
 
 /**
@@ -192,12 +196,28 @@ export interface TaskFolderCountsBundle {
  * `active_count` 是子树聚合，只把**根目录**的项相加不会重复计数，这仍然是**服务端口径**，
  * 不是客户端按已加载任务估算（后者只在 counts 整个不可用时才用，并要标注降级）。
  */
+function optionalStatusCounts(value: unknown): Record<string, number> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const result: Record<string, number> = {};
+  for (const [key, rawCount] of Object.entries(value as Record<string, unknown>)) {
+    const parsed = optionalCount(rawCount);
+    if (key && parsed !== null) {
+      result[key] = parsed;
+    }
+  }
+  return result;
+}
+
 export async function getTeamTaskFolderCountsBundle(teamId: number): Promise<TaskFolderCountsBundle> {
   const data = await requestJson<{
     folders?: unknown;
     counts?: unknown;
     unfiled_active_count?: unknown;
     unfiled_task_count?: unknown;
+    unfiled_cancelled_count?: unknown;
+    unfiled_status_counts?: unknown;
     unfiled?: unknown;
     all?: unknown;
   }>(`/teams/${teamId}/task_folders/counts.json`);
@@ -205,5 +225,7 @@ export async function getTeamTaskFolderCountsBundle(teamId: number): Promise<Tas
     counts: normalizeFolderTaskCounts(data.folders ?? data.counts),
     unfiledActive: optionalCount(data.unfiled_active_count) ?? optionalCount(data.unfiled) ?? optionalCount(data.all),
     unfiledTotal: optionalCount(data.unfiled_task_count),
+    unfiledCancelled: optionalCount(data.unfiled_cancelled_count),
+    unfiledStatusCounts: optionalStatusCounts(data.unfiled_status_counts),
   };
 }

@@ -17,7 +17,7 @@ import ConsoleTaskBoardView from '../ConsoleTaskBoardView.vue';
 const TEAM_ID = 7;
 
 vi.mock('../../../../api', () => ({
-  getTeamTasks: vi.fn(),
+  getTeamTasksPage: vi.fn(),
 }));
 
 vi.mock('../../../../api/taskFolders', () => ({
@@ -29,7 +29,7 @@ vi.mock('../../../../api/taskFolders', () => ({
   moveTaskToFolder: vi.fn(),
 }));
 
-import { getTeamTasks } from '../../../../api';
+import { getTeamTasksPage } from '../../../../api';
 import {
   createTeamTaskFolder,
   deleteTeamTaskFolder,
@@ -39,7 +39,7 @@ import {
   moveTaskToFolder,
 } from '../../../../api/taskFolders';
 
-const mockedGetTeamTasks = vi.mocked(getTeamTasks);
+const mockedGetTeamTasksPage = vi.mocked(getTeamTasksPage);
 const mockedGetFolders = vi.mocked(getTeamTaskFolders);
 const mockedCounts = vi.mocked(getTeamTaskFolderCountsBundle);
 const mockedCreate = vi.mocked(createTeamTaskFolder);
@@ -106,8 +106,8 @@ const AGENTS: AgentInfo[] = [
   } as unknown as AgentInfo,
 ];
 
-function countRow(folderId: number, taskCount: number, activeCount: number) {
-  return { folder_id: folderId, task_count: taskCount, active_count: activeCount };
+function countRow(folderId: number, taskCount: number, activeCount: number, cancelledCount = 0) {
+  return { folder_id: folderId, task_count: taskCount, active_count: activeCount, cancelled_count: cancelledCount };
 }
 
 async function mountView(overrides: Partial<{ active: boolean; refreshToken: number }> = {}) {
@@ -144,12 +144,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   setTeamTasks(TEAM_ID, []);
   setTeamTaskFolders(TEAM_ID, []);
-  mockedGetTeamTasks.mockResolvedValue(tasks());
+  mockedGetTeamTasksPage.mockResolvedValue({ tasks: tasks(), total: tasks().length });
   mockedGetFolders.mockResolvedValue(folders());
   mockedCounts.mockResolvedValue({
     counts: [countRow(1, 4, 3), countRow(2, 2, 1), countRow(3, 0, 0), countRow(4, 1, 1)],
     unfiledActive: 1,
     unfiledTotal: 1,
+    unfiledCancelled: 0,
   });
   mockedCreate.mockResolvedValue(folder(9, '新目录', null));
   mockedModify.mockResolvedValue(folder(2, '前端组', 1));
@@ -168,7 +169,7 @@ describe('ConsoleTaskBoardView · 首屏与口径', () => {
   it('激活时拉任务/目录/计数三路，任务写入 store 且看板按状态分列', async () => {
     const wrapper = await mountView();
 
-    expect(mockedGetTeamTasks).toHaveBeenCalledWith(TEAM_ID, true, 500);
+    expect(mockedGetTeamTasksPage).toHaveBeenCalledWith(TEAM_ID, true, 500);
     expect(mockedGetFolders).toHaveBeenCalledWith(TEAM_ID);
     expect(mockedCounts).toHaveBeenCalledWith(TEAM_ID);
     expect(getCachedTasks(TEAM_ID)).toHaveLength(4);
@@ -182,7 +183,7 @@ describe('ConsoleTaskBoardView · 首屏与口径', () => {
 
   it('未激活时不发任何请求', async () => {
     await mountView({ active: false });
-    expect(mockedGetTeamTasks).not.toHaveBeenCalled();
+    expect(mockedGetTeamTasksPage).not.toHaveBeenCalled();
     expect(mockedGetFolders).not.toHaveBeenCalled();
     expect(mockedCounts).not.toHaveBeenCalled();
   });
@@ -204,22 +205,82 @@ describe('ConsoleTaskBoardView · 首屏与口径', () => {
       counts: [countRow(2, 2, 1)],
       unfiledActive: 1,
       unfiledTotal: 1,
+      unfiledCancelled: 0,
     });
     const wrapper = await mountView();
     const badge = wrapper.find('[data-testid="scope-all-badge"]');
-    // 已加载 4 条（含 CANCELLED）
-    expect(badge.text()).toBe('4');
+    // 默认不显示已取消：已加载 4 条里排除 1 条 CANCELLED → 3
+    expect(badge.text()).toBe('3');
     expect(badge.attributes('title')).toContain('估算');
   });
 
   it('counts 接口整个不可用（unfiledTotal 为 null）时回落到已加载任务估算并标注降级', async () => {
-    mockedCounts.mockResolvedValue({ counts: [], unfiledActive: null, unfiledTotal: null });
+    mockedCounts.mockResolvedValue({ counts: [], unfiledActive: null, unfiledTotal: null, unfiledCancelled: null });
     const wrapper = await mountView();
 
     const badge = wrapper.find('[data-testid="scope-all-badge"]');
-    expect(badge.text()).toBe('4');
+    expect(badge.text()).toBe('3');
     expect(badge.attributes('title')).toContain('估算');
     expect(wrapper.find('[data-testid="folder-badge-2"]').text()).toBe('—');
+  });
+
+  it('左侧目录与顶栏汇总均按服务端总数统计，且随「显示已取消」开关扣除/包含已取消任务', async () => {
+    mockedGetTeamTasksPage.mockResolvedValue({ tasks: tasks(), total: 597 });
+    mockedCounts.mockResolvedValue({
+      counts: [
+        countRow(1, 590, 4, 20),
+        countRow(2, 2, 1, 1),
+        countRow(3, 0, 0, 0),
+        countRow(4, 1, 1, 0),
+      ],
+      unfiledActive: 0,
+      unfiledTotal: 7,
+      unfiledCancelled: 3,
+    });
+    const wrapper = await mountView();
+
+    // 未勾选显示已取消：全部任务 = (590 - 20) + (7 - 3) = 574，目录 2 = 2 - 1 = 1
+    expect(wrapper.find('[data-testid="scope-all-badge"]').text()).toBe('574');
+    expect(wrapper.find('[data-testid="folder-badge-2"]').text()).toBe('1');
+    expect(wrapper.find('[data-testid="task-kanban-summary"]').text()).toContain('574');
+    expect(wrapper.find('[data-testid="task-kanban-summary"]').text()).toContain('4');
+
+    // 勾选显示已取消：全部任务 = 590 + 7 = 597，目录 2 = 2
+    await wrapper.find('[data-testid="task-kanban-show-cancelled"]').setValue(true);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="scope-all-badge"]').text()).toBe('597');
+    expect(wrapper.find('[data-testid="folder-badge-2"]').text()).toBe('2');
+    expect(wrapper.find('[data-testid="task-kanban-summary"]').text()).toContain('597');
+  });
+
+  it('看板列头数字在无客户端筛选时也使用服务端 status_counts，与左侧目录严格对齐', async () => {
+    mockedGetTeamTasksPage.mockResolvedValue({ tasks: tasks(), total: 597 });
+    mockedCounts.mockResolvedValue({
+      counts: [
+        {
+          folder_id: 1,
+          task_count: 590,
+          active_count: 3,
+          cancelled_count: 33,
+          status_counts: { IN_PROGRESS: 2, WAIT_REVIEW: 1, DONE: 554, CANCELLED: 33 },
+        },
+        countRow(2, 2, 1, 1),
+        countRow(3, 0, 0, 0),
+        countRow(4, 1, 1, 0),
+      ],
+      unfiledActive: 0,
+      unfiledTotal: 7,
+      unfiledCancelled: 3,
+      unfiledStatusCounts: { DONE: 4, CANCELLED: 3 },
+    });
+    const wrapper = await mountView();
+
+    // 左侧全部任务 = 561，右侧 4 列之和 = 0 + 2 + 1 + 558 = 561
+    expect(wrapper.find('[data-testid="scope-all-badge"]').text()).toBe('561');
+    expect(columnCount(wrapper, 'todo')).toBe('0');
+    expect(columnCount(wrapper, 'inProgress')).toBe('2');
+    expect(columnCount(wrapper, 'review')).toBe('1');
+    expect(columnCount(wrapper, 'done')).toBe('558');
   });
 });
 

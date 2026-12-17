@@ -95,12 +95,14 @@ export type {
 
 export {
   getTeamTasks,
+  getTeamTasksPage,
   getTaskDetail,
   getTaskEventsPage,
 } from './tasks';
 
 export type {
   AgentTaskEventsPage,
+  TeamTasksPage,
 } from './tasks';
 
 export {

@@ -24,9 +24,12 @@ const props = withDefaults(defineProps<{
   childProgress: Map<number, ChildProgress>;
   /** 终态列每批渲染条数（step1 §4.3「如 30 条」）。 */
   batchSize?: number;
+  /** 列头显示的总数（无客户端筛选时优先用服务端全量口径，缺省回退 tasks.length）。 */
+  totalCount?: number | null;
 }>(), {
   agentAvatars: () => ({}),
   batchSize: 30,
+  totalCount: null,
 });
 
 const emit = defineEmits<{
@@ -71,7 +74,7 @@ function loadMore(): void {
   <section class="task-kanban-column" :data-column="column.key">
     <header class="task-kanban-column__head">
       <h4 class="task-kanban-column__title">{{ t(`taskBoard.column.${column.key}`) }}</h4>
-      <span class="task-kanban-column__count" data-testid="column-count">{{ tasks.length }}</span>
+      <span class="task-kanban-column__count" data-testid="column-count">{{ totalCount ?? tasks.length }}</span>
     </header>
 
     <div class="task-kanban-column__body">

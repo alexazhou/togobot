@@ -13,7 +13,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getTeamTasks } from '../../../api';
+import { getTeamTasksPage } from '../../../api';
 import {
   createTeamTaskFolder,
   deleteTeamTaskFolder,
@@ -35,6 +35,8 @@ import {
   buildChildProgressMap,
   buildTaskBoardView,
   folderPath,
+  hasActiveFilters,
+  type TaskBoardColumnKey,
   type TaskBoardFilters,
   type TaskScope,
 } from '../../../utils/taskBoard';
@@ -76,6 +78,11 @@ const selectedTaskId = ref<number | null>(null);
 const counts = ref<TaskFolderTaskCounts[]>([]);
 /** counts 接口返回的「未归类」总任务数（后端未提供则为 null）。 */
 const serverUnfiledTotal = ref<number | null>(null);
+const serverUnfiledActive = ref<number | null>(null);
+const serverUnfiledCancelled = ref<number | null>(null);
+const serverUnfiledStatusCounts = ref<Record<string, number> | null>(null);
+/** tasks.json 返回的全团队总任务数（跨 limit 截断）。 */
+const serverTasksTotal = ref<number | null>(null);
 
 const loading = ref(false);
 const foldersLoading = ref(false);
@@ -131,6 +138,7 @@ const breadcrumb = computed<TaskFolder[]>(() => (
 const systemViewCounts = computed<{
   all: number | null;
   unfiled: number | null;
+  allActive: number | null;
   degraded: boolean;
 }>(() => {
   const fromServer = serverUnfiledTotal.value === null ? null : serverSystemViewCounts();
@@ -138,13 +146,16 @@ const systemViewCounts = computed<{
     return { ...fromServer, degraded: false };
   }
   if (!hasLoaded.value) {
-    return { all: null, unfiled: null, degraded: false };
+    return { all: null, unfiled: null, allActive: null, degraded: false };
   }
   const known = new Set(folders.value.map((folder) => folder.id));
-  const unfiled = tasks.value.filter(
+  const visibleTasks = showCancelled.value
+    ? tasks.value
+    : tasks.value.filter((task) => task.status !== 'CANCELLED');
+  const unfiled = visibleTasks.filter(
     (task) => task.folder_id === null || !known.has(task.folder_id),
   ).length;
-  return { all: tasks.value.length, unfiled, degraded: true };
+  return { all: visibleTasks.length, unfiled, allActive: null, degraded: true };
 });
 
 const systemCounts = computed<{ all: number | null; unfiled: number | null }>(() => ({
@@ -155,27 +166,142 @@ const systemCounts = computed<{ all: number | null; unfiled: number | null }>(()
 /**
  * 服务端口径的系统视图总任务数；拿不全就返回 null（交给客户端估算 + 降级标注）。
  */
-function serverSystemViewCounts(): { all: number; unfiled: number } | null {
-  const unfiled = serverUnfiledTotal.value;
-  if (unfiled === null) {
+function serverSystemViewCounts(): { all: number; unfiled: number; allActive: number | null } | null {
+  const unfiledTotal = serverUnfiledTotal.value;
+  if (unfiledTotal === null) {
     return null;
   }
-  const byFolder = new Map(counts.value.map((entry) => [entry.folder_id, entry.task_count]));
+  const unfiled = showCancelled.value
+    ? unfiledTotal
+    : Math.max(0, unfiledTotal - (serverUnfiledCancelled.value ?? 0));
+  const byFolder = new Map(counts.value.map((entry) => [entry.folder_id, entry]));
   const known = new Set(folders.value.map((folder) => folder.id));
   let inFolders = 0;
+  let activeInFolders = 0;
+  let hasAllActive = serverUnfiledActive.value !== null;
   for (const folder of folders.value) {
     const isRoot = folder.parent_id === null || !known.has(folder.parent_id);
     if (!isRoot) {
       continue;
     }
-    const total = byFolder.get(folder.id);
-    if (typeof total !== 'number') {
+    const entry = byFolder.get(folder.id);
+    if (!entry || typeof entry.task_count !== 'number') {
       return null;
     }
-    inFolders += total;
+    inFolders += showCancelled.value
+      ? entry.task_count
+      : Math.max(0, entry.task_count - (entry.cancelled_count ?? 0));
+    if (typeof entry.active_count === 'number') {
+      activeInFolders += entry.active_count;
+    } else {
+      hasAllActive = false;
+    }
   }
-  return { all: unfiled + inFolders, unfiled };
+  return {
+    all: unfiled + inFolders,
+    unfiled,
+    allActive: hasAllActive ? (serverUnfiledActive.value as number) + activeInFolders : null,
+  };
 }
+
+/**
+ * 顶栏汇总（共 N 个 · 未完成 M 个）：
+ * 无客户端筛选时优先使用服务端全量口径（不受 tasks.json limit 截断影响，且与左侧目录一致）；
+ * 有关键词/成员/优先级筛选时使用筛选后的客户端口径。
+ */
+const toolbarSummary = computed<{ total: number; active: number }>(() => {
+  if (!hasActiveFilters(filters.value)) {
+    if (scope.value === 'all') {
+      if (!systemViewCounts.value.degraded && systemViewCounts.value.all !== null) {
+        return {
+          total: systemViewCounts.value.all,
+          active: systemViewCounts.value.allActive ?? boardView.value.summary.active,
+        };
+      }
+      if (showCancelled.value && serverTasksTotal.value !== null) {
+        return {
+          total: serverTasksTotal.value,
+          active: boardView.value.summary.active,
+        };
+      }
+    } else if (scope.value === 'unfiled') {
+      if (!systemViewCounts.value.degraded && systemViewCounts.value.unfiled !== null) {
+        return {
+          total: systemViewCounts.value.unfiled,
+          active: serverUnfiledActive.value ?? boardView.value.summary.active,
+        };
+      }
+    } else if (typeof scope.value === 'number') {
+      const entry = counts.value.find((item) => item.folder_id === scope.value);
+      if (entry) {
+        return {
+          total: showCancelled.value
+            ? entry.task_count
+            : Math.max(0, entry.task_count - (entry.cancelled_count ?? 0)),
+          active: entry.active_count,
+        };
+      }
+    }
+  }
+  return boardView.value.summary;
+});
+
+function mapStatusCountsToColumns(
+  statusCounts: Record<string, number>,
+): Partial<Record<TaskBoardColumnKey, number>> {
+  const result: Partial<Record<TaskBoardColumnKey, number>> = {};
+  for (const { column } of boardView.value.columns) {
+    let total = 0;
+    for (const status of column.statuses) {
+      total += statusCounts[status] ?? 0;
+    }
+    result[column.key] = total;
+  }
+  return result;
+}
+
+/**
+ * 看板列头计数：无客户端筛选时优先使用服务端全量口径（不受 tasks.json limit 截断影响），
+ * 确保各列之和与左侧目录、顶栏汇总严格一致；有客户端筛选时回退筛选后的 tasks.length。
+ */
+const columnCounts = computed<Partial<Record<TaskBoardColumnKey, number>> | undefined>(() => {
+  if (hasActiveFilters(filters.value)) {
+    return undefined;
+  }
+  if (scope.value === 'all') {
+    const unfiled = serverUnfiledStatusCounts.value;
+    if (!unfiled) {
+      return undefined;
+    }
+    const merged: Record<string, number> = { ...unfiled };
+    const byFolder = new Map(counts.value.map((entry) => [entry.folder_id, entry]));
+    const known = new Set(folders.value.map((folder) => folder.id));
+    for (const folder of folders.value) {
+      const isRoot = folder.parent_id === null || !known.has(folder.parent_id);
+      if (!isRoot) {
+        continue;
+      }
+      const entry = byFolder.get(folder.id);
+      if (!entry?.status_counts) {
+        return undefined;
+      }
+      for (const [status, cnt] of Object.entries(entry.status_counts)) {
+        merged[status] = (merged[status] ?? 0) + cnt;
+      }
+    }
+    return mapStatusCountsToColumns(merged);
+  }
+  if (scope.value === 'unfiled') {
+    return serverUnfiledStatusCounts.value
+      ? mapStatusCountsToColumns(serverUnfiledStatusCounts.value)
+      : undefined;
+  }
+  if (typeof scope.value === 'number') {
+    const entry = counts.value.find((item) => item.folder_id === scope.value);
+    return entry?.status_counts ? mapStatusCountsToColumns(entry.status_counts) : undefined;
+  }
+  return undefined;
+});
 
 /**
  * 数字是不是「客户端估算」。
@@ -224,8 +350,9 @@ async function loadTasks(force = false): Promise<void> {
   loading.value = true;
   errorMessage.value = '';
   try {
-    const data = await getTeamTasks(props.teamId, true, 500);
-    setTeamTasks(props.teamId, data);
+    const page = await getTeamTasksPage(props.teamId, true, 500);
+    setTeamTasks(props.teamId, page.tasks);
+    serverTasksTotal.value = page.total;
     hasLoaded.value = true;
   } catch (error) {
     errorMessage.value = t('console.tasksLoadFailed');
@@ -254,11 +381,17 @@ async function refreshCounts(): Promise<void> {
     const bundle = await getTeamTaskFolderCountsBundle(props.teamId);
     counts.value = bundle.counts;
     serverUnfiledTotal.value = bundle.unfiledTotal;
+    serverUnfiledActive.value = bundle.unfiledActive;
+    serverUnfiledCancelled.value = bundle.unfiledCancelled;
+    serverUnfiledStatusCounts.value = bundle.unfiledStatusCounts ?? null;
   } catch (error) {
     // counts 只是徽标与删除确认的数字来源：失败时不要把整个看板打成错误态。
     // 「不知道」必须可见 ⇒ 清掉服务端值，让 systemViewCounts 走客户端估算并标注降级、
     // 目录徽标显示「—」；保留上一次的旧数字会让界面拿过期数据冒充最新。
     serverUnfiledTotal.value = null;
+    serverUnfiledActive.value = null;
+    serverUnfiledCancelled.value = null;
+    serverUnfiledStatusCounts.value = null;
     counts.value = [];
     console.error(error);
   }
@@ -445,7 +578,7 @@ function closeTaskDetail(): void {
     <TaskKanbanToolbar
       :breadcrumb="breadcrumb"
       :scope="scope"
-      :summary="boardView.summary"
+      :summary="toolbarSummary"
       :filters="filters"
       :agents="agents"
       :show-cancelled="showCancelled"
@@ -490,6 +623,7 @@ function closeTaskDetail(): void {
         :loading="foldersLoading"
         :system-counts="systemCounts"
         :system-counts-degraded="systemCountsDegraded"
+        :show-cancelled="showCancelled"
         @update:scope="handleScopeChange"
         @create-folder="handleCreateFolder"
         @rename-folder="handleRenameFolder"
@@ -508,6 +642,7 @@ function closeTaskDetail(): void {
         <TaskKanbanBoard
           v-else
           :columns="boardView.columns"
+          :column-counts="columnCounts"
           :agent-labels="agentLabels"
           :agent-avatars="agentAvatars"
           :child-progress="childProgress"

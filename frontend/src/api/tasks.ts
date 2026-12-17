@@ -3,11 +3,29 @@ import { requestJson, withSearch } from './client';
 import { normalizeAgentTask, normalizeTaskEventList } from './normalizers/task';
 import type { AgentTask, AgentTaskEvent } from '../types';
 
-export async function getTeamTasks(teamId: number, includeClosed = true, limit = 500): Promise<AgentTask[]> {
-  const data = await requestJson<{ tasks: RawAgentTask[] }>(
+export interface TeamTasksPage {
+  tasks: AgentTask[];
+  /** 服务端全量总数（跨 limit 截断）。 */
+  total: number;
+}
+
+export async function getTeamTasksPage(
+  teamId: number,
+  includeClosed = true,
+  limit = 500,
+): Promise<TeamTasksPage> {
+  const data = await requestJson<{ tasks?: RawAgentTask[]; total?: unknown }>(
     withSearch(`/teams/${teamId}/tasks.json`, { include_closed: includeClosed ? 1 : 0, limit }),
   );
-  return (data.tasks ?? []).map(normalizeAgentTask);
+  const tasks = (data.tasks ?? []).map(normalizeAgentTask);
+  const parsedTotal = Number(data.total);
+  const total = Number.isFinite(parsedTotal) && parsedTotal >= 0 ? parsedTotal : tasks.length;
+  return { tasks, total };
+}
+
+export async function getTeamTasks(teamId: number, includeClosed = true, limit = 500): Promise<AgentTask[]> {
+  const page = await getTeamTasksPage(teamId, includeClosed, limit);
+  return page.tasks;
 }
 
 /** 获取单个任务详情（含依赖摘要、时间线首屏与派生字段）。 */
