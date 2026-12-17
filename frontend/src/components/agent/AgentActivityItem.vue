@@ -835,15 +835,37 @@ const toolResultCollapsible = computed(() => {
 
 :deep(.agent-activity-item__chat-reply) {
   padding-left: 22px;
-  /* #620 右侧留出折叠箭头的窄栏（36px = 手机端 32px 按钮 + 2px 边距）：
-     箭头绝对定位贴这块的右下角，正文永远排在栏左侧，两个状态都不占行、也不压字。 */
-  padding-right: 36px;
+  /* #625：正文占满可用宽度 —— 去掉 #620 那条整列 `padding-right: 36px`
+     （每行都被顶短、右边空一大片，Operator 现场）。右侧只在折叠箭头那一小块避让，
+     见下面正文子项的 `::before` 浮块 + `shape-outside`。
+     `display: flex` 让正文子项的高度成为确定值：浮块 `height: 100%` 才能解析成
+     「整块正文的高度」，从而把避让区算到右下角那 32px 的底部横条里。 */
+  display: flex;
   font-size: 0.8rem;
   line-height: 1.55;
   min-width: 0;
   color: var(--text);
   /* #620 折叠控件（绝对定位）的定位块：折叠态/展开态都贴这个块的右下角 */
   position: relative;
+}
+
+/* #625 正文子项（MarkdownContent 根 `.markdown-content`）撑满剩余宽度，并承载避让浮块：
+   浮块 `height: 100%`（正文子项被 flex 拉伸 ⇒ 高度确定）+ `shape-outside` 只留底部 32px 的
+   横条（手机端箭头视觉 32px、桌面 28px，都落在这一条里）⇒ 只有和这条横条相交的行（末 1~2 行）
+   让出 36px，其余行占满可用宽度。
+   注：浮块的 margin box 仍是整列 36px —— 代码块 / 表格这类 BFC 根会被整块让开 36px
+   （与 #620 的 `padding-right: 36px` 时一致，不是本单引入；纯文字行已恢复整宽）。 */
+:deep(.agent-activity-item__chat-reply > .markdown-content) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:deep(.agent-activity-item__chat-reply > .markdown-content)::before {
+  content: '';
+  float: right;
+  width: 36px;
+  height: 100%;
+  shape-outside: inset(calc(100% - 32px) 0 0 0);
 }
 
 /* 思考内容：与对勾同一行（不在下面另起一行），默认只露四行、超出可展开。
@@ -857,26 +879,37 @@ const toolResultCollapsible = computed(() => {
 }
 
 /* #614 思考正文与折叠控件同处一个定位块：控件绝对定位贴这个块的右下角（#620：展开态也一样），
-   折叠态叠在正文末行上、展开态贴在正文末行右下角，都不另起一行。 */
+   折叠态叠在正文末行上、展开态贴在正文末行右下角，都不另起一行。
+   #625：`flex-direction: row` —— 让 `.reasoning` 成为**被拉伸的 flex 子项**（高度确定），
+   自身的 `::before` 浮块 `height: 100%` 才解析得出整块正文高度（避让区才算得在右下角）。 */
 .agent-activity-item__reasoning-wrap {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
 }
 
 .agent-activity-item__reasoning {
   flex: 1 1 auto;
   padding-left: 0;
-  /* #620 与 .chat-reply 同口径：右侧同样留出箭头的窄栏，正文不排到箭头底下。 */
-  padding-right: 36px;
+  /* #625：去掉 #620 的整列 `padding-right: 36px`；右侧避让改由 `::before` 浮块负责
+     （与 .chat-reply 同口径，只底部 32px 一条）——所以浮块必须在本元素**内部**：
+     放在外面时本元素（折叠态 overflow:hidden 是 BFC 根）会被整块挤窄。 */
   font-size: 0.78rem;
   line-height: 1.5;
   min-width: 0;
   color: var(--text-description);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.agent-activity-item__reasoning::before {
+  content: '';
+  float: right;
+  width: 36px;
+  height: 100%;
+  shape-outside: inset(calc(100% - 32px) 0 0 0);
 }
 
 .agent-activity-item__reasoning-mark {
@@ -914,14 +947,15 @@ const toolResultCollapsible = computed(() => {
    - 折叠态：叠在渐隐层上（`z-index` 压过 `::after`）；
    - 展开态：贴在正文块右下角（#614 里它是块级 + `margin-left: auto`，正文下面会多出
      一整行、一行里只有箭头 —— Operator 现场 —— #620 改成定位贴合）。
-   正文块右侧留 36px 窄栏（`.chat-reply` / `.reasoning` 的 `padding-right`），箭头就落在栏里：
-   既不另起一行，也不会压住末行文字。
+  右侧避让：#620 曾是整列 `padding-right: 36px`（每行都被顶短、右边空一大片，Operator 现场）；
+  #625 起只在箭头那一小块（正文块底部 32px × 右侧 36px）避让 —— `.chat-reply` 与
+  `.reasoning` 的 `::before` 浮块 + `shape-outside`，正文其余行占满可用宽度。
    定位块由承载它的正文块提供：`.chat-reply` 与 `.reasoning-wrap` 都是 `position: relative`。
    视觉 28px（手机端由面板 CSS 放到 32px 并把命中区撑到 44px）。 */
 :deep(.agent-activity-item__chat-reply-toggle),
 :deep(.agent-activity-item__tool-result-toggle) {
   position: absolute;
-  /* 落在正文块右侧 36px 窄栏里（见 .chat-reply / .reasoning / .tool-result 的 padding-right） */
+  /* 落在正文块右下角那一小块避让区里（#625：.chat-reply / .reasoning 的 ::before 浮块） */
   right: 2px;
   bottom: 0;
   display: flex;

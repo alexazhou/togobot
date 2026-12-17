@@ -116,19 +116,35 @@ describe('#614 #620 折叠控件落位（静态样式口径）', () => {
     expect(base).not.toContain('margin-left');
   });
 
-  it('正文块右侧留出箭头窄栏：正文不排到箭头底下（不压字）', () => {
-    const gutter = (declarations: string): number => {
-      const matched = declarations.match(/padding-right:\s*(\d+)px/);
-      return matched ? Number(matched[1]) : 0;
-    };
-    // 手机端按钮 32px（见 MobileAgentActivityPanel 的覆盖）：窄栏至少要放得下它
+  it('#625 正文不整列留白：只在箭头那一小块（底部 32px × 右侧 36px）用浮块 shape 避让', () => {
+    // ① 正文块自己不再有整列 `padding-right`（#620 那种每行都被顶短、右边空一大片的做法）
     for (const selector of [
       ':deep(.agent-activity-item__chat-reply)',
       '.agent-activity-item__reasoning',
     ]) {
-      expect(gutter(declarationsOf(selector)), `${selector} 没给箭头留窄栏`).toBeGreaterThanOrEqual(32);
+      expect(declarationsOf(selector), `${selector} 仍在整列预留`).not.toMatch(/padding-right:\s*[1-9]\d*px/);
     }
-    // 箭头自己的 right 偏移必须小于窄栏宽度，否则会压到正文
+    // ② 避让由正文内的浮块 `::before` 承担：36px 宽（手机端箭头视觉 32px + 2px 边距）、
+    //    高度撑满（正文块被 flex 拉伸 ⇒ 高度确定）、shape 只留底部 32px 横条 ⇒
+    //    只有和横条相交的末 1~2 行让出 36px，其余行占满可用宽度。
+    for (const selector of [
+      ':deep(.agent-activity-item__chat-reply > .markdown-content)::before',
+      '.agent-activity-item__reasoning::before',
+    ]) {
+      const decl = declarationsOf(selector);
+      expect(decl, `${selector} 没写浮块`).toContain('float: right');
+      expect(decl, `${selector} 浮块宽度不是 36px`).toContain('width: 36px');
+      expect(decl, `${selector} 浮块没撑满高度`).toContain('height: 100%');
+      expect(decl, `${selector} shape 不是只在底部 32px`)
+        .toMatch(/shape-outside:\s*inset\(calc\(100% - 32px\)\s+0\s+0\s+0\)/);
+    }
+    // ③ 正文块必须是被 flex 拉伸的子项（浮块 `height: 100%` 才解析得出正文块高度）
+    expect(declarationsOf(':deep(.agent-activity-item__chat-reply)')).toContain('display: flex');
+    expect(declarationsOf(':deep(.agent-activity-item__chat-reply > .markdown-content)'))
+      .toContain('flex: 1 1 auto');
+    expect(declarationsOf('.agent-activity-item__reasoning-wrap')).toContain('display: flex');
+    expect(declarationsOf('.agent-activity-item__reasoning-wrap')).toContain('flex-direction: row');
+    // ④ 箭头自己的 right 偏移必须小于避让宽度，否则会压到正文
     const right = Number(
       declarationsOf(':deep(.agent-activity-item__chat-reply-toggle)').match(/right:\s*(\d+)px/)?.[1] ?? '-1',
     );
