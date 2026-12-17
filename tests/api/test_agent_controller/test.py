@@ -421,6 +421,76 @@ class TestAgentsSave(_ApiServiceCase):
         reread = await self._get_agents(team_id)
         assert next(a for a in reread if a["name"] == "alice")["i18n"] == {}
 
+    async def test_save_agents_preserves_allow_fields_when_omitted(self):
+        """#617：`save.json` 的 `allow_tools` / `allow_skills` 省略 ⇒ 保留原值；显式 list（含 `[]`）按值生效。
+
+        逐档实测：显式给 ⇒ 生效；**省略 ⇒ 保留原值**（修前 allow_tools 会被清成 None = 默认
+        授权，allow_skills 则根本没写入）；显式 `null` ⇒ 同省略；显式 `[]` ⇒ 空集（不是 None）；
+        新建成员省略 ⇒ None。`allow_tools` 不在 save 响应里，一律从 `GET /agents/list.json` 读回。
+        """
+        team_id = await self._get_team_id("e2e")
+        await self._disable_team(team_id)
+        agents = await self._get_agents(team_id)
+        alice_id = next(a["id"] for a in agents if a["name"] == "alice")
+        template_id = await self._get_role_template_id("alice")
+
+        async def save_agents(agent_items: list[dict]) -> tuple[int, dict]:
+            async with aiohttp.ClientSession() as client:
+                async with client.put(
+                    f"{self.backend_base_url}/teams/{team_id}/agents/save.json",
+                    json={"agents": agent_items},
+                ) as resp:
+                    return resp.status, await resp.json()
+
+        async def reread() -> dict:
+            return {a["name"]: a for a in await self._get_agents(team_id)}
+
+        def alice_item(**extra) -> dict:
+            return {"id": alice_id, "name": "alice", "role_template_id": template_id,
+                    "driver": "native", **extra}
+
+        # 1) 显式带 allow_* ⇒ 生效；同批新建的 dave 不带 ⇒ None
+        status, data = await save_agents([
+            alice_item(allow_tools=["Category:Read"], allow_skills=["skill-creator"]),
+            {"id": None, "name": "dave", "role_template_id": template_id, "driver": "native"},
+        ])
+        assert status == 200, data
+        by_name = {a["name"]: a for a in data["agents"]}
+        assert by_name["alice"]["allow_skills"] == ["skill-creator"]
+        assert by_name["dave"]["allow_skills"] is None
+        dave_id = by_name["dave"]["id"]
+        after = await reread()
+        assert after["alice"]["allow_tools"] == ["Category:Read"]
+        assert after["dave"]["allow_tools"] is None
+
+        def dave_item(**extra) -> dict:
+            return {"id": dave_id, "name": "dave", "role_template_id": template_id,
+                    "driver": "native", **extra}
+
+        # 2) **省略 allow_* ** ⇒ alice 两项都保持原值（修前 allow_tools 被清成 None、allow_skills 写不进）
+        status, data = await save_agents([alice_item(), dave_item()])
+        assert status == 200, data
+        by_name = {a["name"]: a for a in data["agents"]}
+        assert by_name["alice"]["allow_skills"] == ["skill-creator"]
+        after = await reread()
+        assert after["alice"]["allow_tools"] == ["Category:Read"]
+
+        # 3) `allow_tools: null` ⇒ 与省略同义（保留）
+        status, data = await save_agents([alice_item(allow_tools=None, allow_skills=None), dave_item()])
+        assert status == 200, data
+        by_name = {a["name"]: a for a in data["agents"]}
+        assert by_name["alice"]["allow_skills"] == ["skill-creator"]
+        after = await reread()
+        assert after["alice"]["allow_tools"] == ["Category:Read"]
+
+        # 4) 显式 `[]` ⇒ 空集，不是「未提供」，更不是 None（默认授权 / 全部技能）
+        status, data = await save_agents([alice_item(allow_tools=[], allow_skills=[]), dave_item()])
+        assert status == 200, data
+        by_name = {a["name"]: a for a in data["agents"]}
+        assert by_name["alice"]["allow_skills"] == []
+        after = await reread()
+        assert after["alice"]["allow_tools"] == []
+
     async def test_save_agents_duplicate_names(self):
         """验证请求中 Agent 名字重复时报错。"""
         team_id = await self._get_team_id("e2e")

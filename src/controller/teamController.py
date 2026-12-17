@@ -11,6 +11,7 @@ from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtRoom import GtRoom
 from model.dbModel.gtTeam import GtTeam
 from service import roomService, teamService, agentService, exportService
+from service.agentService.toolRegistry import validate_tool_allow_specs
 from util import assertUtil
 from util.configUtil.configTypes import TeamRoomPreset
 
@@ -79,6 +80,11 @@ def _to_gt_agent(agent: "TeamAgentUpdateItem") -> GtAgent:
         role_template_id=agent.role_template_id,
         model=agent.model,
         driver=agent.driver,
+        # #617：三个可省略字段原样下传（不写 `or {}` / `or []`），`None` 由
+        # `overwrite_team_agents` 解释成「未提供 ⇒ 保留已有成员的原值」。
+        i18n=agent.i18n,
+        allow_tools=agent.allow_tools,
+        allow_skills=agent.allow_skills,
     )
 
 
@@ -90,11 +96,22 @@ class CreateTeamRequest(BaseModel):
 
 
 class TeamAgentUpdateItem(BaseModel):
+    """`modify.json` 里 `agents` 的单项（与 save.json 的 `AgentSaveItem` 同口径）。
+
+    `i18n` / `allow_tools` / `allow_skills`（#617 新增）：省略 / `null` ⇒ 已有成员保持原值；
+    显式给值（含 `{}` / `[]`）⇒ 按请求值生效；新建成员未提供 ⇒ 列默认（`{}` / `None`）。
+    新增前该模型完全没有这三个字段，`_to_gt_agent` 也就建出 `i18n={}` / `allow_tools=None`
+    的 GtAgent，走 `overwrite_team_agents` 后把既有成员的 i18n 清空、`allow_tools` 清成 None。
+    """
+
     id: int | None = None
     name: str
     role_template_id: int
     model: str = ""
     driver: DriverType = DriverType.NATIVE
+    allow_tools: list[str] | None = None
+    allow_skills: list[str] | None = None
+    i18n: dict | None = None
 
 
 class UpdateTeamRequest(BaseModel):
@@ -257,6 +274,11 @@ class TeamModifyHandler(BaseHandler):
             _tpl_ids = list({agent.role_template_id for agent in request.agents})
             _fetched = await gtRoleTemplateManager.get_role_templates_by_ids(_tpl_ids)
             assertUtil.assertEqual(len(_fetched), len(_tpl_ids), error_message="部分角色模板不存在", error_code="role_template_not_found")
+            # #617：本条路径新增了 `allow_tools` 可写，校验必须与 save.json 同口径
+            # （`validate_tool_allow_specs`），否则同一个字段在两条入口上一个查一个不查。
+            for item in request.agents:
+                error_msg = validate_tool_allow_specs(item.allow_tools or [])
+                assertUtil.assertEqual(error_msg, None, error_message=error_msg or "", error_code="invalid_tool_allow_specs")
             await agentService.overwrite_team_agents(
                 team_id,
                 [_to_gt_agent(agent) for agent in request.agents],

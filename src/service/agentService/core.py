@@ -675,7 +675,13 @@ def _with_effective_i18n(data: GtAgent, existing_by_id: dict[int, GtAgent]) -> G
 
 
 async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> list[GtAgent]:
-    """全量覆盖成员列表：有 id 更新，无 id 创建，不在列表的设为离职状态。返回在职成员列表。"""
+    """全量覆盖成员列表：有 id 更新，无 id 创建，不在列表的设为离职状态。返回在职成员列表。
+
+    入参 `GtAgent` 的「未提供」一律用字段值 `None` 表示（#616 i18n、#617 allow_tools /
+    allow_skills 同口径）：**已有成员 `None` ⇒ 保留库里原值**（不覆写）；显式值（含 `[]` /
+    `{}`）按请求值写；**新建成员**没有原值可保留，`None` 即取列默认（`{}` / `None`）。
+    因此调用方必须把「请求里没带」原样传成 `None`，不能自己先 `or []` / `or {}`。
+    """
     team = await gtTeamManager.get_team_by_id(team_id)
     assertUtil.assertNotNull(team, error_message=f"Team ID '{team_id}' not found", error_code="team_not_found")
     assertUtil.assertFalse(team.enabled, error_message="团队必须处于停用状态才能编辑成员", error_code="team_not_stopped")
@@ -743,7 +749,13 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
             # #616：`data.i18n is None` = 未提供 ⇒ 保留 existing 的原值（上面 `agent` 就是它）。
             if data.i18n is not None:
                 agent.i18n = data.i18n
-            agent.allow_tools = data.allow_tools
+            # #617：`allow_tools` / `allow_skills` 与 i18n 同口径 —— `None` = 未提供 ⇒ 保留原值；
+            # 显式 list（含 `[]`）按请求值生效。`None` 的运行时含义是「默认授权 / 全部技能」，
+            # 不是「无权限」；把省略当 None 写回，等于把成员悄悄改回默认授权。
+            if data.allow_tools is not None:
+                agent.allow_tools = data.allow_tools
+            if data.allow_skills is not None:
+                agent.allow_skills = data.allow_skills
         else:
             agent = GtAgent(
                 team_id=team_id,
@@ -754,7 +766,9 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
                 employ_status=EmployStatus.ON_BOARD,
                 # 新建没有「原值」可保留，未提供就是 `{}`（与改造前一致）。
                 i18n=data.i18n if data.i18n is not None else {},
+                # #617：新建同样没有原值可保留，未提供就是 `None`（默认授权 / 全部技能）。
                 allow_tools=data.allow_tools,
+                allow_skills=data.allow_skills,
             )
 
         agents_to_save.append(agent)

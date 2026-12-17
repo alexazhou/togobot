@@ -182,6 +182,124 @@ class TestTeamController(_ApiServiceCase):
         assert "display_name" not in tom
         assert "i18n" in tom
 
+    async def test_team_modify_agents_preserves_i18n_and_allow_fields(self):
+        """#617：`modify.json` 带 `agents` 不再清空既有成员的 i18n / allow_tools（allow_skills 同口径）。
+
+        修前 `TeamAgentUpdateItem` 根本没有这三个字段 ⇒ `_to_gt_agent` 建出 `i18n={}` /
+        `allow_tools=None` 的 GtAgent ⇒ 走 `overwrite_team_agents` 后把既有成员的 i18n 清空、
+        `allow_tools` 清成 None。本用例逐档实测：显式给 ⇒ 生效；**省略 ⇒ 保留原值**；显式空值 ⇒ 清空。
+        """
+        template_id = await self._get_role_template_id("alice")
+        temp_team_name = f"team_modify_preserve_fields_{int(time.time() * 1000)}"
+
+        async with aiohttp.ClientSession() as client:
+            async with client.post(
+                f"{self.backend_base_url}/teams/create.json",
+                json={"name": temp_team_name},
+            ) as resp:
+                assert resp.status == 200
+                team_id = (await resp.json())["id"]
+
+            await self._disable_team(team_id)
+
+            async def modify(agents_payload: list[dict]) -> aiohttp.ClientResponse:
+                async with client.post(
+                    f"{self.backend_base_url}/teams/{team_id}/modify.json",
+                    json={"agents": agents_payload},
+                ) as resp:
+                    return resp
+
+            async def reread() -> dict:
+                async with client.get(f"{self.backend_base_url}/agents/list.json?team_id={team_id}") as resp:
+                    assert resp.status == 200
+                    data = await resp.json()
+                return {item["agent"]["name"]: item["agent"] for item in data["agents"]}
+
+            display = {"display_name": {"zh-CN": "汤姆"}}
+            # 1) 显式带三个字段 ⇒ 生效
+            resp = await modify([{
+                "name": "tom", "role_template_id": template_id, "model": "gpt-4o", "driver": "native",
+                "i18n": display, "allow_tools": ["Category:Read"], "allow_skills": ["skill-creator"],
+            }])
+            assert resp.status == 200
+            tom = (await reread())["tom"]
+            assert tom["i18n"] == display
+            assert tom["allow_tools"] == ["Category:Read"]
+            assert tom["allow_skills"] == ["skill-creator"]
+
+            # 2) **省略这三个字段** ⇒ 全部保留原值（修前 i18n 变 {}、allow_tools 变 None）
+            resp = await modify([{
+                "id": tom["id"], "name": "tom", "role_template_id": template_id,
+                "model": "gpt-4o", "driver": "native",
+            }])
+            assert resp.status == 200
+            tom = (await reread())["tom"]
+            assert tom["i18n"] == display
+            assert tom["allow_tools"] == ["Category:Read"]
+            assert tom["allow_skills"] == ["skill-creator"]
+
+            # 3) 显式 `null` ⇒ 与省略同义：保留
+            resp = await modify([{
+                "id": tom["id"], "name": "tom", "role_template_id": template_id,
+                "model": "gpt-4o", "driver": "native",
+                "i18n": None, "allow_tools": None, "allow_skills": None,
+            }])
+            assert resp.status == 200
+            tom = (await reread())["tom"]
+            assert tom["i18n"] == display
+            assert tom["allow_tools"] == ["Category:Read"]
+            assert tom["allow_skills"] == ["skill-creator"]
+
+            # 4) 显式 `{}` / `[]` ⇒ 清空（空集不是「未提供」）
+            resp = await modify([{
+                "id": tom["id"], "name": "tom", "role_template_id": template_id,
+                "model": "gpt-4o", "driver": "native",
+                "i18n": {}, "allow_tools": [], "allow_skills": [],
+            }])
+            assert resp.status == 200
+            tom = (await reread())["tom"]
+            assert tom["i18n"] == {}
+            assert tom["allow_tools"] == []
+            assert tom["allow_skills"] == []
+
+            async with client.post(f"{self.backend_base_url}/teams/{team_id}/delete.json") as resp:
+                assert resp.status == 200
+
+    async def test_team_modify_agents_with_invalid_tool_allow_specs(self):
+        """#617：modify.json 新增了 `allow_tools` 可写 ⇒ 校验必须与 save.json 同口径（挡 ADMIN）。"""
+        template_id = await self._get_role_template_id("alice")
+        temp_team_name = f"team_modify_invalid_allow_{int(time.time() * 1000)}"
+
+        async with aiohttp.ClientSession() as client:
+            async with client.post(
+                f"{self.backend_base_url}/teams/create.json",
+                json={"name": temp_team_name},
+            ) as resp:
+                assert resp.status == 200
+                team_id = (await resp.json())["id"]
+
+            await self._disable_team(team_id)
+
+            async with client.post(
+                f"{self.backend_base_url}/teams/{team_id}/modify.json",
+                json={"agents": [{
+                    "name": "tom", "role_template_id": template_id, "model": "", "driver": "native",
+                    "allow_tools": ["Category:Admin"],
+                }]},
+            ) as resp:
+                assert resp.status == 400
+                error_data = await resp.json()
+            assert error_data["error_code"] == "invalid_tool_allow_specs"
+
+            async with client.get(f"{self.backend_base_url}/agents/list.json?team_id={team_id}") as resp:
+                assert resp.status == 200
+                agents_data = await resp.json()
+            # 被拒不落库
+            assert all(item["agent"]["name"] != "tom" for item in agents_data["agents"])
+
+            async with client.post(f"{self.backend_base_url}/teams/{team_id}/delete.json") as resp:
+                assert resp.status == 200
+
     async def test_team_modify_agents_with_invalid_role_template_id(self):
         temp_team_name = f"team_modify_invalid_members_{int(time.time() * 1000)}"
 

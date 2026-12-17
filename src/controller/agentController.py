@@ -25,11 +25,16 @@ from util import assertUtil
 class AgentSaveItem(BaseModel):
     """Agent 保存项：id 可选，有则更新，无则创建。
 
-    `i18n`（#616）：**三元语义**
-    - 省略 / `null` ⇒ 已有成员**保持原值**；新建成员落 `{}`（默认）；
-    - 显式给 dict（含 `{}`）⇒ 按请求值生效（`{}` 即清空）。
-    这么定是因为成员列表页目前不编辑 i18n，请求里天然不会带它；若按「缺席 = 清空」，
-    每次点保存都会把工具/preset 设好的 `display_name` 抹掉（#608 的控制房命名就读它）。
+    三个「可省略」字段（`i18n` / `allow_tools` / `allow_skills`）统一走**三元语义**
+    （#616 i18n、#617 allow_tools / allow_skills）：
+
+    - 省略 / `null` ⇒ 已有成员**保持原值**；新建成员落列默认（`{}` / `None`）；
+    - 显式给值（`i18n` 的 dict、两个 allow_* 的 list，含 `{}` / `[]`）⇒ 按请求值生效。
+
+    这么定是因为成员列表页目前不编辑这三个字段，请求里天然不会带它们；若按「缺席 =
+    清空」，每次点保存都会把工具/preset 设好的 `display_name`、授权面抹掉（#608 的控制房
+    命名就读 `display_name`，`allow_tools=None` 又是「默认授权」而不是「无权限」）。
+    注意 `[]` 是**显式空集**（不授权任何工具/技能），与省略不是一回事。
     """
     id: Optional[int] = None
     name: str
@@ -120,9 +125,9 @@ class TeamAgentsSaveHandler(BaseHandler):
                     driver=item.driver,
                     allow_tools=item.allow_tools,
                     allow_skills=item.allow_skills,
-                    # 别写成 `item.i18n or {}`：那样省略与 `{}` 不可区分，
-                    # 「未带 i18n」会被当成「清空」（#616）。`None` 原样传下去，
-                    # 由 `overwrite_team_agents` 解释成「未提供 ⇒ 保留原值」。
+                    # 别写成 `item.i18n or {}`（同理别写 `item.allow_tools or []`）：那样省略与
+                    # `{}` / `[]` 不可区分，「未带字段」会被当成「清空」（#616 / #617）。
+                    # `None` 原样传下去，由 `overwrite_team_agents` 解释成「未提供 ⇒ 保留原值」。
                     i18n=item.i18n,
                 )
                 for item in request.agents
