@@ -53,9 +53,12 @@ const AGENT_LIST = {
 };
 
 describe('#615 工具结果块默认折叠 → 可展开', () => {
+  // #622 起 `get_agent_info` 走**专用排版**（见文件末尾那组用例）。这里守的是通用展平路径
+  // 的「5 行裁切 + 展开/收起」契约，所以换一个不走专用排版的工具名（同一份夹具）。
   it('结果按「字段名: 值」逐行渲染，默认折叠且可展开、可收起', async () => {
     const wrapper = mountItem(activity({
-      metadata: { tool_name: 'get_agent_info', tool_result: AGENT_LIST },
+      detail: 'console',
+      metadata: { tool_name: 'console', tool_result: AGENT_LIST },
     }));
     await flushPromises();
 
@@ -123,5 +126,72 @@ describe('#615 工具结果块默认折叠 → 可展开', () => {
     await flushPromises();
 
     expect(wrapper.find('.agent-activity-item__tool-result-toggle').exists()).toBe(false);
+  });
+});
+
+/**
+ * #622（Operator 01:16 口径）：查询类工具走**专用排版** —— 整段直接展示，
+ * 不再有「5 行裁切 + 展开/收起」这一层。
+ */
+describe('#622 专用排版：不裁切、不给展开按钮', () => {
+  // 真实 `get_task_detail` 的形状：description 是几十行 Markdown。
+  const TASK_DETAIL = {
+    success: true,
+    task: {
+      id: 617,
+      title: 'webfetch 支持 application/json',
+      status: 'DONE',
+      priority: 'HIGH',
+      description: '## 来源\n\n第一段\n\n## 交付\n1. 第一条\n2. 第二条',
+      stages: [],
+      events: [],
+      events_total: 0,
+    },
+  };
+
+  it('get_task_detail：结果整段直出（无 toggle、带 --dedicated），任务是中文可读排版', async () => {
+    const wrapper = mountItem(activity({
+      metadata: { tool_name: 'get_task_detail', tool_result: TASK_DETAIL },
+    }));
+    await flushPromises();
+
+    const block = wrapper.find('.agent-activity-item__tool-result');
+    expect(block.exists()).toBe(true);
+    expect(block.classes()).toContain('agent-activity-item__tool-result--dedicated');
+    // 不给「展开/收起」：专用排版已经把该露的都露了（Operator 明确不要这层）
+    expect(wrapper.find('.agent-activity-item__tool-result-toggle').exists()).toBe(false);
+    // 中文排版 + 任务说明原样分段（行数远超 5 行也不裁）
+    expect(block.text()).toContain('任务 #617：webfetch 支持 application/json');
+    expect(block.text()).toContain('状态：已完成 · 优先级：高');
+    expect(block.text()).toContain('任务说明');
+    expect(block.text()).toContain('## 交付');
+    expect(block.text().split('\n').length).toBeGreaterThan(5);
+  });
+
+  it('对照：同一份夹具换成不走专用排版的工具名，仍然给展开按钮（判据能红）', async () => {
+    const wrapper = mountItem(activity({
+      detail: 'console',
+      metadata: { tool_name: 'console', tool_result: TASK_DETAIL },
+    }));
+    await flushPromises();
+
+    const block = wrapper.find('.agent-activity-item__tool-result');
+    expect(block.classes()).not.toContain('agent-activity-item__tool-result--dedicated');
+    expect(wrapper.find('.agent-activity-item__tool-result-toggle').exists()).toBe(true);
+  });
+
+  it('#615 的通用能力没被砍：其它工具的多行结果仍然可展开', async () => {
+    const wrapper = mountItem(activity({
+      detail: 'console',
+      metadata: {
+        tool_name: 'console',
+        tool_result: { success: true, message: '摘要', rows: [{ note: '第一行\n第二行' }] },
+      },
+    }));
+    await flushPromises();
+
+    const block = wrapper.find('.agent-activity-item__tool-result');
+    expect(block.classes()).not.toContain('agent-activity-item__tool-result--dedicated');
+    expect(block.text()).toContain('rows[0].note: 第一行');
   });
 });

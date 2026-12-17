@@ -1,5 +1,6 @@
 import type { AgentActivity, RoomState } from '../../../types';
 import { displayName, stripAnsi } from '../../../utils';
+import { formatDedicatedToolResult } from './toolResultFormat';
 
 /**
  * AgentActivityItem 的视图模型层（#213 抽出）。
@@ -31,6 +32,8 @@ export type ActivityView = {
   expandedContent: boolean;
   expandedMessage: boolean;
   expandedToolResult: boolean;
+  /** #622：工具结果走了查询类专用排版（无展开按钮、不受 5 行裁切） */
+  toolResultDedicated: boolean;
   execEnvBadge: string;
   execEnvBadgeTitle: string;
   taskRoomLabel: string;
@@ -227,15 +230,38 @@ function joinResultPath(path: string, key: string): string {
   return path ? `${path}.${key}` : key;
 }
 
-/** 叶子值的展示文本：字符串不加引号（读起来像人话），换行转义成 `\n` 保住「一个叶子一行」。 */
+/**
+ * #622：多行字符串值的**续行缩进**（两个空格）。
+ *
+ * 续行缩进而不是顶格：字段行仍在第 0 列，续行一眼看出属于上一个字段，
+ * 不会和后面紧跟的 `task.status: DONE` 混成一段。空格走 `white-space: pre-wrap`
+ * 原样渲染，不需要额外样式。
+ */
+export const TOOL_RESULT_CONTINUATION_INDENT = '  ';
+
+/**
+ * 叶子值的展示文本：字符串不加引号（读起来像人话）。
+ *
+ * #622：**多行字符串保留真实换行**。#615 为保住「一个叶子一行」把换行转义成字面 `\n`，
+ * 副作用是 `get_task_detail` 的 `task.description`（4891 字符、几十行 Markdown）被压成
+ * 一坨 `\n` 串，屏幕上根本读不了（Operator 截图 resource_id=289）。现在：
+ * - 单行值 ⇒ 与 #615 **逐字符一致**（`key: value` 一行一条，别的用例不受影响）；
+ * - 多行值 ⇒ 首行跟在 `路径: ` 后面，**续行缩进两个空格**（`TOOL_RESULT_CONTINUATION_INDENT`）；
+ * - `\r\n` 与裸 `\r` 归一成 `\n`（Windows 换行不会多出怪字符）。
+ *
+ * 仍然只做「原样展示」：不改写正文、不解析 Markdown、不丢空行。
+ */
 function formatResultLeaf(value: unknown): string {
   if (value === null) {
     return 'null';
   }
   if (typeof value === 'string') {
-    const escaped = value.replace(/\r\n|\r|\n/g, '\\n');
-    // 空串不加任何修饰会变成 `key: `，看着像"漏了值"；写 `""` 明确"值是空串"。
-    return escaped.length === 0 ? '""' : escaped;
+    if (value.length === 0) {
+      // 空串不加任何修饰会变成 `key: `，看着像"漏了值"；写 `""` 明确"值是空串"。
+      return '""';
+    }
+    const normalized = value.replace(/\r\n|\r/g, '\n');
+    return normalized.split('\n').join(`\n${TOOL_RESULT_CONTINUATION_INDENT}`);
   }
   if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
     return String(value);
@@ -248,6 +274,7 @@ function formatResultLeaf(value: unknown): string {
 
 /**
  * 把 JSON 工具结果**展平成纯文本**：每个叶子一行 `路径: 值`。
+ * （#622：**多行字符串值除外** —— 它的续行会真实换行并缩进两个空格，见 `formatResultLeaf`。）
  *
  * 治的失效形态（Operator 截图）：手机端活动卡片里 `get_agent_info` 的结果只剩
  * `{` / `"agents": [` / `{` / `"departments": [` / `{…` —— 一屏括号，一个字段都看不到。
@@ -671,6 +698,37 @@ export function getActivityToolResult(t: Translate, activity: AgentActivity, too
   return truncatePreview(resolveRawToolResult(t, activity, toolName), TOOL_RESULT_PREVIEW_MAX_CHARS);
 }
 
+export type ActivityToolResult = {
+  /** 已按 2000 字符预算截断好的展示文本 */
+  text: string;
+  /** 是否走了「查询类工具专用排版」（#622）——决定要不要解除 5 行裁切 / 给展开按钮 */
+  dedicated: boolean;
+};
+
+/**
+ * 工具结果展示的唯一入口：先试**专用排版**（`get_*` 8 个 + `list_tasks`，见
+ * `toolResultFormat.ts`），没命中再回落到通用展平路径。
+ *
+ * 两条路的预算与截断提示完全一致（都过 `truncatePreview(…, 2000)`）；区别只在文本形态，
+ * 以及专用排版**不给展开按钮**、也**不受 5 行裁切**（Operator 01:16 口径）。
+ */
+export function resolveActivityToolResult(
+  t: Translate,
+  activity: AgentActivity,
+  toolName: string,
+): ActivityToolResult {
+  if (activity.activity_type === 'tool_call') {
+    const dedicated = formatDedicatedToolResult(t, toolName, activity.metadata?.tool_result);
+    if (dedicated !== null) {
+      return {
+        text: truncatePreview(dedicated, TOOL_RESULT_PREVIEW_MAX_CHARS),
+        dedicated: true,
+      };
+    }
+  }
+  return { text: getActivityToolResult(t, activity, toolName), dedicated: false };
+}
+
 function resolveRawToolResult(t: Translate, activity: AgentActivity, toolName: string): string {
   if (toolName === 'execute_bash') {
     return [getExecuteBashStdout(activity), getExecuteBashStderr(activity)].filter(Boolean).join('\n');
@@ -965,7 +1023,9 @@ export function buildActivityView(input: ActivityViewInput): ActivityView {
     : '';
   const currentExitCode = executeBashResult ? getExecuteBashExitCode(activity) : '';
   const currentImage = getActivityImage(activity);
-  const currentToolResult = getActivityToolResult(t, activity, currentToolName);
+  const resolvedToolResult = resolveActivityToolResult(t, activity, currentToolName);
+  const currentToolResult = resolvedToolResult.text;
+  const currentToolResultDedicated = resolvedToolResult.dedicated;
   const currentErrorMessage = readTrimmedString(activity.error_message);
   const currentRetryText = getActivityRetryText(t, activity);
   const currentRetryHistoryText = getActivityRetryHistoryText(t, activity);
@@ -1032,6 +1092,7 @@ export function buildActivityView(input: ActivityViewInput): ActivityView {
     expandedContent,
     expandedMessage,
     expandedToolResult,
+    toolResultDedicated: currentToolResultDedicated,
     execEnvBadge: currentExecEnvBadge,
     execEnvBadgeTitle: currentExecEnvBadgeTitle,
     taskRoomLabel: currentTaskRoomLabel,
