@@ -12,8 +12,6 @@ import sys
 import tempfile
 import time
 import unittest.mock as mock
-import urllib.parse
-import urllib.request
 
 import db as db_tool
 import service.messageBus as messageBus
@@ -36,13 +34,7 @@ from model.dbModel.gtRoomMessage import GtRoomMessage
 from util.configUtil.configTypes import AgentPreset
 from util import configUtil
 from util.llmApiUtil import OpenAIMessage, OpenAIToolCall
-from mock_llm_server import (
-    MockLLMServer,
-    MOCK_LLM_HOST,
-    get_mock_llm_api_url,
-    get_mock_llm_anthropic_url,
-)
-from go_mock import GoMockServer, get_go_mock_url
+from go_mock import GoMockServer, MOCK_LLM_HOST, get_go_mock_url
 from constants import OpenaiApiRole, EmployStatus, RoomType, SpecialAgent
 
 _SRC_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../src"))
@@ -114,39 +106,6 @@ def _make_isolated_config_dir(source_dir: str, class_key: str) -> str:
     return tempfile.mkdtemp(prefix=f"{class_hash}-", dir=parent)
 
 
-def _no_proxy_urlopen(request: urllib.request.Request, timeout: float):
-    """不使用系统代理打开 URL，避免 Surge 等代理工具干扰本地 HTTP 健康检查。"""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    return opener.open(request, timeout=timeout)
-
-
-def _assert_port_ready(
-    url: str,
-    service_name: str,
-    timeout: float = 1.0,
-    method: str = "GET",
-    data: bytes | None = None,
-    headers: dict[str, str] | None = None,
-) -> None:
-    """就绪定义：请求 HTTP URL 且返回 200。"""
-    try:
-        request = urllib.request.Request(
-            url,
-            data=data,
-            headers=headers or {},
-            method=method,
-        )
-        with _no_proxy_urlopen(request, timeout=timeout) as resp:
-            if resp.status != 200:
-                raise RuntimeError(
-                    f"{service_name} 健康检查失败：{method} {url} => {resp.status}"
-                )
-    except Exception as exc:
-        raise RuntimeError(
-            f"{service_name} 健康检查失败：{method} {url} => {exc}"
-        ) from exc
-
-
 def _assert_tcp_ready(host: str, port: int, service_name: str, timeout: float = 1.0) -> None:
     deadline = time.time() + timeout
     last_exc: Exception | None = None
@@ -183,7 +142,7 @@ class ServiceTestCase:
 
     后端子进程支持：
         requires_backend = True   — 在整个测试类前后自动启动/停止后端子进程
-        requires_mock_llm = True  — 同时自动启动/停止 Mock LLM 服务（驱动见 mock_llm_driver）
+        requires_mock_llm = True  — 同时自动启动/停止 Mock LLM 服务（Go `llm_mock_server`）
 
     配置目录选择：
         use_custom_config = True  — 使用测试类自己的 config/ 目录
@@ -196,14 +155,11 @@ class ServiceTestCase:
     requires_mock_llm: bool = False
     use_custom_config: bool = False
 
-    # mock LLM 驱动：
-    # - "go"（默认）：子进程 llm_mock_server（Go），响应由受版本控制的声明式剧本 YAML 表达；
-    #   启动时会断言端口 owner 就是本次拉起的 Go 进程。
-    # - "python"：进程内 Tornado mock（tests/mock_llm_server.py），响应由测试代码
-    #   `set_mock_response()` 逐条入队。**仅为 #446 原型保留对照用**，目标形态下删除。
-    mock_llm_driver: str = "go"
-    mock_llm_mock_dir: str = _MOCK_SCRIPTS_DIR  # go 驱动：含 server.yaml 与 scripts/ 的目录
-    mock_llm_script_id: str = "api"  # go 驱动：本测试类使用的剧本 id（决定响应 URL）
+    # mock LLM 驱动（#446 起只有一种）：子进程 Go `llm_mock_server`，响应由受版本控制的
+    # 声明式剧本 YAML 表达；启动时会断言端口 owner 就是本次拉起的 Go 进程。
+    # 原进程内 Tornado mock（python 驱动）已在本分支删除。
+    mock_llm_mock_dir: str = _MOCK_SCRIPTS_DIR  # 含 server.yaml 与 scripts/ 的目录
+    mock_llm_script_id: str = "api"  # 本测试类使用的剧本 id（决定响应 URL）
 
     backend_port: int = None
     backend_base_url: str = None
@@ -219,7 +175,7 @@ class ServiceTestCase:
     #: 该临时根是否由本基座创建 —— 只删自己建的（`mkdtemp` 不会自动删）。
     _owns_storage_root: bool = False
 
-    mock_llm_server = None  # MockLLMServer（python 驱动）| GoMockServer（go 驱动）
+    go_mock_server = None  # GoMockServer（go 驱动）
 
     @classmethod
     def _get_test_db_path(cls) -> str:
@@ -432,127 +388,25 @@ class ServiceTestCase:
 
     @classmethod
     def _start_mock_llm(cls):
-        if cls.mock_llm_driver == "go":
-            cls._start_go_mock_llm()
-            return
-        if cls.mock_llm_driver != "python":
-            raise RuntimeError(f"未知的 mock_llm_driver={cls.mock_llm_driver!r}")
-        port = _get_mock_llm_port()
-        _wait_port_released(MOCK_LLM_HOST, port)
-        cls.mock_llm_server = MockLLMServer(port=port)
-        cls.mock_llm_server.start()
-        _assert_port_ready(
-            get_mock_llm_api_url(port=port),
-            "MockLLM",
-            timeout=10.0,
-            method="POST",
-            data=b"{}",
-            headers={"Content-Type": "application/json"},
-        )
-
-    @classmethod
-    def _start_go_mock_llm(cls):
-        """拉起 Go llm_mock_server 子进程，并禁止同进程内再起 Python mock。
-
-        守卫是本驱动的取证手段之一：即使有人（或后续改动）回到 `requires_mock_llm`
-        的 Python 分支，`MockLLMServer.start` 也会直接报错，而不是静默双重启动。
-        """
+        """拉起 Go `llm_mock_server` 子进程（#446 起唯一驱动）。"""
         if not cls.mock_llm_mock_dir or not cls.mock_llm_script_id:
             raise RuntimeError(
                 "go 驱动必须同时声明 mock_llm_mock_dir 与 mock_llm_script_id"
             )
         port = _get_mock_llm_port()
         _wait_port_released(MOCK_LLM_HOST, port)
-        cls.mock_llm_server = GoMockServer(
+        cls.go_mock_server = GoMockServer(
             port=port,
             mock_dir=cls.mock_llm_mock_dir,
             script_id=cls.mock_llm_script_id,
         )
-        cls.mock_llm_server.start()
-        cls._python_mock_guard = mock.patch.object(
-            MockLLMServer,
-            "start",
-            side_effect=AssertionError(
-                "go 驱动模式下禁止启动 Python MockLLMServer（tests/mock_llm_server.py）"
-            ),
-        )
-        cls._python_mock_guard.start()
+        cls.go_mock_server.start()
 
     @classmethod
     def _stop_mock_llm(cls):
-        guard = getattr(cls, "_python_mock_guard", None)
-        if guard is not None:
-            with contextlib.suppress(Exception):
-                guard.stop()
-            cls._python_mock_guard = None
-        if cls.mock_llm_server is not None:
-            cls.mock_llm_server.stop()
-            cls.mock_llm_server = None
-
-    @classmethod
-    def set_mock_response(cls, response: dict, room: str | None = None) -> None:
-        """设置 Mock LLM Server 的响应，推入队列。
-
-        Args:
-            response: 响应内容，支持：
-                - 简化格式：{"tool_calls": [{"name": "xxx", "arguments": "..."}]}
-                - 简化格式：{"content": "..."}
-                - 完整格式：{"choices": [{"message": {...}}]}
-            room: 目标房间名。给定时推入该房间**专属队列**，只有判定属于该房间的
-                LLM 请求才会消费它（避免并行/多房间场景下响应被别的房间取走）；
-                省略时推入**全局队列**（分流前语义）。⚠️ 给定 `room` 同时开启**房间隔离**：
-                解析不出房间名的请求一律 500 `mock_room_unresolved`（不回落全局），
-                用完必须 `clear_mock_room(room)` 反注册。
-        """
-        url = f"http://{MOCK_LLM_HOST}:{cls.mock_llm_server.port}/set_response"
-        payload: dict = {"response": response}
-        if room:
-            payload["room"] = room
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with _no_proxy_urlopen(req, timeout=2) as resp:
-            if resp.status != 200:
-                raise RuntimeError(f"设置 Mock LLM 响应失败: {resp.status}")
-
-    @classmethod
-    def get_mock_response(cls, room: str | None = None) -> dict | None:
-        """从 Mock LLM Server 响应队列获取下一个响应。
-
-        Args:
-            room: 目标房间名。给定时只从该房间专属队列取；省略时从全局队列取
-                （与分流前一致）。
-
-        Returns:
-            响应字典，队列为空时返回 None
-        """
-        url = f"http://{MOCK_LLM_HOST}:{cls.mock_llm_server.port}/get_response"
-        if room:
-            url = f"{url}?room={urllib.parse.quote(room)}"
-        req = urllib.request.Request(url, method="GET")
-        with _no_proxy_urlopen(req, timeout=2) as resp:
-            if resp.status != 200:
-                raise RuntimeError(f"获取 Mock LLM 响应失败: {resp.status}")
-            data = json.loads(resp.read().decode("utf-8"))
-            return data.get("response")
-
-    @classmethod
-    def get_mock_room_queues(cls) -> dict:
-        """读 Mock Server 的房间队列注册表（房间名 → 剩余条数）。"""
-        url = f"http://{MOCK_LLM_HOST}:{cls.mock_llm_server.port}/room_queues"
-        with _no_proxy_urlopen(urllib.request.Request(url, method="GET"), timeout=2) as resp:
-            return json.loads(resp.read().decode("utf-8"))["rooms"]
-
-    @classmethod
-    def clear_mock_room(cls, room: str) -> None:
-        """反注册该房间专属队列并清空（teardown 必调：注册表进程级，残留会污染后续用例）。"""
-        url = f"http://{MOCK_LLM_HOST}:{cls.mock_llm_server.port}/room_queues?room={urllib.parse.quote(room)}"
-        with _no_proxy_urlopen(urllib.request.Request(url, method="DELETE"), timeout=2) as resp:
-            if resp.status != 200:
-                raise RuntimeError(f"反注册 Mock 房间队列失败: {resp.status}")
+        if cls.go_mock_server is not None:
+            cls.go_mock_server.stop()
+            cls.go_mock_server = None
 
     @classmethod
     def _load_config(cls):
@@ -593,14 +447,10 @@ class ServiceTestCase:
                 mock_port = _get_mock_llm_port()
                 for provider in cfg.setting.llm_providers:
                     for protocol in ["openai", "anthropic"]:
-                        if cls.mock_llm_driver == "go":
-                            # Go mock 的 URL 由剧本 id 决定（/mock/{id}/v1/...）
-                            url = get_go_mock_url(cls.mock_llm_script_id, port=mock_port, protocol=protocol)
-                        elif protocol == "anthropic":
-                            url = get_mock_llm_anthropic_url(port=mock_port)
-                        else:
-                            url = get_mock_llm_api_url(port=mock_port)
-                        provider.urls[protocol] = url
+                        # Go mock 的 URL 由剧本 id 决定（/mock/{id}/v1/...）
+                        provider.urls[protocol] = get_go_mock_url(
+                            cls.mock_llm_script_id, port=mock_port, protocol=protocol
+                        )
             return cfg
 
         cls._config_patcher = mock.patch("util.configUtil.load", side_effect=patched_load)
@@ -660,11 +510,11 @@ class ServiceTestCase:
             env["TEAMAGENT_PRESET_DIR"] = cls._backend_config_dir
 
         if cls.requires_mock_llm:
+            # 后端子进程靠这两个成对的环境变量把 provider url 指向 go mock：
+            # `TEAMAGENT_MOCK_LLM_PORT` 定端口，`TEAMAGENT_MOCK_LLM_SCRIPT_ID` 定剧本
+            # （URL 形态 `/mock/{id}/v1/...`，由 `configUtil.core` 拼）。
             env["TEAMAGENT_MOCK_LLM_PORT"] = str(_get_mock_llm_port())
-            # go 驱动的剧本按 id 寻址（`/mock/{id}/v1/...`）：后端子进程必须知道用哪个剧本，
-            # 否则 `core.py` 只会拼出 python 驱动那条无前缀 URL。
-            if cls.mock_llm_driver == "go" and cls.mock_llm_script_id:
-                env["TEAMAGENT_MOCK_LLM_SCRIPT_ID"] = cls.mock_llm_script_id
+            env["TEAMAGENT_MOCK_LLM_SCRIPT_ID"] = cls.mock_llm_script_id
 
 
         cmd = [sys.executable, os.path.join(_SRC_DIR, "backend_main.py"), "--port", str(port)]

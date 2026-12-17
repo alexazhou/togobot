@@ -70,13 +70,15 @@
     - **性能高**: 无网络开销，不启动额外进程。
 
 ### 2.2 协议级模拟 (Out-of-Process Mocking)
-主要用于 **API 测试** 和 **后端子进程测试**。通过 `MockLLMServer` 实现。
+主要用于 **API 测试** 和 **后端子进程测试**。通过外部 Go 进程 `llm_mock_server` 实现
+（`tests/go_mock.py` 封装，二进制由 `TEAMAGENT_LLM_MOCK_BIN` 指定）。
 
-- **原理**: 启动一个独立的 Tornado 服务（默认端口 19876），模拟 OpenAI/Anthropic API 行为。
+- **原理**: 启动一个独立的 mock server（默认端口 19876 + worker offset），模拟 OpenAI/Anthropic API 行为；
+  响应由受版本控制的**声明式剧本 YAML** 表达（`tests/mock_scripts/scripts/api.yaml`）。
 - **优势**: 
     - **全链路验证**: 验证 `llmApiUtil` 客户端的 HTTP 配置、请求头、重试逻辑。
     - **真实交互**: 与后端子进程完全解耦，模拟最真实的外部依赖环境。
-    - **支持队列**: 通过 `SetResponseHandler` 动态推入预设的回复剧本。
+    - **声明式剧本**: 按请求内容/轮次命中 `outputs` 分支，可用 `wait: infinite` 造「一直不回」的卡住态。
 
 ---
 
@@ -87,12 +89,12 @@
 ### 3.1 外部依赖管理
 通过类属性声明式开启依赖：
 - `requires_backend = True`: 自动在 `setup_class` 启动后端子进程，并在 `teardown_class` 关闭。
-- `requires_mock_llm = True`: 自动启动/关闭 `MockLLMServer`。
+- `requires_mock_llm = True`: 自动启动/关闭 `llm_mock_server`（Go）子进程。
 
 ### 3.2 核心工具接口
 - `patch_infer(responses=None, handler=None)`: 上下文管理器，用于注入 Mock 推理结果。
 - `normalize_to_mock(data)`: 将简化的核心数据字典转换为 `MagicMock` 对象。
-- `set_mock_response(response)`: 向外部 `MockLLMServer` 发送预设响应。
+- 响应由剧本 YAML 声明（没有运行期「推队列」这类接口）。
 
 ---
 

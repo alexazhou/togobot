@@ -48,8 +48,8 @@ def isolated_room(request):
     """function 作用域的唯一房名（#446 go 驱动原型）。
 
     - 仍给唯一房名 + teardown 删房：用例自带房间，避免同 worker 内串房间。
-    - **已退役**：`clear_mock_room()` / `assert name not in get_mock_room_queues()`——
-      go 驱动没有「房间队列注册表」这个概念（见交付说明「判据退役清单」）。
+    - **已退役**：原 python mock 的「房间队列注册表」断言（清空 / 反注册）——
+      go 驱动没有这个概念（见交付说明「判据退役清单」）。
     """
     case = request.instance
     name = f"turn_status_{uuid.uuid4().hex[:8]}"
@@ -151,8 +151,8 @@ class TestWsController(_ApiServiceCase):
                 rooms = (await resp.json())["rooms"]
             room_id = next(r["gt_room"]["id"] for r in rooms if r["gt_room"]["name"] == "general")
 
-            # #446 原型：go 驱动的应答由剧本 YAML 决定（每轮都以 finish_action 收尾），
-            # 不再需要 `set_mock_response()` 预置队列。
+            # #446：go 驱动的应答由剧本 YAML 决定（每轮都以 finish_action 收尾），
+            # 测试代码不需要预置任何队列。
 
             async with session.ws_connect(ws_url) as ws:
                 async with session.post(
@@ -214,8 +214,8 @@ class TestWsController(_ApiServiceCase):
                 room_id = next(r["gt_room"]["id"] for r in (await resp.json())["rooms"]
                                if r["gt_room"]["name"] == room_name)
 
-            # #446 原型：go 驱动下没有「按房间预置队列」，应答由剧本 YAML 声明（固定 general 房名）。
-            # 原 `set_mock_response(room=...)` 预置与 `room_queues` 登记断言已退役（见交付说明）。
+            # #446：go 驱动下没有「按房间预置队列」，应答由剧本 YAML 声明（固定 general 房名）。
+            # 原按房间预置 + 队列登记断言已退役（见交付说明）。
 
             async with session.ws_connect(ws_url) as ws:
                 async with session.post(

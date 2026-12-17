@@ -22,7 +22,7 @@ _TEAM = "v6test"
 _POSTED_TEXT = "#504：投一条，房间应收敛"
 _SECOND_TEXT = "#504：第二条，仍应收敛"
 
-# mock 桩（`tests/mock_llm_server.py`）默认回复的固定开头：`Mock LLM 在 <room> 的回复`
+# mock 回复的固定开头（剧本 api.yaml 的回复文案）：`Mock LLM 在 <room> 的回复`
 _MOCK_REPLY_PREFIX = "Mock LLM 在 "
 _ROOM = "alice_private"
 

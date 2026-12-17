@@ -1,12 +1,11 @@
-"""Go `llm_mock_server` 子进程驱动，供 `tests/real/` 场景测试使用。
+"""Go `llm_mock_server` 子进程驱动（#446 起是仓库唯一的 mock LLM 驱动）。
 
-与 `tests/mock_llm_server.py`（in-process Tornado）的区别：
-- 不起 Python mock，而是拉起 CI 产物 `mock-server serve --config <生成的 server.yaml>`；
-- 响应剧本由受版本控制的 YAML 声明式表达（`mock/scripts/*.yaml`），不再由测试代码
-  `set_mock_response()` 逐条推队列；round 由请求历史里的模型输出数定位；
+- 拉起 CI 产物 `mock-server serve --config <生成的 server.yaml>`（不本地构建）；
+- 响应剧本由受版本控制的 YAML 声明式表达（`mock_scripts/scripts/*.yaml`），
+  round 由请求历史里的模型输出数定位；
 - 起停日志、PID、端口归属（监听 socket 的 owner 进程）都打到 logger，且端口归属会被
   **断言**：若 19876+offset 的监听进程不是本次拉起的 Go 进程，直接报错，避免
-  「以为换了驱动、实际还是 Python mock 在应答」这类假绿。
+  「以为换了驱动、实际是别的进程在应答」这类假绿。
 
 二进制来源：**GitHub Actions 产物**（不在本地/容器内编译）。Linux 产物名
 `mock-server-linux-amd64`，用 `gh run download <run_id> -R alexazhou/llm_mock_server

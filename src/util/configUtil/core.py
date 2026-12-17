@@ -160,12 +160,18 @@ def _load_setting(config_dir: str) -> SettingConfig:
     migrate_setting(cfg)
 
     # 测试环境下支持通过环境变量强制指定 Mock LLM 端口，解决并发测试时的端口冲突。
-    # go 驱动（`llm_mock_server`）的剧本按 id 寻址（`/mock/{script_id}/v1/...`），
-    # 由 `TEAMAGENT_MOCK_LLM_SCRIPT_ID` 声明；未声明即 python 驱动的老形态（无前缀）。
+    # go mock（`llm_mock_server`）按剧本 id 寻址：`/mock/{script_id}/v1/...`，由
+    # `TEAMAGENT_MOCK_LLM_SCRIPT_ID` 声明。**两个变量成对出现**：只给端口不给剧本 id 是
+    # 配置错误（原 python 进程内 mock 的无前缀形态已随 #446 删除），直接报错而不是静默拼错 URL。
     mock_port = os.environ.get("TEAMAGENT_MOCK_LLM_PORT")
-    mock_script = os.environ.get("TEAMAGENT_MOCK_LLM_SCRIPT_ID")
-    mock_prefix = f"/mock/{mock_script}" if mock_script else ""
     if mock_port and os.environ.get("TEAMAGENT_ENV") == "test":
+        mock_script = os.environ.get("TEAMAGENT_MOCK_LLM_SCRIPT_ID")
+        if not mock_script:
+            raise RuntimeError(
+                "TEAMAGENT_MOCK_LLM_PORT 已设置但缺 TEAMAGENT_MOCK_LLM_SCRIPT_ID："
+                "go mock 的 URL 按剧本 id 寻址（/mock/{id}/v1/...），无前缀形态已删除"
+            )
+        mock_prefix = f"/mock/{mock_script}"
         for p in cfg.get("llm_providers", []):
             p_type = str(p.get("type", "")).lower()
             if p_type == "anthropic":

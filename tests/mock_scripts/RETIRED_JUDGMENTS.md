@@ -364,3 +364,31 @@ Operator 2026-12-18 02:50 拍板走 A（**不删用例、不 skip/xfail**）：
 - 对照：`45515d3e`（改动前）在独立容器复跑同文件 **20 次全绿**。
 - 该用例投的内容是 `trigger room status event`，**不命中 `MOCK_STUCK` 分支**；未找到与本改动的机制联系。
   **样本不足以归因（1/49 vs 0/20），按观察项记录，留给验收判断。**
+
+### 4) 同轮追加（2026-12-18）：Operator 拍板 **② 删除 `tests/mock_llm_server.py` + 全仓引用清零**
+
+- 删 `tests/mock_llm_server.py`（进程内 Tornado mock）。
+- 删 `tests/unit/test_mock_llm_tool_call_ids.py`（4 条单测）：它 `from mock_llm_server import _default_*`
+  做的是 **python mock 自身工厂的白盒单测**，模块删后无主体；#504「`tool_call.id` 跨轮唯一」的保护
+  仍在 e2e `tests/api/test_room_controller/test.py::TestRoomWaitIdle::test_room_converges_to_idle_after_post`
+  （那条判据自述就是「mock 桩 `tool_call.id` 唯一性的用户可见判据」）。
+- `tests/base.py`：删 `mock_llm_driver` 与 python 分支、`MockLLMServer` 导入、`_start_mock_llm` 的 python 路径、
+  `set_mock_response` / `get_mock_response` / `get_mock_room_queues` / `clear_mock_room`、
+  `_python_mock_guard`、只为 python 路径用的 `_no_proxy_urlopen` / `_assert_port_ready` / `urllib` 导入；
+  属性 `mock_llm_server` 改名 `go_mock_server`；URL 一律走 `get_go_mock_url(...)`。
+- `src/util/configUtil/core.py`：`TEAMAGENT_MOCK_LLM_PORT` **保留**（go 也用它定端口），
+  但删掉「未设 script id 就拼无前缀 URL」的 python 老形态 —— 现在只给端口不给
+  `TEAMAGENT_MOCK_LLM_SCRIPT_ID` 直接抛 `RuntimeError`（两个变量必须成对）。
+- `docs/tech/07_test/execution_architecture.md` §2.2 改成 Go `llm_mock_server` 描述，`requires_mock_llm` 条目同步。
+- 各处注释里指向 `tests/mock_llm_server.py` 的引用改成「原 python mock（已删）」。
+- **保留**：本文件里提到那个模块 / 端点的段落是**历史账本**（记当时的事实），未改写。
+
+**删除后读数**（容器 ta446b，go 驱动，每文件独立 STORAGE_ROOT，跑前清孤儿）：
+
+- 15 个 `requires_mock_llm` 文件逐个单跑：**115 passed / 0 failed**（含合并带入的 2 个文件）；
+  其中**原 13 文件 = 93 passed / 0 failed**（删除前同口径 93 / 0）
+- 整仓全量 `./scripts/run_tests.sh` 两跑：**4 failed / 4639 passed / 12 skipped / 1 xfailed / 0 errors**（200.60s）
+  与 **5 failed / 4638 passed / 12 skipped / 1 xfailed / 5 errors**（250.62s）
+  —— 后一跑命中的是 #561 已记录的 chat_flow 已知 flaky（`test_scheduler_terminates_after_max_rounds` + 同批 5 个 teardown error，
+  基线 `ca947c45` run2 同一现象）；4 条固定红是既有环境依赖的 mcp stdio 4 条。
+- 与删除前对比：总数 4660 → **4656**（−4 = 删掉的 4 条 python mock 白盒单测），其余读数不劣化。

@@ -3,17 +3,17 @@
 ## 这是什么
 
 `tests/mock_scripts/scripts/api.yaml` 是 **api / integration 用例共用的 go 驱动剧本**
-（`mock_llm_driver = "go"`、`mock_llm_script_id = "api"`，由 `tests/base.py` 默认给出）。
-原先由 `tests/mock_llm_server.py`（进程内 Tornado + `set_mock_response()` 队列）提供的默认应答，
+（`mock_llm_script_id = "api"`，由 `tests/base.py` 默认给出；mock 驱动只剩 go 一种）。
+原先由进程内 python mock 提供的默认应答（该 mock 已随 #446 删除），
 改为由这份声明式 YAML 表达：
 
-| python mock 的行为 | 剧本里的对应表达 |
+| 原 python mock 的行为 | 剧本里的对应表达 |
 |---|---|
 | 有 Operator 消息 ⇒ `send_chat_msg` + `finish_action` | `outputs[0].when: request.body regex 'sender: (OPERATOR\|操作者)'` |
 | 只有初始化消息 ⇒ 只 `finish_action`（不污染房间历史） | `outputs` 的 fallback 项 |
 | 房间名从请求文本推断 | **固定 `general`**（go 只能枚举、不能抽子串，见交付说明的缺口 G4） |
 | 与请求历史无关的队列/默认应答 | **一条 `default: true` 兜底轮覆盖所有 `output_count`**（含 0 与任意大；诊断里 `matched_by=default`） |
-| 「卡住态」：请求进来**一直不回**（原先 `set_mock_response()` 预置 20 条 send-only） | `outputs[0]`（最前）的 `MOCK_STUCK` 分支：`steps: [{op: wait, duration: infinite}]` —— 只认**投递内容里的标记**，不是整个房间 |
+| 「卡住态」：请求进来**一直不回**（原先靠 python mock 预置 20 条 send-only） | `outputs[0]`（最前）的 `MOCK_STUCK` 分支：`steps: [{op: wait, duration: infinite}]` —— 只认**投递内容里的标记**，不是整个房间 |
 
 ## 已知脆点（原型自述，不掩盖）
 

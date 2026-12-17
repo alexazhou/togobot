@@ -11,10 +11,10 @@
 # （`test_room_convergence_504` 因此红）⇒ 上界是把判据压成限流，已废弃。
 #
 # 房间名：固定房名走固定分支；动态房名（turn_status_<8hex>）用 `input.capture` 抓回来回它自己房间（A1）。
-# 时序：每个 output 显式 `wait 50ms` 再发送——对齐 python mock 的 `MOCK_LLM_RESPONSE_DELAY_SEC = 0.05`。
+# 时序：每个 output 显式 `wait 50ms` 再发送——沿用原 python mock 的 50ms 应答延迟（那个 mock 已删）。
 #
 # 卡住态（#446 A 方案，2026-12-18）：最前面多了一条 `MOCK_STUCK` 分支 → `wait: infinite`（不响应），
-# 用来替代 python mock 的 `set_mock_response()` 预置队列；它排在所有分支之前（`when` 是 AND 且先匹配先用）。
+# 用来替代原 python mock 的「预置 20 条 send-only」队列；它排在所有分支之前（`when` 是 AND 且先匹配先用）。
 # 用它之后 test_room_controller 的 2 条 stuck 用例转绿，代价是该房间在本类运行内不再恢复（见分支上方注释）。
 version: 1
 id: api

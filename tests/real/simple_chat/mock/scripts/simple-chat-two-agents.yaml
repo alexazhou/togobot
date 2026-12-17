@@ -1,6 +1,6 @@
 version: 1
 id: simple-chat-two-agents
-# real/simple_chat 场景剧本（原 tests/mock_llm_server.py 的 4 条响应队列，顺序：
+# real/simple_chat 场景剧本（4 条响应的顺序：
 # Alice 发「你好 Bob！」→ Alice finish_action → Bob 发「你好 Alice！」→ Bob finish_action）。
 #
 # round 由「请求历史里已有的模型输出数」定位，不按服务端调用次数推进；Alice 与 Bob
