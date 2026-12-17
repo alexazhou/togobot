@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import { mount } from '@vue/test-utils';
+import i18n from '../../../i18n';
+import type { AgentTaskStatus } from '../../../types';
+import TaskStatusRing from '../TaskStatusRing.vue';
+
+/**
+ * #624：独立组件 `TaskStatusRing`（从 `MobileTaskRow.vue` 抽出来的手机端同款圆环）。
+ *
+ * 判据分三层：
+ * 1. **状态语义不丢** —— 8 个状态的读屏文案各自是自己的 `agent.taskStatus.*`
+ *    （`WAIT_REVIEW` / `REVIEWING` 共图形但不共文案）；
+ * 2. **图形随状态变** —— tone 类 + svg 形状数（不是「所有状态都同一个图标」）；
+ * 3. **进度是真的** —— 分段数 = 节点数、弧长 = 已完成占比，缺数据回退旧样式。
+ */
+const CIRC = 2 * Math.PI * 9.6;
+
+function mountRing(props: Record<string, unknown> = {}) {
+  return mount(TaskStatusRing, {
+    props: { status: 'IN_PROGRESS' as AgentTaskStatus, ...props },
+    global: { plugins: [i18n] },
+  });
+}
+
+const circles = (wrapper: ReturnType<typeof mountRing>) => wrapper.findAll('svg circle');
+const dashNumbers = (dash: string | undefined) => (dash ?? '').split(' ').map(Number);
+
+describe('#624 TaskStatusRing · 8 个状态', () => {
+  const CASES: Array<[AgentTaskStatus, string, string]> = [
+    ['IN_PROGRESS', 'running', '进行中'],
+    ['WAIT_REVIEW', 'review', '待验收'],
+    ['REVIEWING', 'review', '验收中'],
+    ['TODO', 'todo', '待开始'],
+    ['PENDING', 'todo', '等待依赖'],
+    ['ON_HOLD', 'paused', '暂停'],
+    ['DONE', 'done', '已完成'],
+    ['CANCELLED', 'cancelled', '已取消'],
+  ];
+
+  it('每个状态：tone 类唯一 + aria-label/title 是自己的状态文案（读屏与 hover 不丢）', () => {
+    for (const [status, tone, label] of CASES) {
+      const wrapper = mountRing({ status });
+      expect(wrapper.classes(), status).toContain('task-status-ring');
+      expect(wrapper.classes(), status).toContain(`task-status-ring--${tone}`);
+      expect(wrapper.attributes('role'), status).toBe('img');
+      expect(wrapper.attributes('aria-label'), status).toBe(label);
+      expect(wrapper.attributes('title'), status).toBe(label);
+    }
+  });
+
+  it('状态含义不是靠图形单独承载：共图形 ≠ 共文案（待验收 / 验收中 各自可辨）', () => {
+    const review = mountRing({ status: 'WAIT_REVIEW' });
+    const reviewing = mountRing({ status: 'REVIEWING' });
+    expect(review.classes()).toEqual(reviewing.classes());
+    expect(review.attributes('aria-label')).not.toBe(reviewing.attributes('aria-label'));
+  });
+
+  it('四种图形不同源：勾/叉/分段环/进度环的形状数不一样，不是「一把梭同一个图标」', () => {
+    // done：实心圆 + 勾（1 circle + 1 path）
+    expect(mountRing({ status: 'DONE' }).findAll('svg circle')).toHaveLength(1);
+    expect(mountRing({ status: 'DONE' }).findAll('svg path')).toHaveLength(1);
+    // cancelled：空心圆 + 叉
+    expect(mountRing({ status: 'CANCELLED' }).findAll('svg path')).toHaveLength(1);
+    // todo：只有分段圆环（1 circle，带 dasharray）
+    const todo = mountRing({ status: 'TODO' });
+    expect(circles(todo)).toHaveLength(1);
+    expect(circles(todo)[0].attributes('stroke-dasharray')).toBeTruthy();
+    // paused：空心圆 + 暂停条
+    expect(mountRing({ status: 'ON_HOLD' }).findAll('svg path')).toHaveLength(1);
+    // running：底环 + 进度弧（2 circle）
+    expect(circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 2 }) )).toHaveLength(2);
+    // review：整环（2 circle，但第二个不是 dash 弧 —— 不分段、不按进度）
+    const review = mountRing({ status: 'REVIEWING', stageTotal: 4, stageDone: 1 });
+    expect(circles(review)).toHaveLength(2);
+    expect(circles(review).map((c) => c.attributes('stroke-dasharray')).filter(Boolean)).toEqual([]);
+  });
+});
+
+describe('#624 TaskStatusRing · 进度（stage_total / stage_done）', () => {
+  it('未开始：段数 = 节点数', () => {
+    for (const total of [2, 3]) {
+      const wrapper = mountRing({ status: 'TODO', stageTotal: total, stageDone: 0 });
+      const [seg, gap] = dashNumbers(circles(wrapper)[0].attributes('stroke-dasharray'));
+      expect(gap, `节点数 ${total}`).toBeGreaterThan(0);
+      expect(Math.round(CIRC / (seg + gap)), `节点数 ${total}`).toBe(total);
+    }
+  });
+
+  it('未开始：拿不到节点数 / 段数超上限 ⇒ 回退旧虚线圆', () => {
+    expect(circles(mountRing({ status: 'TODO' }))[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
+    expect(circles(mountRing({ status: 'TODO', stageTotal: 0 }))[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
+    expect(circles(mountRing({ status: 'TODO', stageTotal: 12 }))[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
+  });
+
+  it('进行中：弧长 = 已完成 / 总数；0% 只留底环', () => {
+    expect(circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 0 }))).toHaveLength(1);
+
+    const half = circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 2 }));
+    expect(half).toHaveLength(2);
+    expect(dashNumbers(half[1].attributes('stroke-dasharray'))[0] / CIRC).toBeCloseTo(0.5, 2);
+  });
+
+  it('进行中：拿不到阶段数 ⇒ 回退旧的 70% 弧', () => {
+    const wrapper = mountRing({ status: 'IN_PROGRESS' });
+    expect(circles(wrapper)[1].attributes('stroke-dasharray')).toBe('42.2 18.1');
+  });
+});
+
+describe('#624 TaskStatusRing · 尺寸与文案覆盖', () => {
+  it('size 走内联宽高（手机 20 / PC 16），类里不再写死像素', () => {
+    const big = mountRing({ size: 20 });
+    expect(big.attributes('style')).toContain('width: 20px');
+    expect(big.attributes('style')).toContain('height: 20px');
+
+    const small = mountRing({ size: 16 });
+    expect(small.attributes('style')).toContain('width: 16px');
+    expect(small.attributes('style')).toContain('height: 16px');
+  });
+
+  it('label 可覆盖（调用方已有文案时不必再翻一次）', () => {
+    const wrapper = mountRing({ status: 'DONE', label: '已完成（自定文案）' });
+    expect(wrapper.attributes('aria-label')).toBe('已完成（自定文案）');
+    expect(wrapper.attributes('title')).toBe('已完成（自定文案）');
+  });
+});

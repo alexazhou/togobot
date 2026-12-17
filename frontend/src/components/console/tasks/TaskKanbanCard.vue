@@ -4,7 +4,11 @@
  *
  * 视觉语言整体沿用 `AgentTaskCard.vue` 的 token 与徽标配色（step3 §3.3「复用说明」），
  * 只按看板列宽重排：标题 2 行截断 + 右上优先级、元信息行（#id / 处理人 / 验收人）、
- * 细分状态徽标、父子角标（主任务 `子任务 2/3`，子任务 `父 #120`）。
+ * 父子角标（主任务 `子任务 2/3`，子任务 `父 #120`）。
+ *
+ * 状态徽标（#624）：原来是文字标签，现改成**手机端同款圆形状态进度环**（`TaskStatusRing`，
+ * 一个独立组件，两端共用）。状态文字不丢：仍在该环的 `aria-label`/`title` 上
+ * （`agent.taskStatus.<status>`），读屏与 hover 拿到的还是原来的状态名。
  *
  * 拖拽：`draggable` 只写 `dataTransfer`，**不在这里发请求**——落点（T6 侧边栏）
  * 负责 emit，容器组件负责调 API（分层：卡片只做展示 + 交互表达）。
@@ -14,6 +18,7 @@ import { useI18n } from 'vue-i18n';
 import { getAgentAvatarUrl } from '../../../avatar';
 import type { AgentTask } from '../../../types';
 import type { ChildProgress } from '../../../utils/taskBoard';
+import TaskStatusRing from '../../ui/TaskStatusRing.vue';
 
 const props = withDefaults(defineProps<{
   task: AgentTask;
@@ -121,9 +126,13 @@ function handleDragStart(event: DragEvent): void {
         </span>
       </div>
       <div class="task-kanban-card__badges">
-        <span class="task-kanban-card__status" :data-status="task.status">
-          {{ t('agent.taskStatus.' + task.status) }}
-        </span>
+        <TaskStatusRing
+          :status="task.status"
+          :stage-total="task.stage_total"
+          :stage-done="task.stage_done"
+          :size="16"
+          data-testid="card-status-ring"
+        />
         <span class="task-kanban-card__priority" :data-priority="task.priority">
           {{ t(`taskBoard.priority.${task.priority}`) }}
         </span>
@@ -311,46 +320,6 @@ function handleDragStart(event: DragEvent): void {
   font-size: 0.67rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-.task-kanban-card__status {
-  display: inline-flex;
-  align-items: center;
-  min-height: 16px;
-  padding: 0 6px;
-  border: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
-  border-radius: 5px;
-  background: var(--surface-pill);
-  color: var(--text-secondary);
-  font-size: 0.64rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.task-kanban-card__status[data-status='IN_PROGRESS'] {
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--panel-border) 70%);
-  color: var(--accent);
-}
-
-.task-kanban-card__status[data-status='ON_HOLD'] {
-  border-color: color-mix(in srgb, var(--warn) 32%, var(--panel-border) 68%);
-  color: var(--warn);
-}
-
-.task-kanban-card__status[data-status='WAIT_REVIEW'],
-.task-kanban-card__status[data-status='REVIEWING'] {
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--panel-border) 78%);
-  color: var(--text-strong);
-}
-
-.task-kanban-card__status[data-status='DONE'] {
-  border-color: color-mix(in srgb, var(--good) 26%, var(--panel-border) 74%);
-  color: var(--good);
-}
-
-.task-kanban-card__status[data-status='CANCELLED'] {
-  border-color: color-mix(in srgb, var(--text-secondary) 20%, var(--panel-border) 80%);
-  color: var(--text-secondary);
 }
 
 .task-kanban-card__relation {
