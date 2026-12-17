@@ -34,6 +34,9 @@ function createTask(overrides: Partial<AgentTask> & Pick<AgentTask, 'id'>): Agen
     current_owner_id: overrides.current_owner_id ?? null,
     created_at: overrides.created_at ?? null,
     updated_at: overrides.updated_at ?? null,
+    // #624：状态环的进度数据（列表接口的只读派生字段，可缺省）
+    stage_total: overrides.stage_total,
+    stage_done: overrides.stage_done,
   };
 }
 
@@ -61,7 +64,7 @@ function mountCard(task: AgentTask, options: {
 }
 
 describe('TaskKanbanCard（#558 T7 卡片）', () => {
-  it('渲染标题、#编号、当前处理人显示名与头像、优先级短标签与细分状态徽标', () => {
+  it('渲染标题、#编号、当前处理人显示名与头像、优先级短标签与状态环', () => {
     const wrapper = mountCard(createTask({
       id: 560, title: '任务视图改造', priority: 'HIGH', status: 'IN_PROGRESS',
     }));
@@ -71,7 +74,13 @@ describe('TaskKanbanCard（#558 T7 卡片）', () => {
     expect(wrapper.find('[data-testid="card-handler"]').text()).toBe('小美');
     expect(wrapper.find('[data-testid="card-handler-avatar"]').attributes('src')).toBe('/avatars/007.png');
     expect(text).toContain('高');
-    expect(text).toContain('进行中');
+    // #624：文字状态徽标 → 手机端同款圆环，状态含义改由 aria-label/title 承载
+    const ring = wrapper.find('[data-testid="card-status-ring"]');
+    expect(ring.exists()).toBe(true);
+    expect(ring.attributes('aria-label')).toBe('进行中');
+    expect(ring.attributes('title')).toBe('进行中');
+    expect(ring.classes()).toContain('task-status-ring--running');
+    expect(text).not.toContain('进行中');
   });
 
   it('只显示当前处理人：有 current_owner_id 时显示当前持棒人并切对应头像，否则回退到 assignee_id', () => {
@@ -323,5 +332,58 @@ describe('TaskKanbanToolbar（#558 T7 工具栏）', () => {
     const wrapper = mountToolbar();
     await wrapper.find('[data-testid="task-kanban-show-cancelled"]').setValue(true);
     expect(wrapper.emitted('update:showCancelled')?.[0]).toEqual([true]);
+  });
+});
+
+// #624：PC 卡片的文字状态徽标 → 手机端同款圆形状态进度环（`TaskStatusRing`）。
+describe('#624 卡片状态环（取代文字标签）', () => {
+  const CIRC = 2 * Math.PI * 9.6;
+  const ringCircles = (wrapper: ReturnType<typeof mountCard>) => (
+    wrapper.findAll('[data-testid="card-status-ring"] svg circle')
+  );
+  const dashNumbers = (dash: string | undefined) => (dash ?? '').split(' ').map(Number);
+
+  it('8 个状态：每个都画出环，读屏/悬停文案就是原来的状态文字（含义不丢）', () => {
+    const cases: Array<[AgentTask['status'], string, string]> = [
+      ['TODO', 'todo', '待开始'],
+      ['PENDING', 'todo', '等待依赖'],
+      ['IN_PROGRESS', 'running', '进行中'],
+      ['WAIT_REVIEW', 'review', '待验收'],
+      ['REVIEWING', 'review', '验收中'],
+      ['ON_HOLD', 'paused', '暂停'],
+      ['DONE', 'done', '已完成'],
+      ['CANCELLED', 'cancelled', '已取消'],
+    ];
+    for (const [status, tone, label] of cases) {
+      const wrapper = mountCard(createTask({ id: 1, status }));
+      const ring = wrapper.find('[data-testid="card-status-ring"]');
+      expect(ring.exists(), status).toBe(true);
+      expect(ring.classes(), status).toContain(`task-status-ring--${tone}`);
+      expect(ring.attributes('role'), status).toBe('img');
+      expect(ring.attributes('aria-label'), status).toBe(label);
+      expect(ring.attributes('title'), status).toBe(label);
+      // 原来的文字徽标确实不在了（不是「圆环 + 文字」两个都留）
+      expect(wrapper.text(), status).not.toContain(label);
+    }
+  });
+
+  it('进行中：弧长 = 已完成阶段 / 总阶段（卡片也吃 stage_total / stage_done）', () => {
+    const half = mountCard(createTask({ id: 2, status: 'IN_PROGRESS', stage_total: 4, stage_done: 2 }));
+    const circles = ringCircles(half);
+    expect(circles).toHaveLength(2);
+    expect(dashNumbers(circles[1].attributes('stroke-dasharray'))[0] / CIRC).toBeCloseTo(0.5, 2);
+
+    const zero = mountCard(createTask({ id: 3, status: 'IN_PROGRESS', stage_total: 4, stage_done: 0 }));
+    expect(ringCircles(zero)).toHaveLength(1);
+  });
+
+  it('待开始：段数 = 节点数；拿不到节点数则回退旧虚线圆（不画空环）', () => {
+    const three = mountCard(createTask({ id: 4, status: 'TODO', stage_total: 3, stage_done: 0 }));
+    const [seg, gap] = dashNumbers(ringCircles(three)[0].attributes('stroke-dasharray'));
+    expect(gap).toBeGreaterThan(0);
+    expect(Math.round(CIRC / (seg + gap))).toBe(3);
+
+    const legacy = mountCard(createTask({ id: 5, status: 'TODO' }));
+    expect(ringCircles(legacy)[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
   });
 });

@@ -83,16 +83,16 @@ describe('mobile 任务行 · 状态指示（#508）', () => {
     ];
     for (const [status, tone, label] of cases) {
       const wrapper = mountRow(task({ id: 1, status }));
-      const indicator = wrapper.find('.mx-task-row__indicator');
+      const indicator = wrapper.find('.task-status-ring');
       expect(indicator.exists(), status).toBe(true);
-      expect(indicator.classes(), status).toContain(`mx-task-row__indicator--${tone}`);
+      expect(indicator.classes(), status).toContain(`task-status-ring--${tone}`);
       // 共用图形不等于状态被抹平：读屏文案仍是该状态自己的文案
       expect(indicator.attributes('aria-label'), status).toBe(label);
     }
   });
 
   it('状态指示不是纯装饰：没有 title/aria 的空 span 不算过（这里两者都必须有）', () => {
-    const indicator = mountRow(task({ id: 3, status: 'DONE' })).find('.mx-task-row__indicator');
+    const indicator = mountRow(task({ id: 3, status: 'DONE' })).find('.task-status-ring');
     expect(indicator.attributes('role')).toBe('img');
     expect(indicator.attributes('aria-label')).toBeTruthy();
     expect(indicator.attributes('title')).toBeTruthy();
@@ -104,7 +104,7 @@ describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、�
   const CIRC = 2 * Math.PI * 9.6;
   const dashNumbers = (dash: string | undefined) => (dash ?? '').split(' ').map(Number);
   const indicatorCircles = (wrapper: ReturnType<typeof mountRow>) => (
-    wrapper.findAll('.mx-task-row__indicator svg circle')
+    wrapper.findAll('.task-status-ring svg circle')
   );
 
   it('未开始：段数 = 节点数（2 个节点 2 段、3 个节点 3 段）', () => {

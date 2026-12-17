@@ -88,31 +88,12 @@ export function taskFilterCounts(tasks: AgentTask[]): Record<TaskFilter, number>
 /**
  * 行末状态指示的语义档（#508）。
  *
- * 图形与颜色**都由状态决定**，与 `agent.taskStatus.*` 一一对应，没有「装饰性颜色」。
- * 8 个状态 → 6 个 tone：`WAIT_REVIEW`/`REVIEWING` 共用「验收」图形、`TODO`/`PENDING` 共用
- * 「待开始」图形，但两者的读屏文案仍取各自真实状态（`aria-label` 不做合并），
- * 所以「同一图形」不等于「状态被抹平」。
+ * #624：判定与图形数据已搬到共享组件侧（`components/ui/taskStatusRing.ts`）——
+ * 手机端任务行与 PC 看板卡片现在画**同一个环**，定义只能有一份，否则会出现
+ * 「同一任务手机 3 段、PC 4 段」。这里保留**同一入口**再导出，老调用方与老用例不受影响。
  */
-export type TaskStatusTone = 'running' | 'review' | 'todo' | 'paused' | 'done' | 'cancelled';
-
-export function taskStatusTone(status: AgentTaskStatus): TaskStatusTone {
-  switch (status) {
-    case 'DONE':
-      return 'done';
-    case 'CANCELLED':
-      return 'cancelled';
-    case 'IN_PROGRESS':
-      return 'running';
-    case 'WAIT_REVIEW':
-    case 'REVIEWING':
-      return 'review';
-    case 'ON_HOLD':
-      return 'paused';
-    default:
-      // TODO / PENDING：都还没开始，共用「待开始」虚线圆（两者文案不同，见图示 aria-label）
-      return 'todo';
-  }
-}
+export { taskStatusTone } from '../../../components/ui/taskStatusRing';
+export type { TaskStatusTone } from '../../../components/ui/taskStatusRing';
 
 /** 一次拉取的条数上限（后端 `limit` 夹在 [1, 1000]）。 */
 export const FETCH_LIMIT = 1000;
