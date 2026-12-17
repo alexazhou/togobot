@@ -100,39 +100,64 @@ const ITEM_RULES = styleRulesOf('src/components/agent/AgentActivityItem.vue');
 const declarationsOf = (selector: string): string => ITEM_RULES.get(selector) ?? '';
 
 /**
- * #614 折叠态「不占整行」这件事是纯 CSS 行为（happy-dom 没有布局），
- * 所以这里按本仓惯例断言「规则确实写成了那样」，真实像素由浏览器实测取证。
+ * #614/#620「箭头控件不占行」是纯 CSS 命中（happy-dom 没有布局引擎），
+ * 所以按本仓惯例断言「规则确实写成了那样」；真实像素由浏览器实测取证。
+ *
+ * #620 的现场：展开态原来是「块级 + `margin-left: auto`」右对齐，于是正文下面
+ * 单独多出一整行、一行里只有箭头。现在折叠态 / 展开态都绝对定位贴正文块右下角。
  */
-describe('#614 折叠控件落位（静态样式口径）', () => {
-  it('视觉 28px 图标按钮，展开态靠 margin-left: auto 右对齐', () => {
+describe('#614 #620 折叠控件落位（静态样式口径）', () => {
+  it('折叠态/展开态都是绝对定位贴正文块右下角：不吃行高', () => {
+    const base = declarationsOf(':deep(.agent-activity-item__chat-reply-toggle)');
+    expect(base).toContain('position: absolute');
+    expect(base).toContain('right: 2px');
+    expect(base).toContain('bottom: 0');
+    // 反向对照：展开态不许再回到「块级 + margin-left: auto」那种独占一行的排布
+    expect(base).not.toContain('margin-left');
+  });
+
+  it('正文块右侧留出箭头窄栏：正文不排到箭头底下（不压字）', () => {
+    const gutter = (declarations: string): number => {
+      const matched = declarations.match(/padding-right:\s*(\d+)px/);
+      return matched ? Number(matched[1]) : 0;
+    };
+    // 手机端按钮 32px（见 MobileAgentActivityPanel 的覆盖）：窄栏至少要放得下它
+    for (const selector of [
+      ':deep(.agent-activity-item__chat-reply)',
+      '.agent-activity-item__reasoning',
+    ]) {
+      expect(gutter(declarationsOf(selector)), `${selector} 没给箭头留窄栏`).toBeGreaterThanOrEqual(32);
+    }
+    // 箭头自己的 right 偏移必须小于窄栏宽度，否则会压到正文
+    const right = Number(
+      declarationsOf(':deep(.agent-activity-item__chat-reply-toggle)').match(/right:\s*(\d+)px/)?.[1] ?? '-1',
+    );
+    expect(right).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThan(32);
+  });
+
+  it('视觉 28px 图标按钮 + 卡片底色圆底（压在正文末行上不糊字）', () => {
     const base = declarationsOf(':deep(.agent-activity-item__chat-reply-toggle)');
     expect(base).toContain('width: 28px');
     expect(base).toContain('height: 28px');
-    expect(base).toContain('margin-left: auto');
     expect(base).toContain('color: var(--accent)');
+    expect(base).toContain('background: var(--surface-activity-item)');
+    expect(base).toContain('border-radius: 50%');
   });
 
-  it('折叠态：控件绝对定位叠在正文右下角（两处折叠同一形态）', () => {
-    for (const selector of [
-      ':deep(.agent-activity-item__chat-reply--collapsed .agent-activity-item__chat-reply-toggle)',
-      '.agent-activity-item__reasoning-wrap--collapsed .agent-activity-item__reasoning-toggle',
-    ]) {
-      const body = declarationsOf(selector);
-      expect(body, `${selector} 未绝对定位（折叠态会继续占一整行）`).toContain('position: absolute');
-      expect(body).toContain('right: 0');
-      expect(body).toContain('bottom: 0');
-      expect(body).toContain('margin-left: 0');
-    }
+  it('两个承载块都是定位块（chat-reply 基础规则 + reasoning-wrap）', () => {
+    expect(declarationsOf(':deep(.agent-activity-item__chat-reply)')).toContain('position: relative');
+    expect(declarationsOf('.agent-activity-item__reasoning-wrap')).toContain('position: relative');
+    // 定位块已上提到基础规则：折叠态规则里不该再单独声明（否则展开态会丢定位）
+    expect(declarationsOf(':deep(.agent-activity-item__chat-reply--collapsed)'))
+      .not.toContain('position: relative');
   });
 
-  it('思考正文块是定位块（否则折叠态箭头会定位到别处）', () => {
-    const wrap = declarationsOf('.agent-activity-item__reasoning-wrap');
-    expect(wrap).toContain('position: relative');
-    // 正文块与控件在同一层，正文块自己不再单独 flex 撑满
+  it('思考正文块与控件同层，正文自己不再撑满', () => {
     expect(declarationsOf('.agent-activity-item__reasoning')).toContain('min-width: 0');
   });
 
-  it('折叠态内容占用：省下来的那行还给正文（10em / 四行），旧的 7.5em 已消失', () => {
+  it('折叠态内容占用：#614 的 10em / 四行保持不变', () => {
     const collapsed = declarationsOf(':deep(.agent-activity-item__chat-reply--collapsed)');
     expect(collapsed).toContain('max-height: 10em');
     expect(collapsed).not.toContain('7.5em');
