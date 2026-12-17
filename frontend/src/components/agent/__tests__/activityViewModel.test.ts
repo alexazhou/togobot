@@ -694,22 +694,13 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
     });
 
     expect(v.toolResult.split('\n')).toEqual([
-      '任务 #617：webfetch 支持 application/json',
-      '状态：进行中 · 优先级：高 · 阶段：2/2',
-      '处理人：#37 · 验收人：#38 · 创建人：#6 · 当前持棒：二部测试（#38）',
-      '创建时间：2026-12-18 01:16:00 · 更新时间：2026-12-18 01:20:00',
-      '所属目录：未归类 · 父任务：— · 依赖任务：#615、#621 · 房间：#70',
-      '任务步骤：1) 执行·小马哥（已通过） → 2) 验收·二部测试（进行中）',
-      `任务说明（${description.length} 字符）：`,
-      '## 来源',
+      '**任务 #617（进行中）**：webfetch 支持 application/json',
+      '依赖任务：#615、#621',
+      '**任务步骤**：小马哥（已通过） → 二部测试（进行中）',
       '',
-      '「2和3都修复下」',
-      '- ② 第一条',
       '最后备注：已交付，等验收',
     ]);
-    // 正文是**原样接着**贴在提示行后面的（不是缩进块、不是重新排版）
-    expect(v.toolResult).toContain(`任务说明（${description.length} 字符）：\n${description}`);
-    // 任务说明是「原样多行」：不转义成字面 \n（#622 的老毛病）
+    expect(v.toolResult).not.toContain('## 来源');
     expect(v.toolResult).not.toContain('\\n');
     expect(v.toolResultDedicated).toBe(true);
   });
@@ -737,23 +728,17 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
     });
     const lines = v.toolResult.split('\n');
 
-    expect(lines).toContain('任务说明：暂无任务说明。');
-    expect(lines).toContain('任务步骤：节点链缺失');
-    expect(lines).toContain('事件时间线（共 12 条）：');
-    expect(lines).toContain(`  #3781 COMMENT · #29 · 2026-12-18 01:16:00 · ${'x'.repeat(80)}…`);
+    expect(lines).toContain('**任务步骤**：节点链缺失');
+    expect(lines).toContain('#### 事件时间线（共 12 条）');
+    expect(lines).toContain(`- **#3781 COMMENT · #29 · 2026-12-18 01:16:00** · ${'x'.repeat(80)}…`);
     expect(v.toolResult).not.toContain('最后备注');
   });
 
   it('get_task_detail：缺字段一律写 —（「没返回」和「是 0」能分辨），不静默省行', () => {
     const v = dedicatedView('get_task_detail', { success: true, task: { id: 1, title: '只有标题' } });
 
-    expect(v.toolResult.split('\n').slice(0, 6)).toEqual([
-      '任务 #1：只有标题',
-      `状态：${DASH} · 优先级：${DASH} · 阶段：${DASH}`,
-      `处理人：${DASH} · 验收人：${DASH} · 创建人：${DASH} · 当前持棒：${DASH}`,
-      `创建时间：${DASH} · 更新时间：${DASH}`,
-      `所属目录：未归类 · 父任务：${DASH} · 依赖任务：${DASH} · 房间：${DASH}`,
-      '任务说明：暂无任务说明。',
+    expect(v.toolResult.split('\n')).toEqual([
+      '**任务 #1**：只有标题',
     ]);
   });
 
@@ -932,6 +917,7 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
         actor_name: '小明',
         created_at: '2026-12-18 01:16:00.000000',
         task_id: 622,
+        task_title: '活动卡片 JSON 结果',
         from_status: 'IN_PROGRESS',
         to_status: 'WAIT_REVIEW',
         from_stage: 0,
@@ -941,15 +927,11 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
     });
 
     expect(v.toolResult.split('\n')).toEqual([
-      '事件 #3781（COMMENT）',
-      '操作者：小明（#29） · 时间：2026-12-18 01:16:00 · 所属任务：#622',
-      '状态流转：进行中 → 待验收',
-      '阶段流转：0 → 1',
-      `内容（${content.length} 字符）：`,
-      '第一行',
-      '第二行',
+      '**所属任务**：#622 活动卡片 JSON 结果',
+      '**操作者**：小明',
+      '**状态流转**：进行中 → 待验收',
     ]);
-    expect(v.toolResult).toContain(`内容（${content.length} 字符）：\n${content}`);
+    expect(v.toolResult).not.toContain('第一行');
   });
 
   it('get_time：返回的 message 原样上屏（成功/未知时区都只有一句 message）', () => {
@@ -994,7 +976,7 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
 
   it('专用排版同样吃 2000 字符预算：截断提示带全量长度，且仍标 dedicated', () => {
     const longDesc = Array.from({ length: 200 }, (_, i) => `- 第 ${i} 条：${'x'.repeat(40)}`).join('\n');
-    const v = dedicatedView('get_task_detail', { success: true, task: { id: 617, title: '长说明', description: longDesc } });
+    const v = dedicatedView('get_role_template', { success: true, role_template: { id: 617, name: '长提示词', soul: longDesc } });
 
     expect(v.toolResult.length).toBeLessThan(2_100);
     expect(v.toolResult).toContain('…（已截断，共');
@@ -1033,5 +1015,87 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
 
     expect(v.toolResult).toBe('已结束本轮行动。');
     expect(v.toolResultDedicated).toBe(false);
+  });
+
+  it('start_chat 失败时仍保留「发起聊天」行内标题，不因 error_message 吞掉标题', () => {
+    const v = view({
+      activity_type: 'tool_call',
+      status: 'failed',
+      detail: 'start_chat',
+      error_message: '未找到成员: 小明',
+      metadata: {
+        tool_name: 'start_chat',
+        tool_arguments: { agent_name: '小明' },
+      },
+    });
+
+    expect(v.inlineTitle).toBe(true);
+    expect(v.title).toBe('agent.activityType.startChat');
+    expect(v.startChatTarget).toContain('小明');
+    expect(v.showErrorMessage).toBe(true);
+  });
+
+  it('update_task：只展示任务、状态流转与备注，不再铺原始字段', () => {
+    const v = dedicatedView('update_task', {
+      success: true,
+      action: 'commented',
+      message: '已追加评论（任务状态未变更）',
+      comment: {
+        id: 3785,
+        content: '命名澄清：控制台房间列表和房间列表是同一份',
+        from_status: null,
+        to_status: null,
+      },
+      task: {
+        id: 623,
+        title: '控制房间房间名：前端统一取所属 agent 的 display_name',
+        status: 'IN_PROGRESS',
+        description: '很长的任务说明不该铺出来',
+      },
+    });
+
+    expect(v.toolResultDedicated).toBe(true);
+    expect(v.toolResult).toBe([
+      '**状态**：进行中',
+      '备注：命名澄清：控制台房间列表和房间列表是同一份',
+    ].join('\n'));
+    expect(v.toolResult).not.toContain('comment.action_type');
+    expect(v.toolResult).not.toContain('很长的任务说明');
+  });
+
+  it('update_task 流转态：显示「旧状态 → 新状态」', () => {
+    const v = dedicatedView('update_task', {
+      success: true,
+      event: {
+        from_status: 'IN_PROGRESS',
+        to_status: 'WAIT_REVIEW',
+        content: '已提交验收',
+      },
+      task: {
+        id: 623,
+        title: '控制房间房间名',
+        status: 'WAIT_REVIEW',
+      },
+    });
+
+    expect(v.toolResult).toBe([
+      '**状态**：进行中 → 待验收',
+      '备注：已提交验收',
+    ].join('\n'));
+  });
+
+  it('update_task 历史记录仅带 message 流转文案时也能解析「旧状态 → 新状态」', () => {
+    const v = dedicatedView('update_task', {
+      success: true,
+      action: 'advanced',
+      message: '任务已完成（末节点交棒）：REVIEWING → DONE',
+      task: {
+        id: 624,
+        title: 'PC 任务列表',
+        status: 'DONE',
+      },
+    });
+
+    expect(v.toolResult).toBe('**状态**：验收中 → 已完成');
   });
 });

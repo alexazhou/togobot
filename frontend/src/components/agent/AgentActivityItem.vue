@@ -95,10 +95,6 @@ const toolResultCollapsible = computed(() => {
   if (view.executeBashResult || !view.expandedToolResult) {
     return false;
   }
-  // #622：查询类工具的专用排版**不给展开按钮**（也不受 5 行裁切，见 `--dedicated`）。
-  if (view.toolResultDedicated) {
-    return false;
-  }
   return isToolResultCollapsible(view.toolResult);
 });
 </script>
@@ -249,19 +245,25 @@ const toolResultCollapsible = computed(() => {
       :stdout="activityView.stdout"
       :stderr="activityView.stderr"
     />
-    <ActivityToolResult
+    <div
       v-else-if="activityView.expandedToolResult || activityView.image"
-      :content="activityView.toolResult"
-      :image="activityView.image"
-      :expanded="!toolResultCollapsed"
-      :dedicated="activityView.toolResultDedicated"
-    />
-    <button
-      v-if="toolResultCollapsible"
-      type="button"
-      class="agent-activity-item__tool-result-toggle"
-      @click="toolResultCollapsed = !toolResultCollapsed"
-    >{{ toolResultCollapsed ? t('common.expand') : t('common.collapse') }}</button>
+      class="agent-activity-item__tool-result-wrap"
+    >
+      <ActivityToolResult
+        :content="activityView.toolResult"
+        :image="activityView.image"
+        :expanded="!toolResultCollapsed"
+        :dedicated="activityView.toolResultDedicated && !toolResultCollapsible"
+        :markdown="activityView.toolResultDedicated"
+        :collapsible="toolResultCollapsible"
+      />
+      <ActivityCollapseToggle
+        v-if="toolResultCollapsible"
+        class="agent-activity-item__tool-result-toggle"
+        :collapsed="toolResultCollapsed"
+        @toggle="toolResultCollapsed = !toolResultCollapsed"
+      />
+    </div>
     <ActivityReceivedMessages
       v-if="activityView.showReceivedMessages"
       :messages="activityView.receivedMessages"
@@ -762,23 +764,37 @@ const toolResultCollapsible = computed(() => {
   -webkit-line-clamp: unset;
 }
 
-/* 「展开 / 收起」按钮：版式与思考内容的展开按钮同族（正文左缩进 22px、
-   accent 色、无边框），类名独立——不复用 `.chat-reply-toggle`，
-   免得活动项的「逐 selector 命中计数」判据被这条新增按钮带偏。 */
-.agent-activity-item__tool-result-toggle {
-  background: none;
-  border: none;
-  color: var(--accent);
-  font-size: 0.72rem;
-  cursor: pointer;
-  padding: 0 0 0 22px;
-  line-height: 1.4;
-  justify-self: start;
-  text-align: left;
+:deep(.agent-activity-item__tool-result--markdown) {
+  display: block;
+  -webkit-line-clamp: unset;
+  white-space: normal;
+  word-break: break-word;
 }
 
-.agent-activity-item__tool-result-toggle:hover {
-  text-decoration: underline;
+:deep(.agent-activity-item__tool-result--markdown.agent-activity-item__tool-result--collapsed) {
+  max-height: 10em;
+  overflow: hidden;
+  position: relative;
+}
+
+:deep(.agent-activity-item__tool-result--markdown.agent-activity-item__tool-result--collapsed)::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 2.5em;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--panel-bg) 94%, var(--surface-soft) 6%));
+  pointer-events: none;
+}
+
+/* 工具结果块与折叠箭头同处一个定位块，样式与思考卡片一致（右下角图标按钮，不另起一行）。 */
+.agent-activity-item__tool-result-wrap {
+  position: relative;
+}
+
+:deep(.agent-activity-item__tool-result) {
+  padding-right: 36px;
 }
 
 :deep(.agent-activity-item__tool-result--code) {
@@ -902,9 +918,10 @@ const toolResultCollapsible = computed(() => {
    既不另起一行，也不会压住末行文字。
    定位块由承载它的正文块提供：`.chat-reply` 与 `.reasoning-wrap` 都是 `position: relative`。
    视觉 28px（手机端由面板 CSS 放到 32px 并把命中区撑到 44px）。 */
-:deep(.agent-activity-item__chat-reply-toggle) {
+:deep(.agent-activity-item__chat-reply-toggle),
+:deep(.agent-activity-item__tool-result-toggle) {
   position: absolute;
-  /* 落在正文块右侧 36px 窄栏里（见 .chat-reply / .reasoning 的 padding-right） */
+  /* 落在正文块右侧 36px 窄栏里（见 .chat-reply / .reasoning / .tool-result 的 padding-right） */
   right: 2px;
   bottom: 0;
   display: flex;
@@ -924,7 +941,9 @@ const toolResultCollapsible = computed(() => {
 }
 
 :deep(.agent-activity-item__chat-reply-toggle:hover),
-:deep(.agent-activity-item__chat-reply-toggle:focus-visible) {
+:deep(.agent-activity-item__chat-reply-toggle:focus-visible),
+:deep(.agent-activity-item__tool-result-toggle:hover),
+:deep(.agent-activity-item__tool-result-toggle:focus-visible) {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 

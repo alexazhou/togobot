@@ -29,6 +29,8 @@ export const DEDICATED_TOOL_RESULT_TOOLS = [
   'get_task_event',
   'get_time',
   'list_tasks',
+  'update_task',
+  'create_task',
 ] as const;
 
 const DEDICATED_TOOL_SET: ReadonlySet<string> = new Set<string>(DEDICATED_TOOL_RESULT_TOOLS);
@@ -187,47 +189,28 @@ function formatGetTaskDetail(t: Translate, payload: Rec): string | null {
   }
   const lines: string[] = [];
 
+  const taskId = typeof task.id === 'number' ? task.id : dash(task.id);
+  const statusLabel = task.status !== undefined && task.status !== null && String(task.status).trim() !== ''
+    ? `（${taskStatusText(t, task.status)}）`
+    : '';
   lines.push(t('agent.toolResultTaskHead', {
-    id: typeof task.id === 'number' ? task.id : dash(task.id),
+    id: `${taskId}${statusLabel}`,
     title: dash(task.title),
   }));
 
   const stages = list(task.stages).map((item) => rec(item));
-  const stageTotal = stages.length;
-  const stageIndex = typeof task.current_stage === 'number' ? task.current_stage + 1 : null;
-  lines.push(dot(
-    kv(t('agent.activityStatusLabel'), taskStatusText(t, task.status)),
-    kv(t('agent.taskPriorityLabel'), taskPriorityText(t, task.priority)),
-    stageTotal > 0 && stageIndex !== null
-      ? kv(t('agent.toolResultStage'), `${stageIndex}/${stageTotal}`)
-      : kv(t('agent.toolResultStage'), DASH),
-  ));
 
-  lines.push(dot(
-    kv(t('agent.taskAssigneeLabel'), idText(task.assignee_id)),
-    kv(t('agent.taskReviewerLabel'), idText(task.reviewer_id)),
-    kv(t('agent.taskCreatorLabel'), idText(task.creator_id)),
-    kv(t('agent.toolResultCurrentOwner'), task.current_owner_name
-      ? `${oneLine(task.current_owner_name)}（${idText(task.current_owner_id)}）`
-      : idText(task.current_owner_id)),
-  ));
-
-  lines.push(dot(
-    kv(t('agent.taskCreatedAtLabel'), timeText(task.created_at)),
-    kv(t('agent.toolResultUpdatedAt'), timeText(task.updated_at)),
-  ));
-
-  const folder = typeof task.folder_id === 'number'
-    ? idText(task.folder_id)
-    : t('agent.toolResultUnfiled');
-  lines.push(dot(
-    kv(t('agent.toolResultFolder'), folder),
-    kv(t('agent.toolResultParentTask'), idText(task.parent_id)),
-    kv(t('agent.taskDependsOnLabel'), list(task.depends_on).length === 0
-      ? DASH
-      : list(task.depends_on).map((item) => idText(item)).join('、')),
-    kv(t('agent.taskRoomLabel'), idText(task.room_id)),
-  ));
+  const relationParts: string[] = [];
+  if (typeof task.parent_id === 'number') {
+    relationParts.push(kv(t('agent.toolResultParentTask'), idText(task.parent_id)));
+  }
+  const deps = list(task.depends_on);
+  if (deps.length > 0) {
+    relationParts.push(kv(t('agent.taskDependsOnLabel'), deps.map((item) => idText(item)).join('、')));
+  }
+  if (relationParts.length > 0) {
+    lines.push(dot(...relationParts));
+  }
 
   const blockReason = oneLine(task.current_block_reason);
   if (blockReason !== '') {
@@ -235,36 +218,29 @@ function formatGetTaskDetail(t: Translate, payload: Rec): string | null {
   }
 
   if (stages.length > 0) {
-    const steps = stages.map((stage, index) => {
+    const steps = stages.map((stage) => {
       const owner = oneLine(stage.owner_name);
       const who = owner !== '' ? owner : idText(stage.owner_id);
-      return `${index + 1}) ${stageTypeText(t, stage.node_type)}·${who}（${stageStatusText(t, stage.stage_status)}）`;
+      return `${who}（${stageStatusText(t, stage.stage_status)}）`;
     });
-    lines.push(kv(t('agent.taskWorkflowLabel'), steps.join(' → ')));
+    lines.push(kv(`**${t('agent.taskWorkflowLabel')}**`, steps.join(' → ')));
   } else if (task.stages_missing === true) {
-    lines.push(kv(t('agent.taskWorkflowLabel'), t('agent.toolResultStagesMissing')));
-  }
-
-  const description = text(task.description);
-  if (description !== '') {
-    // 多行正文：真实换行直接展示，不转义、不折叠（Operator 要的就是这个）。
-    lines.push(`${t('agent.taskDescriptionLabel')}（${charsHint(t, description)}）：`);
-    lines.push(description);
-  } else {
-    lines.push(kv(t('agent.taskDescriptionLabel'), t('agent.noTaskDescription')));
+    lines.push(kv(`**${t('agent.taskWorkflowLabel')}**`, t('agent.toolResultStagesMissing')));
   }
 
   const events = list(task.events).map((item) => rec(item));
   const eventsTotal = typeof task.events_total === 'number' ? task.events_total : events.length;
   if (events.length > 0) {
-    lines.push(`${t('agent.taskEventsLabel')}（${t('agent.taskEventsTotal', { count: eventsTotal })}）：`);
+    lines.push('');
+    lines.push(`#### ${t('agent.taskEventsLabel')}（${t('agent.taskEventsTotal', { count: eventsTotal })}）`);
     for (const event of events) {
       const action = oneLine(event.action_type) || DASH;
-      lines.push(`  ${idText(event.id)} ${action} · ${idText(event.actor_id)} · ${timeText(event.created_at)} · ${clip(event.content, 80)}`);
+      lines.push(`- **${idText(event.id)} ${action} · ${idText(event.actor_id)} · ${timeText(event.created_at)}** · ${clip(event.content, 80)}`);
     }
   } else {
     const lastNote = oneLine(task.last_note);
     if (lastNote !== '') {
+      lines.push('');
       lines.push(kv(t('agent.toolResultLastNote'), clip(lastNote, 120)));
     }
   }
@@ -497,27 +473,20 @@ function formatGetTaskEvent(t: Translate, payload: Rec): string | null {
   if (Object.keys(event).length === 0) {
     return null;
   }
-  const action = oneLine(event.action_type) || DASH;
+  const actor = oneLine(event.actor_name) || idText(event.actor_id);
+  const taskTitle = oneLine(event.task_title);
+  const taskLabel = taskTitle !== '' ? `${idText(event.task_id)} ${taskTitle}` : idText(event.task_id);
   const lines: string[] = [
-    t('agent.toolResultEventHead', { id: dash(event.id), action }),
+    kv(`**${t('agent.toolResultTask')}**`, taskLabel),
+    kv(`**${t('agent.toolResultActor')}**`, actor),
   ];
-  const actor = oneLine(event.actor_name);
-  lines.push(dot(
-    kv(t('agent.toolResultActor'), actor !== '' ? `${actor}（${idText(event.actor_id)}）` : idText(event.actor_id)),
-    kv(t('agent.activityTimeLabel'), timeText(event.created_at)),
-    kv(t('agent.toolResultTask'), idText(event.task_id)),
-  ));
+
   const fromStatus = oneLine(event.from_status);
   const toStatus = oneLine(event.to_status);
   if (fromStatus !== '' || toStatus !== '') {
-    lines.push(kv(t('agent.toolResultStatusFlow'), `${taskStatusText(t, fromStatus)} → ${taskStatusText(t, toStatus)}`));
+    lines.push(kv(`**${t('agent.toolResultStatusFlow')}**`, `${taskStatusText(t, fromStatus)} → ${taskStatusText(t, toStatus)}`));
   }
-  if (event.from_stage !== null && event.from_stage !== undefined) {
-    lines.push(kv(t('agent.toolResultStageFlow'), `${dash(event.from_stage)} → ${dash(event.to_stage)}`));
-  }
-  const content = text(event.content);
-  lines.push(`${t('agent.toolResultContent')}（${charsHint(t, content)}）：`);
-  lines.push(content === '' ? DASH : content);
+
   return lines.join('\n');
 }
 
@@ -548,6 +517,49 @@ function formatListTasks(t: Translate, payload: Rec): string | null {
   if (payload.scope_degraded === true && scopeDegraded !== '') {
     lines.push(clip(scopeDegraded, 120));
   }
+  return lines.join('\n');
+}
+
+function formatTaskMutation(t: Translate, payload: Rec): string | null {
+  const task = rec(payload.task);
+  const comment = rec(payload.comment);
+  const event = rec(payload.event);
+
+  let fromStatus = event.from_status ?? comment.from_status ?? payload.old_status;
+  let toStatus = event.to_status ?? comment.to_status ?? payload.status ?? task.status;
+  if ((fromStatus === undefined || fromStatus === null) && typeof payload.message === 'string') {
+    const match = /\b([A-Z_]{2,})\s*→\s*([A-Z_]{2,})\b/.exec(payload.message);
+    if (match) {
+      fromStatus = match[1];
+      if (toStatus === undefined || toStatus === null || String(toStatus).trim() === '') {
+        toStatus = match[2];
+      }
+    }
+  }
+  const hasFrom = fromStatus !== undefined && fromStatus !== null && String(fromStatus).trim() !== '';
+  const hasTo = toStatus !== undefined && toStatus !== null && String(toStatus).trim() !== '';
+
+  let statusText = '';
+  if (hasFrom && hasTo && String(fromStatus) !== String(toStatus)) {
+    statusText = `${taskStatusText(t, fromStatus)} → ${taskStatusText(t, toStatus)}`;
+  } else if (hasTo) {
+    statusText = taskStatusText(t, toStatus);
+  }
+
+  const lines: string[] = [];
+  if (statusText !== '') {
+    lines.push(kv(`**${t('agent.activityStatusLabel')}**`, statusText));
+  } else if (oneLine(payload.message) !== '') {
+    lines.push(oneLine(payload.message));
+  } else {
+    return null;
+  }
+
+  const note = oneLine(comment.content) || oneLine(event.content) || oneLine(payload.note);
+  if (note !== '') {
+    lines.push(kv(t('agent.toolResultNoteLabel'), clip(note, 200)));
+  }
+
   return lines.join('\n');
 }
 
@@ -591,6 +603,9 @@ export function formatDedicatedToolResult(
       return formatGetTaskEvent(t, payload);
     case 'list_tasks':
       return formatListTasks(t, payload);
+    case 'update_task':
+    case 'create_task':
+      return formatTaskMutation(t, payload);
     default:
       return null;
   }

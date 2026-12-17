@@ -71,11 +71,13 @@ describe('#615 工具结果块默认折叠 → 可展开', () => {
 
     const toggle = wrapper.find('.agent-activity-item__tool-result-toggle');
     expect(toggle.exists()).toBe(true);
-    expect(toggle.text()).toBe('展开');
+    expect(toggle.attributes('aria-label')).toBe('展开');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
 
     await toggle.trigger('click');
     expect(block().classes()).toContain('agent-activity-item__tool-result--expanded');
-    expect(wrapper.find('.agent-activity-item__tool-result-toggle').text()).toBe('收起');
+    expect(wrapper.find('.agent-activity-item__tool-result-toggle').attributes('aria-label')).toBe('收起');
+    expect(wrapper.find('.agent-activity-item__tool-result-toggle').attributes('aria-expanded')).toBe('true');
 
     await wrapper.find('.agent-activity-item__tool-result-toggle').trigger('click');
     expect(block().classes()).not.toContain('agent-activity-item__tool-result--expanded');
@@ -149,7 +151,7 @@ describe('#622 专用排版：不裁切、不给展开按钮', () => {
     },
   };
 
-  it('get_task_detail：结果整段直出（无 toggle、带 --dedicated），任务是中文可读排版', async () => {
+  it('get_task_detail：去掉任务详情正文，仅展示精简头部与中文工具名「查询任务信息」', async () => {
     const wrapper = mountItem(activity({
       metadata: { tool_name: 'get_task_detail', tool_result: TASK_DETAIL },
     }));
@@ -157,15 +159,9 @@ describe('#622 专用排版：不裁切、不给展开按钮', () => {
 
     const block = wrapper.find('.agent-activity-item__tool-result');
     expect(block.exists()).toBe(true);
-    expect(block.classes()).toContain('agent-activity-item__tool-result--dedicated');
-    // 不给「展开/收起」：专用排版已经把该露的都露了（Operator 明确不要这层）
-    expect(wrapper.find('.agent-activity-item__tool-result-toggle').exists()).toBe(false);
-    // 中文排版 + 任务说明原样分段（行数远超 5 行也不裁）
-    expect(block.text()).toContain('任务 #617：webfetch 支持 application/json');
-    expect(block.text()).toContain('状态：已完成 · 优先级：高');
-    expect(block.text()).toContain('任务说明');
-    expect(block.text()).toContain('## 交付');
-    expect(block.text().split('\n').length).toBeGreaterThan(5);
+    expect(wrapper.text()).toContain('查询任务信息');
+    expect(block.text()).toContain('任务 #617（已完成）：webfetch 支持 application/json');
+    expect(block.text()).not.toContain('## 交付');
   });
 
   it('对照：同一份夹具换成不走专用排版的工具名，仍然给展开按钮（判据能红）', async () => {

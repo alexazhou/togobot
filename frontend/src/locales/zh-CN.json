@@ -243,7 +243,9 @@
       "list_containers": "查看容器",
       "exit_to_host": "退出容器",
       "get_time": "获取时间",
-      "get_room_info": "查询房间"
+      "get_room_info": "查询房间",
+      "get_task_detail": "查询任务信息",
+      "get_task_event": "查询任务事件"
     },
     "tokenEstimate": "估算 {count}",
     "tokenCompactRange": "tokens {before} → {after}",
@@ -299,7 +301,7 @@
     "parseFailed": "解析失败",
     "toolResultTooDeep": "…（层级过深，已省略）",
     "toolResultCircular": "…（循环引用）",
-    "toolResultTaskHead": "任务 #{id}：{title}",
+    "toolResultTaskHead": "**任务 #{id}**：{title}",
     "toolResultStage": "阶段",
     "toolResultCurrentOwner": "当前持棒",
     "toolResultUpdatedAt": "更新时间",
@@ -308,6 +310,7 @@
     "toolResultUnfiled": "未归类",
     "toolResultStagesMissing": "节点链缺失",
     "toolResultLastNote": "最后备注",
+    "toolResultNoteLabel": "备注",
     "toolResultChars": "{count} 字符",
     "toolResultAgentsHead": "成员列表（共 {count} 人）",
     "toolResultDepartments": "部门",

@@ -1683,6 +1683,8 @@ async def _apply_task_action(
             "cancel": "cancelled",
         }[action],
         "task": model_to_dict(updated, recurse=False),
+        "old_status": old_status.value,
+        "status": new_status.value,
         "stages": _stages_payload(stages_after, names),
         "message": _action_message(action, old_status, new_status, plan, _holder_of(updated, stages_after)),
     }
@@ -2326,6 +2328,7 @@ async def get_task_event(team_id: int, event_id: int) -> dict:
 
     event_dict = _serialize_event(event, truncate_content=False)
     event_dict["actor_name"] = await _resolve_actor_name(event.actor_id)
+    event_dict["task_title"] = task.title
     return {"success": True, "event": event_dict}
 
 
