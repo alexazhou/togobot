@@ -112,11 +112,15 @@ export {
   backupDatabase,
   checkUpdate,
   updateSystemConfig,
+  getAuthConfig,
+  updateAuthConfig,
+  generateAuthToken,
 } from './system';
 
 export type {
   SystemStatus,
   UpdateCheckResult,
+  AuthConfig,
 } from './system';
 
 export {

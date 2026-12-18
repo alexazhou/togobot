@@ -76,3 +76,31 @@ export async function updateSystemConfig(payload: SystemConfigUpdatePayload): Pr
     body: JSON.stringify(payload),
   });
 }
+
+/**
+ * #636 访问认证（契约由后端 #635 定）：
+ * - `GET /system/auth.json` → `{enabled, token}`（当前落库值）
+ * - `POST /system/auth.json` `{enabled, token}` → 保存并立即生效；`enabled=true` 时 token 必须非空
+ * - `POST /system/auth/generate_token.json` → `{token}`（**只返回，不落库**，由用户点保存才生效）
+ */
+export interface AuthConfig {
+  enabled: boolean;
+  token: string;
+}
+
+export async function getAuthConfig(): Promise<AuthConfig> {
+  return requestJson<AuthConfig>('/system/auth.json');
+}
+
+export async function updateAuthConfig(payload: AuthConfig): Promise<AuthConfig> {
+  return requestJson<AuthConfig>('/system/auth.json', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function generateAuthToken(): Promise<{ token: string }> {
+  return requestJson<{ token: string }>('/system/auth/generate_token.json', {
+    method: 'POST',
+  });
+}

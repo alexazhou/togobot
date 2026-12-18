@@ -21,12 +21,18 @@ const checkUpdate = vi.fn();
 const backupDatabase = vi.fn();
 const getTeamPresetExport = vi.fn();
 const saveTextFile = vi.fn();
+// #636：高级面板新增「访问认证」区块（读 / 存 / 生成口令三个接口）
+const getAuthConfig = vi.fn();
+const updateAuthConfig = vi.fn();
+const generateAuthToken = vi.fn();
 
 const appVersion = ref('0.6.14');
 const autoCheckUpdate = ref(true);
 const hasUpdate = ref(false);
 const latestVersion = ref('');
 const releaseUrl = ref('');
+// #636：保存访问认证后要跟着改的状态（WS 握手依据）
+const authEnabled = ref(false);
 
 const teams = ref<TeamSummary[]>([]);
 
@@ -35,6 +41,9 @@ vi.mock('../../api', () => ({
   checkUpdate: (...args: unknown[]) => checkUpdate(...args),
   backupDatabase: (...args: unknown[]) => backupDatabase(...args),
   getTeamPresetExport: (...args: unknown[]) => getTeamPresetExport(...args),
+  getAuthConfig: (...args: unknown[]) => getAuthConfig(...args),
+  updateAuthConfig: (...args: unknown[]) => updateAuthConfig(...args),
+  generateAuthToken: (...args: unknown[]) => generateAuthToken(...args),
 }));
 
 vi.mock('../../appUiState', () => ({
@@ -43,6 +52,7 @@ vi.mock('../../appUiState', () => ({
   hasUpdate,
   latestVersion,
   releaseUrl,
+  authEnabled,
 }));
 
 vi.mock('../../teamStore', () => ({
@@ -104,6 +114,11 @@ beforeEach(() => {
   backupDatabase.mockResolvedValue({ backup_file_name: 'data-20261209.db' });
   getTeamPresetExport.mockResolvedValue({ name: 'Alpha', departments: [] });
   saveTextFile.mockResolvedValue('Alpha.json');
+  // #636：面板挂载时会拉一次访问认证配置
+  getAuthConfig.mockResolvedValue({ enabled: false, token: '' });
+  updateAuthConfig.mockImplementation(async (payload: { enabled: boolean; token: string }) => payload);
+  generateAuthToken.mockResolvedValue({ token: 'generated-token' });
+  authEnabled.value = false;
 });
 
 describe('#512 设置面板 · 高级', () => {
