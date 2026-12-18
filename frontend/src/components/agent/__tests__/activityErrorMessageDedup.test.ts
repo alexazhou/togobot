@@ -70,8 +70,11 @@ describe('#445 失败活动的错误消息去重', () => {
     // 错误以独立错误行呈现（不是把 message 从结果块里删掉了事）
     expect(wrapper.find('.agent-activity-item__error').text()).toBe(ERROR_TEXT);
     // 业务字段仍在工具结果块里
-    // #615：工具结果展平成「路径: 值」，不再 pretty JSON
-    expect(wrapper.find('.agent-activity-item__tool-result').text()).toContain('name: chrome_devtools');
+    // #632：`052beb83` 起工具结果回退为格式化 JSON（不再展平成「路径: 值」），
+    // 断言按当前 pretty JSON 输出写死：只剩业务数据 `name`（同源 message 已被剥掉）。
+    expect(wrapper.find('.agent-activity-item__tool-result').text()).toBe(
+      JSON.stringify({ name: 'chrome_devtools' }, null, 2),
+    );
   });
 
   it('只判同源：tool_result.message 与 error_message 不同文本时两段都要在（不误吞）', () => {
@@ -100,8 +103,10 @@ describe('#445 失败活动的错误消息去重', () => {
     const text = wrapper.text();
 
     expect(occurrences(text, '已列出 33 个工具')).toBe(1);
-    // #615：工具结果展平成「路径: 值」，不再 pretty JSON
-    expect(text).toContain('count: 33');
+    // #632：成功路径下 message 在前、业务数据以格式化 JSON 跟随（`count` 照旧显示）
+    expect(wrapper.find('.agent-activity-item__tool-result').text()).toBe(
+      `已列出 33 个工具\n${JSON.stringify({ count: 33 }, null, 2)}`,
+    );
     expect(wrapper.find('.agent-activity-item__error').exists()).toBe(false);
   });
 
@@ -140,7 +145,8 @@ describe('#445 失败活动的错误消息去重', () => {
     });
 
     expect(view.toolResult).not.toContain(ERROR_TEXT);
-    expect(view.toolResult).toContain('name: chrome_devtools');
+    // #632：按当前 pretty JSON 输出断言 view-model 只留业务数据
+    expect(view.toolResult).toBe(JSON.stringify({ name: 'chrome_devtools' }, null, 2));
     expect(view.showErrorMessage).toBe(true);
   });
 });
