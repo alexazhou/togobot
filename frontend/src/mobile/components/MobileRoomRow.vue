@@ -250,11 +250,35 @@ function onTouchMove(event: TouchEvent): void {
   }
 }
 
-function onTouchEnd(): void {
+function onTouchEnd(event: TouchEvent): void {
   clearLongPressTimer();
   touchStartPoint = null;
   if (suppressClick.value) {
+    /**
+     * 二部测试验收打回的缺陷（真实触摸管线才复现，合成的 `dispatchEvent(new Event('touchstart'))`
+     * 测不出来）：长按满 500ms 时手指**还按着**就 emit 了 longpress ⇒ 弹层的全屏蒙版当场挂上、
+     * 把落点盖住；松手后浏览器会为这次触摸序列补发一套兼容鼠标事件（mousedown / mouseup / click），
+     * 它们按「此刻」的命中目标派发 ⇒ 落在 `.mx-sheet__scrim` 上 ⇒ 蒙版的 `@click` 立刻把弹层关掉，
+     * 「不显示该聊天」根本点不到。
+     *
+     * 这里取消 `touchend` 的默认行为（所以本监听**不能是 `.passive`**）：取消 touchend 的浏览器
+     * 不再为该触摸序列合成兼容鼠标事件，蒙版收不到那次 click。行自身的 `suppressClick`
+     * 继续留着当第二道——万一某个引擎仍补发了 click 且落在行上，照样被 `handleClick` 吞掉。
+     */
+    event.preventDefault();
     // 长按已触发：这次松手补发的 click 要被吞掉，但兜底在 400ms 后把标记放掉。
+    clearSuppressResetTimer();
+    suppressResetTimer = setTimeout(() => {
+      suppressResetTimer = null;
+      suppressClick.value = false;
+    }, SUPPRESS_CLICK_RESET_MS);
+  }
+}
+
+function onTouchCancel(): void {
+  clearLongPressTimer();
+  touchStartPoint = null;
+  if (suppressClick.value) {
     clearSuppressResetTimer();
     suppressResetTimer = setTimeout(() => {
       suppressResetTimer = null;
@@ -314,8 +338,8 @@ function avatarUrl(agent: AgentInfo): string {
     @click="handleClick"
     @touchstart.passive="onTouchStart"
     @touchmove.passive="onTouchMove"
-    @touchend.passive="onTouchEnd"
-    @touchcancel.passive="onTouchEnd"
+    @touchend="onTouchEnd"
+    @touchcancel.passive="onTouchCancel"
     @contextmenu.prevent="onContextMenu"
   >
     <span class="mx-row__avatar">

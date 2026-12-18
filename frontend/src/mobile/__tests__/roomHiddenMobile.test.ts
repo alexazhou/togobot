@@ -122,7 +122,7 @@ function mountPage() {
 
 /** 按住一行满 500ms（假时钟推 600ms 再回真时钟，避免 flushPromises 卡在假 setTimeout 上）。 */
 async function longPress(element: Pick<DOMWrapper<Element>, 'trigger'>): Promise<void> {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   await element.trigger('touchstart', { touches: [{ clientX: 40, clientY: 40 }] });
   vi.advanceTimersByTime(600);
   vi.useRealTimers();
@@ -154,7 +154,7 @@ describe('#634 手机行长按手势', () => {
 
   it('按住途中手指滑动（位移 > 10px）→ 取消长按，不抛 longpress', async () => {
     const wrapper = mountRow(makeRoom({ room_id: 42 }), []);
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await wrapper.trigger('touchstart', { touches: [{ clientX: 40, clientY: 40 }] });
     await wrapper.trigger('touchmove', { touches: [{ clientX: 40, clientY: 70 }] });
     vi.advanceTimersByTime(600);
@@ -187,6 +187,41 @@ describe('#634 手机行长按手势', () => {
     await wrapper.trigger('contextmenu');
     await wrapper.trigger('contextmenu');
     expect(wrapper.emitted('longpress')).toHaveLength(1);
+  });
+
+  /**
+   * 二部测试验收打回的缺陷（真实触摸管线才复现）：长按满 500ms 时手指还按着就 emit 了 longpress
+   * ⇒ 弹层全屏蒙版当场挂上；松手后浏览器为这次触摸补发 mousedown/mouseup/click，按「此刻」的
+   * 命中目标落在蒙版上，把刚打开的弹层关掉。修法是在长按触发后的 `touchend` 上
+   * `preventDefault()`（取消兼容鼠标事件的合成），所以 `touchend` 监听不能是 `.passive`。
+   */
+  it('长按触发后的 touchend 被 preventDefault（从源头取消松手补发的兼容鼠标事件）', async () => {
+    const wrapper = mountRow(makeRoom({ room_id: 48 }), []);
+    let preventedAtObserver: boolean | null = null;
+    // 观察者挂在组件监听器之后：读到的就是组件调用 preventDefault 后的默认行为状态。
+    wrapper.element.addEventListener('touchend', (event: Event) => {
+      preventedAtObserver = event.defaultPrevented;
+    });
+
+    await longPress(wrapper);
+
+    expect(wrapper.emitted('longpress')).toHaveLength(1);
+    expect(preventedAtObserver).toBe(true);
+  });
+
+  it('普通点按（未触发长按）的 touchend 不取消默认行为，不误伤正常点击', async () => {
+    const wrapper = mountRow(makeRoom({ room_id: 49 }), []);
+    let preventedAtObserver: boolean | null = null;
+    wrapper.element.addEventListener('touchend', (event: Event) => {
+      preventedAtObserver = event.defaultPrevented;
+    });
+
+    await wrapper.trigger('touchstart', { touches: [{ clientX: 30, clientY: 30 }] });
+    await wrapper.trigger('touchend');
+
+    expect(preventedAtObserver).toBe(false);
+    await wrapper.trigger('click');
+    expect(wrapper.emitted('open')).toHaveLength(1);
   });
 });
 
@@ -232,6 +267,58 @@ describe('#634 手机列表页：长按菜单 + 隐藏', () => {
     expect(mockedHide).toHaveBeenCalledWith(TEAM_ID, 61, true);
     expect(getTeamRooms(TEAM_ID).find((room) => room.room_id === 61)!.hidden).toBe(true);
     expect(wrapper.text()).not.toContain('可见房');
+    expect(wrapper.find('.mx-sheet').exists()).toBe(false);
+  });
+
+  /**
+   * 二部测试验收的阻塞缺陷（真实触摸管线，Chrome CDP + iOS 同样会补发 click）：
+   * 长按满 500ms 弹层就挂上了（全屏蒙版盖住落点），**松手瞬间**引擎为这次触摸补发的 click 落在
+   * `mx-sheet__scrim` 上 ⇒ 蒙版 `@click` 立刻 emit('close') 把弹层关掉 ⇒ 「不显示该聊天」点不到。
+   *
+   * 这里直接把那条事件序列抄下来（合成 TouchEvent 不会自己补 click，所以手工补一次落在蒙版上的
+   * 幽灵 click），判「弹层不被关 + 动作按钮仍可点、hide 真的被调」。
+   */
+  it('缺陷回归：长按松手后落在蒙版上的幽灵 click 不关弹层，随后能点到「不显示该聊天」', async () => {
+    mockedHide.mockResolvedValue({ hidden: true, status: 'hidden' });
+    const { wrapper } = mountPage();
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await rowByText(wrapper, '可见房').trigger('touchstart', { touches: [{ clientX: 40, clientY: 40 }] });
+    vi.advanceTimersByTime(600);
+    await nextTick();
+    expect(wrapper.find('.mx-sheet').exists()).toBe(true);
+
+    await rowByText(wrapper, '可见房').trigger('touchend');
+    vi.useRealTimers();
+    await flushPromises();
+
+    // 松手瞬间补发的 click 落在全屏蒙版上 —— 弹层必须还在
+    await wrapper.get('.mx-sheet__scrim').trigger('click');
+    expect(wrapper.find('.mx-sheet').exists()).toBe(true);
+
+    await wrapper.get('[data-testid="mx-room-hide-action"]').trigger('click');
+    await flushPromises();
+
+    expect(mockedHide).toHaveBeenCalledWith(TEAM_ID, 61, true);
+    expect(wrapper.text()).not.toContain('可见房');
+    expect(wrapper.find('.mx-sheet').exists()).toBe(false);
+  });
+
+  it('幽灵点击窗过后，点蒙版照常关闭弹层（守卫不是「永久不关」）', async () => {
+    const { wrapper } = mountPage();
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await rowByText(wrapper, '可见房').trigger('touchstart', { touches: [{ clientX: 40, clientY: 40 }] });
+    vi.advanceTimersByTime(600);
+    await nextTick();
+    await rowByText(wrapper, '可见房').trigger('touchend');
+    // 再推 500ms > 400ms 的幽灵点击窗
+    vi.advanceTimersByTime(500);
+    vi.useRealTimers();
+    await flushPromises();
+    expect(wrapper.find('.mx-sheet').exists()).toBe(true);
+
+    await wrapper.get('.mx-sheet__scrim').trigger('click');
     expect(wrapper.find('.mx-sheet').exists()).toBe(false);
   });
 
