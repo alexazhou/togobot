@@ -188,4 +188,37 @@ describe('#622 专用排版：不裁切、不给展开按钮', () => {
     expect(block.classes()).not.toContain('agent-activity-item__tool-result--dedicated');
     expect(block.text()).toContain('"rows"');
   });
+
+  it('仅可折叠的 tool-result-wrap 才带 --collapsible 避让类，execute_bash 与短结果不带', async () => {
+    const bashWrapper = mountItem(activity({
+      detail: 'execute_bash',
+      metadata: {
+        tool_name: 'execute_bash',
+        command: 'ls -la',
+        tool_arguments: { command: 'ls -la', description: 'list' },
+        tool_result: { stdout: 'a.txt\n', exit_code: 0 },
+      },
+    }));
+    await flushPromises();
+    expect(bashWrapper.find('.agent-activity-item__tool-result-wrap--collapsible').exists()).toBe(false);
+    expect(bashWrapper.find('.agent-activity-item__tool-result--code').exists()).toBe(true);
+
+    const shortWrapper = mountItem(activity({
+      detail: 'console',
+      metadata: { tool_name: 'console', tool_result: 'line 1\nline 2' },
+    }));
+    await flushPromises();
+    expect(shortWrapper.find('.agent-activity-item__tool-result-wrap').classes()).not.toContain(
+      'agent-activity-item__tool-result-wrap--collapsible',
+    );
+
+    const longWrapper = mountItem(activity({
+      detail: 'console',
+      metadata: { tool_name: 'console', tool_result: 'a\nb\nc\nd\ne\nf' },
+    }));
+    await flushPromises();
+    expect(longWrapper.find('.agent-activity-item__tool-result-wrap').classes()).toContain(
+      'agent-activity-item__tool-result-wrap--collapsible',
+    );
+  });
 });

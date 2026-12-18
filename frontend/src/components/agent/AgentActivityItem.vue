@@ -248,6 +248,7 @@ const toolResultCollapsible = computed(() => {
     <div
       v-else-if="activityView.expandedToolResult || activityView.image"
       class="agent-activity-item__tool-result-wrap"
+      :class="{ 'agent-activity-item__tool-result-wrap--collapsible': toolResultCollapsible }"
     >
       <ActivityToolResult
         :content="activityView.toolResult"
@@ -788,12 +789,13 @@ const toolResultCollapsible = computed(() => {
   pointer-events: none;
 }
 
-/* 工具结果块与折叠箭头同处一个定位块，样式与思考卡片一致（右下角图标按钮，不另起一行）。 */
+/* 工具结果块与折叠箭头同处一个定位块，样式与思考卡片一致（右下角图标按钮，不另起一行）。
+   仅在存在折叠按钮（--collapsible）时才给右侧留出避让空间，避免 bash 命令/输出和短结果右边多出一条空白。 */
 .agent-activity-item__tool-result-wrap {
   position: relative;
 }
 
-:deep(.agent-activity-item__tool-result) {
+.agent-activity-item__tool-result-wrap--collapsible :deep(.agent-activity-item__tool-result) {
   padding-right: 36px;
 }
 
