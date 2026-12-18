@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { flushPromises, mount } from '@vue/test-utils';
+import { createI18n } from 'vue-i18n';
 import ChatWorkingIndicator from '../ChatWorkingIndicator.vue';
 import i18n from '../../../i18n';
+import zhCN from '../../../locales/zh-CN.json';
+import en from '../../../locales/en.json';
 import {
   applyRealtimeEvent,
   clearRuntimeStore,
@@ -256,7 +259,7 @@ describe('#628 推理态：保留上一条说明 + 思考标记（手机 bar / P
     expect(wrapper.find('.mx-working__text').text()).not.toContain('思考中...');
   });
 
-  it('bar：新一轮一上来就是推理 ⇒ 兜底「小马哥 处理中 · 思考中...」，不残留上一轮说明', async () => {
+  it('bar：新一轮一上来就是推理 ⇒ 兜底「小马哥 · 思考中...」（#631 起不再带「处理中」），不残留上一轮说明', async () => {
     pushActivity(received(1));
     pushActivity(bash(2, '上一轮的说明'));
     pushActivity(act({ id: 3, detail: 'finish_action', metadata: { tool_name: 'finish_action' } }));
@@ -267,7 +270,8 @@ describe('#628 推理态：保留上一条说明 + 思考标记（手机 bar / P
     pushActivity(infer(5));
     await flushPromises();
     const text = wrapper.find('.mx-working__text').text();
-    expect(text).toBe('小马哥 处理中 · 思考中...');
+    expect(text).toBe('小马哥 · 思考中...');
+    expect(text).not.toContain('处理中');
     expect(text).not.toContain('上一轮的说明');
   });
 
@@ -280,9 +284,124 @@ describe('#628 推理态：保留上一条说明 + 思考标记（手机 bar / P
     expect(wrapper.find('.working-indicator').attributes('title')).toBe('小马哥 · 追加值守记录 · 思考中...');
   });
 
-  it('无活动 / 无回合边界时推理：兜底文案是「{name} 处理中 · 思考中...」', () => {
+  it('无活动 / 无回合边界时推理：兜底文案是「{name} · 思考中...」', () => {
     pushActivity(infer(1));
     const wrapper = mountIndicator({ variant: 'bar' });
-    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 处理中 · 思考中...');
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 思考中...');
+  });
+});
+
+/**
+ * #631（Operator 23:35）：「这里显示思考中之后，就不用再显示处理中了」。
+ *
+ * 判据一句话：**文案里只要出现「思考中」标记，就不得再出现「处理中」**；
+ * 其余形态（有说明的推理、非推理兜底）逐字保持 #626/#628 现状。
+ */
+describe('#631 带「思考中」标记 ⇒ 文案不再出现「处理中」', () => {
+  const received = (id: number) => act({ id, activity_type: 'message_received', detail: '', metadata: {} });
+  const infer = (id: number) => act({ id, activity_type: 'llm_infer', detail: '', metadata: {} });
+  const reasoning = (id: number) => act({ id, activity_type: 'reasoning', detail: '先想想', metadata: {} });
+  const bash = (id: number, description: string) => act({
+    id,
+    activity_type: 'tool_call',
+    detail: 'execute_bash',
+    metadata: { tool_name: 'execute_bash', tool_arguments: { description } },
+  });
+
+  function mountWithLocale(locale: 'zh-CN' | 'en', props: Record<string, unknown> = {}) {
+    const localI18n = createI18n({
+      legacy: false,
+      locale,
+      fallbackLocale: 'zh-CN',
+      messages: { 'zh-CN': zhCN, en },
+    });
+    return mount(ChatWorkingIndicator, {
+      props: { agentId: AGENT_A, name: '小马哥', avatarUrl: '/avatars/001.png', ...props },
+      global: { plugins: [localI18n] },
+    });
+  }
+
+  it('截图那条（手机 bar）：无上一条说明 + 推理 ⇒「小马哥 · 思考中...」，不含「处理中」；aria/title 同步', () => {
+    pushActivity(received(1));
+    pushActivity(infer(2));
+    const wrapper = mountIndicator({ variant: 'bar' });
+    const text = wrapper.find('.mx-working__text').text();
+    expect(text).toBe('小马哥 · 思考中...');
+    expect(text).not.toContain('处理中');
+    expect(wrapper.find('.mx-working').attributes('aria-label')).toBe('小马哥 · 思考中...');
+    expect(wrapper.find('.mx-working').attributes('title')).toBe('小马哥 · 思考中...');
+  });
+
+  it('PC stream 同一组件同一文案（两端一致）', () => {
+    pushActivity(received(1));
+    pushActivity(reasoning(2));
+    const wrapper = mountIndicator({ variant: 'stream' });
+    expect(wrapper.find('.working-indicator-text').text()).toBe('小马哥 · 思考中...');
+    expect(wrapper.find('.working-indicator').attributes('title')).toBe('小马哥 · 思考中...');
+  });
+
+  it('有上一条说明的推理态保持 #628 现状：「小马哥 · 追加值守记录 · 思考中...」', () => {
+    pushActivity(received(1));
+    pushActivity(bash(2, '追加值守记录'));
+    pushActivity(infer(3));
+    const wrapper = mountIndicator({ variant: 'bar' });
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录 · 思考中...');
+  });
+
+  it('非推理的两种形态原样不动：「小马哥 处理中」/「小马哥 · 追加值守记录」', () => {
+    const bare = mountIndicator({ variant: 'bar' });
+    expect(bare.find('.mx-working__text').text()).toBe('小马哥 处理中');
+
+    pushActivity(received(1));
+    pushActivity(bash(2, '追加值守记录'));
+    const withActivity = mountIndicator({ variant: 'bar' });
+    expect(withActivity.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录');
+  });
+
+  it('不变量：一轮里每次状态变化后，「有思考中」与「有处理中」互斥', async () => {
+    const wrapper = mountIndicator({ variant: 'bar' });
+    const text = () => wrapper.find('.mx-working__text').text();
+    const steps = [
+      received(1),
+      bash(2, '追加值守记录'),
+      reasoning(3),
+      infer(4),
+      act({ id: 5, detail: 'finish_action', metadata: { tool_name: 'finish_action' } }),
+      received(6),
+      infer(7),
+      bash(8, '跑一遍前端门禁'),
+    ];
+    let sawThinking = 0;
+    let sawProcessing = 0;
+    for (const step of steps) {
+      pushActivity(step);
+      await flushPromises();
+      const current = text();
+      const thinking = current.includes('思考中');
+      const processing = current.includes('处理中');
+      if (thinking) sawThinking += 1;
+      if (processing) sawProcessing += 1;
+      expect(thinking && processing, `「${current}」`).toBe(false);
+    }
+    // 判据能红：这一轮里确实两种都出现过（不是「一次都没出现」的假绿）
+    expect(sawThinking).toBeGreaterThan(0);
+    expect(sawProcessing).toBeGreaterThan(0);
+  });
+
+  it('英文 locale 一致：`小马哥 · Thinking...` / `小马哥 · 追加值守记录 · Thinking...` / `小马哥 processing`', async () => {
+    pushActivity(received(1));
+    pushActivity(infer(2));
+    const thinking = mountWithLocale('en', { variant: 'bar' });
+    expect(thinking.find('.mx-working__text').text()).toBe('小马哥 · Thinking...');
+    expect(thinking.find('.mx-working__text').text()).not.toContain('processing');
+
+    pushActivity(bash(3, '追加值守记录'));
+    pushActivity(infer(4));
+    await flushPromises();
+    expect(thinking.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录 · Thinking...');
+
+    clearRuntimeStore();
+    const fallback = mountWithLocale('en', { variant: 'bar' });
+    expect(fallback.find('.mx-working__text').text()).toBe('小马哥 processing');
   });
 });

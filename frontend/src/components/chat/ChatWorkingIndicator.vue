@@ -30,7 +30,12 @@ const { t } = useI18n();
  *
  * #628：推理（`llm_infer` / `reasoning`）占了大头，最新一条常常就是它 ⇒ 改为「保留上一条
  * 可读的非推理活动说明 + 追加思考标记」（`小马哥 · 追加值守记录 · 思考中...`）；本轮还没有
- * 可读说明时回退「{name} 处理中 · 思考中...」，不拿上一轮的说明凑。
+ * 可读说明时不拿上一轮的说明凑。
+ *
+ * #631（Operator 23:35）：「这里显示思考中之后，就不用再显示处理中了」—— 只要带思考标记就
+ * **不再出现「处理中」**：本轮无上一条说明时，把思考标记直接放进说明位，走与有说明时相同的
+ * `{name} · {activity}` 格式 ⇒ `小马哥 · 思考中...`（原来那版是 `小马哥 处理中 · 思考中...`）。
+ *「{name} 处理中」只留给「非推理、也没有可读说明」这一种情况。
  *
  * 数据走已有的按 agentId 的实时活动通道（`useAgentActivities` → runtimeStore 的
  * WS `agent_activity` 写入）——不新增接口、不改 WS 协议，新活动到达即随 computed 更新。
@@ -40,12 +45,19 @@ const activities = useAgentActivities(() => props.agentId);
 const indicatorActivity = computed(() =>
   workingIndicatorActivity(t as unknown as Translate, activities.value),
 );
+const thinkingMarker = computed(() => t('chat.thinkingMarker'));
+/** 带「思考中」标记的文案**一律不含「处理中」**（#631）。 */
 const processingText = computed(() => {
   const { label, reasoning } = indicatorActivity.value;
-  const base = label
+  if (reasoning) {
+    // 有上一条说明 ⇒ `{name} · {说明} · 思考中...`；没有 ⇒ 思考标记占说明位 ⇒ `{name} · 思考中...`。
+    // 两种情况同一格式、同一 i18n 键，不给兜底另写一套（避免再出现「处理中 · 思考中」）。
+    const activity = label ? `${label} · ${thinkingMarker.value}` : thinkingMarker.value;
+    return t('chat.processingWithActivity', { name: props.name, activity });
+  }
+  return label
     ? t('chat.processingWithActivity', { name: props.name, activity: label })
     : t('chat.processing', { name: props.name });
-  return reasoning ? `${base} · ${t('chat.thinkingMarker')}` : base;
 });
 </script>
 
