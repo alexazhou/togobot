@@ -74,7 +74,8 @@ function room(): RoomState {
     room_type: 'group',
     state: 'idle',
     need_scheduling: false,
-    agents: [3],
+    // #630：Operator（-1）在成员里才是可发言房间 —— 这组用例考的是图片发送，房间必须可发言。
+    agents: [-1, 3],
     current_turn_agent_id: null,
     preview: '',
     unread: 0,

@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useConsoleMessageScroll } from '../../composables/useConsoleMessageScroll';
 import { useRoomChatController } from '../../composables/useRoomChatController';
 import { displayName, findDepartmentPath, findDepartmentPathByDept } from '../../utils';
+import { OPERATOR_MEMBER_ID, canOperatorComposeInRoom, resolveComposerNotice } from '../../utils/composerAccess';
 import ChatPanel from '../chat/ChatPanel.vue';
 import { resolveMessageTailKey } from '../chat/messageTail';
 import RoomSettingsDialog from './RoomSettingsDialog.vue';
@@ -48,22 +49,19 @@ const {
   cleanupMessageScroll,
 } = useConsoleMessageScroll(messageViewport);
 const { t } = useI18n();
-const OPERATOR_MEMBER_ID = -1;
 const roomSettingsOpen = ref(false);
 
-const canOperatorCompose = computed(() => (
-  Boolean(props.currentRoom && props.currentRoom.agents.includes(OPERATOR_MEMBER_ID))
-));
+/**
+ * 是否能发言 / 输入区提示：判定与文案口径在 `utils/composerAccess`（#630，与手机端
+ * `MobileChatPage` 共用同一份），这里只把 props 接进去。
+ */
+const canOperatorCompose = computed(() => canOperatorComposeInRoom(props.currentRoom));
 
-const composerNotice = computed(() => {
-  if (!props.teamEnabled) {
-    return t('chat.teamDisabled');
-  }
-  if (!props.currentRoom || canOperatorCompose.value) {
-    return '';
-  }
-  return t('chat.observeMode');
-});
+const composerNotice = computed(() => resolveComposerNotice({
+  teamEnabled: props.teamEnabled,
+  room: props.currentRoom,
+  t: (key) => t(key),
+}));
 
 function isDeptRoom(room: RoomState | null): boolean {
   return Boolean(room && Array.isArray(room.tags) && room.tags.includes('DEPT'));

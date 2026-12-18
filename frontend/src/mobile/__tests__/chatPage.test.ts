@@ -11,7 +11,9 @@ import {
   seedTeamAgents,
   seedTeamRooms,
 } from '../../realtime/runtimeStore';
-import type { MessageInfo, RoomState } from '../../types';
+import type { MessageInfo, RoomState, TeamSummary } from '../../types';
+import { clearTeams, teams } from '../../teamStore';
+import { clearGlobalRequestError, globalRequestErrors } from '../../appUiState';
 
 /**
  * 对话页集成测试（#501）。
@@ -103,6 +105,8 @@ const renderedContents = (wrapper: Awaited<ReturnType<typeof mountPage>>) => (
 
 beforeEach(() => {
   clearRuntimeStore();
+  clearTeams();
+  clearGlobalRequestError();
   postRoomMessageMock.mockReset();
   loadRoomMessagesStateMock.mockReset();
   loadOlderRoomMessagesStateMock.mockReset();
@@ -185,6 +189,9 @@ describe('mobile/pages/MobileChatPage', () => {
   });
 
   it('发送成功：调用接口、清空草稿，消息经实时通道出现在列表末尾', async () => {
+    // #630：能发送的前提是 Operator 在房间成员里（否则只剩观察模式提示），
+    // 这条用例考的是「发送」，所以房间必须真的可发言。
+    seedTeamRooms(TEAM_ID, [room({ agents: [-1, 3] })]);
     postRoomMessageMock.mockImplementation(async () => {
       applyRealtimeEvent({
         type: 'message',
@@ -214,6 +221,8 @@ describe('mobile/pages/MobileChatPage', () => {
   });
 
   it('发送失败：显示提示、草稿不丢、再按一次就是重试（交付标准 5）', async () => {
+    // #630：同上，可发言房间才有输入框可点。
+    seedTeamRooms(TEAM_ID, [room({ agents: [-1, 3] })]);
     postRoomMessageMock.mockRejectedValueOnce(new Error('network down'));
 
     const wrapper = await mountPage();
@@ -709,5 +718,86 @@ describe('#623 手机端聊天页标题：控制房取所属 agent 的 display_n
     const wrapper = await mountPage();
 
     expect(wrapper.find('.mx-page__title--detail').text()).toBe('研发总群');
+  });
+});
+
+describe('#630 不能发言的房间禁止输入（对齐 PC 观察模式）', () => {
+  function team(overrides: Partial<TeamSummary> = {}): TeamSummary {
+    return {
+      id: TEAM_ID,
+      name: '总部',
+      i18n: {},
+      working_directory: '',
+      config: {},
+      max_function_calls: null,
+      enabled: true,
+      created_at: '',
+      updated_at: '',
+      ...overrides,
+    };
+  }
+
+  it('两个 Agent 的私聊房（成员里没有 Operator）：只出观察模式提示，不给输入框/发送键，且不发请求', async () => {
+    // Operator 现场：点开「小美-小马哥」这类两 Agent 私聊房（agents 只有两个 agent id）。
+    seedTeamRooms(TEAM_ID, [room({
+      room_name: 'xiao_mei_小马哥',
+      room_type: 'private',
+      agents: [6, 27],
+    })]);
+
+    const wrapper = await mountPage();
+
+    // 输入区整块被提示替换：textarea / 发送键 / 图片键都不渲染 ⇒ 「能输入 → 点了才 400」的路径不存在。
+    expect(wrapper.find('textarea').exists()).toBe(false);
+    expect(wrapper.find('.mx-composer__send').exists()).toBe(false);
+    expect(wrapper.find('.mx-composer__image').exists()).toBe(false);
+    expect(wrapper.find('.mx-composer__notice').text()).toBe('当前为观察模式，请在私聊房间向对应 Agent 发送消息。');
+    expect(postRoomMessageMock).not.toHaveBeenCalled();
+    // 也就不会产生全局「请求失败」弹窗。
+    expect(globalRequestErrors.value).toHaveLength(0);
+  });
+
+  it('观察模式房间不会「先能输入再报错」：草稿里预置文字也不出现发送键', async () => {
+    seedTeamRooms(TEAM_ID, [room({ room_type: 'private', agents: [6, 27] })]);
+
+    const wrapper = await mountPage();
+
+    // 组件内部即便有 draft，也没有可点的发送入口（控件缺席，而不是禁用态可绕过）。
+    expect(wrapper.find('textarea').exists()).toBe(false);
+    expect(wrapper.find('.mx-composer__bar').exists()).toBe(false);
+    expect(wrapper.find('.mx-composer__row').exists()).toBe(false);
+  });
+
+  it('团队停用：显示 chat.teamDisabled，同样不渲染输入框', async () => {
+    teams.value = [team({ enabled: false })];
+    seedTeamRooms(TEAM_ID, [room({ agents: [-1, 3] })]);
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('textarea').exists()).toBe(false);
+    expect(wrapper.find('.mx-composer__notice').text()).toBe('当前团队已停用，请先启用再发送消息。');
+  });
+
+  it('可发言房间（Operator 是成员）：没有提示，输入/发送照常', async () => {
+    teams.value = [team()];
+    seedTeamRooms(TEAM_ID, [room({ agents: [-1, 3] })]);
+
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('.mx-composer__notice').exists()).toBe(false);
+    const textarea = wrapper.find('textarea');
+    expect(textarea.exists()).toBe(true);
+
+    await textarea.setValue('能发出去');
+    await wrapper.find('.mx-composer__send').trigger('click');
+    await flushPromises();
+
+    expect(postRoomMessageMock).toHaveBeenCalledWith(ROOM_ID, '能发出去', false, []);
+  });
+
+  it('房间还没载入（当前房间拿不到）时不误报观察模式', async () => {
+    seedTeamRooms(TEAM_ID, []);
+    const wrapper = await mountPage();
+    expect(wrapper.find('.mx-composer__notice').exists()).toBe(false);
   });
 });
