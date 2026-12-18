@@ -149,7 +149,7 @@ describe('#626 活动 → 指示条说明（latestActivityLabel）', () => {
   it('其它活动类型各有说法：思考 / 自言自语 / 模型推理 / 收到消息 / 上下文压缩', () => {
     expect(latestActivityLabel(t, act({ activity_type: 'reasoning', detail: '先看看' }))).toBe('思考');
     expect(latestActivityLabel(t, act({ activity_type: 'chat_reply', detail: '我来看一下' }))).toBe('自言自语');
-    expect(latestActivityLabel(t, act({ activity_type: 'llm_infer' }))).toBe('模型推理');
+    expect(latestActivityLabel(t, act({ activity_type: 'llm_infer' }))).toBe('思考中...');
     expect(latestActivityLabel(t, act({ activity_type: 'message_received' }))).toBe('收到消息');
     expect(latestActivityLabel(t, act({ activity_type: 'compact' }))).toBe('上下文压缩');
   });

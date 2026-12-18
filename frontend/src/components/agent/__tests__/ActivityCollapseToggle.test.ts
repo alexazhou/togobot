@@ -75,7 +75,6 @@ describe('ActivityCollapseToggle 图标按钮', () => {
     // 折叠态（无 --expanded）不许再旋转回去，否则「方向反转」是假的
     expect(rotateRules).toHaveLength(1);
     expect(rotateRules[0]).toContain('--expanded');
-    expect(stripped).not.toMatch(/(^|[^-\w])agent-activity-item__chat-reply-toggle\s*\{/);
   });
 });
 
@@ -96,8 +95,10 @@ function styleRulesOf(file: string): Map<string, string> {
   return rules;
 }
 
-const ITEM_RULES = styleRulesOf('src/components/agent/AgentActivityItem.vue');
-const declarationsOf = (selector: string): string => ITEM_RULES.get(selector) ?? '';
+const TOGGLE_RULES = styleRulesOf('src/components/agent/activity/ActivityCollapseToggle.vue');
+const CHAT_REPLY_RULES = styleRulesOf('src/components/agent/activity/ActivityChatReply.vue');
+const REASONING_RULES = styleRulesOf('src/components/agent/activity/ActivityReasoning.vue');
+const declarationsOf = (rules: Map<string, string>, selector: string): string => rules.get(selector) ?? '';
 
 /**
  * #614/#620「箭头控件不占行」是纯 CSS 命中（happy-dom 没有布局引擎），
@@ -108,7 +109,7 @@ const declarationsOf = (selector: string): string => ITEM_RULES.get(selector) ??
  */
 describe('#614 #620 折叠控件落位（静态样式口径）', () => {
   it('折叠态/展开态都是绝对定位贴正文块右下角：不吃行高', () => {
-    const base = declarationsOf(':deep(.agent-activity-item__chat-reply-toggle)');
+    const base = declarationsOf(TOGGLE_RULES, '.agent-activity-item__chat-reply-toggle');
     expect(base).toContain('position: absolute');
     expect(base).toContain('right: 2px');
     expect(base).toContain('bottom: 0');
@@ -118,20 +119,19 @@ describe('#614 #620 折叠控件落位（静态样式口径）', () => {
 
   it('#625 正文不整列留白：只在箭头那一小块（底部 32px × 右侧 36px）用浮块 shape 避让', () => {
     // ① 正文块自己不再有整列 `padding-right`（#620 那种每行都被顶短、右边空一大片的做法）
-    for (const selector of [
-      ':deep(.agent-activity-item__chat-reply)',
-      '.agent-activity-item__reasoning',
-    ]) {
-      expect(declarationsOf(selector), `${selector} 仍在整列预留`).not.toMatch(/padding-right:\s*[1-9]\d*px/);
-    }
+    expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply'))
+      .not.toMatch(/padding-right:\s*[1-9]\d*px/);
+    expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning'))
+      .not.toMatch(/padding-right:\s*[1-9]\d*px/);
+
     // ② 避让由正文内的浮块 `::before` 承担：36px 宽（手机端箭头视觉 32px + 2px 边距）、
     //    高度撑满（正文块被 flex 拉伸 ⇒ 高度确定）、shape 只留底部 32px 横条 ⇒
     //    只有和横条相交的末 1~2 行让出 36px，其余行占满可用宽度。
-    for (const selector of [
-      ':deep(.agent-activity-item__chat-reply > .markdown-content)::before',
-      '.agent-activity-item__reasoning::before',
-    ]) {
-      const decl = declarationsOf(selector);
+    for (const [rules, selector] of [
+      [CHAT_REPLY_RULES, '.agent-activity-item__chat-reply :deep(> .markdown-content)::before'],
+      [REASONING_RULES, '.agent-activity-item__reasoning::before'],
+    ] as const) {
+      const decl = declarationsOf(rules, selector);
       expect(decl, `${selector} 没写浮块`).toContain('float: right');
       expect(decl, `${selector} 浮块宽度不是 36px`).toContain('width: 36px');
       expect(decl, `${selector} 浮块没撑满高度`).toContain('height: 100%');
@@ -139,21 +139,21 @@ describe('#614 #620 折叠控件落位（静态样式口径）', () => {
         .toMatch(/shape-outside:\s*inset\(calc\(100% - 32px\)\s+0\s+0\s+0\)/);
     }
     // ③ 正文块必须是被 flex 拉伸的子项（浮块 `height: 100%` 才解析得出正文块高度）
-    expect(declarationsOf(':deep(.agent-activity-item__chat-reply)')).toContain('display: flex');
-    expect(declarationsOf(':deep(.agent-activity-item__chat-reply > .markdown-content)'))
+    expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply')).toContain('display: flex');
+    expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply :deep(> .markdown-content)'))
       .toContain('flex: 1 1 auto');
-    expect(declarationsOf('.agent-activity-item__reasoning-wrap')).toContain('display: flex');
-    expect(declarationsOf('.agent-activity-item__reasoning-wrap')).toContain('flex-direction: row');
+    expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning-wrap')).toContain('display: flex');
+    expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning-wrap')).toContain('flex-direction: row');
     // ④ 箭头自己的 right 偏移必须小于避让宽度，否则会压到正文
     const right = Number(
-      declarationsOf(':deep(.agent-activity-item__chat-reply-toggle)').match(/right:\s*(\d+)px/)?.[1] ?? '-1',
+      declarationsOf(TOGGLE_RULES, '.agent-activity-item__chat-reply-toggle').match(/right:\s*(\d+)px/)?.[1] ?? '-1',
     );
     expect(right).toBeGreaterThanOrEqual(0);
     expect(right).toBeLessThan(32);
   });
 
   it('视觉 28px 图标按钮 + 卡片底色圆底（压在正文末行上不糊字）', () => {
-    const base = declarationsOf(':deep(.agent-activity-item__chat-reply-toggle)');
+    const base = declarationsOf(TOGGLE_RULES, '.agent-activity-item__chat-reply-toggle');
     expect(base).toContain('width: 28px');
     expect(base).toContain('height: 28px');
     expect(base).toContain('color: var(--accent)');
@@ -162,22 +162,24 @@ describe('#614 #620 折叠控件落位（静态样式口径）', () => {
   });
 
   it('两个承载块都是定位块（chat-reply 基础规则 + reasoning-wrap）', () => {
-    expect(declarationsOf(':deep(.agent-activity-item__chat-reply)')).toContain('position: relative');
-    expect(declarationsOf('.agent-activity-item__reasoning-wrap')).toContain('position: relative');
+    expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply')).toContain('position: relative');
+    expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning-wrap')).toContain('position: relative');
     // 定位块已上提到基础规则：折叠态规则里不该再单独声明（否则展开态会丢定位）
-    expect(declarationsOf(':deep(.agent-activity-item__chat-reply--collapsed)'))
+    expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply--collapsed'))
       .not.toContain('position: relative');
   });
 
   it('思考正文块与控件同层，正文自己不再撑满', () => {
-    expect(declarationsOf('.agent-activity-item__reasoning')).toContain('min-width: 0');
+    expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning')).toContain('min-width: 0');
   });
 
   it('折叠态内容占用：#614 的 10em / 四行保持不变', () => {
-    const collapsed = declarationsOf(':deep(.agent-activity-item__chat-reply--collapsed)');
+    const collapsed = declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply--collapsed');
     expect(collapsed).toContain('max-height: 10em');
     expect(collapsed).not.toContain('7.5em');
-    expect(declarationsOf('.agent-activity-item__reasoning--collapsed'))
-      .toContain('-webkit-line-clamp: 4');
+    expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning--collapsed'))
+      .toContain('max-height: 6em');
+    expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning--collapsed'))
+      .not.toContain('-webkit-box');
   });
 });

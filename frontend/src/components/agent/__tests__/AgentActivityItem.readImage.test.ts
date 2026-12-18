@@ -128,4 +128,24 @@ describe('#361 活动卡片接入图片块', () => {
     expect(wrapper.find('[data-testid="activity-image"]').exists()).toBe(false);
     expect(wrapper.text()).toContain('文件不存在');
   });
+
+  it('read_image 标题只显示 file_path 值（不显示 JSON），长路径拆成头尾支持中间省略', () => {
+    const longPath = '/Volumes/PDATA/GitDB/TeamAgent/dev_storage_root/workspace/软件研发团队/agent/小马哥/crop_626_zoom.png';
+    const wrapper = mountItem(activity({
+      metadata: {
+        tool_name: 'read_image',
+        tool_arguments: { file_path: longPath },
+        tool_result: { mime_type: 'image/png', base64: BASE64 },
+      },
+    }));
+    const args = wrapper.find('.agent-activity-item__tool-args');
+    expect(args.exists()).toBe(true);
+    expect(args.text()).toBe(longPath);
+    expect(args.text()).not.toContain('file_path');
+    expect(args.attributes('title')).toBe(longPath);
+    expect(args.classes()).toContain('agent-activity-item__tool-args--middle-ellipsis');
+    expect(args.find('.agent-activity-item__tool-args-head').text())
+      .toBe('/Volumes/PDATA/GitDB/TeamAgent/dev_storage_root/workspace/软件研发团队/agent/小马哥');
+    expect(args.find('.agent-activity-item__tool-args-tail').text()).toBe('/crop_626_zoom.png');
+  });
 });

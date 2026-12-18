@@ -458,7 +458,7 @@ export function getActivityToolArguments(t: Translate, activity: AgentActivity, 
     }
   }
 
-  if (toolName === 'write_file' || toolName === 'read_file' || toolName === 'edit') {
+  if (toolName === 'write_file' || toolName === 'read_file' || toolName === 'read_image' || toolName === 'edit') {
     const filePath = readTrimmedString((toolArguments as { file_path?: unknown }).file_path);
     if (filePath) {
       return filePath;
@@ -1028,4 +1028,28 @@ export function resolveTaskRoomNameFromRooms(
     return '';
   }
   return roomDisplayName(room, agents);
+}
+
+/**
+ * 将较长的路径或参数拆成「前半段 + 尾部」两段，配合 CSS flex 实现响应式中间省略（头...尾）：
+ * - 有路径分隔符且尾部（含分隔符）长度适中时，保留完整文件名/末段作为尾部；
+ * - 否则按字符数保留末段作为尾部。
+ * - 短文本（<= 16 字符）返回 null，走普通单段文本。
+ */
+export function splitMiddleEllipsis(text: string): { head: string; tail: string } | null {
+  if (!text || text.length <= 16) {
+    return null;
+  }
+  const lastSlash = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\'));
+  if (lastSlash > 0) {
+    const tail = text.slice(lastSlash);
+    if (tail.length >= 2 && tail.length <= 28) {
+      return { head: text.slice(0, lastSlash), tail };
+    }
+  }
+  const tailLen = Math.min(16, Math.floor(text.length / 2));
+  return {
+    head: text.slice(0, text.length - tailLen),
+    tail: text.slice(text.length - tailLen),
+  };
 }

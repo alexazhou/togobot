@@ -104,7 +104,7 @@ export function latestActivityLabel(
     case 'chat_reply':
       return t('agent.activityType.chatReply');
     case 'llm_infer':
-      return t('agent.activityType.llmInfer');
+      return t('chat.workingLlmInfer');
     case 'message_received':
       return t('agent.activityType.messageReceived');
     case 'task_received':

@@ -68,13 +68,13 @@ describe('#626 手机端 bar：有活动时显示说明，无活动回落原文�
     expect(wrapper.find('.mx-working').attributes('aria-label')).toBe('小马哥 处理中');
   });
 
-  it('有活动：显示「名字 处理中 · 说明」（Operator 截图里的「追加值守记录」）', () => {
+  it('有活动：显示「名字 · 说明」（Operator 截图里的「追加值守记录」）', () => {
     pushActivity(act());
     const wrapper = mountIndicator({ variant: 'bar' });
-    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 处理中 · 追加值守记录');
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录');
     // aria-label / title 同步带上说明（截断时 hover 也能看全）
-    expect(wrapper.find('.mx-working').attributes('aria-label')).toBe('小马哥 处理中 · 追加值守记录');
-    expect(wrapper.find('.mx-working').attributes('title')).toBe('小马哥 处理中 · 追加值守记录');
+    expect(wrapper.find('.mx-working').attributes('aria-label')).toBe('小马哥 · 追加值守记录');
+    expect(wrapper.find('.mx-working').attributes('title')).toBe('小马哥 · 追加值守记录');
   });
 
   it('随运行活动实时变化：新活动到达后文案随之更新，无需重挂组件', async () => {
@@ -87,7 +87,7 @@ describe('#626 手机端 bar：有活动时显示说明，无活动回落原文�
       metadata: { tool_name: 'execute_bash', tool_arguments: { description: '跑一遍前端门禁' } },
     }));
     await flushPromises();
-    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 处理中 · 跑一遍前端门禁');
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 跑一遍前端门禁');
     expect(wrapper.find('.mx-working__text').text()).not.toContain('追加值守记录');
   });
 
@@ -112,7 +112,7 @@ describe('#626 手机端 bar：有活动时显示说明，无活动回落原文�
     }));
     const wrapper = mountIndicator({ variant: 'bar' });
     const text = wrapper.find('.mx-working__text').text();
-    expect(text).toBe('小马哥 处理中 · 执行命令');
+    expect(text).toBe('小马哥 · 执行命令');
     expect(text).not.toContain('undefined');
     expect(text).not.toContain('[object');
 
@@ -140,7 +140,7 @@ describe('#626 状态隔离：换 agent 不残留上一个的说明', () => {
       metadata: { tool_name: 'execute_bash', tool_arguments: { description: '写验收报告' } },
     }));
     await flushPromises();
-    expect(wrapper.find('.mx-working__text').text()).toBe('阿张 处理中 · 写验收报告');
+    expect(wrapper.find('.mx-working__text').text()).toBe('阿张 · 写验收报告');
     expect(wrapper.find('.mx-working__text').text()).not.toContain('追加值守记录');
   });
 
@@ -162,8 +162,8 @@ describe('#626 PC stream 变体同样展示说明', () => {
     const indicator = wrapper.find('.working-indicator');
     expect(indicator.exists()).toBe(true);
     expect(indicator.classes()).toContain('working-indicator--dock-bottom');
-    expect(wrapper.find('.working-indicator-text').text()).toBe('小马哥 处理中 · 追加值守记录');
-    expect(indicator.attributes('title')).toBe('小马哥 处理中 · 追加值守记录');
+    expect(wrapper.find('.working-indicator-text').text()).toBe('小马哥 · 追加值守记录');
+    expect(indicator.attributes('title')).toBe('小马哥 · 追加值守记录');
   });
 
   it('stream：无活动回退原文案', () => {

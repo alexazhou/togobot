@@ -56,6 +56,31 @@ const label = computed(() => (props.collapsed ? t('common.expand') : t('common.c
 </script>
 
 <style scoped>
+/* #620 折叠控件：右下角悬浮圆底图标按钮，折叠态与展开态都不另起一行。 */
+.agent-activity-item__chat-reply-toggle {
+  position: absolute;
+  right: 2px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--surface-activity-item);
+  color: var(--accent);
+  cursor: pointer;
+  line-height: 0;
+  z-index: 1;
+}
+
+.agent-activity-item__chat-reply-toggle:hover,
+.agent-activity-item__chat-reply-toggle:focus-visible {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 .agent-activity-item__collapse-icon {
   display: block;
   transition: transform 0.15s ease;
