@@ -243,13 +243,17 @@ function handleOpenImages(index: number, images: Array<{ url: string; filename: 
 .mx-msg__bubble {
   max-width: 82%;
   padding: 9px 12px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid color-mix(in srgb, var(--border-default) 18%, transparent);
   border-radius: 14px;
-  background: var(--surface-panel);
+  background: var(--chat-bubble-left-bg);
   color: var(--text-primary);
   font-size: 0.9rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.mx-msg--left .mx-msg__bubble :deep(.markdown-code-block) {
+  background: var(--chat-bubble-left-code-bg);
 }
 
 .mx-msg--right .mx-msg__bubble {
