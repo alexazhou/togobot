@@ -37,6 +37,8 @@ import {
 import { getAgentAvatarUrl } from '../../avatar';
 import { displayName } from '../../utils';
 import { roomDisplayName } from '../../utils/roomDisplay';
+import { canOperatorComposeInRoom, isTeamEnabledFlag, resolveComposerNotice } from '../../utils/composerAccess';
+import { findTeamById } from '../../teamStore';
 
 /**
  * 手机端对话页（#501）。
@@ -63,6 +65,26 @@ const messages = useRoomMessages(() => props.roomId);
 const history = useRoomMessageHistory(() => props.roomId);
 
 const room = computed(() => rooms.value.find((item) => item.room_id === props.roomId) ?? null);
+
+/**
+ * #630：不能发言的房间**禁止输入**（对齐 PC `ConsoleChatPanel` 的观察模式）。
+ *
+ * 判定与文案口径都在 `utils/composerAccess`（与 PC 同一份实现）：
+ * - 团队停用 → `chat.teamDisabled`；
+ * - 房间成员里没有 Operator（典型是**两个 Agent 之间的私聊房**，如「小美-小马哥」）→
+ *   `chat.observeMode`。这类房间后端 `can_post_message` 本来就会 400，不该让用户输完
+ *   点发送再吃一个「请求失败」全局弹窗。
+ * 提示非空时 `MobileChatComposer` 只渲染提示、**不渲染输入框与发送键**（同 PC
+ * `ChatComposer` 的 `composer-hint`），所以那条「可输入 → 点发送 → 400」的路径不存在。
+ */
+const currentTeam = computed(() => findTeamById(teamId.value ?? null));
+const teamEnabled = computed(() => isTeamEnabledFlag(currentTeam.value?.enabled));
+const canOperatorCompose = computed(() => canOperatorComposeInRoom(room.value));
+const composerNotice = computed(() => resolveComposerNotice({
+  teamEnabled: teamEnabled.value,
+  room: room.value,
+  t: (key) => t(key),
+}));
 
 const roomTitle = computed(() => (
   room.value ? roomDisplayName(room.value, agents.value) : ''
@@ -170,6 +192,7 @@ const {
   teamId,
   roomId: () => props.roomId,
   draft,
+  canCompose: canOperatorCompose,
   t: (key, params) => t(key, params ?? {}),
   onSent: async () => {
     await nextTick();
@@ -444,6 +467,7 @@ watch(
       chrome="wechat"
       :sending="sending"
       :send-error="sendError"
+      :notice="composerNotice"
       :mention-candidates="roomMembers"
       :attachments="imageAttachments.items.value"
       :can-send="canSendMessage"

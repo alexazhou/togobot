@@ -33,6 +33,7 @@ import { useTeamAgents } from './realtime/selectors';
 import { installRuntimeActions } from './realtime/runtimeActions';
 import { startRealtimeClient, stopRealtimeClient } from './realtime/wsClient';
 import { findTeamById, firstTeamId, loadTeams, preferredTeamId, setPreferredTeamId, teams, teamsLoaded } from './teamStore';
+import { isTeamEnabledFlag } from './utils/composerAccess';
 import { displayName, formatConnectionState } from './utils';
 import {
   hasOverlayTitlebar,
@@ -68,10 +69,8 @@ const activeAgents = computed(() =>
 );
 const activeAgentCount = computed(() => activeAgents.value.length);
 const activeAgentNames = computed(() => activeAgents.value.map((agent) => displayName(agent)));
-const activeTeamEnabled = computed(() => {
-  const enabled = activeTeam.value?.enabled as boolean | number | undefined;
-  return enabled !== false && enabled !== 0;
-});
+/** #630：口径与手机端共用（`utils/composerAccess.isTeamEnabledFlag`）。 */
+const activeTeamEnabled = computed(() => isTeamEnabledFlag(activeTeam.value?.enabled));
 const activeTeamEnabledPending = ref<Record<number, boolean>>({});
 const isActiveTeamTogglePending = computed(() => (
   activeTeamId.value !== null ? Boolean(activeTeamEnabledPending.value[activeTeamId.value]) : false

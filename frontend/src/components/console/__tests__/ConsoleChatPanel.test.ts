@@ -91,6 +91,30 @@ describe('ConsoleChatPanel', () => {
     expect(wrapper.text()).toContain('当前为观察模式');
   });
 
+  it('shows team-disabled hint (not the composer) when the team is disabled', () => {
+    // #630：提示判定搬到共用 `utils/composerAccess` 后，PC 这条路径不许变样。
+    const wrapper = mount(ConsoleChatPanel, {
+      props: {
+        currentRoom: createRoom(),
+        agents: [],
+        deptTree: null,
+        roleTemplates: [],
+        messages: [],
+        hasMoreHistory: false,
+        loadingOlderMessages: false,
+        errorMessage: '',
+        reloadingMessages: false,
+        teamEnabled: false,
+      },
+      global: {
+        plugins: [i18n],
+      },
+    });
+
+    expect(wrapper.find('textarea').exists()).toBe(false);
+    expect(wrapper.text()).toContain('当前团队已停用');
+  });
+
   it('submits messages to group rooms when operator is a member', async () => {
     const wrapper = mount(ConsoleChatPanel, {
       props: {
