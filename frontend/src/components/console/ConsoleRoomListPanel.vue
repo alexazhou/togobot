@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getAgentControlRoom } from '../../api/agents';
-import { filterAndSortRooms, useRoomPinActions } from '../../composables/useRoomListFilter';
+import { filterAndSortRooms, useRoomHideActions, useRoomPinActions } from '../../composables/useRoomListFilter';
 import { loadTeamRooms } from '../../realtime/runtimeActions';
 import { useTeamAgentsWithDepartmentPath, useTeamRooms } from '../../realtime/selectors';
 import RoomListSection from './RoomListSection.vue';
@@ -34,6 +34,20 @@ const sortedRooms = computed(() =>
 );
 
 const { handleTogglePin, handleMovePin } = useRoomPinActions(() => props.teamId, rooms);
+const { handleSetHidden } = useRoomHideActions(() => props.teamId, rooms);
+
+/**
+ * #634：点选房间。若这间房是「不显示」状态（只可能在搜索态里被点到），**先解除隐藏再选中** ——
+ * 走的是普通点选这条路，用户不必再多点一次「重新显示」。解除失败也照常选中进房：
+ * 全局错误提示已由 `requestJson` 弹出，别让一次失败把进房也拦住。
+ */
+async function handleSelectRoom(roomId: number): Promise<void> {
+  const room = rooms.value.find((item) => item.room_id === roomId);
+  if (room?.hidden === true) {
+    await handleSetHidden(roomId, false);
+  }
+  emit('selectRoom', roomId);
+}
 
 /**
  * #568：点了「没有控制房的在职成员」占位条目 —— 懒创建它的控制房再选中。
@@ -78,12 +92,13 @@ const emptyText = computed(() => (
       :embedded="embedded"
       :empty-text="emptyText"
       :pending-agent-id="pendingAgentId"
-      @select-room="emit('selectRoom', $event)"
+      @select-room="handleSelectRoom"
       @select-placeholder="handleSelectPlaceholder"
       @create-room="emit('createRoom')"
       @select-agent="emit('selectAgent', $event)"
       @toggle-pin="handleTogglePin"
       @move-pin="handleMovePin"
+      @set-room-hidden="handleSetHidden"
     />
   </div>
 </template>

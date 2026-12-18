@@ -456,7 +456,10 @@
     "pinned": "Pinned",
     "movePinUp": "Move up",
     "movePinDown": "Move down",
-    "membersCount": "{count} members"
+    "membersCount": "{count} members",
+    "hideChat": "Hide this chat",
+    "showChat": "Show again",
+    "hiddenChat": "Hidden"
   },
   "message": {
     "noMessage": "No messages"

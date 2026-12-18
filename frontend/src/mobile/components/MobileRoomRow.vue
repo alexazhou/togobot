@@ -32,7 +32,11 @@ const props = defineProps<{
   active: boolean;
 }>();
 
-const emit = defineEmits<{ (event: 'open', room: RoomState): void }>();
+const emit = defineEmits<{
+  (event: 'open', room: RoomState): void;
+  /** #634：长按（约 500ms）/ 右键调起行菜单。菜单里有什么由页面决定 —— 本组件只报「谁被长按了」。 */
+  (event: 'longpress', room: RoomState): void;
+}>();
 
 const { t } = useI18n();
 
@@ -174,6 +178,134 @@ function toggleRoleTip(): void {
 
 onBeforeUnmount(clearRoleTipTimer);
 
+/**
+ * #634：长按行调起「不显示该聊天」菜单（手机没有 hover，行长按 / 右键是行级操作的惯用手势）。
+ *
+ * 与 PC 的 hover 展开入口不同，手机只能靠手势，所以这里把三个容易互相踩的点钉住：
+ * 1. **阈值**：按住 500ms 且位移 ≤ 10px 才算长按 —— 手指在滚动列表时必然先 `touchmove`，
+ *    位移一超标就取消计时器，不会把「滑动列表」误判成长按；
+ * 2. **抑制紧随的 click**：长按松手后浏览器仍会补发一次 `click`，不拦就会「既弹出菜单又打开了房间」。
+ *    `suppressClick` 在长按触发时置位、被下一次 click 消费掉（并在 400ms 后兜底清零，
+ *    防止某些环境不发 click 时把后续正常点击也吞掉）；
+ * 3. **contextmenu 去重**：部分浏览器长按会额外发 `contextmenu`，走同一个 `triggerLongPress()`，
+ *    由 `suppressClick` 当「本次手势已触发过」的标记，避免一次长按弹两次菜单。
+ */
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_MOVE_TOLERANCE = 10;
+const SUPPRESS_CLICK_RESET_MS = 400;
+
+const suppressClick = ref(false);
+let longPressTimer: ReturnType<typeof setTimeout> | null = null;
+let touchStartPoint: { x: number; y: number } | null = null;
+let suppressResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearLongPressTimer(): void {
+  if (longPressTimer !== null) {
+    clearTimeout(longPressTimer);
+    longPressTimer = null;
+  }
+}
+
+function clearSuppressResetTimer(): void {
+  if (suppressResetTimer !== null) {
+    clearTimeout(suppressResetTimer);
+    suppressResetTimer = null;
+  }
+}
+
+function triggerLongPress(): void {
+  if (suppressClick.value) {
+    return;
+  }
+  suppressClick.value = true;
+  emit('longpress', props.room);
+}
+
+function onTouchStart(event: TouchEvent): void {
+  const touch = event.touches[0];
+  if (!touch) {
+    return;
+  }
+  clearLongPressTimer();
+  clearSuppressResetTimer();
+  suppressClick.value = false;
+  touchStartPoint = { x: touch.clientX, y: touch.clientY };
+  longPressTimer = setTimeout(() => {
+    longPressTimer = null;
+    touchStartPoint = null;
+    triggerLongPress();
+  }, LONG_PRESS_MS);
+}
+
+function onTouchMove(event: TouchEvent): void {
+  const touch = event.touches[0];
+  if (!touch || !touchStartPoint) {
+    return;
+  }
+  const dx = Math.abs(touch.clientX - touchStartPoint.x);
+  const dy = Math.abs(touch.clientY - touchStartPoint.y);
+  if (dx > LONG_PRESS_MOVE_TOLERANCE || dy > LONG_PRESS_MOVE_TOLERANCE) {
+    clearLongPressTimer();
+    touchStartPoint = null;
+  }
+}
+
+function onTouchEnd(event: TouchEvent): void {
+  clearLongPressTimer();
+  touchStartPoint = null;
+  if (suppressClick.value) {
+    /**
+     * 二部测试验收打回的缺陷（真实触摸管线才复现，合成的 `dispatchEvent(new Event('touchstart'))`
+     * 测不出来）：长按满 500ms 时手指**还按着**就 emit 了 longpress ⇒ 弹层的全屏蒙版当场挂上、
+     * 把落点盖住；松手后浏览器会为这次触摸序列补发一套兼容鼠标事件（mousedown / mouseup / click），
+     * 它们按「此刻」的命中目标派发 ⇒ 落在 `.mx-sheet__scrim` 上 ⇒ 蒙版的 `@click` 立刻把弹层关掉，
+     * 「不显示该聊天」根本点不到。
+     *
+     * 这里取消 `touchend` 的默认行为（所以本监听**不能是 `.passive`**）：取消 touchend 的浏览器
+     * 不再为该触摸序列合成兼容鼠标事件，蒙版收不到那次 click。行自身的 `suppressClick`
+     * 继续留着当第二道——万一某个引擎仍补发了 click 且落在行上，照样被 `handleClick` 吞掉。
+     */
+    event.preventDefault();
+    // 长按已触发：这次松手补发的 click 要被吞掉，但兜底在 400ms 后把标记放掉。
+    clearSuppressResetTimer();
+    suppressResetTimer = setTimeout(() => {
+      suppressResetTimer = null;
+      suppressClick.value = false;
+    }, SUPPRESS_CLICK_RESET_MS);
+  }
+}
+
+function onTouchCancel(): void {
+  clearLongPressTimer();
+  touchStartPoint = null;
+  if (suppressClick.value) {
+    clearSuppressResetTimer();
+    suppressResetTimer = setTimeout(() => {
+      suppressResetTimer = null;
+      suppressClick.value = false;
+    }, SUPPRESS_CLICK_RESET_MS);
+  }
+}
+
+function onContextMenu(): void {
+  // 右键 / 桌面端宽度下的长按：与触摸长按走同一个触发口（行内已 `@contextmenu.prevent` 拦掉系统菜单）。
+  triggerLongPress();
+}
+
+function handleClick(): void {
+  if (suppressClick.value) {
+    suppressClick.value = false;
+    clearSuppressResetTimer();
+    return;
+  }
+  emit('open', props.room);
+}
+
+onBeforeUnmount(() => {
+  clearLongPressTimer();
+  clearSuppressResetTimer();
+});
+
 // 私聊去掉「发送者: 」前缀（头像已表明是谁）；群聊保留（多成员要知道谁说的）。
 const preview = computed(() => cleanRoomPreview(
   props.room.preview,
@@ -202,7 +334,13 @@ function avatarUrl(agent: AgentInfo): string {
     type="button"
     class="mx-row"
     :class="{ 'mx-row--active': active }"
-    @click="emit('open', room)"
+    data-testid="mx-room-row"
+    @click="handleClick"
+    @touchstart.passive="onTouchStart"
+    @touchmove.passive="onTouchMove"
+    @touchend="onTouchEnd"
+    @touchcancel.passive="onTouchCancel"
+    @contextmenu.prevent="onContextMenu"
   >
     <span class="mx-row__avatar">
       <!-- 组合头像与 PC 列表共用一份实现（`ui/RoomAvatarCollage.vue`），拼法不再两端各写一套；
@@ -248,6 +386,13 @@ function avatarUrl(agent: AgentInfo): string {
     <span class="mx-row__body">
       <span class="mx-row__head">
         <span class="mx-row__name">{{ title }}</span>
+        <!-- #634：已隐藏标记 —— 平时隐藏房根本不在列表里，只有搜索态放开 hidden 才看得到，
+             用它回答「这间房为什么一直没出现在列表里」。 -->
+        <span
+          v-if="room.hidden"
+          class="mx-row__hidden-badge"
+          data-testid="mx-room-hidden-badge"
+        >{{ t('room.hiddenChat') }}</span>
         <!-- #553 角色星标：与 PC 同一枚五角星（同一 path、同一金/银渐变、同一右上高光），
              只把「说明」的触发方式从 hover 换成本端的点按 —— 手机没有 hover，
              PC 的 `.room-tag-role:hover .room-tag-role__tip` 在触摸设备上永远不会出现。 -->
@@ -342,6 +487,10 @@ function avatarUrl(agent: AgentInfo): string {
   font-family: inherit;
   text-align: left;
   -webkit-tap-highlight-color: transparent;
+  /* #634：长按要用来调起行菜单，所以关掉 iOS 的「长按放大/系统预览」通话表（callout）。 */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   transition: background 0.12s ease;
 }
 
@@ -574,6 +723,19 @@ function avatarUrl(agent: AgentInfo): string {
   margin-left: 4px;
   color: var(--text-tertiary);
   transform: rotate(45deg);
+}
+
+/* #634：已隐藏标记，与群角标同一套胶囊（不抢名字的视觉重量）。 */
+.mx-row__hidden-badge {
+  flex: 0 0 auto;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 7px;
+  background: var(--surface-chip);
+  color: var(--text-secondary);
+  font-size: 0.64rem;
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .mx-row__group-badge {

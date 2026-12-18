@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
+import MobileBottomSheet from '../components/MobileBottomSheet.vue';
 import MobileNewRoomSheet from '../components/MobileNewRoomSheet.vue';
 import MobilePullRefresh from '../components/MobilePullRefresh.vue';
 import MobileRoomRow from '../components/MobileRoomRow.vue';
@@ -14,6 +15,7 @@ import { filterCreateRoomCandidates } from '../../composables/useCreateRoomForm'
 import {
   filterAndSortRooms,
   filterOnboardAgents,
+  useRoomHideActions,
   useShowAgentChatsPreference,
 } from '../../composables/useRoomListFilter';
 import { getAgentControlRoom } from '../../api/agents';
@@ -21,6 +23,7 @@ import { placeholderAgentIdOf } from '../../realtime/roomOrdering';
 import { useTeamAgentsWithDepartmentPath, useTeamRooms } from '../../realtime/selectors';
 import { loadDeptTree, loadTeamRooms } from '../../realtime/runtimeActions';
 import { displayName } from '../../utils';
+import { roomDisplayName } from '../../utils/roomDisplay';
 import { teams } from '../../teamStore';
 import type { RoomState } from '../../types';
 
@@ -93,6 +96,71 @@ const { lastOpenedRoomId, markRoomOpened, clearLastOpenedRoom } = useLastOpenedR
 const sheetOpen = ref(false);
 
 /**
+ * #634：「不显示该聊天」。
+ *
+ * - 行长按（`MobileRoomRow` 的 `longpress`）→ 底部弹层里给一项「不显示该聊天」；
+ * - 占位条目（没有控制房的在职成员）没有真实房间，**不弹菜单**；
+ * - 点选已隐藏的房间（只在搜索态可见）→ 先解除隐藏再进房，与 PC `ConsoleRoomListPanel` 同一条路。
+ */
+const { handleSetHidden } = useRoomHideActions(teamId, rooms);
+const menuRoom = ref<RoomState | null>(null);
+
+/**
+ * 长按松手后，引擎可能为同一次触摸补发一套兼容鼠标事件；此刻弹层已挂上、全屏蒙版盖着落点，
+ * 那次「幽灵 click」会落在蒙版上把刚打开的弹层关掉（二部测试验收打回的缺陷）。
+ *
+ * 两层处理：
+ * 1. `MobileRoomRow` 在长按触发后的 `touchend` 上 `preventDefault()` —— 从源头取消兼容鼠标事件的合成；
+ * 2. 这里再兜一道**幽灵点击窗**：弹层打开后 `ROOM_MENU_GHOST_CLICK_MS` 内的关闭请求一律忽略。
+ *    它是防御性的（iOS 等引擎在个别情况下仍可能补发 click），窗口过后蒙版点击照常关闭。
+ */
+const ROOM_MENU_GHOST_CLICK_MS = 400;
+let roomMenuGuardTimer: ReturnType<typeof setTimeout> | null = null;
+let roomMenuGhostGuardActive = false;
+
+function armRoomMenuGhostGuard(): void {
+  roomMenuGhostGuardActive = true;
+  if (roomMenuGuardTimer !== null) {
+    clearTimeout(roomMenuGuardTimer);
+  }
+  roomMenuGuardTimer = setTimeout(() => {
+    roomMenuGuardTimer = null;
+    roomMenuGhostGuardActive = false;
+  }, ROOM_MENU_GHOST_CLICK_MS);
+}
+
+function openRoomMenu(room: RoomState): void {
+  if (placeholderAgentIdOf(room) !== null) {
+    return;
+  }
+  menuRoom.value = room;
+  armRoomMenuGhostGuard();
+}
+
+function closeRoomMenu(): void {
+  if (roomMenuGhostGuardActive) {
+    return;
+  }
+  menuRoom.value = null;
+}
+
+async function toggleMenuRoomHidden(): Promise<void> {
+  const target = menuRoom.value;
+  if (!target) {
+    return;
+  }
+  menuRoom.value = null;
+  await handleSetHidden(target.room_id, target.hidden !== true);
+}
+
+onBeforeUnmount(() => {
+  if (roomMenuGuardTimer !== null) {
+    clearTimeout(roomMenuGuardTimer);
+    roomMenuGuardTimer = null;
+  }
+});
+
+/**
  * 下拉刷新（#523）：复用既有的 `loadTeamRooms`，不新造接口，也不删任何既有刷新入口。
  * 阈值 64px / 封顶 96px 是在 393×852 下捏出来的手感值（跟手位移做 0.5 阻尼）。
  */
@@ -125,6 +193,11 @@ const openingPlaceholderAgentId = ref<number | null>(null);
 async function openRoom(room: RoomState): Promise<void> {
   const placeholderAgentId = placeholderAgentIdOf(room);
   if (placeholderAgentId === null) {
+    // #634：点选的是「不显示」的房间（只可能在搜索态里点到）→ 先解除隐藏再进房。
+    // 解除失败也照常进房：全局错误提示已由 requestJson 弹出，别让一次失败把进房也拦住。
+    if (room.hidden === true) {
+      await handleSetHidden(room.room_id, false);
+    }
     markRoomOpened(room.room_id);
     void router.push({ name: 'mobile-chat', params: { roomId: String(room.room_id) } });
     return;
@@ -212,10 +285,24 @@ function rowActive(room: RoomState): boolean {
             :agents="teamAgents"
             :active="rowActive(room)"
             @open="openRoom"
+            @longpress="openRoomMenu"
           />
         </li>
       </ul>
     </div>
+
+    <MobileBottomSheet
+      v-if="menuRoom"
+      :title="roomDisplayName(menuRoom, teamAgents)"
+      @close="closeRoomMenu"
+    >
+      <button
+        type="button"
+        class="mx-room-menu__action"
+        data-testid="mx-room-hide-action"
+        @click="toggleMenuRoomHidden"
+      >{{ menuRoom.hidden ? t('room.showChat') : t('room.hideChat') }}</button>
+    </MobileBottomSheet>
 
     <MobileNewRoomSheet
       v-if="sheetOpen"
@@ -266,6 +353,29 @@ function rowActive(room: RoomState): boolean {
 
 .mx-rooms > li:last-child::after {
   display: none;
+}
+
+/* #634：行长按弹层里的动作按钮 —— 通栏一行、按 HIG 的最小命中高度 44px 起（这里是 48px），
+   文案居中、无底色，与底部弹层其余条目（新建房间弹层的成员行）同一套观感。 */
+.mx-room-menu__action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-panel-muted);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mx-room-menu__action:active {
+  background: var(--surface-chip);
 }
 
 /* 选中行是卡片（内缩 + 圆角），它自己就是分隔符，不画细线。 */

@@ -708,6 +708,9 @@ export function applyRealtimeEvent(event: FrontendRealtimeEvent): void {
           ),
           last_message_time: nextMessage.time || room.last_message_time,
           unread: shouldResetUnread ? 0 : room.unread + 1,
+          // #634：房间来了新消息 ⇒ 后端会自动解除「不显示」，前端同步就地置回 false，
+          // 让被隐藏的会话立刻回到列表（不用等下一次房间表重拉）。
+          hidden: false,
         };
       }),
     );
