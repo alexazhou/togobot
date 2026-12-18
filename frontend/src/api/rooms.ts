@@ -54,6 +54,39 @@ export async function setTeamRoomPinned(teamId: number, roomId: number, pinned: 
   });
 }
 
+export type RoomHideResult = {
+  status?: 'hidden' | 'shown';
+  /** 持久化后的真实标记（服务端回显）。 */
+  hidden: boolean;
+};
+
+/**
+ * #634：设置 / 解除「不显示该聊天」。
+ *
+ * 契约：`POST /teams/{team_id}/rooms/{room_id}/hide.json`，body `{"hidden": true|false}`
+ * → `{"hidden": <bool>}`（可能附带 `status`）。与置顶同一路数：**不重拉房间表**，调用方用
+ * 回显值就地回写本地 store（重拉会把 preview / 未读一起抖一次）。
+ * 语义由后端保证：隐藏不清未读、保留 `pin_order`；房间收到新消息时后端自动把 hidden 清回 false。
+ */
+export async function setTeamRoomHidden(
+  teamId: number,
+  roomId: number,
+  hidden: boolean,
+): Promise<RoomHideResult> {
+  const data = await requestJson<Partial<RoomHideResult>>(
+    `/teams/${teamId}/rooms/${roomId}/hide.json`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ hidden }),
+    },
+  );
+  // 回显缺失 / 类型不对时退回「请求意图」（2xx 已表示服务端受理），不让本地凭 undefined 乱判。
+  return {
+    ...data,
+    hidden: typeof data?.hidden === 'boolean' ? data.hidden : hidden,
+  };
+}
+
 export type RoomPinMoveResult = {
   status: 'moved';
   room_id: number;

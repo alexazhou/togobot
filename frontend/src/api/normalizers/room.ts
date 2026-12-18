@@ -32,6 +32,9 @@ export function normalizeRoom(room: RawRoomInfo): RoomInfo {
       && gtRoom.pin_order >= 0
       ? gtRoom.pin_order
       : null,
+    // #634：「不显示」标记。只有明确 true / 1 才算隐藏 —— 脏数据（字符串 "1"、缺省）
+    // 一律按**显示**算，别让列表凭一个解析失败的值凭空少一格。
+    hidden: gtRoom?.hidden === true || gtRoom?.hidden === 1,
     current_turn_agent_id: Number.isFinite(currentTurnAgentId) && currentTurnAgentId > 0
       ? currentTurnAgentId
       : null,

@@ -39,6 +39,11 @@ const emit = defineEmits<{
    * 由容器组件去懒创建控制房并选中 —— 本组件不碰接口。
    */
   selectPlaceholder: [agentId: number];
+  /**
+   * #634：「不显示该聊天 / 重新显示」。`hidden` 是目标态（true=隐藏，false=重新显示）。
+   * 与置顶一样，接口调用与本地回写由容器组件负责 —— 本组件不碰接口。
+   */
+  setRoomHidden: [roomId: number, hidden: boolean];
 }>();
 
 const { t } = useI18n();
@@ -264,6 +269,18 @@ function handlePrivateAvatarClick(agent: AgentInfo): void {
  */
 function handleTogglePin(room: RoomState): void {
   emit('togglePin', room.room_id, !isPinned(room));
+}
+
+/**
+ * #634：行内「不显示该聊天」入口的动作文案 —— 已隐藏的房间（只在搜索态可见）改成「重新显示」。
+ * 图标同源：未隐藏画「眼睛 + 斜线」，已隐藏画「眼睛」（对应「不显示 / 重新显示」两个方向）。
+ */
+function hideActionLabel(room: RoomState): string {
+  return room.hidden ? t('room.showChat') : t('room.hideChat');
+}
+
+function handleToggleHidden(room: RoomState): void {
+  emit('setRoomHidden', room.room_id, !room.hidden);
 }
 
 /** #472：上移 / 下移一格。目标位置交给容器组件调接口，这里只算 `pin_order ± 1`。 */
@@ -513,6 +530,42 @@ function handleMovePin(room: RoomState, delta: number): void {
                     ></span>
                     <span v-if="isDeptRoom(room)" class="room-tag room-tag-dept">
                       <span class="room-tag-dept__label">{{ t('room.deptGroup') }}</span>
+                    </span>
+                    <!-- #634：已隐藏标记 —— 平时隐藏房根本不在列表里，只有搜索态（放开 hidden）才看得到，
+                         所以这枚标签只在搜索命中时出现，用来回答「这间房为什么一直没在列表里」。 -->
+                    <span
+                      v-if="room.hidden"
+                      class="room-tag room-tag-hidden"
+                      data-testid="room-hidden-badge"
+                    >
+                      <span class="room-tag-hidden__label">{{ t('room.hiddenChat') }}</span>
+                    </span>
+                    <!-- #634：「不显示该聊天」入口。与置顶入口同一套 hover / 聚焦展开写法
+                         （卡片本体是 <button>，不能嵌套 button，故用 role="button" + tabindex）。
+                         占位条目（没有控制房的在职成员）没有真实房间，不出现该入口。 -->
+                    <span
+                      v-if="!isPlaceholder(room)"
+                      class="room-hide-toggle"
+                      role="button"
+                      tabindex="0"
+                      :title="hideActionLabel(room)"
+                      :aria-label="hideActionLabel(room)"
+                      :data-testid="room.hidden ? 'room-show-toggle' : 'room-hide-toggle'"
+                      @click.stop="handleToggleHidden(room)"
+                      @keydown.enter.stop.prevent="handleToggleHidden(room)"
+                      @keydown.space.stop.prevent="handleToggleHidden(room)"
+                    >
+                      <svg class="room-hide-glyph" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="currentColor"
+                          d="M12 5C7 5 3 8.5 2 12c1 3.5 5 7 10 7s9-3.5 10-7c-1-3.5-5-7-10-7Zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"
+                        />
+                        <path
+                          v-if="!room.hidden"
+                          fill="currentColor"
+                          d="M4.2 3 3 4.2l16.8 16.8 1.2-1.2L4.2 3Z"
+                        />
+                      </svg>
                     </span>
                   </div>
                   <div v-if="formatRoomListTime(room.last_message_time) || room.unread > 0" class="room-head-right">
@@ -993,6 +1046,72 @@ function handleMovePin(room: RoomState, delta: number): void {
 .room-tag-dept__label {
   display: inline-block;
   line-height: normal;
+}
+
+/* #634：已隐藏标记 —— 中性灰（不是状态色），它是「一条说明」而不是告警，
+   视觉重量与部门群标签同级，避免在搜索结果里抢走名字的注意力。 */
+.room-tag-hidden {
+  margin-left: 4px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-panel-muted);
+  color: var(--text-secondary);
+}
+
+.room-tag-hidden__label {
+  display: inline-block;
+  line-height: normal;
+}
+
+/* #634：「不显示该聊天」入口。与 `.room-pin-toggle` 同一套展开逻辑：
+   静止时 width / margin 为 0（不占位、不先露一截），行 hover 或自身聚焦时展开。
+   放在行尾（部门群标签之后），不与图钉 / 状态圆点抢同一段注意力。 */
+.room-hide-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 0;
+  height: 20px;
+  margin-left: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  opacity: 0;
+  cursor: pointer;
+  transition: width 140ms ease, margin-left 140ms ease, opacity 120ms ease, color 120ms ease,
+    background 120ms ease;
+}
+
+.room-hide-glyph {
+  display: block;
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+}
+
+.room-card:hover .room-hide-toggle,
+.room-card:focus-visible .room-hide-toggle,
+.room-hide-toggle:focus-visible {
+  width: 14px;
+  margin-left: 4px;
+  opacity: 1;
+}
+
+.room-hide-toggle:hover,
+.room-hide-toggle:focus-visible {
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent 92%);
+  color: var(--text-primary);
+}
+
+.room-hide-toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text-secondary) 70%, transparent 30%);
+  outline-offset: -1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-hide-toggle {
+    transition: none;
+  }
 }
 
 /* #475 置顶标记：一枚**无边框、无底色**的图钉（原来带圆角方框 + 底色的那个已被 Operator 否掉）。

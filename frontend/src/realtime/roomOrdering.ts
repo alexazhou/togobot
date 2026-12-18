@@ -181,6 +181,28 @@ export function applyPinnedChange<T extends RoomState>(
 }
 
 /**
+ * #634：是否「不显示」（隐藏）。缺省 / 非 true 一律按显示算（与归一化同口径）。
+ */
+export function isHiddenRoom(room: Pick<RoomState, 'hidden'>): boolean {
+  return room.hidden === true;
+}
+
+/**
+ * #634：把某一间房的 `hidden` 就地回写成服务端回显值（其余房间不动）。
+ * 与 `applyPinnedChange` 同一路数：不回写 `pin_order` / 未读 / 预览，只动这一列。
+ * 返回新数组，不修改入参。
+ */
+export function applyHiddenChange<T extends RoomState>(
+  rooms: readonly T[],
+  roomId: number,
+  hidden: boolean,
+): T[] {
+  return rooms.map((room) => (
+    room.room_id === roomId ? { ...room, hidden } : room
+  ));
+}
+
+/**
  * 三段排序。返回新数组，不修改入参。
  */
 export function sortRoomsForSidebar<T extends RoomState>(

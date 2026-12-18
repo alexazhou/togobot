@@ -35,6 +35,8 @@ export function buildMemberPlaceholderRoom(agent: AgentInfo & { id: number }): R
     tags: [],
     biz_id: null,
     pin_order: null,
+    // #634：占位条目不是真房间，永远不隐藏（它也不支持「不显示该聊天」）。
+    hidden: false,
     current_turn_agent_id: null,
     preview: '',
     unread: 0,

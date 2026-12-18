@@ -456,7 +456,10 @@
     "pinned": "已置顶",
     "movePinUp": "上移",
     "movePinDown": "下移",
-    "membersCount": "{count} 人"
+    "membersCount": "{count} 人",
+    "hideChat": "不显示该聊天",
+    "showChat": "重新显示",
+    "hiddenChat": "已隐藏"
   },
   "message": {
     "noMessage": "暂无消息"

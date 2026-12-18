@@ -13,6 +13,8 @@ export type RawRoomInfo = {
     agent_ids?: unknown;
     /** #472：置顶序号；null / 缺省 = 未置顶，非 null = 置顶段内 0-based 位置。 */
     pin_order?: unknown;
+    /** #634：是否「不显示」（布尔；SQLite 直出时可能是 0/1）。缺省 = false。 */
+    hidden?: unknown;
   };
   state?: string;
   need_scheduling?: boolean;

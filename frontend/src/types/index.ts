@@ -326,6 +326,12 @@ export interface RoomInfo {
    * 原 `pinned_at`（置顶时间）已随 #472 删除：段内顺序可手工调整后，置顶时间不再决定顺序。
    */
   pin_order?: number | null;
+  /**
+   * #634：房间是否「不显示」（类似微信 hide）。**纯 Operator 视角的列表展示属性**：
+   * `true` = 不进会话列表（但照常收消息、未读照旧、置顶不丢）；房间收到新消息时后端把它清回 false。
+   * 缺省 = false（老数据 / 占位条目）。
+   */
+  hidden?: boolean;
   current_turn_agent_id: number | null;
   /** 各 Agent 的读游标：key 为 agent_id 字符串，value 为「下一条待读的 seq」。 */
   agent_read_index?: Record<string, number>;

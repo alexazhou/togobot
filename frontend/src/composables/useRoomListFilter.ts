@@ -1,7 +1,7 @@
 import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue';
-import { moveTeamRoomPin, setTeamRoomPinned } from '../api/rooms';
+import { moveTeamRoomPin, setTeamRoomHidden, setTeamRoomPinned } from '../api/rooms';
 import { appendMemberPlaceholderRooms, isOnboardAgent } from '../realtime/memberPlaceholderRooms';
-import { applyPinnedChange, sortRoomsForSidebar } from '../realtime/roomOrdering';
+import { applyHiddenChange, applyPinnedChange, sortRoomsForSidebar } from '../realtime/roomOrdering';
 import { seedTeamRooms } from '../realtime/runtimeStore';
 import type { AgentInfo, RoomState } from '../types';
 import { matchesRoomQuery, type RoomOwnerAgent } from '../utils/roomDisplay';
@@ -53,6 +53,11 @@ export function filterTeamRooms(
     if (!includeAgentChats && !isHumanParticipatingRoom(room)) {
       return false;
     }
+    // #634：用户主动「不显示该聊天」的房间平时不进列表（隐藏前先过滤，排序段自然也就带不出来）；
+    // 但**搜索态（needle 非空）放开**，否则隐藏后就没法靠搜索找回了。hidden 缺省 / 非 true 按显示算。
+    if (room.hidden === true && needle === '') {
+      return false;
+    }
     // #623：搜索与展示同口径 —— 控制房按所属 agent 的 display_name 匹配。
     return matchesRoomQuery(room, needle, options.agents);
   });
@@ -75,6 +80,32 @@ export function filterAndSortRooms(
     filterTeamRooms(withPlaceholders, { ...options, agents }),
     agents,
   );
+}
+
+export function useRoomHideActions(
+  teamId: MaybeRefOrGetter<number | null>,
+  rooms: MaybeRefOrGetter<RoomState[]>,
+) {
+  /**
+   * #634：设置 / 解除「不显示该聊天」。返回是否成功 —— 调用方据此决定「点选隐藏房后要不要继续进房」。
+   * 失败时 `requestJson` 已弹全局错误提示，这里只回 false，不静默假装成功。
+   */
+  async function handleSetHidden(roomId: number, hidden: boolean): Promise<boolean> {
+    const currentTeamId = toValue(teamId);
+    if (currentTeamId === null) {
+      return false;
+    }
+    try {
+      const result = await setTeamRoomHidden(currentTeamId, roomId, hidden);
+      seedTeamRooms(currentTeamId, applyHiddenChange(toValue(rooms), roomId, result.hidden));
+      return true;
+    } catch {
+      // requestJson 统一弹出全局错误提示
+      return false;
+    }
+  }
+
+  return { handleSetHidden };
 }
 
 export function useRoomPinActions(
