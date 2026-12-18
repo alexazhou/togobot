@@ -1392,7 +1392,26 @@
       "updateAvailable": "发现新版本: v{version}",
       "upToDate": "已是最新版本",
       "goToDownload": "前往下载",
-      "hint": "自动检查更新的开关状态写入后端配置，PC 端刷新后同样生效。"
+      "hint": "自动检查更新的开关状态写入后端配置，PC 端刷新后同样生效。",
+      "auth": {
+        "title": "访问认证",
+        "enable": "开启访问认证",
+        "enableNote": "开启后访问管理后台需要输入口令（保存后立即生效，无需重启）",
+        "token": "访问口令",
+        "tokenPlaceholder": "输入口令，或点「生成随机口令」",
+        "tokenNote": "口令为明文显示，可复制保管；修改后需点「保存」才生效",
+        "tokenRequired": "开启访问认证前需要先填写口令",
+        "generate": "生成随机口令",
+        "generating": "生成中...",
+        "copy": "复制",
+        "copied": "口令已复制",
+        "copyFailed": "复制失败，请手动选择口令复制",
+        "save": "保存",
+        "saving": "保存中...",
+        "saved": "访问认证设置已保存",
+        "loadFailed": "读取访问认证设置失败",
+        "generateFailed": "生成口令失败：{reason}"
+      }
     },
     "section": {
       "appearance": "外观与通用",

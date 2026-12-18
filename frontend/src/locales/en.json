@@ -1392,7 +1392,26 @@
       "updateAvailable": "New version available: v{version}",
       "upToDate": "Up to date",
       "goToDownload": "Go to download",
-      "hint": "The auto-check setting is stored on the backend, so it takes effect on desktop after a refresh."
+      "hint": "The auto-check setting is stored on the backend, so it takes effect on desktop after a refresh.",
+      "auth": {
+        "title": "Access Authentication",
+        "enable": "Require access authentication",
+        "enableNote": "When enabled, signing in to the admin console requires a token (takes effect right after saving, no restart)",
+        "token": "Access token",
+        "tokenPlaceholder": "Enter a token, or click \"Generate random token\"",
+        "tokenNote": "The token is shown in plain text and can be copied; click Save to apply changes",
+        "tokenRequired": "Enter a token before enabling access authentication",
+        "generate": "Generate random token",
+        "generating": "Generating...",
+        "copy": "Copy",
+        "copied": "Token copied",
+        "copyFailed": "Copy failed, please select the token and copy it manually",
+        "save": "Save",
+        "saving": "Saving...",
+        "saved": "Access authentication settings saved",
+        "loadFailed": "Failed to load access authentication settings",
+        "generateFailed": "Failed to generate token: {reason}"
+      }
     },
     "section": {
       "appearance": "Appearance & General",

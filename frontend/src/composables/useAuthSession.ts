@@ -44,6 +44,29 @@ async function verifyToken(token: string): Promise<boolean> {
 }
 
 /**
+ * #636：在「高级设置 → 访问认证」保存成功（后端立即生效）后，把本地会话状态与 token 对齐新配置。
+ *
+ * 不这样做的后果就是「自己把自己踢下线」：设置页保存 `enabled=true` + 新口令后，本地还留着
+ * 旧口令（或没有口令）⇒ 下一笔请求 401、WS 断线重连一直带着失效 token。
+ * - 开启：`setToken(新口令)`，并要求鉴权（`authRequired=true`）、视为已认证；
+ * - 关闭：不再要求 token（清掉本地口令），会话保持已认证；
+ * - 顺手收起 Token 弹窗（旧口令失效后弹的那张已无意义）。
+ *
+ * WS 重连由调用方（`useAuthSettings`）在写完之后触发；本函数只管状态与本地 token。
+ */
+export function applyAuthConfigState(enabled: boolean, token: string): void {
+  authRequired.value = enabled;
+  authenticated.value = true;
+  message.value = '';
+  showTokenDialog.value = false;
+  if (enabled) {
+    setToken(token);
+  } else {
+    clearToken();
+  }
+}
+
+/**
  * 跨端共享 Token 鉴权会话状态机（同时服务手机端全屏登录页与 PC 端 Token 弹窗）。
  */
 export function useAuthSession() {
