@@ -263,6 +263,12 @@ export default defineConfig({
       '/system/update_config.json': createApiProxy(backendTarget),
       '/system/schedule/resume.json': createApiProxy(backendTarget),
       '/system/database/backup.json': createApiProxy(backendTarget),
+      // #637：访问认证两个端点（#635 新增）。这一层是**前缀白名单**，漏一条就会落到 vite 的
+      // SPA fallback：GET /system/auth.json 拿到 index.html（`text/html`）、
+      // POST /system/auth/generate_token.json 404 ⇒「高级设置 → 访问认证」在 `npm run dev`
+      // 下整块 disabled（直连后端 / 打包形态正常）。同 #481 的 `/stats/` 前例。
+      '/system/auth.json': createApiProxy(backendTarget),
+      '/system/auth/generate_token.json': createApiProxy(backendTarget),
       '/role_templates/list.json': createApiProxy(backendTarget),
       '/role_templates/': createApiProxy(backendTarget),
       '/agents/list.json': createApiProxy(backendTarget),
