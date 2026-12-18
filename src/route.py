@@ -179,6 +179,8 @@ application = tornado.web.Application([
 
     # System Status & Quick Init
     (r"/system/status.json",                         systemController.SystemStatusHandler),
+    (r"/system/auth.json",                           systemController.AuthSettingHandler),
+    (r"/system/auth/generate_token.json",            systemController.GenerateAuthTokenHandler),
     (r"/system/check_update.json",                   systemController.CheckUpdateHandler),
     (r"/system/update_config.json",                  systemController.UpdateConfigHandler),
     (r"/system/schedule/resume.json",                systemController.SystemScheduleResumeHandler),
