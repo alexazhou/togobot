@@ -31,6 +31,7 @@ from .core import (
     create_room,
     set_room_pinned,
     move_room_pin,
+    set_room_hidden,
     _rooms,
 )
 from constants import RoomType
@@ -69,5 +70,6 @@ __all__ = [
     "create_room",
     "set_room_pinned",
     "move_room_pin",
+    "set_room_hidden",
     "_rooms",
 ]

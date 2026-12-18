@@ -251,6 +251,13 @@ class ChatRoom:
         # 唯一写入路径：插入即分配 seq，无论 insert_immediately 与房间状态。
         await self._store.append_and_assign_seq(message, publish=True)
 
+        # #633：有消息落库 ⇒ 房间不再「不显示」。条件更新（`WHERE hidden = 1`）：
+        # 非隐藏房零写入；只在真的清掉了行时才改运行时对象（列表接口读的是运行时快照
+        # `gt_room.to_json()`，不同步的话界面会继续显示旧值）。
+        # 位置在消息插入**之后** = 「隐藏提交之后落库的消息才算新消息」，以写库顺序为准。
+        if await gtRoomManager.clear_room_hidden_on_new_message(self.room_id):
+            self.gt_room.hidden = False
+
         next_agent_id = None
         # 调度推进不再区分 immediate / queued：两者走同一条 on_message。
         # - 房间 IDLE 时，on_message 会把状态切到 SCHEDULING 并返回下一位 AI

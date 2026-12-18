@@ -51,6 +51,12 @@ class MoveRoomPinRequest(BaseModel):
     to_index: int
 
 
+class HideRoomRequest(BaseModel):
+    """房间「不显示」/ 恢复显示（#633）。`hidden=True` 隐藏，`False` 显式恢复。"""
+
+    hidden: bool
+
+
 class SendMessageRequest(BaseModel):
     content: str | None = None
     insert_immediately: bool = False
@@ -788,6 +794,41 @@ class TeamRoomMovePinHandler(BaseHandler):
             "room_id": saved.id,
             "pin_order": saved.pin_order,
         })
+
+
+class TeamRoomHideHandler(BaseHandler):
+    """POST /teams/{team_id}/rooms/{room_id}/hide.json - 隐藏 / 恢复显示（#633）。
+
+    body: `{"hidden": true|false}` → 响应 `{"hidden": <bool>}`（回显持久化后的真实值）。
+
+    **为什么单独一个接口、不塞进 `modify.json`**：与 `pin.json` 同因 ——
+    `TeamRoomModifyHandler` 末尾无条件调 `teamService.hot_reload_team()`，而隐藏是纯展示
+    属性（不动成员 / 轮次 / 调度），不值得为一个布尔值触发整团队热重载。
+
+    **为什么这是「只有 Operator 能隐藏」的落点**：与置顶同一套边界 —— 只挂 HTTP 路由
+    （Operator 通道，同一套 token 鉴权），Agent 工具面（console `room update` / funcTool）
+    没有、也不会有任何 hide 参数。
+
+    隐藏**不动未读、不动置顶**：`set_room_hidden` 只写 `rooms.hidden` 一列
+    （`agent_read_index` / `pin_order` 一个字节不改）。「收到新消息自动恢复显示」在
+    写消息的唯一入口 `chatRoom._append_message` 里做，不在本接口。
+    """
+
+    async def post(self, team_id_str: str, room_id_str: str) -> None:
+        request = self.parse_request(HideRoomRequest)
+
+        team_id = int(team_id_str)
+        room_id = int(room_id_str)
+        assertUtil.assertNotNull(
+            await gtTeamManager.get_team_by_id(team_id),
+            error_message=f"Team ID '{team_id_str}' not found",
+            error_code="team_not_found",
+        )
+        room = await _get_team_room_or_404(team_id, room_id)
+
+        saved = await roomService.set_room_hidden(room, request.hidden)
+
+        self.return_json({"hidden": bool(saved.hidden)})
 
 
 class TeamRoomDeleteHandler(BaseHandler):

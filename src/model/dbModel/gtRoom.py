@@ -24,6 +24,13 @@ class GtRoom(DbModelBase):
     # 允许 NULL：存量行天然是「未置顶」，不需要回填。
     pin_order: int | None = peewee.IntegerField(null=True, default=None)
 
+    # 房间「不显示」(hide，#633)：`True` = 已隐藏（会话列表不显示）、`False` = 显示中。
+    # 只在两处被改写：Operator 的 `hide.json`（`roomService.set_room_hidden`）与新消息落库
+    # 后的自动清除（`chatRoom._append_message` → `clear_room_hidden_on_new_message`）。
+    # `save_room` 的字段白名单**不含**它 ⇒ 房间更新 / 置顶 / 团队重载都不会顺手把它冲掉。
+    # `NOT NULL DEFAULT 0`（迁移 0032）：存量行天然是「显示中」，不需要回填。
+    hidden: bool = peewee.BooleanField(null=False, default=False)
+
     # API 响应时排除的字段（内部状态和时间戳）
     JSON_EXCLUDE = ["created_at", "updated_at", "agent_read_index", "speaker_index"]
 

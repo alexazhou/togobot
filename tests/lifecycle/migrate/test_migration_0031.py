@@ -100,7 +100,15 @@ def test_existing_database_rows_untouched_and_index_added(tmp_path):
 
     applied = db.migrate_database(db_path, migrations_dir=MIGRATIONS_DIR)
 
-    assert applied == [MIGRATION_0031], applied
+    # #633 起迁移目录里已有更晚编号的 0032：按 #469 的口径按目录推导期望，
+    # 不写死 `applied == [MIGRATION_0031]`（那样每加一条更晚迁移都会假红），
+    # 也不退化成 `MIGRATION_0031 in applied`（那会丢掉「更早的迁移一条都不重放」这层保护）。
+    expected = [
+        path.name for path in db.list_migration_files(MIGRATIONS_DIR)
+        if path.name >= MIGRATION_0031
+    ]
+    assert MIGRATION_0031 in expected
+    assert applied == expected, f"老库跑到最新应当只补 0031 及其后的迁移，实际 {applied}，期望 {expected}"
     assert _rows(db_path) == before, "加索引不得改动任何一行"
     assert _index_columns(db_path, INDEX_0031) == EXPECTED_COLUMNS
 

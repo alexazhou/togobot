@@ -248,6 +248,7 @@ application = tornado.web.Application([
     (r"/teams/(\d+)/rooms/(\d+)/modify.json",       roomController.TeamRoomModifyHandler),
     (r"/teams/(\d+)/rooms/(\d+)/pin.json",          roomController.TeamRoomPinHandler),
     (r"/teams/(\d+)/rooms/(\d+)/pin/move.json",     roomController.TeamRoomMovePinHandler),
+    (r"/teams/(\d+)/rooms/(\d+)/hide.json",          roomController.TeamRoomHideHandler),
     (r"/teams/(\d+)/rooms/(\d+)/delete.json",       roomController.TeamRoomDeleteHandler),
     (r"/teams/(\d+)/rooms/(\d+)/agents/list.json",  roomController.TeamRoomAgentsHandler),
     (r"/teams/(\d+)/rooms/(\d+)/agents/modify.json",roomController.TeamRoomAgentsModifyHandler),

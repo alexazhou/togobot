@@ -82,6 +82,33 @@ async def get_room_by_team_and_id_or_name(team_id: int, room_id: int | None, nam
     )
 
 
+async def set_room_hidden(room_id: int, hidden: bool) -> GtRoom | None:
+    """只写 `hidden` 一列（#633），幂等；返回落库后重新读出的房间。
+
+    为什么单独一个函数、不走 `save_room`：`save_room` 是**显式字段白名单**（见其注释），
+    房间更新 / 置顶 / 团队重载都走它；把 `hidden` 也列进去，任何一个拿着「旧对象」的
+    调用方（`hidden` 还是默认 False）都会把用户刚隐藏的房间悄悄恢复显示。
+    所以 `hidden` **只有这里与 `clear_room_hidden_on_new_message` 两处会写**。
+    """
+    await GtRoom.update(hidden=bool(hidden)).where(GtRoom.id == room_id).aio_execute()
+    return await get_room_by_id(room_id)
+
+
+async def clear_room_hidden_on_new_message(room_id: int) -> bool:
+    """新消息落库后把房间的 `hidden` 清回 0（#633）。条件更新，非隐藏房零写入。
+
+    返回是否真的改到了行（= 该房间此前处于隐藏状态）。
+    「隐藏 → 新消息 → 自动恢复显示」只认写库顺序：本函数在消息插入**之后**执行，⇒ 先提交的
+    hide 会被清掉；在它之后提交的 hide 不受影响。
+    """
+    updated = await (
+        GtRoom.update(hidden=False)
+        .where(GtRoom.id == room_id, GtRoom.hidden == True)  # noqa: E712 - peewee 查询表达式，非 Python 布尔比较
+        .aio_execute()
+    )
+    return bool(updated)
+
+
 async def save_room(room: GtRoom) -> GtRoom:
     """保存房间对象：无 id 时插入，有 id 时更新。"""
     if room.id is None:
@@ -99,6 +126,12 @@ async def save_room(room: GtRoom) -> GtRoom:
             # #465/#472：置顶列。`save_room` 是显式字段白名单（不是整行 update），
             # 新列不加进来就会被静默丢弃 —— 置顶/取消/移动走的正是这里。
             pin_order=room.pin_order,
+            # #633：`hidden` 只在 **insert** 时显式写（新对象默认 `False` → 0，与迁移的
+            # `DEFAULT 0` 同一结果）。为什么 insert 要写而 update 刻意不写：
+            # peewee 的 `create_tables` 不产出 SQL `DEFAULT`（实测 DDL 是
+            # `hidden INTEGER NOT NULL`），不写会 `NOT NULL constraint failed`；
+            # 而 update 路径的调用方可能拿着旧对象，写它会把用户刚隐藏的房间恢复显示。
+            hidden=room.hidden,
         ).aio_execute()
         saved = await get_room_by_id(room_id)
         assert saved is not None, f"room insert failed: team_id={room.team_id}, name={room.name}"
@@ -118,6 +151,9 @@ async def save_room(room: GtRoom) -> GtRoom:
             i18n=room.i18n or {},
             # #465/#472：同上，置顶列必须显式列出（NULL 也要写，否则取消置顶清不掉）。
             pin_order=room.pin_order,
+            # #633：`hidden` **刻意不在这里**（update 白名单）。隐藏状态只能由
+            # `set_room_hidden` / `clear_room_hidden_on_new_message` 两处改；
+            # 房间更新 / 置顶 / 团队重载都走这里，列进来就会被「拿着旧对象的调用方」顺手恢复显示。
         )
         .where(GtRoom.id == room.id)
         .aio_execute()

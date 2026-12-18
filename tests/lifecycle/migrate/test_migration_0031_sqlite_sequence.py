@@ -79,6 +79,19 @@ def _snapshot(db_path: Path, tables: tuple[str, ...]) -> dict[str, list[tuple]]:
     return out
 
 
+def _expected_applied_from_0031() -> list[str]:
+    """#469 口径：按当前迁移目录推导「0031 及其之后编号的迁移」的期望列表。
+
+    #633 加了更晚的 0032 之后，这里不能再写死 `applied == [MIGRATION_0031]`；
+    但也不能退化成 `MIGRATION_0031 in applied`（会丢掉「更早迁移一条都不重放」这层保护）。
+    """
+    return [
+        path.name
+        for path in db.list_migration_files(MIGRATIONS_DIR)
+        if path.name >= MIGRATION_0031
+    ]
+
+
 def _migration_sql() -> str:
     return (MIGRATIONS_DIR / MIGRATION_0031).read_text(encoding="utf-8")
 
@@ -102,7 +115,7 @@ def test_inflated_sequence_is_normalized_and_next_insert_continues_from_max_id(t
 
     applied = db.migrate_database(db_path, migrations_dir=MIGRATIONS_DIR)
 
-    assert applied == [MIGRATION_0031], applied
+    assert applied == _expected_applied_from_0031(), applied
     # 计数回拨到「不超过该表实际 max(id)」（清空 / 置 0 都算，SQLite 视同 0）
     for table in ("role_templates", "room_messages"):
         seq = _seq(db_path, table)
@@ -136,7 +149,7 @@ def test_untouched_table_is_not_disturbed(tmp_path):
     assert _seq(db_path, "plain_autoinc") == 2
 
     applied = db.migrate_database(db_path, migrations_dir=MIGRATIONS_DIR)
-    assert applied == [MIGRATION_0031], applied
+    assert applied == _expected_applied_from_0031(), applied
 
     with sqlite3.connect(str(db_path)) as conn:
         conn.execute("INSERT INTO plain_autoinc (v) VALUES ('c')")
@@ -159,7 +172,7 @@ def test_empty_table_with_inflated_sequence_gets_reset(tmp_path):
     assert _max_id(db_path, "room_messages") is None
 
     applied = db.migrate_database(db_path, migrations_dir=MIGRATIONS_DIR)
-    assert applied == [MIGRATION_0031], applied
+    assert applied == _expected_applied_from_0031(), applied
 
     seq = _seq(db_path, "room_messages")
     assert seq is None or seq == 0, seq  # 空表：行清除或置 0 均可

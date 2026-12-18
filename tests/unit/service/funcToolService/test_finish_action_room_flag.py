@@ -44,6 +44,8 @@ def _stubbed_infra():
     ), patch.object(chat_room_mod, "gtRoomMessageManager"), patch.object(
         rs_mod, "gtRoomManager"
     ) as room_mgr, patch.object(
+        chat_room_mod, "gtRoomManager"
+    ) as chat_room_mgr, patch.object(
         rs_mod, "gtAgentManager"
     ) as sched_agents, patch.object(
         rs_mod, "messageBus"
@@ -54,6 +56,9 @@ def _stubbed_infra():
         agent.display_name = "李哥"
         chat_agents.get_agent_by_id = AsyncMock(return_value=agent)
         room_mgr.update_room_state = AsyncMock()
+        # #633：`_append_message` 落库后会调 `clear_room_hidden_on_new_message`
+        # （新消息自动清 hidden）。本文件测的是调度/交棒判定，不是 DB，故打桩成「没清到」。
+        chat_room_mgr.clear_room_hidden_on_new_message = AsyncMock(return_value=False)
         sched_agents.get_agent_name = MagicMock(side_effect=lambda aid: f"agent{aid}")
         cfg.get_app_config.return_value.setting.default_room_max_rounds = 10
         yield

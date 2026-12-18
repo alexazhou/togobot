@@ -807,6 +807,35 @@ async def move_room_pin(room_db: GtRoom, to_index: int) -> GtRoom:
     return saved
 
 
+async def set_room_hidden(room_db: GtRoom, hidden: bool) -> GtRoom:
+    """隐藏 / 恢复显示房间（#633）。**只由 Operator 的 HTTP 接口调用，不进 Agent 工具面。**
+
+    语义（Operator 2026-12-19 01:25 拍板）：
+    - `hidden=True`：房间从会话列表消失（`rooms.hidden=1`）；
+    - `hidden=False`：显式恢复显示（从搜索结果点进房间时前端就调这个）；
+    - **不动未读**：Operator 读游标（`agent_read_index["-1"]`）与 `operator_unread` 一个字节不改；
+    - **不动置顶**：`pin_order` 原样保留（隐藏的置顶房恢复后仍在原位置）；
+    - 幂等：已经是目标值时一次写库都不做，返回当前值。
+
+    为什么独立成函数、只被 `TeamRoomHideHandler` 调用：与 `set_room_pinned` 同因 ——
+    隐藏是纯展示属性，只有 Operator 能设；工具面（console `room update` / funcTool）
+    没有、也不会有 hide 参数，能力边界由「这个函数只被那个 handler 调用」保证。
+
+    不做 `hot_reload_team`：隐藏不影响房间成员 / 轮次 / 调度，触发整团队热重载代价不匹配。
+    写库后同步运行时对象（`runtime_room.gt_room.hidden`），否则列表接口拿到的是运行时快照
+    （`ChatRoom.to_dict()` → `gt_room.to_json()`），界面会继续看到旧值。
+    """
+    target = bool(hidden)
+    saved = room_db
+    if bool(room_db.hidden) != target:
+        saved = await gtRoomManager.set_room_hidden(room_db.id, target)
+        assert saved is not None, f"room hide save failed: room_id={room_db.id}"
+    runtime_room = get_room(room_db.id)
+    if runtime_room is not None:
+        runtime_room.gt_room.hidden = bool(saved.hidden)
+    return saved
+
+
 async def activate_rooms(team_name: str | None = None) -> None:
     """统一激活入口：对目标房间调用 activate_scheduling（可按 team 过滤）。"""
     for room in _rooms.values():
