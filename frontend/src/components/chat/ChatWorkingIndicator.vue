@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAgentActivities } from '../../realtime/selectors';
 import type { Translate } from '../agent/activity/activityViewModel';
-import { latestActivityLabelFromList } from './workingActivityLabel';
+import { workingIndicatorActivity } from './workingActivityLabel';
 
 const props = withDefaults(defineProps<{
   agentId: number;
@@ -28,20 +28,25 @@ const { t } = useI18n();
  * #626：指示条上再加一段「最新一条运行活动的说明」（Operator：「只看到谁在处理中，
  * 看不出它在干什么」，如「执行命令 · 追加值守记录」里的「追加值守记录」）。
  *
+ * #628：推理（`llm_infer` / `reasoning`）占了大头，最新一条常常就是它 ⇒ 改为「保留上一条
+ * 可读的非推理活动说明 + 追加思考标记」（`小马哥 · 追加值守记录 · 思考中...`）；本轮还没有
+ * 可读说明时回退「{name} 处理中 · 思考中...」，不拿上一轮的说明凑。
+ *
  * 数据走已有的按 agentId 的实时活动通道（`useAgentActivities` → runtimeStore 的
  * WS `agent_activity` 写入）——不新增接口、不改 WS 协议，新活动到达即随 computed 更新。
- * 只读**最新一条**（不回翻历史），取不到说明 / 说明为空就回退今天的「{name} 处理中」。
- * 取值口径（哪种活动说什么）全在 `workingActivityLabel.ts`，可单独单测。
+ * 取值口径（哪种活动说什么 / 往回找的边界）全在 `workingActivityLabel.ts`，可单独单测。
  */
 const activities = useAgentActivities(() => props.agentId);
-const activityLabel = computed(() =>
-  latestActivityLabelFromList(t as unknown as Translate, activities.value),
+const indicatorActivity = computed(() =>
+  workingIndicatorActivity(t as unknown as Translate, activities.value),
 );
-const processingText = computed(() =>
-  activityLabel.value
-    ? t('chat.processingWithActivity', { name: props.name, activity: activityLabel.value })
-    : t('chat.processing', { name: props.name }),
-);
+const processingText = computed(() => {
+  const { label, reasoning } = indicatorActivity.value;
+  const base = label
+    ? t('chat.processingWithActivity', { name: props.name, activity: label })
+    : t('chat.processing', { name: props.name });
+  return reasoning ? `${base} · ${t('chat.thinkingMarker')}` : base;
+});
 </script>
 
 <template>

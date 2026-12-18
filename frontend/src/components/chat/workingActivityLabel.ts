@@ -139,3 +139,94 @@ export function latestActivityLabelFromList(
   }
   return latestActivityLabel(t, latest);
 }
+
+/**
+ * #628：推理活动（模型推理 `llm_infer` / 思考 `reasoning`）。
+ *
+ * Operator 现场：推理时间占大多数，最新一条活动常常就是它，于是指示条只剩「思考中...」/
+ * 「思考」，看不出刚才在干什么。这两类活动在指示条上**不作为说明**，而是"追加在
+ * 上一条说明后面的思考标记"的触发条件（见 `workingIndicatorActivity`）。
+ */
+export function isReasoningActivity(activity: AgentActivity | null | undefined): boolean {
+  if (!activity) {
+    return false;
+  }
+  return activity.activity_type === 'llm_infer' || activity.activity_type === 'reasoning';
+}
+
+/**
+ * #628：「本轮（当前这次处理中）」的起点活动。
+ *
+ * 后端在回合开始时写这两条（`agentTurnRunner`: 任务回合写 `TASK_RECEIVED`、房间回合写
+ * `MESSAGE_RECEIVED`；一次 turn 内不会再有别的回合起点）。往回找「上一条说明」时用它做
+ * 边界：**比起点更早的活动属于上一轮，一律不看**——否则会把上一轮/上一次任务的说明
+ * 当成本轮的在做事说明（Operator 明确不要这种残留）。
+ */
+function isTurnStartActivity(activity: AgentActivity): boolean {
+  return activity.activity_type === 'message_received' || activity.activity_type === 'task_received';
+}
+
+/** #628：指示条要展示什么。 */
+export interface WorkingIndicatorActivity {
+  /** 要展示的活动说明；空串 = 没有可读说明，调用方回退「{name} 处理中」。 */
+  label: string;
+  /** 最新一条是推理活动 ⇒ 调用方在文案后面追加「思考中...」标记。 */
+  reasoning: boolean;
+}
+
+/**
+ * #628：从实时活动列表里算出指示条的「说明 + 是否推理中」。
+ *
+ * 口径：
+ * - 最新一条**不是**推理活动 ⇒ 与 #626 完全一致（用这一条自己的说明，不带思考标记）；
+ * - 最新一条**是**推理活动（`llm_infer` / `reasoning`）⇒ 保留**上一条**可读的非推理活动说明，
+ *   并把 `reasoning` 置 true 让调用方追加思考标记；
+ * - 往回找只在本轮之内：**遇到最近一个回合起点（`message_received` / `task_received`）就停**，
+ *   起点本身不当说明、起点之前（上一轮）不看；列表里找不到回合起点也停（无法证明是本轮
+ *   ⇒ 宁可回退原文案，不冒跨轮残留的险）；
+ * - 连续多条推理活动期间，往回找会跳过它们，结果稳定不变（不跳回「模型推理」）；
+ * - 本轮之内找不到任何可读的非推理说明 ⇒ 返回空说明 + `reasoning: true`（调用方走
+ *   「{name} 处理中 · 思考中...」兜底）。
+ *
+ * 列表不要求已排序（按 id 兜底排序后再找）。
+ */
+export function workingIndicatorActivity(
+  t: Translate,
+  activities: readonly AgentActivity[] | null | undefined,
+): WorkingIndicatorActivity {
+  if (!activities || activities.length === 0) {
+    return { label: '', reasoning: false };
+  }
+
+  const sorted = [...activities].sort((left, right) => left.id - right.id);
+  const latest = sorted[sorted.length - 1];
+
+  if (!isReasoningActivity(latest)) {
+    return { label: latestActivityLabel(t, latest), reasoning: false };
+  }
+
+  // 最新一条是推理活动：先定本轮起点（最近一个回合起点），再在起点之后往回找。
+  let turnStartIndex = -1;
+  for (let index = sorted.length - 1; index >= 0; index -= 1) {
+    if (isTurnStartActivity(sorted[index])) {
+      turnStartIndex = index;
+      break;
+    }
+  }
+  if (turnStartIndex < 0) {
+    return { label: '', reasoning: true };
+  }
+
+  for (let index = sorted.length - 2; index > turnStartIndex; index -= 1) {
+    const candidate = sorted[index];
+    if (isReasoningActivity(candidate)) {
+      continue;
+    }
+    const label = latestActivityLabel(t, candidate);
+    if (label) {
+      return { label, reasoning: true };
+    }
+  }
+
+  return { label: '', reasoning: true };
+}

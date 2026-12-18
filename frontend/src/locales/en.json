@@ -481,6 +481,7 @@
     "processing": "{name} processing",
     "processingWithActivity": "{name} · {activity}",
     "workingLlmInfer": "Thinking...",
+    "thinkingMarker": "Thinking...",
     "insertImmediately": "Insert Immediately",
     "insertImmediatelyTip": "Message will be injected before the agent reads next",
     "queuedMessageLabel": "Queued",

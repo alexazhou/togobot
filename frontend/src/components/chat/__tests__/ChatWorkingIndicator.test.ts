@@ -205,3 +205,84 @@ describe('#626「单行条内成立」的样式口径（静态断言，happy-dom
     expect((source.match(/\{\{\s*processingText\s*\}\}/g) ?? []).length).toBe(2);
   });
 });
+
+/**
+ * #628：推理活动（`llm_infer` / `reasoning`）时，条上保留上一条说明 + 追加「思考中...」标记。
+ */
+describe('#628 推理态：保留上一条说明 + 思考标记（手机 bar / PC stream 同一组件）', () => {
+  const received = (id: number) => act({ id, activity_type: 'message_received', detail: '', metadata: {} });
+  const infer = (id: number) => act({ id, activity_type: 'llm_infer', detail: '', metadata: {} });
+  const reasoning = (id: number) => act({ id, activity_type: 'reasoning', detail: '先想想', metadata: {} });
+  const bash = (id: number, description: string) => act({
+    id,
+    activity_type: 'tool_call',
+    detail: 'execute_bash',
+    metadata: { tool_name: 'execute_bash', tool_arguments: { description } },
+  });
+
+  it('bar：最新是 llm_infer ⇒「小马哥 · 追加值守记录 · 思考中...」（aria-label / title 同步）', () => {
+    pushActivity(received(1));
+    pushActivity(bash(2, '追加值守记录'));
+    pushActivity(infer(3));
+    const wrapper = mountIndicator({ variant: 'bar' });
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录 · 思考中...');
+    expect(wrapper.find('.mx-working').attributes('aria-label')).toBe('小马哥 · 追加值守记录 · 思考中...');
+    expect(wrapper.find('.mx-working').attributes('title')).toBe('小马哥 · 追加值守记录 · 思考中...');
+  });
+
+  it('bar：最新是 reasoning 同样保留上一条说明 + 标记；连续多条推理期间文案稳定', async () => {
+    pushActivity(received(1));
+    pushActivity(bash(2, '追加值守记录'));
+    pushActivity(reasoning(3));
+    const wrapper = mountIndicator({ variant: 'bar' });
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录 · 思考中...');
+
+    pushActivity(reasoning(4));
+    pushActivity(infer(5));
+    await flushPromises();
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录 · 思考中...');
+  });
+
+  it('bar：新非推理活动到来 ⇒ 换成新说明、思考标记消失', async () => {
+    pushActivity(received(1));
+    pushActivity(bash(2, '追加值守记录'));
+    pushActivity(reasoning(3));
+    const wrapper = mountIndicator({ variant: 'bar' });
+    expect(wrapper.find('.mx-working__text').text()).toContain('思考中...');
+
+    pushActivity(bash(4, '跑一遍前端门禁'));
+    await flushPromises();
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 跑一遍前端门禁');
+    expect(wrapper.find('.mx-working__text').text()).not.toContain('思考中...');
+  });
+
+  it('bar：新一轮一上来就是推理 ⇒ 兜底「小马哥 处理中 · 思考中...」，不残留上一轮说明', async () => {
+    pushActivity(received(1));
+    pushActivity(bash(2, '上一轮的说明'));
+    pushActivity(act({ id: 3, detail: 'finish_action', metadata: { tool_name: 'finish_action' } }));
+    const wrapper = mountIndicator({ variant: 'bar' });
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 处理中');
+
+    pushActivity(received(4));
+    pushActivity(infer(5));
+    await flushPromises();
+    const text = wrapper.find('.mx-working__text').text();
+    expect(text).toBe('小马哥 处理中 · 思考中...');
+    expect(text).not.toContain('上一轮的说明');
+  });
+
+  it('stream（PC）：推理态文案与手机端一致', () => {
+    pushActivity(received(1));
+    pushActivity(bash(2, '追加值守记录'));
+    pushActivity(reasoning(3));
+    const wrapper = mountIndicator({ variant: 'stream' });
+    expect(wrapper.find('.working-indicator-text').text()).toBe('小马哥 · 追加值守记录 · 思考中...');
+    expect(wrapper.find('.working-indicator').attributes('title')).toBe('小马哥 · 追加值守记录 · 思考中...');
+  });
+
+  it('无活动 / 无回合边界时推理：兜底文案是「{name} 处理中 · 思考中...」', () => {
+    pushActivity(infer(1));
+    const wrapper = mountIndicator({ variant: 'bar' });
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 处理中 · 思考中...');
+  });
+});
