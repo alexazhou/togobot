@@ -1,6 +1,6 @@
 # Agent Job 收件箱 - 技术文档
 
-> **关联文档**：[产品文档](./step1_product.md) · 开发任务表（step3_tasks.md，待写）
+> **关联文档**：[产品文档](./step1_product.md) · [开发任务表](./step3_tasks.md)
 
 ## 1. 核心转变
 
@@ -9,7 +9,7 @@
 | 维度 | 现状 | 新方案 |
 |---|---|---|
 | 谁取 job | `JobConsumer.consume()` 取最早一条、置 `RUNNING`（`jobConsumer.py:161-181`） | Agent 调 `claim_job` 自己认领 |
-| 一次行动的范围 | 绑定单条 job：`run_task_turn(job)` 定死 `_current_room` / `_current_job`（`agentTurnRunner.py:408-436`） | **一次行动 = 清空整个队列**：去掉 `_current_room` / `_current_job`，消息与任务在 `claim_job` 时按所选 job 注入 |
+| 一次行动的范围 | 绑定单条 job：`run_task_turn(job)` 定死 `_current_room` / `_current_job`（`agentTurnRunner.py:408-436`） | **一次行动 = 清空整个队列**：去掉 `_current_room` / `_current_job`，消息与任务详情由 `claim_job` 作为工具结果返回 |
 | 谁标完成 | `run_task_turn` 返回即置 `COMPLETED`（`jobConsumer.py:212`） | 只能由 `confirm_job` 前置校验通过后置 `COMPLETED` |
 | 行动何时结束 | 工具带 `marks_turn_finish`（`finish_action`） | `confirm_job` 成功后查队列，无未完成 job 即结束；删除 `finish_action` |
 | 任务如何产生 job | 仅消费循环末尾扫一次（`jobConsumer.py:100-118`） | 订阅任务事件实时产生，消费循环末尾保留作兜底 |
@@ -25,7 +25,7 @@ schedulerService.ensure_job  ──去重──→ 新建 job(PENDING) 或刷新
                                 │
                                 ▼
               ┌─── Agent 调 list_jobs / claim_job ───┐
-              │     状态 → RUNNING；注入该房间未读 / 任务详情    │
+              │   状态 → RUNNING；返回该房间未读 / 任务详情   │
               │                   │                            │
               │          Agent 发消息 / update_task            │
               │                   │                            │
@@ -75,9 +75,13 @@ stateDiagram-v2
 **两路事件源**：
 
 - **房间消息**（现有 `ROOM_STATUS_CHANGED`）：`_on_room_status_changed` 改为调 `ensure_job`；启动期阶段 1b `_ensure_scheduling_room_jobs`（`schedulerService.py:166`）的去重同步使用扩为 `PENDING / NOTIFIED / RUNNING / FAILED` 的 `has_pending_room_job`（否则已认领或已通知的房间 job 在热重载时会被重复补建）。**房间内部轮次状态机 `RoomScheduler` 完全不变**。
-- **协作任务**（新增订阅）：`schedulerService.startup()` 同时订阅 `TASK_CHANGED` 与 `TASK_EVENT_APPENDED`——**两个都要订**，因为评论（`action="comment"`）只发 `TASK_EVENT_APPENDED`（`taskService.py:1324`），不发 `TASK_CHANGED`。
+- **协作任务**（新增订阅）：`schedulerService.startup()` 同时订阅 `TASK_CHANGED` 与 `TASK_EVENT_APPENDED`（`_unsubscribe()` 与 `_reset()` 同步退订，避免热重载/测试残留重复订阅）——**两个都要订**，因为评论（`action="comment"`）只发 `TASK_EVENT_APPENDED`（`taskService.py:1401`），不发 `TASK_CHANGED`。
   - 任务为 `DONE / CANCELLED`：把该任务名下**未认领**（`PENDING / NOTIFIED`）的 job 置 `CANCELLED`；已认领的保持 `RUNNING`，让 Agent 自己 `confirm_job` 收尾。
-  - 其余状态：取事件之后的 `task.current_owner_id`（唯一真值，`taskService.py:360-366`），排除 `None` 与 `SpecialAgent`，调 `ensure_job`。创建指派、交棒、打回、评论、搁置、恢复、依赖满足七类变化全部归到这一条。
+  - **过滤非触发事件**：
+    1. 排除 `TaskStatus.PENDING`（前置依赖未满足的任务在依赖满足转 `TODO` 前不派发 job，防止 `create_task` 带未完成依赖时误唤醒）；
+    2. 忽略 `action_type == CLAIMED` 的系统认领事件与纯文件夹移动（`move_task_folder` 发出的无状态/无 owner 变更的 `TASK_CHANGED`）；
+    3. 排除 `actor_id == task.current_owner_id` 的自操作事件（如自己 `hold` / 自己 `comment`），防止异步事件晚于 `confirm_job` 到达导致自触发死循环。
+  - 其余活跃/搁置状态：取事件之后的 `task.current_owner_id`（唯一真值，`taskService.py:360-366`），排除 `None` 与 `SpecialAgent`，调 `ensure_job`（刷新 `task_data["updated_at"]` / `task_data["latest_event"]` 摘要标记「任务有更新」；`list_jobs` 展示的 `source` / `summary` 实时查房间名与任务标题，避免改名过时）。创建指派、交棒、打回、评论、搁置、恢复、依赖满足七类变化全部归到这一条。
   - `jobConsumer._check_and_schedule_collaboration_tasks`（`:100-118`）保留在消费循环末尾作进程崩溃丢事件的兜底，内部改调 `ensure_job`。
 
 ### 3.2 投递：把 `PENDING` 告知 Agent 并迁为 `NOTIFIED`
@@ -86,8 +90,10 @@ stateDiagram-v2
 
 两处注入点：
 
-1. **turn 开始**（进入 `_run_turn_loop` 之前）：查全部未完成 job 构造队列概览（`job_queue.j2`），带 `ROOM_TURN_BEGIN` 标签写入 history，并把其中的 `PENDING` 批量迁为 `NOTIFIED`。
-   - 必须在循环外做：history 为空时 `is_safe_for_immediate_insert()` 返回 False（`agentHistoryStore.py:412-414`），进不了安全边界；且缺 `ROOM_TURN_BEGIN` 会让 `has_active_turn()`（`:401-402`）判不出 turn 已开始。
+1. **turn 开始**（进入 `_run_turn_loop` 之前）：
+   - **新行动**（`not self._history.has_active_turn()`）：查全部未完成 job 构造队列概览（`job_queue.j2`），带 `ROOM_TURN_BEGIN` 标签写入 history，并把其中的 `PENDING` 批量迁为 `NOTIFIED`。
+     - 必须在循环外做：history 为空时 `is_safe_for_immediate_insert()` 返回 False（`agentHistoryStore.py:412-414`），进不了安全边界；且缺 `ROOM_TURN_BEGIN` 会让 `has_active_turn()`（`:401-402`）判不出 turn 已开始。
+   - **异常/重启续跑**（`self._history.has_active_turn()` 为 `True`）：不重复注入 `job_queue.j2`；若该 Agent 存在之前被打断置为 `FAILED` 的 job（`jobConsumer.py:207` 或 `persistenceService.py:56`），先将其原子恢复回 `RUNNING` 再进入 `_run_turn_loop`，避免续跑完成后调 `confirm_job` 因状态不是 `RUNNING` 而被永久拒绝。
 2. **运行中安全边界**（`_run_turn_loop` 每步开头，`agentTurnRunner.py:596`，与单聊 immediate 消息并列）：查 `status == PENDING` 的 job，有则构造新 job 提示（`job_notification.j2`，`USER` 角色、不带 `ROOM_TURN_BEGIN`）写入 history，并批量迁为 `NOTIFIED`。
 
 ### 3.3 认领：`claim_job` 取代消费循环认领 + 去掉 `_current_room`
@@ -104,9 +110,9 @@ stateDiagram-v2
 
 1. 若该 Agent 已有 `RUNNING` job，拒绝并提示先 `confirm_job`（同一时刻只处理一条）。
 2. 未传 `job_id` 则按 `id ASC` 取最早一条 `PENDING / NOTIFIED / FAILED`；校验归属与状态后原子 CAS 迁为 `RUNNING`。
-3. **按 job 类型做一次性注入**（不留常驻状态）：
-   - `ROOM_MESSAGE`：调 `collect_room_messages(room, as_update=True)` 收取该房间未读消息。
-   - `TODO_TASK`：调 `claim_task`（把 `TODO` 置为 `IN_PROGRESS`）并注入任务详情 prompt。若此时 `_needs_task_attention(task)`（`agentTurnRunner.py:330-346`）已为 False（接力棒不在本人手上 / 已搁置 / 已终态），认领仍成功，返回结果直接告知「该任务当前无需你处理，可直接 confirm_job」。
+3. **按 job 类型组装 `tool_result` 返回**（**不**在工具执行中途往 `_history` 追加 `USER` 消息，避免并行 `tool_calls` 出现 `TOOL → USER → TOOL` 破坏 OpenAI/Anthropic 协议；因此也无需 `ToolCallContext.on_job_claimed` 回调）：
+   - `ROOM_MESSAGE`：拉取该房间未读消息、推进读游标、广播读状态并记 `MESSAGE_RECEIVED` 活动，把格式化后的未读消息直接作为 `claim_job` 的返回内容（`promptBuilder` 已将图片附件渲染为纯文本，无多模态阻塞）。若 `synced_count == 0`（如消息已在运行中通过单聊 immediate 注入读过），仍认领成功，明确告知「该房间当前无新增未读消息，如无需补充发言可直接 `confirm_job(job_id=..., confirm_no_need_talk=True)`」。
+   - `TODO_TASK`：调 `claim_task`（把 `TODO` 置为 `IN_PROGRESS`）、记 `TASK_RECEIVED` 活动，把任务详情 prompt 直接作为 `claim_job` 的返回内容。若此时 `_needs_task_attention(task)`（`agentTurnRunner.py:330-346`）已为 False（接力棒不在本人手上 / 已搁置 / 已终态），认领仍成功，返回结果直接告知「该任务当前无需你处理，可直接 `confirm_job`」。
 
 ### 3.4 确认：`confirm_job` 是进入 `COMPLETED` 的唯一路径
 
@@ -121,10 +127,14 @@ stateDiagram-v2
 
 ### 3.5 结束与续起：由队列是否为空驱动
 
-- **行动结束**：`confirm_job` 不标记静态 `marks_turn_finish`（否则确认完第一条就退出）。只有 `confirm_job` 执行成功时才检查 `has_unfinished_job(agent_id)`——为 False 则结束本次行动，为 True 则继续处理下一条；其他工具不查队列。队列非空而 Agent 连续不调工具时，沿用现有 `LLM_OUTPUT_NO_ACTION` 重试上限后转 `FAILED`（`agentTurnRunner.py:615-627`），不新增超时。
-- **自动续起**：`has_consumable_job`（`gtScheduleJobManager.py:128-136`）现状只在首条为 `PENDING` 时返回 True，`NOTIFIED / RUNNING` 不触发续起——改为直接调 `has_unfinished_job`，保证已通知或处理中的 job 在 Agent 停止后会被重新拉起。
-- **拉起前提统一**：`wake_up_agent`（`tools.py:1463`）与 FAILED 恢复（`agentController.py:293`）在 `start_consumer_task()` 前加 `has_unfinished_job` 判定，满足「队列空不拉起」。
-- **driver 适配**：`AgentDriver.run_task_turn(job, synced_count)`（`driver/base.py:110`）改为无 job 入参的 `run_queue_turn(turn_prompt)`。`nativeDriver` / `tspDriver` 由 host 跑 loop（`host_managed_turn_loop=True`），同名死代码同步签名即可；`claudeSdkDriver` 自己跑 loop，需去掉 `room_id` 早退（`claudeSdkDriver.py:160-163`）与 `_run_turn_sdk` 的 `room` 参数，并将 `:231` 的 `if tool_name == "finish_action"` 改为 `if tool_name == "confirm_job" and await self.host.all_jobs_confirmed()`。
+- **行动结束与 `ROOM_TURN_FINISH`**：
+  - 不使用静态 `marks_turn_finish`；当某批 `tool_calls` 包含成功的 `confirm_job` 时，**等该批全部 tool 执行完毕后**再检查 `has_unfinished_job(agent_id)`——队列已空则写入 `ROOM_TURN_FINISH` 并结束行动，未空则继续循环（天然避免并行 tool calls 留下悬空 `tool_call_id`）。
+  - **`confirm_job` 失败保护**：`confirm_job` 执行失败时返回 `TurnStepResult.TOOL_EXECUTE_FAILED_FINISH`，沿用 `failed_action_count` 重试上限防死循环；队列非空而连续不调工具时沿用 `LLM_OUTPUT_NO_ACTION` 重试上限后转 `FAILED`（`agentTurnRunner.py:615-627`）。
+- **自动续起与人工停止保护**：
+  - `has_consumable_job`（`gtScheduleJobManager.py:128-136`）现状只在首条为 `PENDING` 时返回 True，`NOTIFIED / RUNNING` 不触发续起——改为直接调 `has_unfinished_job`，保证已通知或处理中的 job 在 Agent 正常退出但仍有新 job 到达时会被重新拉起。
+  - **人工停止不自动续起**：`JobConsumer.consume()` 需记录本次循环因人工取消退出（如 `cancelled_by_user = True`），取消退出时跳过末尾的 `has_unfinished_job` 自动续起检查，防止操作者点「停止」后因队列里还有其他 `PENDING/NOTIFIED` job 而立刻原地重启。
+- **拉起前提统一**：`wake_up_agent`（`tools.py:1463`）与 FAILED 恢复（`agentController.py:310`）在 `start_consumer_task()` 前加 `has_unfinished_job` 判定，满足「队列空不拉起」。
+- **driver 适配**：`AgentDriver.run_task_turn(job, synced_count)`（`driver/base.py:110`）改为无 job 入参的 `run_queue_turn(turn_prompt)`。`nativeDriver` / `tspDriver` 由 host 跑 loop（`host_managed_turn_loop=True`），同步签名、去掉 `marks_turn_finish=function_name == "finish_action"` 并更新 `hint_prompt` 文案；`claudeSdkDriver` 自己跑 loop，需去掉 `room_id` 早退（`claudeSdkDriver.py:160-163`）、去掉 `_run_turn_sdk` 与 `_consume_response_stream` 的 `room` 参数及 `:269` 的 `room.current_turn_has_content` 特判、更新 `:40, 43` 文案与 `:100` `marks_turn_finish`，并将 `:231` 的 `if tool_name == "finish_action"` 改为 `if tool_name == "confirm_job" and await self.host.all_jobs_confirmed()`。
 
 ---
 
@@ -133,12 +143,12 @@ stateDiagram-v2
 | 工具 | 参数 | 说明 |
 |---|---|---|
 | `list_jobs` | 无 | 返回本人未完成 job 列表 `[{id, job_type, source, summary, status, created_at}]`，按 `id ASC` |
-| `claim_job` | `job_id?` | 认领一条 job（默认最早未认领），注入对应房间未读或任务详情 |
+| `claim_job` | `job_id?` | 认领一条 job（默认最早未认领），直接返回对应房间未读或任务详情 |
 | `confirm_job` | `job_id`, `confirm_no_need_talk?` | 前置校验通过后置 `COMPLETED`；房间 job 推进轮次 |
 
 三个工具均为 `ToolVisibility.TOOL_ONLY`；删除 `finish_action`。
 
-**提示词**：新增 `job_queue.j2`（turn 开始队列概览）与 `job_notification.j2`（运行中新 job 提示）；`system_prompt.j2`、`task_turn.j2`、`turn_begin.j2` 及 `send_chat_msg` 返回文案中的 `finish_action` 全部改为 `claim_job` / `confirm_job` 口径。
+**提示词与预设**：新增 `job_queue.j2`（turn 开始队列概览）与 `job_notification.j2`（运行中新 job 提示）；`system_prompt.j2`、`task_turn.j2`、`turn_begin.j2`、`prompts.py:8`、`send_chat_msg` 返回文案及 `assets/preset/role_templates/test_engineer.json` 中的 `finish_action` 全部改为 `claim_job` / `confirm_job` 口径。
 
 ---
 
@@ -150,9 +160,11 @@ stateDiagram-v2
 |---|---|
 | `src/constants.py:472` | `ScheduleJobStatus` 新增 `NOTIFIED` |
 | `src/dal/db/gtScheduleJobManager.py` | ① `create_job(:18)` 保持默认 `PENDING` 不变；② `has_pending_room_job(:35)`、`has_unfinished_room_job(:96，勿破假 idle 防线)`、`get_first_unfinished_job(:121，排序改 id ASC)`、`get_agent_ids_with_unfinished_jobs(:155)`、`has_pending_collaboration_job(:173)` 的状态列表全部加入 `NOTIFIED`；③ `has_consumable_job(:128)` 改为 `has_unfinished_job`；④ 新增 `has_unfinished_job`、`get_jobs_by_status`、`get_first_unclaimed_job`、`transition_status_bulk`、`refresh_task_data`、`cancel_unclaimed_jobs_for_task` |
-| `src/service/schedulerService.py` | 抽出 `ensure_job`；订阅 `TASK_CHANGED` 与 `TASK_EVENT_APPENDED`；`_on_room_status_changed(:115)` 改调 `ensure_job` |
-| `src/service/agentService/jobConsumer.py` | `consume(:133)` 删除取 job、认领（`:161-181`）与隐式 `COMPLETED`（`:212`），改为按 `has_unfinished_job` 调 `run_queue_turn`；取消/异常（`:199,207`）改为作用于当前 `RUNNING` job；兜底扫描（`:100`）改调 `ensure_job` |
-| `src/service/agentService/agentTurnRunner.py` | 去掉 `_current_room` / `_current_job`；`run_task_turn` 改为 `run_queue_turn`（turn 开始注入 `job_queue.j2` 并 `PENDING → NOTIFIED`）；安全边界（`:596`）增加 `PENDING` job 注入；`confirm_job` 成功时查队列判结束；暴露 `on_job_claimed` 与 `all_jobs_confirmed` |
-| `src/service/agentService/driver/` | `base.py:110`、`nativeDriver.py:47`、`tspDriver.py:701`、`claudeSdkDriver.py:159,231,238` 同步 `run_queue_turn` 签名并去掉 `finish_action` 特判 |
-| `src/service/roomService/core.py:33` | `ToolCallContext` 去掉 `chat_room` / `schedule_job`，增加 `on_job_claimed` 回调入口 |
-| `src/service/funcToolService/tools.py` | 新增 `list_jobs` / `claim_job` / `confirm_job`；删除 `finish_action(:2935)`；更新 `send_chat_msg(:2928)` 文案；`wake_up_agent(:1463)`（及 `agentController.py:293`）拉起前加 `has_unfinished_job` 判定 |
+| `src/service/schedulerService.py` | 抽出 `ensure_job`；订阅 `TASK_CHANGED` 与 `TASK_EVENT_APPENDED`（`_unsubscribe` / `_reset` 同步退订）并过滤 `PENDING` / `CLAIMED` / 文件夹移动 / 自操作事件；`_on_room_status_changed(:115)` 改调 `ensure_job` |
+| `src/service/agentService/jobConsumer.py` | `consume(:133)` 删除取 job、认领（`:161-181`）与隐式 `COMPLETED`（`:212`），改为按 `has_unfinished_job` 调 `run_queue_turn`；取消/异常（`:199,207`）改为作用于当前 `RUNNING` job；人工取消退出时跳过末尾自动续起；兜底扫描（`:100`）改调 `ensure_job` |
+| `src/service/agentService/agentTurnRunner.py` | 去掉 `_current_room` / `_current_job`；`run_task_turn` 改为 `run_queue_turn`（新行动注入 `job_queue.j2` 并 `PENDING → NOTIFIED`，续跑分支将 `FAILED` 恢复回 `RUNNING`）；安全边界（`:596`）增加 `PENDING` job 注入；含成功 `confirm_job` 的批次在整批 tool 执行完毕后查队列，清空则写 `ROOM_TURN_FINISH` 结束；`confirm_job` 失败返回 `TOOL_EXECUTE_FAILED_FINISH`；暴露 `all_jobs_confirmed` |
+| `src/service/agentService/driver/` | `base.py:110`、`nativeDriver.py:9,29,47`、`tspDriver.py:38,42,670,701`、`claudeSdkDriver.py:40,43,100,159,231,238,262,269,288,297,335` 同步 `run_queue_turn` 签名、更新文案并去掉 `finish_action` / `room` 耦合 |
+| `src/service/agentService/toolRegistry.py:44` | `ToolCategory.BASIC` 用 `list_jobs` / `claim_job` / `confirm_job` 替换 `finish_action` |
+| `src/service/roomService/core.py:33` | `ToolCallContext` 去掉 `chat_room` / `schedule_job`（无需 `on_job_claimed` 回调） |
+| `src/service/funcToolService/tools.py` | 新增 `list_jobs` / `claim_job` / `confirm_job`；删除 `finish_action(:3025)`；更新 `send_chat_msg(:3020)` 文案；`wake_up_agent(:1477)`（及 `agentController.py:319`）拉起前加 `has_unfinished_job` 判定 |
+| `src/service/agentService/prompts.py` & `templates/` & `assets/preset/role_templates/test_engineer.json` | 新增 `job_queue.j2` / `job_notification.j2`；替换所有 `finish_action` 文案为 `claim_job` / `confirm_job` |

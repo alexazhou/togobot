@@ -1,7 +1,7 @@
 # Agent Job 收件箱（通知、队列、认领与显式确认）- 产品文档
 
 > **里程碑**：规划中
-> **关联文档**：[技术文档](./step2_technical.md) · 开发任务表（step3_tasks.md，待写）
+> **关联文档**：[技术文档](./step2_technical.md) · [开发任务表](./step3_tasks.md)
 
 ## 1. 背景与目标
 
@@ -94,5 +94,5 @@
 ## 7. 相关文档
 
 - [技术文档](./step2_technical.md)
-- [开发任务表](./step3_tasks.md)（待写）
+- [开发任务表](./step3_tasks.md)
 - 现状参考：[Agent 任务系统 v3 - 产品文档](../2026-11-14-agent-task-system-v3/step1_product.md) · [调度任务重命名方案](../2026-10-29-schedule-job-rename/schedule_job_rename_plan.md)
