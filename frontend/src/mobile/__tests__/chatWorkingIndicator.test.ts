@@ -281,27 +281,17 @@ function ruleBody(css: string, selector: string): string {
 const workingStyle = styleBlockOf('src/components/chat/ChatWorkingIndicator.vue');
 const tokensCss = readFileSync('src/theme/tokens.css', 'utf8');
 
-describe('#590 亮色下「处理中」条的边界', () => {
-  it('亮色规则给 .mx-working 补了一圈 1px 边框（用既有 --border-default，不新增 token）', () => {
-    const body = ruleBody(workingStyle, ":root[data-theme='light'] .mx-working");
-
-    expect(body).not.toBe('');
-    expect(body).toContain('border: 1px solid var(--border-default)');
-  });
-
-  it('深色不变：基础 .mx-working 仍然是无边框（不借机改深色观感）', () => {
+describe('手机端 .mx-working 与 PC 端对齐：无边框透明底 + 箭头紧跟文字', () => {
+  it('浅色与深色下 .mx-working 均无边框、透明底', () => {
     const body = ruleBody(workingStyle, '.mx-working');
-
     expect(body).toContain('border: 0');
-    expect(body).toContain('background: var(--surface-panel)');
+    expect(body).toContain('background: transparent');
+    expect(ruleBody(workingStyle, ":root[data-theme='light'] .mx-working")).toBe('');
   });
 
-  it('边框色 `--border-default` 在亮色主题里确有定义（且不靠页面底色去凑）', () => {
-    const lightBlock = /:root\[data-theme='light'\]\s*\{([\s\S]*?)\n\}/.exec(tokensCss)?.[1] ?? '';
-
-    expect(lightBlock).toContain('--border-default:');
-    // 修的是这条的边框，不是去改手机端页面底色（`--mx-page-bg` 仍是纯白）
-    const mobileCss = readFileSync('src/mobile/styles/mobile.css', 'utf8');
-    expect(mobileCss).toContain('--mx-page-bg: #ffffff;');
+  it('向右箭头紧跟文字而非推到最右边', () => {
+    const chevronBody = ruleBody(workingStyle, '.mx-working__chevron');
+    expect(chevronBody).toContain('margin-left: 6px');
+    expect(chevronBody).not.toContain('margin-left: auto');
   });
 });

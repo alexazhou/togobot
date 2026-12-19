@@ -80,15 +80,10 @@ const displayText = computed(() => {
 
 const groupRef = ref<HTMLElement | null>(null);
 const textRef = ref<HTMLElement | null>(null);
-const iconRef = ref<HTMLElement | null>(null);
 const shimmerDuration = ref('2.4s');
-const shimmerBgWidth = ref(480);
-const shimmerEndX = ref(240);
-const iconOffsetX = ref(0);
 const shimmerActive = ref(true);
 const SHIMMER_SPEED_PX_PER_SEC = 110;
 const SHIMMER_PAUSE_MS = 1000;
-const SHIMMER_PAD_PX = 48;
 let shimmerPauseTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearShimmerPauseTimer(): void {
@@ -99,7 +94,7 @@ function clearShimmerPauseTimer(): void {
 }
 
 function handleShimmerEnd(event: AnimationEvent): void {
-  if (event.target !== groupRef.value) {
+  if (event.target !== textRef.value) {
     return;
   }
   shimmerActive.value = false;
@@ -111,30 +106,17 @@ function handleShimmerEnd(event: AnimationEvent): void {
 }
 
 function updateShimmerMetrics(): void {
-  const groupEl = groupRef.value;
-  if (!groupEl) {
-    return;
-  }
-  const groupRect = groupEl.getBoundingClientRect();
-  const width = groupRect.width;
+  const width = textRef.value?.getBoundingClientRect().width ?? 0;
   if (width <= 0) {
     shimmerDuration.value = '2.4s';
     return;
   }
-  shimmerBgWidth.value = Math.max(240, Math.ceil(width * 2 + SHIMMER_PAD_PX * 2));
-  shimmerEndX.value = Math.ceil(width + SHIMMER_PAD_PX);
-  if (iconRef.value) {
-    const iconRect = iconRef.value.getBoundingClientRect();
-    iconOffsetX.value = Math.round(iconRect.left - groupRect.left);
-  } else {
-    iconOffsetX.value = 0;
-  }
-  const travelPx = width + SHIMMER_PAD_PX * 2;
+  const travelPx = 1.8 * width;
   const seconds = Math.max(0.75, travelPx / SHIMMER_SPEED_PX_PER_SEC);
   shimmerDuration.value = `${seconds.toFixed(2)}s`;
 }
 
-useResizeObserver(groupRef, updateShimmerMetrics);
+useResizeObserver(textRef, updateShimmerMetrics);
 watch([displayText, () => indicatorActivity.value.reasoning], () => {
   nextTick(updateShimmerMetrics);
 });
@@ -159,28 +141,38 @@ onBeforeUnmount(() => {
       width="22"
       height="22"
     />
-    <span
-      ref="groupRef"
-      class="working-shimmer-group"
-      :class="{ 'is-shimmering': shimmerActive }"
-      :style="{
-        animationDuration: shimmerDuration,
-        '--shimmer-bg-w': `${shimmerBgWidth}px`,
-        '--shimmer-end-x': `${shimmerEndX}px`,
-        '--icon-offset-x': `${iconOffsetX}px`,
-      }"
-      @animationend="handleShimmerEnd"
-    >
-      <span ref="textRef" class="mx-working__text">{{ displayText }}</span>
+    <span ref="groupRef" class="working-shimmer-group">
       <span
+        ref="textRef"
+        class="mx-working__text"
+        :class="{ 'is-shimmering': shimmerActive }"
+        :style="{ animationDuration: shimmerDuration }"
+        @animationend="handleShimmerEnd"
+      >{{ displayText }}</span>
+      <svg
         v-if="indicatorActivity.reasoning"
-        ref="iconRef"
         class="working-thinking-icon"
+        viewBox="0 0 24 24"
         aria-hidden="true"
         data-testid="working-thinking-icon"
-      ></span>
+      >
+        <path
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          d="M8.5 15.5h7.2a3.3 3.3 0 0 0 .4-6.58A4.6 4.6 0 0 0 7.3 8a3.6 3.6 0 0 0 1.2 7.5Z"
+        />
+        <circle cx="7.2" cy="18.2" r="1.15" fill="currentColor" />
+        <circle cx="4.8" cy="20.4" r="0.8" fill="currentColor" />
+      </svg>
     </span>
-    <span class="mx-working__chevron" aria-hidden="true">›</span>
+    <span class="mx-working__chevron" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="14" height="14">
+        <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 6l6 6-6 6" />
+      </svg>
+    </span>
   </button>
 
   <div
@@ -201,28 +193,38 @@ onBeforeUnmount(() => {
       :src="avatarUrl"
       :alt="`${name} avatar`"
     />
-    <span
-      ref="groupRef"
-      class="working-shimmer-group"
-      :class="{ 'is-shimmering': shimmerActive }"
-      :style="{
-        animationDuration: shimmerDuration,
-        '--shimmer-bg-w': `${shimmerBgWidth}px`,
-        '--shimmer-end-x': `${shimmerEndX}px`,
-        '--icon-offset-x': `${iconOffsetX}px`,
-      }"
-      @animationend="handleShimmerEnd"
-    >
-      <span ref="textRef" class="working-indicator-text">{{ displayText }}</span>
+    <span ref="groupRef" class="working-shimmer-group">
       <span
+        ref="textRef"
+        class="working-indicator-text"
+        :class="{ 'is-shimmering': shimmerActive }"
+        :style="{ animationDuration: shimmerDuration }"
+        @animationend="handleShimmerEnd"
+      >{{ displayText }}</span>
+      <svg
         v-if="indicatorActivity.reasoning"
-        ref="iconRef"
         class="working-thinking-icon"
+        viewBox="0 0 24 24"
         aria-hidden="true"
         data-testid="working-thinking-icon"
-      ></span>
+      >
+        <path
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          d="M8.5 15.5h7.2a3.3 3.3 0 0 0 .4-6.58A4.6 4.6 0 0 0 7.3 8a3.6 3.6 0 0 0 1.2 7.5Z"
+        />
+        <circle cx="7.2" cy="18.2" r="1.15" fill="currentColor" />
+        <circle cx="4.8" cy="20.4" r="0.8" fill="currentColor" />
+      </svg>
     </span>
-    <span class="working-indicator-icon" aria-hidden="true">›</span>
+    <span class="working-indicator-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="14" height="14">
+        <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 6l6 6-6 6" />
+      </svg>
+    </span>
   </div>
 </template>
 
@@ -276,25 +278,12 @@ html.bp-compact .working-indicator {
 .working-shimmer-group {
   --working-shimmer-base: var(--text-secondary);
   --working-shimmer-highlight: color-mix(in srgb, var(--text-primary) 70%, white 30%);
-  --working-shimmer-gradient: linear-gradient(
-    90deg,
-    var(--working-shimmer-base) 0%,
-    var(--working-shimmer-base) calc(50% - 1.5em),
-    var(--working-shimmer-highlight) 50%,
-    var(--working-shimmer-base) calc(50% + 1.5em),
-    var(--working-shimmer-base) 100%
-  );
-  --working-shimmer-x: -48px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-}
-
-.working-shimmer-group.is-shimmering {
-  animation: working-shimmer-sweep 2.4s linear 1 forwards;
 }
 
 .working-indicator-text {
@@ -305,9 +294,16 @@ html.bp-compact .working-indicator {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  background-image: var(--working-shimmer-gradient);
-  background-size: var(--shimmer-bg-w, 480px) 100%;
-  background-position: calc(var(--working-shimmer-x) - var(--shimmer-bg-w, 480px) / 2) 0;
+  background: linear-gradient(
+    90deg,
+    var(--working-shimmer-base) 0%,
+    var(--working-shimmer-base) calc(50% - min(1.5em, 35%)),
+    var(--working-shimmer-highlight) 50%,
+    var(--working-shimmer-base) calc(50% + min(1.5em, 35%)),
+    var(--working-shimmer-base) 100%
+  );
+  background-size: 200% 100%;
+  background-position: 140% 0;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -317,18 +313,15 @@ html.bp-compact .working-indicator {
   flex: 0 0 auto;
   width: 18px;
   height: 18px;
-  background-image: var(--working-shimmer-gradient);
-  background-size: var(--shimmer-bg-w, 480px) 100%;
-  background-position: calc(var(--working-shimmer-x) - var(--shimmer-bg-w, 480px) / 2 - var(--icon-offset-x, 0px)) 0;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M8.5 15.5h7.2a3.3 3.3 0 0 0 .4-6.58A4.6 4.6 0 0 0 7.3 8a3.6 3.6 0 0 0 1.2 7.5Z'/%3E%3Ccircle cx='7.2' cy='18.2' r='1.15' fill='%23000'/%3E%3Ccircle cx='4.8' cy='20.4' r='0.8' fill='%23000'/%3E%3C/svg%3E") no-repeat center / contain;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M8.5 15.5h7.2a3.3 3.3 0 0 0 .4-6.58A4.6 4.6 0 0 0 7.3 8a3.6 3.6 0 0 0 1.2 7.5Z'/%3E%3Ccircle cx='7.2' cy='18.2' r='1.15' fill='%23000'/%3E%3Ccircle cx='4.8' cy='20.4' r='0.8' fill='%23000'/%3E%3C/svg%3E") no-repeat center / contain;
+  color: var(--working-shimmer-base);
 }
 
 .working-indicator-icon {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   margin-left: 6px;
-  font-size: 1rem;
-  line-height: 1;
   color: var(--text-secondary);
   opacity: 0.75;
   transition: opacity 0.15s ease, color 0.15s ease, transform 0.15s ease;
@@ -344,12 +337,13 @@ html.bp-compact .working-indicator {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
   margin: 0 10px 4px;
-  padding: 7px 10px;
+  padding: 6px 4px;
   border: 0;
-  border-radius: 14px;
-  background: var(--surface-panel);
+  border-radius: 8px;
+  background: transparent;
   color: var(--text-secondary);
   font-size: 0.78rem;
   text-align: left;
@@ -359,23 +353,6 @@ html.bp-compact .working-indicator {
 
 .mx-working:active {
   opacity: 0.72;
-}
-
-/*
- * #590：亮色下这条「处理中」条会看不出边界（Operator 08:56 报、截图 #140）。
- *
- * 它本来就没有边框，靠 `--surface-panel` 与页面底色的明度差撑出轮廓：
- * - 深色：`#0d1b2a` 压 `--mx-page-bg: #070e18` ⇒ 实测边缘对比 1.12:1，看得出；
- * - 亮色：`--surface-panel` 是 `rgba(255,255,255,.88)`，压在**纯白** `--mx-page-bg: #ffffff` 上
- *   ⇒ 实测边缘与页底同为 rgb(255,255,255)、对比 **1.00:1**，轮廓彻底消失。
- *
- * 只给亮色补一圈 1px 边框（`--border-default`：#e0e0e0，与旁边待读条 / 手机端卡片同一档，
- * 实测边缘 1.32:1）—— **深色一个像素都不动**（深色本来就看得出，不借机改观感）。
- * 用 `:root[data-theme='light']` 前缀按主题分叉，与 `AgentActivityDialogShell` 里
- * 亮色覆盖的写法一致；不新增 token，也不动任何主题 token 的全局值。
- */
-:root[data-theme='light'] .mx-working {
-  border: 1px solid var(--border-default);
 }
 
 .mx-working__avatar {
@@ -394,12 +371,24 @@ html.bp-compact .working-indicator {
   text-overflow: ellipsis;
   color: var(--text-primary);
   font-weight: 500;
-  background-image: var(--working-shimmer-gradient);
-  background-size: var(--shimmer-bg-w, 480px) 100%;
-  background-position: calc(var(--working-shimmer-x) - var(--shimmer-bg-w, 480px) / 2) 0;
+  background: linear-gradient(
+    90deg,
+    var(--working-shimmer-base) 0%,
+    var(--working-shimmer-base) calc(50% - min(1.5em, 35%)),
+    var(--working-shimmer-highlight) 50%,
+    var(--working-shimmer-base) calc(50% + min(1.5em, 35%)),
+    var(--working-shimmer-base) 100%
+  );
+  background-size: 200% 100%;
+  background-position: 140% 0;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
+}
+
+.working-indicator-text.is-shimmering,
+.mx-working__text.is-shimmering {
+  animation: working-text-shimmer 2.4s linear 1 forwards;
 }
 
 :root[data-theme='light'] .working-shimmer-group {
@@ -409,18 +398,20 @@ html.bp-compact .working-indicator {
 
 .mx-working__chevron {
   flex: 0 0 auto;
-  margin-left: auto;
-  color: var(--text-tertiary);
-  font-size: 1rem;
-  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+  color: var(--text-secondary);
+  opacity: 0.75;
 }
 
-@keyframes working-shimmer-sweep {
+@keyframes working-text-shimmer {
   0% {
-    --working-shimmer-x: -48px;
+    background-position: 140% 0;
   }
   100% {
-    --working-shimmer-x: var(--shimmer-end-x, 240px);
+    background-position: -40% 0;
   }
 }
 
@@ -432,7 +423,8 @@ html.bp-compact .working-indicator {
 @media (prefers-reduced-motion: reduce) {
   .working-indicator,
   .mx-working,
-  .working-shimmer-group.is-shimmering {
+  .working-indicator-text.is-shimmering,
+  .mx-working__text.is-shimmering {
     animation: none;
   }
   .working-indicator-text,
@@ -440,16 +432,5 @@ html.bp-compact .working-indicator {
     background: none;
     -webkit-text-fill-color: currentColor;
   }
-  .working-thinking-icon {
-    background: var(--text-secondary);
-  }
-}
-</style>
-
-<style>
-@property --working-shimmer-x {
-  syntax: '<length>';
-  inherits: true;
-  initial-value: -48px;
 }
 </style>
