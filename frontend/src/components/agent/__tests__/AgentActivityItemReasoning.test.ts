@@ -166,9 +166,43 @@ describe('AgentActivityItem 发言内容默认展开', () => {
     const block = wrapper.find('.agent-activity-item__chat-reply');
     expect(block.exists()).toBe(true);
     expect(block.classes()).not.toContain('agent-activity-item__chat-reply--collapsed');
+    // #640：可折叠（有箭头）的正文块挂 --collapsible，展开态的底部让位带只认这个类
+    expect(block.classes()).toContain('agent-activity-item__chat-reply--collapsible');
     const toggle = wrapper.find('.agent-activity-item__chat-reply-toggle');
     expect(toggle.attributes('aria-label')).toBe('收起');
     expect(toggle.attributes('aria-expanded')).toBe('true');
+  });
+
+  /**
+   * #640：展开态的折叠箭头（绝对定位贴右下角）靠正文块底部 32px 的让位带避让文字，
+   * 让位带只在「可折叠 + 展开态」生效（CSS 规则 …--collapsible:not(…--collapsed)），
+   * 所以模板必须把这两个状态类如实挂上：折叠态截断 / 渐隐 / 箭头行为保持原样、短消息不预留让位带。
+   */
+  it('#640 可折叠正文块挂 --collapsible；收起后叠加 --collapsed，再展开去掉 --collapsed', async () => {
+    const wrapper = mountItem(activity({ activity_type: 'chat_reply', detail: LONG_TEXT }));
+
+    const expanded = wrapper.find('.agent-activity-item__chat-reply');
+    expect(expanded.classes()).toContain('agent-activity-item__chat-reply--collapsible');
+    expect(expanded.classes()).not.toContain('agent-activity-item__chat-reply--collapsed');
+
+    await wrapper.find('.agent-activity-item__chat-reply-toggle').trigger('click');
+    const collapsed = wrapper.find('.agent-activity-item__chat-reply');
+    expect(collapsed.classes()).toContain('agent-activity-item__chat-reply--collapsible');
+    expect(collapsed.classes()).toContain('agent-activity-item__chat-reply--collapsed');
+
+    await wrapper.find('.agent-activity-item__chat-reply-toggle').trigger('click');
+    expect(wrapper.find('.agent-activity-item__chat-reply').classes())
+      .not.toContain('agent-activity-item__chat-reply--collapsed');
+  });
+
+  it('#640 短内容（无折叠箭头）不带 --collapsible，不预留底部让位带', () => {
+    const wrapper = mountItem(activity({ activity_type: 'chat_reply', detail: '短回复' }));
+
+    const block = wrapper.find('.agent-activity-item__chat-reply');
+    expect(block.exists()).toBe(true);
+    expect(block.classes()).not.toContain('agent-activity-item__chat-reply--collapsible');
+    expect(block.classes()).not.toContain('agent-activity-item__chat-reply--collapsed');
+    expect(wrapper.find('.agent-activity-item__chat-reply-toggle').exists()).toBe(false);
   });
 
   it('发言内容点「收起」后折叠，再点「展开」恢复', async () => {
