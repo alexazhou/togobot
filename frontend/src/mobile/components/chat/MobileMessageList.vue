@@ -5,13 +5,15 @@ import ChatMessageItem from './ChatMessageItem.vue';
 import ImageLightbox from '../../../components/chat/ImageLightbox.vue';
 import { buildMessageRows, messageKey } from './messageRows';
 import { resolveSenderAvatarName } from './senderAvatarName';
+import { useResizeObserver } from '../../../composables/useResizeObserver';
 import type { MessageInfo } from '../../../types';
 
 /**
  * 手机端消息流（#501）。
  *
  * 三件事都在这里定，页面只管接线：
- * 1. **滚动**：首次进入 / 收到新消息时贴底；上翻到顶自动向页面要更早的一页，
+ * 1. **滚动**：首次进入 / 收到新消息时贴底；贴底之后内容异步长高（图片附件载入，见 #641）
+ *    也要重新贴回底部；上翻到顶自动向页面要更早的一页，
  *    并且**在插入更早消息后把可视位置钉住**（否则列表会“跳”到历史中间）。
  * 2. **空态**：只有「加载完成 + 无错误 + 0 条消息 + 没有被摘走的待读消息」才显示空态，
  *    加载中/加载失败都不显示（有消息的房间绝不会出现空态）。
@@ -199,6 +201,46 @@ watch(
 onMounted(() => {
   previousFirstKey = props.messages.length > 0 ? messageKey(props.messages[0]) : null;
   previousCount = props.messages.length;
+  void scrollToBottom();
+});
+
+/**
+ * #641：内容**异步长高**（图片附件从占位换成真图）之后，原本贴底的人要重新贴回底部。
+ *
+ * 为什么需要这一步：`scrollToBottom()` 只在三个时机调用（挂载 / 消息条数变化 / 装载完成），
+ * 都早于「图片载入」这个异步过程。实测（393×852 视口、房间 38 末页的图片附件）：最后一次贴底时
+ * 图片还是占位，真图就位后内容长高数百 px（受控实验 343px、真实返回路径 780px）。
+ * Chrome 有 scroll anchoring，会自动把这段位移补进 scrollTop（本次实测仍残留 187–191px）；
+ * **iOS Safari 没有**（把 `.mx-stream` 设成 `overflow-anchor: none` 可等价复现）——
+ * scrollTop 原地不动，列表就停在底部之上。
+ *
+ * 判据与列表自身的跟手口径一致（`NEAR_BOTTOM_PX`）：只跟随**长高之前**就贴底的人 ——
+ * 「长高之前距底」= 现在距底 − 新增长度（长高那一刻 scrollTop 没动，新增的高度全在距底里）。
+ * 正在往上翻历史的人一律不滚（与 #539 同一条取舍：不抢阅读位置）。
+ *
+ * 观察器启动后的第一次通知只记基线（浏览器报的是当前尺寸，不是长高），免得挂载时白滚一次。
+ */
+let lastScrollHeight: number | null = null;
+
+useResizeObserver(contentRef, () => {
+  const element = viewport();
+  if (!element) {
+    return;
+  }
+  const height = element.scrollHeight;
+  const previous = lastScrollHeight;
+  lastScrollHeight = height;
+  // 观察器启动后的第一次通知只记基线：浏览器报的是「当前尺寸」，不是长高。
+  if (previous === null) {
+    return;
+  }
+  const grew = height - previous;
+  if (grew <= 0) {
+    return;
+  }
+  if (distanceToBottom() - grew > NEAR_BOTTOM_PX) {
+    return;
+  }
   void scrollToBottom();
 });
 
