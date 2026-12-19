@@ -114,6 +114,8 @@ EXPECTED_DECLARED: dict[str, ToolVisibility] = {
     "list_containers": _TOOL_ONLY,
     "delete_container": _TOOL_ONLY,
     "update_container_note": _CONSOLE_ONLY,   # Operator 2026-11-13：只由 container note 转发
+    "create_task_folder": _CONSOLE_ONLY,      # 只由 task folder-create 转发
+    "modify_task_folder": _CONSOLE_ONLY,      # 只由 task folder-modify 转发
 }
 
 #: 容器组的**精确**成员（不是「至少包含」，多一个少一个都算回归）。
@@ -176,13 +178,14 @@ def d2_on(monkeypatch: pytest.MonkeyPatch) -> None:
 # 清单本身
 # ---------------------------------------------------------------------------
 
-def test_inventory_is_exactly_55_tools():
-    """工具清单恰好是表里这 55 个：不多（漏报收敛面）不少（表过时）。"""
+def test_inventory_is_exactly_57_tools():
+    """工具清单恰好是表里这 57 个：不多（漏报收敛面）不少（表过时）。"""
     declared = {d.name for d in toolSpec.declared_tools()}
 
     # 49 → 54：#434 新增团队资源五工具（设计 step2 §4.1）。
     # 54 → 55：#557 新增 `list_task_folders`（目录列表给 Agent 用）。
-    assert len(declared) == 55, f"声明工具数 = {len(declared)}，P0 49 + #434 5 + #557 1 = 55"
+    # 55 → 57：新增 `create_task_folder` / `modify_task_folder`（`CONSOLE_ONLY`）。
+    assert len(declared) == 57, f"声明工具数 = {len(declared)}，P0 49 + #434 5 + #557 1 + 2 = 57"
     assert declared == set(EXPECTED_DECLARED), (
         f"未登记的工具: {sorted(declared - set(EXPECTED_DECLARED))}；"
         f"表里已消失的工具: {sorted(set(EXPECTED_DECLARED) - declared)}"
@@ -190,17 +193,18 @@ def test_inventory_is_exactly_55_tools():
 
 
 def test_expected_table_distribution():
-    """34 BOTH + 3 CONSOLE_ONLY + 18 TOOL_ONLY = 55（字面表自洽）。"""
+    """34 BOTH + 5 CONSOLE_ONLY + 18 TOOL_ONLY = 57（字面表自洽）。"""
     counts = {v: 0 for v in ToolVisibility}
     for visibility in EXPECTED_DECLARED.values():
         counts[visibility] += 1
 
     # #434：BOTH 28 → 33（团队资源五工具），其余两组不变 ⇒ 49 → 54。
     # #557：BOTH 33 → 34（`list_task_folders`），其余两组不变 ⇒ 54 → 55。
+    # 新增 `create_task_folder` / `modify_task_folder`（`CONSOLE_ONLY`）：3 → 5 ⇒ 55 → 57。
     assert counts[_BOTH] == 34
-    assert counts[_CONSOLE_ONLY] == 3
+    assert counts[_CONSOLE_ONLY] == 5
     assert counts[_TOOL_ONLY] == 18
-    assert sum(counts.values()) == 55
+    assert sum(counts.values()) == 57
 
 
 def test_container_group_is_exactly_the_6_known_tools():

@@ -3407,6 +3407,95 @@ async def list_task_folders(_context: Optional[ToolCallContext] = None) -> dict:
 
 
 @tool(
+    visibility=ToolVisibility.CONSOLE_ONLY,
+    console=(ConsoleCommand("task", "folder-create", payload=True),),
+)
+async def create_task_folder(
+    name: str,
+    parent_id: Optional[int] = None,
+    _context: Optional[ToolCallContext] = None,
+) -> dict:
+    """新建任务目录（仅控制台 `task folder-create` 可用）。
+
+    Args:
+        name: 目录名称（同父目录下不可重名）。
+        parent_id: 父目录 ID（可选，省略则在根级创建；可用 `list_task_folders` 查已有目录 ID）。
+    """
+    import service.taskFolderService as taskFolderService
+    from exception import TogoException
+
+    ok, team_id = _require_team_context(_context)
+    if not ok:
+        return toolResult.failure("无法获取团队上下文", toolResult.MISSING_CONTEXT)
+
+    try:
+        return await taskFolderService.create_folder(team_id, name=name, parent_id=parent_id)
+    except TogoException as exc:
+        return toolResult.error_result(exc)
+
+
+@tool(
+    visibility=ToolVisibility.CONSOLE_ONLY,
+    console=(
+        ConsoleCommand(
+            "task",
+            "folder-modify",
+            payload=True,
+            args=(Arg(Target("folder_id", type=int), positional=True, required=True),),
+        ),
+    ),
+)
+async def modify_task_folder(
+    folder_id: int,
+    name: Optional[str] = None,
+    parent_id: Optional[int] = None,
+    clear_parent: bool = False,
+    _context: Optional[ToolCallContext] = None,
+) -> dict:
+    """修改任务目录的名称或父目录（仅控制台 `task folder-modify` 可用）。
+
+    Args:
+        folder_id: 目标目录 ID（可用 `list_task_folders` 查询）。
+        name: 新的目录名称（可选，不传则不改名）。
+        parent_id: 移动到指定父目录 ID（可选，与 `clear_parent` 二选一）。
+        clear_parent: 为 True 时移到根目录（与 `parent_id` 互斥）。
+    """
+    import service.taskFolderService as taskFolderService
+    from exception import TogoException
+
+    ok, team_id = _require_team_context(_context)
+    if not ok:
+        return toolResult.failure("无法获取团队上下文", toolResult.MISSING_CONTEXT)
+
+    if parent_id is not None and clear_parent:
+        return toolResult.failure("parent_id 与 clear_parent 不能同时指定", toolResult.INVALID_TOOL_ARGS)
+
+    if name is None and parent_id is None and not clear_parent:
+        return toolResult.failure(
+            "至少提供 name、parent_id 或 clear_parent 之一",
+            toolResult.INVALID_TOOL_ARGS,
+        )
+
+    next_name = name if name is not None else taskFolderService.UNSET
+    if clear_parent:
+        next_parent: object = None
+    elif parent_id is not None:
+        next_parent = parent_id
+    else:
+        next_parent = taskFolderService.UNSET
+
+    try:
+        return await taskFolderService.modify_folder(
+            team_id,
+            folder_id,
+            name=next_name,
+            parent_id=next_parent,
+        )
+    except TogoException as exc:
+        return toolResult.error_result(exc)
+
+
+@tool(
     visibility=ToolVisibility.BOTH,
     console=(
         ConsoleCommand("task", "ls", args=(Arg(Target("title_keyword"), alias="kw"),)),

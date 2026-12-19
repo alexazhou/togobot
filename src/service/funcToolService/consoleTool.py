@@ -165,6 +165,14 @@ _HELP_OVERLAY: dict[str, tuple[str, ...]] = {
         "标量选项（--action / --note / --target-stage 等）只能给一次，重复报 duplicate_option；"
         "数组型选项（--append-stages / --depends-on）可重复出现。",
     ),
+    "task folder-create": (
+        "新建任务目录；必填 --name，省略 --parent-id 则建在根级。",
+        "已有目录 ID 可用 list_task_folders 查询。",
+    ),
+    "task folder-modify": (
+        "修改任务目录的名称或父目录；需指定 folder_id，至少传 --name / --parent-id / --clear-parent 之一。",
+        "已有目录 ID 可用 list_task_folders 查询。",
+    ),
     # 「会中断当前行动」是必然性表述（`ToolSpec.self_interrupt`）；工具 docstring 写的是
     # 「可能中断团队内正在执行的任务」，两处措辞不一致属既有事实，本单只报不改（改
     # docstring 会进模型 schema，那是行为面）。
