@@ -597,7 +597,7 @@ defineExpose({ expandedIds });
       @close="closeDelete"
     >
       <p class="folder-sidebar__confirm-body" data-testid="delete-confirm-body">{{ deleteBody }}</p>
-      <template #footer>
+      <template #footer-trailing>
         <button type="button" class="folder-sidebar__draft-btn" data-testid="delete-cancel" @click="closeDelete">{{ labels.cancel }}</button>
         <button
           type="button"
@@ -862,6 +862,12 @@ defineExpose({ expandedIds });
 .folder-sidebar__draft-btn--danger {
   border-color: color-mix(in srgb, var(--state-danger, #ef4444) 55%, transparent);
   color: var(--state-danger, #ef4444);
+}
+
+.folder-sidebar__draft-btn--danger:hover:not(:disabled) {
+  border-color: var(--state-danger, #ef4444);
+  background: var(--state-danger, #ef4444);
+  color: #fff;
 }
 
 .folder-sidebar__draft-btn--primary {
