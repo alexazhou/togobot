@@ -90,7 +90,7 @@ def estimate_messages_tokens(
         for msg in messages:
             msg_dicts.append(msg.to_openai_message().to_dict())
         return litellm.token_counter(
-            model=model,
+            model="gpt-4o",
             messages=msg_dicts,
             # 请求形态的 dict 与 litellm 的 ChatCompletionToolParam TypedDict 结构一致，
             # 但 TypedDict 无法用 dict 字面量静态满足（参数是嵌套联合类型）。
