@@ -110,6 +110,7 @@ const { t } = useI18n();
   min-width: 88px;
   height: 32px;
   padding: 0 14px;
+  font-size: 0.84rem;
 }
 
 .secondary-button--danger {
@@ -117,8 +118,10 @@ const { t } = useI18n();
   background: color-mix(in srgb, var(--state-danger) 16%, var(--surface-panel) 84%);
 }
 
-.secondary-button--danger:hover {
-  border-color: color-mix(in srgb, var(--state-danger) 62%, var(--interactive-focus-border) 38%);
-  background: color-mix(in srgb, var(--state-danger) 26%, var(--surface-elevated) 74%);
+.secondary-button--danger:hover:not(:disabled),
+.secondary-button--danger:focus-visible:not(:disabled) {
+  border-color: color-mix(in srgb, var(--state-danger) 76%, transparent);
+  background: color-mix(in srgb, var(--state-danger) 36%, var(--surface-elevated) 64%);
+  color: var(--text-primary);
 }
 </style>
