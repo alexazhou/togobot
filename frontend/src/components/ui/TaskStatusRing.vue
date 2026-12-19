@@ -16,11 +16,13 @@ import {
  * 取代原来的文字标签。另外这个组件是一个单独的 vue 组件吗？如果不是的话拆分成一个单独的
  * vue 组件」——所以这里是**一份**实现，两端不再各画一套。
  *
- * 视觉语义（沿用 #508 / #581，未改）：
- * - `done` 绿勾 / `cancelled` 灰叉 / `paused` 暂停条 / `review`（待验收·验收中）橙色整环；
- * - `todo`（待开始·等待依赖）分段圆环：**段数 = 节点数**；
+ * 视觉语义（沿用 #508 / #581，#643 改两处口径，未改配色）：
+ * - `done` 绿勾 / `cancelled` 灰叉 / `paused` 暂停条；
+ * - `review`（待验收·验收中，#643）**也按段数画**：段数 = 节点总数（含创建节点），
+ *   已完成段实色、未完成段淡色；拿不到段数时回退原来的橙色整环；
+ * - `todo`（待开始·等待依赖）分段圆环：**段数 = 节点总数（含创建节点）**；
  * - `running`（进行中）进度弧：**弧长 = 已完成阶段数 / 总阶段数**；
- * - 拿不到 `stage_total`（老后端 / 缺链）时回退旧样式（虚线圆 / 70% 弧），不画空环。
+ * - 拿不到 `stage_total`（老后端 / 缺链）时回退旧样式（虚线圆 / 70% 弧 / 橙色整环），不画空环。
  *
  * 无障碍：状态含义不靠图形**单独**承载 —— 根节点 `role="img"` + `aria-label`/`title`
  * 都取 `agent.taskStatus.<status>` 的真实文案（8 个状态各有自己的文案，同一图形不等于
@@ -85,7 +87,7 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
       />
     </svg>
 
-    <!-- 待开始 / 等待依赖：分段圆环（#581：段数 = 节点数，不含创建节点）；拿不到节点数时退回虚线圆 -->
+    <!-- 待开始 / 等待依赖：分段圆环（#581：段数 = 节点总数；#643 起含创建节点）；拿不到节点数时退回虚线圆 -->
     <svg v-else-if="model.tone === 'todo'" viewBox="0 0 24 24" aria-hidden="true">
       <circle
         cx="12"
@@ -100,6 +102,41 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
       />
     </svg>
 
+    <!-- 待验收 / 验收中（#643）：按段数画（段数 = 节点总数，含创建节点）—— 未完成段淡色，
+         已完成段（stage_done，含创建）实色叠在上面；拿不到段数时回退原来的橙色整环 -->
+    <svg v-else-if="model.tone === 'review'" viewBox="0 0 24 24" aria-hidden="true">
+      <template v-if="model.reviewDash">
+        <circle
+          cx="12"
+          cy="12"
+          :r="RING_RADIUS"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          :stroke-dasharray="model.reviewDash"
+          stroke-linecap="round"
+          transform="rotate(-90 12 12)"
+          opacity="0.32"
+        />
+        <circle
+          v-if="model.reviewDoneDash"
+          cx="12"
+          cy="12"
+          :r="RING_RADIUS"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.7"
+          :stroke-dasharray="model.reviewDoneDash"
+          stroke-linecap="round"
+          transform="rotate(-90 12 12)"
+        />
+      </template>
+      <template v-else>
+        <circle cx="12" cy="12" r="9.6" fill="none" stroke="currentColor" stroke-width="2.4" opacity="0.22" />
+        <circle cx="12" cy="12" r="9.6" fill="none" stroke="currentColor" stroke-width="2.4" />
+      </template>
+    </svg>
+
     <!-- 暂停：竖暂停条 -->
     <svg v-else-if="model.tone === 'paused'" viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6" />
@@ -112,26 +149,22 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
       />
     </svg>
 
-    <!-- 进行中：蓝色进度环（#581：弧长 = 已完成阶段数 / 总阶段数，缺口留在起点下方）；
-         验收两态：橙色整环 -->
+    <!-- 进行中：蓝色进度环（#581：弧长 = 已完成阶段数 / 总阶段数，缺口留在起点下方） -->
     <svg v-else viewBox="0 0 24 24" aria-hidden="true">
       <circle cx="12" cy="12" r="9.6" fill="none" stroke="currentColor" stroke-width="2.4" opacity="0.22" />
-      <template v-if="model.tone === 'running'">
-        <!-- 0%：只留底环（不画 0 长度的 dash） -->
-        <circle
-          v-if="model.runningDash !== null"
-          cx="12"
-          cy="12"
-          :r="RING_RADIUS"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.4"
-          :stroke-dasharray="model.runningDash === 'legacy' ? LEGACY_RUNNING_DASH : model.runningDash"
-          stroke-linecap="round"
-          transform="rotate(-90 12 12)"
-        />
-      </template>
-      <circle v-else cx="12" cy="12" r="9.6" fill="none" stroke="currentColor" stroke-width="2.4" />
+      <!-- 0%：只留底环（不画 0 长度的 dash） -->
+      <circle
+        v-if="model.runningDash !== null"
+        cx="12"
+        cy="12"
+        :r="RING_RADIUS"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.4"
+        :stroke-dasharray="model.runningDash === 'legacy' ? LEGACY_RUNNING_DASH : model.runningDash"
+        stroke-linecap="round"
+        transform="rotate(-90 12 12)"
+      />
     </svg>
   </span>
 </template>

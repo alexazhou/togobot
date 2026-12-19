@@ -1316,17 +1316,18 @@ async def test_list_tasks_open_only_excludes_done_and_cancelled(task_manager_moc
 
 
 # ---------------------------------------------------------------------------
-# #581：列表补只读派生字段 `stage_total` / `stage_done`（手机端指示器圆环用）
+# #581 → #643：列表补只读派生字段 `stage_total` / `stage_done`（任务列表指示器圆环用）
+#   #643 起两个数都**含「创建」节点**：total = 节点链条数 + 1，done = APPROVED 条数 + 1。
 # ---------------------------------------------------------------------------
 
 
 async def test_list_tasks_adds_stage_total_and_stage_done(task_manager_mock, stage_manager_mock):
-    """阶段总数 = 节点链条数、已完成 = APPROVED 条数；**一次批量查**，不是逐条查详情。"""
-    # TODO 无验收人 ⇒ 1 个节点（执行）；READY ⇒ 0 已完成
+    """阶段总数 = 节点链条数 + 1（含创建）、已完成 = APPROVED 条数 + 1；**一次批量查**，不逐条查详情。"""
+    # TODO 无验收人 ⇒ 1 个节点（执行）+ 创建 ⇒ 2 段；READY ⇒ 已完成只有创建那 1 个 ⇒ (2, 1)
     todo = _build_task(id=1, status=TaskStatus.TODO)
-    # REVIEWING 且有验收人 ⇒ 2 个节点，节点 0 已 APPROVED、节点 1 在审 ⇒ 1 已完成
+    # REVIEWING 且有验收人 ⇒ 2 个节点（执行已 APPROVED、审核在审）+ 创建 ⇒ 节点 0 已 APPROVED + 创建 ⇒ (3, 2)
     reviewing = _build_task(id=2, status=TaskStatus.REVIEWING, reviewer_id=22)
-    # DONE ⇒ 2 个节点全 APPROVED ⇒ 2 已完成
+    # DONE ⇒ 2 个节点全 APPROVED + 创建 ⇒ 3 个都算完成 ⇒ (3, 3)
     done = _build_task(id=3, status=TaskStatus.DONE, reviewer_id=22)
     task_manager_mock.list_tasks = AsyncMock(return_value=[todo, reviewing, done])
     task_manager_mock.count_tasks = AsyncMock(return_value=3)
@@ -1336,7 +1337,7 @@ async def test_list_tasks_adds_stage_total_and_stage_done(task_manager_mock, sta
     progress = {
         item["id"]: (item["stage_total"], item["stage_done"]) for item in result["tasks"]
     }
-    assert progress == {1: (1, 0), 2: (2, 1), 3: (2, 2)}
+    assert progress == {1: (2, 1), 2: (3, 2), 3: (3, 3)}
 
     # 不许为画环逐条查详情：批量接口只调一次，且拿的是全部 task_id
     stage_manager_mock.get_stages_by_task_ids.assert_awaited_once_with([1, 2, 3])
@@ -1344,7 +1345,7 @@ async def test_list_tasks_adds_stage_total_and_stage_done(task_manager_mock, sta
 
 
 async def test_list_tasks_stage_progress_defaults_to_zero_when_chain_missing(task_manager_mock):
-    """缺链的任务按 (0, 0) 兜底，不让列表接口因为一条坏数据整单失败。"""
+    """缺链的任务按 (0, 0) 兜底（不能当成「只有创建节点 1 段」），不让列表接口因坏数据整单失败。"""
     _STAGE_CHAINS.clear()
     task_manager_mock.list_tasks = AsyncMock(return_value=[_build_task(id=7, status=TaskStatus.TODO)])
     _STAGE_CHAINS.pop(7, None)

@@ -165,14 +165,36 @@ describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、�
     expect(seg / CIRC).toBeCloseTo(1, 2);
   });
 
-  it('其它状态（待验收 / 验收中 / 暂停 / 已完成 / 已取消）样式不变：不按阶段数分段也不画进度弧', () => {
-    for (const status of ['WAIT_REVIEW', 'REVIEWING', 'ON_HOLD', 'DONE', 'CANCELLED'] as const) {
+  it('其它状态（暂停 / 已完成 / 已取消）样式不变：不按阶段数分段也不画进度弧', () => {
+    for (const status of ['ON_HOLD', 'DONE', 'CANCELLED'] as const) {
       const wrapper = mountRow(task({ id: 1, status, stage_total: 3, stage_done: 1 }));
       const dashed = indicatorCircles(wrapper)
         .map((circle) => circle.attributes('stroke-dasharray'))
         .filter((value) => value !== undefined);
       expect(dashed, status).toEqual([]);
     }
+  });
+
+  it('#643 待验收 / 验收中：也按段数画（段数 = 节点总数，含创建），已完成段按 stage_done 区分', () => {
+    for (const status of ['WAIT_REVIEW', 'REVIEWING'] as const) {
+      const wrapper = mountRow(task({ id: 1, status, stage_total: 3, stage_done: 2 }));
+      const circles = indicatorCircles(wrapper);
+      expect(circles, status).toHaveLength(2);
+      const [seg, gap] = dashNumbers(circles[0].attributes('stroke-dasharray'));
+      expect(gap, status).toBeGreaterThan(0);
+      expect(Math.round(CIRC / (seg + gap)), status).toBe(3);
+      // 已完成段：2 段 dash（+ 尾部整周长空隙）
+      const done = dashNumbers(circles[1].attributes('stroke-dasharray'));
+      expect(done, status).toHaveLength(4);
+      expect(done[3], status).toBeCloseTo(CIRC, 2);
+    }
+  });
+
+  it('#643 待验收 / 验收中：拿不到节点数（老后端 / 缺链）⇒ 回退橙色整环，不画空环', () => {
+    const wrapper = mountRow(task({ id: 1, status: 'WAIT_REVIEW' }));
+    const circles = indicatorCircles(wrapper);
+    expect(circles).toHaveLength(2);
+    expect(circles.map((c) => c.attributes('stroke-dasharray')).filter(Boolean)).toEqual([]);
   });
 });
 

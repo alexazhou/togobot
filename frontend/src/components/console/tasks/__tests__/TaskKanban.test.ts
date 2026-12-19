@@ -386,4 +386,18 @@ describe('#624 卡片状态环（取代文字标签）', () => {
     const legacy = mountCard(createTask({ id: 5, status: 'TODO' }));
     expect(ringCircles(legacy)[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
   });
+
+  it('#643 待验收 / 验收中：卡片同样按段数画（与手机端同源），已完成段按 stage_done 区分', () => {
+    for (const status of ['WAIT_REVIEW', 'REVIEWING'] as const) {
+      const card = mountCard(createTask({ id: 6, status, stage_total: 3, stage_done: 2 }));
+      const circles = ringCircles(card);
+      expect(circles, status).toHaveLength(2);
+      const [seg, gap] = dashNumbers(circles[0].attributes('stroke-dasharray'));
+      expect(Math.round(CIRC / (seg + gap)), status).toBe(3);
+      expect(dashNumbers(circles[1].attributes('stroke-dasharray')), status).toHaveLength(4);
+    }
+
+    const legacy = mountCard(createTask({ id: 7, status: 'WAIT_REVIEW' }));
+    expect(ringCircles(legacy).map((c) => c.attributes('stroke-dasharray')).filter(Boolean)).toEqual([]);
+  });
 });

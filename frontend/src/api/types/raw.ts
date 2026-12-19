@@ -96,7 +96,7 @@ export type RawAgentTask = Partial<AgentTask> & {
   current_owner_id?: unknown;
   current_owner_name?: unknown;
   stages?: unknown;
-  /** #581：列表接口补的只读派生字段（阶段总数 / 已 APPROVED 数）。 */
+  /** #581：列表接口补的只读派生字段（阶段总数 / 已 APPROVED 数；#643 起均含创建节点）。 */
   stage_total?: unknown;
   stage_done?: unknown;
 };
