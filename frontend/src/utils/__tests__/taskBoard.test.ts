@@ -151,49 +151,49 @@ describe('分列（groupTasksByColumn）', () => {
   });
 });
 
-describe('列内排序（step1 §4.1 逐列规则）', () => {
+describe('列内排序（每列均按创建时间倒序）', () => {
   const todoColumn = TASK_BOARD_COLUMNS[0];
   const inProgressColumn = TASK_BOARD_COLUMNS[1];
   const reviewColumn = TASK_BOARD_COLUMNS[2];
   const doneColumn = TASK_BOARD_COLUMNS[3];
 
-  it('待开始：TODO 排在 PENDING 之前，同状态高优先级在前，再按创建时间倒序', () => {
+  it('待开始：不区分 TODO/PENDING 与优先级，统一按创建时间倒序', () => {
     const tasks = [
       createTask({ id: 1, status: 'PENDING', priority: 'HIGH', created_at: '2026-11-05 00:00:00.000000' }),
       createTask({ id: 2, status: 'TODO', priority: 'LOW', created_at: '2026-11-09 00:00:00.000000' }),
       createTask({ id: 3, status: 'TODO', priority: 'HIGH', created_at: '2026-11-01 00:00:00.000000' }),
       createTask({ id: 4, status: 'TODO', priority: 'HIGH', created_at: '2026-11-07 00:00:00.000000' }),
     ];
-    expect(sortColumnTasks(todoColumn, tasks).map((task) => task.id)).toEqual([4, 3, 2, 1]);
+    expect(sortColumnTasks(todoColumn, tasks).map((task) => task.id)).toEqual([2, 4, 1, 3]);
   });
 
-  it('进行中：IN_PROGRESS 在 ON_HOLD 之前，同状态按更新时间倒序（不看优先级）', () => {
+  it('进行中：不区分 IN_PROGRESS/ON_HOLD 与更新时间，统一按创建时间倒序', () => {
     const tasks = [
       createTask({
-        id: 1, status: 'ON_HOLD', priority: 'HIGH', updated_at: '2026-11-09 00:00:00.000000',
+        id: 1, status: 'ON_HOLD', priority: 'HIGH', created_at: '2026-11-08 00:00:00.000000', updated_at: '2026-11-09 00:00:00.000000',
       }),
       createTask({
-        id: 2, status: 'IN_PROGRESS', priority: 'LOW', updated_at: '2026-11-02 00:00:00.000000',
+        id: 2, status: 'IN_PROGRESS', priority: 'LOW', created_at: '2026-11-09 00:00:00.000000', updated_at: '2026-11-02 00:00:00.000000',
       }),
       createTask({
-        id: 3, status: 'IN_PROGRESS', priority: 'HIGH', updated_at: '2026-11-05 00:00:00.000000',
+        id: 3, status: 'IN_PROGRESS', priority: 'HIGH', created_at: '2026-11-05 00:00:00.000000', updated_at: '2026-11-10 00:00:00.000000',
       }),
     ];
-    expect(sortColumnTasks(inProgressColumn, tasks).map((task) => task.id)).toEqual([3, 2, 1]);
+    expect(sortColumnTasks(inProgressColumn, tasks).map((task) => task.id)).toEqual([2, 1, 3]);
   });
 
-  it('检查中：WAIT_REVIEW 先于 REVIEWING（提醒尽快认领）', () => {
+  it('检查中：按创建时间倒序（不区分 WAIT_REVIEW/REVIEWING）', () => {
     const tasks = [
-      createTask({ id: 1, status: 'REVIEWING', updated_at: '2026-11-09 00:00:00.000000' }),
-      createTask({ id: 2, status: 'WAIT_REVIEW', updated_at: '2026-11-01 00:00:00.000000' }),
+      createTask({ id: 1, status: 'REVIEWING', created_at: '2026-11-09 00:00:00.000000' }),
+      createTask({ id: 2, status: 'WAIT_REVIEW', created_at: '2026-11-01 00:00:00.000000' }),
     ];
-    expect(sortColumnTasks(reviewColumn, tasks).map((task) => task.id)).toEqual([2, 1]);
+    expect(sortColumnTasks(reviewColumn, tasks).map((task) => task.id)).toEqual([1, 2]);
   });
 
-  it('已完成：按更新时间倒序（最近完成的最上面）', () => {
+  it('已完成：按创建时间倒序', () => {
     const tasks = [
-      createTask({ id: 1, status: 'DONE', updated_at: '2026-11-01 00:00:00.000000' }),
-      createTask({ id: 2, status: 'DONE', updated_at: '2026-11-08 00:00:00.000000' }),
+      createTask({ id: 1, status: 'DONE', created_at: '2026-11-01 00:00:00.000000', updated_at: '2026-11-10 00:00:00.000000' }),
+      createTask({ id: 2, status: 'DONE', created_at: '2026-11-08 00:00:00.000000', updated_at: '2026-11-08 00:00:00.000000' }),
     ];
     expect(sortColumnTasks(doneColumn, tasks).map((task) => task.id)).toEqual([2, 1]);
   });
@@ -201,8 +201,8 @@ describe('列内排序（step1 §4.1 逐列规则）', () => {
   it('同一时间戳用 id 倒序兜底：排序结果与输入顺序无关', () => {
     const same = '2026-11-01 00:00:00.000000';
     const forward = [
-      createTask({ id: 11, status: 'DONE', updated_at: same }),
-      createTask({ id: 12, status: 'DONE', updated_at: same }),
+      createTask({ id: 11, status: 'DONE', created_at: same }),
+      createTask({ id: 12, status: 'DONE', created_at: same }),
     ];
     const backward = [...forward].reverse();
     expect(sortColumnTasks(doneColumn, forward).map((task) => task.id)).toEqual([12, 11]);

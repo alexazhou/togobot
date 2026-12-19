@@ -20,14 +20,10 @@ export type TaskBoardColumnKey = 'todo' | 'inProgress' | 'review' | 'done' | 'ca
 
 export interface TaskBoardColumn {
   key: TaskBoardColumnKey;
-  /** 该列包含的细分状态；**数组顺序 = 列内状态优先级**（靠前者排在上面）。 */
+  /** 该列包含的细分状态。 */
   statuses: readonly AgentTaskStatus[];
   /** 终态列：历史任务可能数百条，需要分批渲染（每批 30 条）。 */
   terminal: boolean;
-  /** 列内排序是否先按优先级（step1 §4.1：只有「待开始」要求高优先级优先）。 */
-  sortByPriority: boolean;
-  /** 列内次级排序用的时间字段：待开始看创建时间（新任务靠前），其余看更新时间。 */
-  timeField: 'created_at' | 'updated_at';
 }
 
 /** 默认常驻的 4 列（step1 §4.1 / §7.4 的映射）。 */
@@ -36,29 +32,21 @@ export const TASK_BOARD_COLUMNS: readonly TaskBoardColumn[] = [
     key: 'todo',
     statuses: ['TODO', 'PENDING'],
     terminal: false,
-    sortByPriority: true,
-    timeField: 'created_at',
   },
   {
     key: 'inProgress',
     statuses: ['IN_PROGRESS', 'ON_HOLD'],
     terminal: false,
-    sortByPriority: false,
-    timeField: 'updated_at',
   },
   {
     key: 'review',
     statuses: ['WAIT_REVIEW', 'REVIEWING'],
     terminal: false,
-    sortByPriority: false,
-    timeField: 'updated_at',
   },
   {
     key: 'done',
     statuses: ['DONE'],
     terminal: true,
-    sortByPriority: false,
-    timeField: 'updated_at',
   },
 ];
 
@@ -67,8 +55,6 @@ export const TASK_BOARD_CANCELLED_COLUMN: TaskBoardColumn = {
   key: 'cancelled',
   statuses: ['CANCELLED'],
   terminal: true,
-  sortByPriority: false,
-  timeField: 'updated_at',
 };
 
 /** 按「显示已取消」开关取当前列定义（关闭 = 4 列，开启 = 4+1 列）。 */
@@ -350,35 +336,15 @@ export function countActiveTasksInFolder(
 // 分列与列内排序
 // ---------------------------------------------------------------------------
 
-const PRIORITY_WEIGHT: Record<AgentTaskPriority, number> = { HIGH: 0, NORMAL: 1, LOW: 2 };
-
-function statusIndexIn(column: TaskBoardColumn, status: AgentTaskStatus): number {
-  const index = column.statuses.indexOf(status);
-  // 兜底：状态不在本列定义里时排最后（正常不会发生，列由本文件定义）。
-  return index >= 0 ? index : column.statuses.length;
-}
-
 /**
- * 列内排序（step1 §4.1）：
- * 1. 细分状态优先级（如 `TODO` 在 `PENDING` 前、`WAIT_REVIEW` 在 `REVIEWING` 前）；
- * 2. 若该列要求优先级排序（仅「待开始」），高优先级靠前；
- * 3. 时间倒序（待开始看 `created_at`，其余列看 `updated_at`）；
- * 4. 同一时间戳用 id 倒序兜底，保证顺序稳定（不受数组输入顺序影响）。
+ * 列内排序：
+ * 1. 所有列统一按创建时间（`created_at`）倒序排列（新创建的任务靠前）；
+ * 2. 同一时间戳用 id 倒序兜底，保证顺序稳定（不受数组输入顺序影响）。
  */
-export function sortColumnTasks(column: TaskBoardColumn, tasks: AgentTask[]): AgentTask[] {
+export function sortColumnTasks(_column: TaskBoardColumn, tasks: AgentTask[]): AgentTask[] {
   return [...tasks].sort((left, right) => {
-    const statusDiff = statusIndexIn(column, left.status) - statusIndexIn(column, right.status);
-    if (statusDiff !== 0) {
-      return statusDiff;
-    }
-    if (column.sortByPriority) {
-      const priorityDiff = PRIORITY_WEIGHT[left.priority] - PRIORITY_WEIGHT[right.priority];
-      if (priorityDiff !== 0) {
-        return priorityDiff;
-      }
-    }
-    const leftTime = taskTimeValue(column.timeField === 'created_at' ? left.created_at : left.updated_at);
-    const rightTime = taskTimeValue(column.timeField === 'created_at' ? right.created_at : right.updated_at);
+    const leftTime = taskTimeValue(left.created_at);
+    const rightTime = taskTimeValue(right.created_at);
     if (leftTime !== rightTime) {
       return rightTime - leftTime;
     }

@@ -79,14 +79,14 @@ describe('mobile 任务页 · 分组与分批', () => {
     expect(sortTasksByScope(list, 'all').map((item) => item.id)).toEqual([2, 5, 3, 1, 4]);
   });
 
-  it('列内排序用 PC 的 sortColumnTasks：待开始先按优先级，其余按更新时间倒序', () => {
+  it('列内排序用 PC 的 sortColumnTasks：各列统一按创建时间倒序', () => {
     const list = [
       task({ id: 1, status: 'TODO', priority: 'LOW', created_at: '2026-12-06T12:00:00' }),
       task({ id: 2, status: 'TODO', priority: 'HIGH', created_at: '2026-12-06T09:00:00' }),
-      task({ id: 3, status: 'DONE', updated_at: '2026-12-06T09:00:00' }),
-      task({ id: 4, status: 'DONE', updated_at: '2026-12-06T11:00:00' }),
+      task({ id: 3, status: 'DONE', created_at: '2026-12-06T09:00:00', updated_at: '2026-12-06T12:00:00' }),
+      task({ id: 4, status: 'DONE', created_at: '2026-12-06T11:00:00', updated_at: '2026-12-06T11:00:00' }),
     ];
-    expect(sortTasksByScope(filterTasksByScope(list, 'todo'), 'todo').map((item) => item.id)).toEqual([2, 1]);
+    expect(sortTasksByScope(filterTasksByScope(list, 'todo'), 'todo').map((item) => item.id)).toEqual([1, 2]);
     expect(sortTasksByScope(filterTasksByScope(list, 'done'), 'done').map((item) => item.id)).toEqual([4, 3]);
   });
 

@@ -329,9 +329,9 @@ describe('mobile 任务页 · 顶部分组 chips（与 PC 看板列同一套）'
 
     const rows = wrapper.findAll('.mx-task-row');
     expect(rows).toHaveLength(3);
-    // 列内排序 = PC sortColumnTasks（IN_PROGRESS 先于 ON_HOLD，同时间戳按 id 倒序）
+    // 列内排序 = PC sortColumnTasks（按创建时间倒序，同时间戳按 id 倒序）
     expect(rows.map((row) => row.find('.mx-task-row__title').text()))
-      .toEqual(['在做二', '在做一', '暂停中']);
+      .toEqual(['暂停中', '在做二', '在做一']);
     expect(router.currentRoute.value.query.filter).toBe('inProgress');
   });
 
@@ -343,7 +343,7 @@ describe('mobile 任务页 · 顶部分组 chips（与 PC 看板列同一套）'
     await flushPromises();
 
     const titles = wrapper.findAll('.mx-task-row').map((row) => row.find('.mx-task-row__title').text());
-    expect(titles).toEqual(['等验收', '验收中']);
+    expect(titles).toEqual(['验收中', '等验收']);
   });
 
   it('带 ?filter=review 直达：进页面就是筛好的（深链/返回都能恢复）', async () => {
