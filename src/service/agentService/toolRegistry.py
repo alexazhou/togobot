@@ -64,6 +64,14 @@ CATEGORY_CONFIG: dict[str, ToolCategory] = {
     # **不决定「哪条子命令可用」**——子命令的权限由本模块 `execute_tool_call` 在转发
     # 后的第 2 跳按目标工具自己的 `enabled` 判定（#160：判定只有这一份实现）。
     "console": ToolCategory.BASIC,
+    # #665：console `config` 只读命令组的第 2 跳目标（`config_ls` / `config_get` /
+    # `config_validate` / `config_test`，均 CONSOLE_ONLY）。归 BASIC 与 `console` 同层：
+    # step1 §4.3 明确本期复用 console 的可见性控制、不加角色级细粒度鉴权；输出全部经
+    # `configService` 脱敏（密钥只显示「是否已设置」）。
+    "config_ls": ToolCategory.BASIC,
+    "config_get": ToolCategory.BASIC,
+    "config_validate": ToolCategory.BASIC,
+    "config_test": ToolCategory.BASIC,
     # 长期记忆工具：与任务/技能同属基础能力，默认对所有 Agent 生效
     "memory_list": ToolCategory.BASIC,
     "memory_read": ToolCategory.BASIC,

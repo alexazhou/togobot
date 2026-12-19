@@ -91,6 +91,8 @@ NON_OPTIONAL_BUT_DEFAULTED: list[tuple[str, str]] = [
     ("download_resource", "overwrite"),
     ("list_resources", "limit"),
     ("list_resources", "offset"),
+    # #665 console `config ls`：`--json` 是 `bool = False`（注解不含 None，null ≡ 非法）。
+    ("config_ls", "json"),
     # #658：`confirm_job(confirm_no_need_talk: bool = False)` —— 有默认值且注解不含 None
     # （null 必须被 schema 拒绝：`confirm_no_need_talk=true` 是「本轮确实无需发言」的显式声明，
     #  传 null 不等于 false，会让调用方误以为已声明）。
@@ -277,6 +279,8 @@ OPTIONAL_WITH_DEFAULT: list[tuple[str, str]] = [
     ("create_task_folder", "parent_id"),
     ("modify_task_folder", "name"),
     ("modify_task_folder", "parent_id"),
+    # #665 console `config ls`：`--section` 是 `Optional[str] = None`（省略/null = 看全部分段）。
+    ("config_ls", "section"),
     # #658：`claim_job(job_id: Optional[int] = None)` —— 省略 = 认领最早一条未认领 job，
     # 显式传则认领指定 job；`null` 与省略同义。
     ("claim_job", "job_id"),
@@ -596,8 +600,9 @@ def test_field_lists_match_signatures() -> None:
     #       +1（`create_task.hold_on_create` 取代 `status="ON_HOLD"`）⇒ 22 → 21。
     # #434：+3（`download_resource.overwrite` / `list_resources.limit` / `.offset`）⇒ 24。
     # #557：+1（`update_task.clear_folder: bool = False`）⇒ 24 → 25。
-    # #658：+1（`confirm_job.confirm_no_need_talk`）⇒ 25 → 26。
-    assert len(NON_OPTIONAL_BUT_DEFAULTED) == 26
+    # #665：+1（`config_ls.json: bool = False`）⇒ 25 → 26。
+    # #658：+1（`confirm_job.confirm_no_need_talk`）⇒ 26 → 27。
+    assert len(NON_OPTIONAL_BUT_DEFAULTED) == 27
     # #314：88 - 3（`mcp_call` 的 args/extra/tool）+ 6（`openapi_call` / `graphql_call`
     # 各 3 个同名字段）= 91。
     # #315 P0（变化 a）：`save_*` 拆分后 Optional+默认参数 91 → 99。
@@ -609,8 +614,9 @@ def test_field_lists_match_signatures() -> None:
     # #464：+1（`get_room_info.tag`）⇒ 101 → 102。
     # #557：+2（`create_task.folder_id` / `update_task.folder_id`）⇒ 102 → 104。
     # #652：+3（`create_task_folder.parent_id` / `modify_task_folder.name` / `.parent_id`）⇒ 104 → 107。
-    # #658：+1（`claim_job.job_id`）⇒ 107 → 108。
-    assert len(OPTIONAL_WITH_DEFAULT) == 108
+    # #665：+1（`config_ls.section: Optional[str] = None`）⇒ 107 → 108。
+    # #658：+1（`claim_job.job_id`）⇒ 108 → 109。
+    assert len(OPTIONAL_WITH_DEFAULT) == 109
 
 
 def test_field_lists_cover_every_optional_param() -> None:
@@ -1052,17 +1058,39 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 #   'modify_task_folder.params.folder_id', 'modify_task_folder.params.name',
 #   'modify_task_folder.params.parent_id', 'modify_task_folder.required']`
 # / 删除 `[]` / 内容变更 `[]`；工具数 55 → 57、参数数 176 → 182、其余 `required` 逐项不变。
-# #658（T3）：digest 变更（`c0179c0e…` → `c98943f0…`）—— 新增 3 个模型可见工具
+# #668：digest 变更（`c0179c0e…` → `22ebe41c…`）—— **只改 `get_room_info` 三处模型可见文案**
+# （`description`：补「列表只返回你自己所在的房间；按 id / name 单查照旧返回」；`room_id`：
+# 省略定位参数时返回的是「自己所在房间的列表」；`tag`：只在「你自己所在的房间」范围内生效 ——
+# 旧文写「`tag="CONTROL"` 返回团队内所有带该标签的房间（所有人的控制房）」，与新实现相反）。
+# 零新增工具/参数（工具数 57 / 参数数 182 / `required` 逐项不变）——
+# **增量已实测为恰好 3 个键**：`261aa79f` 基线与交付树各跑同一套 `_text_digest` 口径
+# （先 `funcCore.load_func_tools()`；基线得 `c0179c0e…` 与本常量上一版逐字相同），flatten 后
+# 逐键比对 = 内容变更 3 项 `get_room_info.description` / `get_room_info.params.room_id` /
+# `get_room_info.params.tag` / 新增 `[]` / 删除 `[]`；结构化快照 diff 同样只有这三处
+# （`tests/fixtures/tool_schema_snapshot.json`）。
+# #665：digest 变更（`22ebe41c…` → `76961ea3…`）—— console `config` 四只读工具进模型可见面
+# （`config_ls` 2 参 / `config_get` 1 参 / `config_validate` 0 参 / `config_test` 1 参），
+# 并给 `console.params.command` 的描述追加 `config` 资源名与两条示例。**这是「模型接口确实该变」**。
+# **增量已实测为恰好 13 个键**：把 `3439ac52`（合并 origin/0.8_dev 后的基点）整树 `git archive` 到临时目录后跑
+# 同一套 `_text_digest` 口径得 `22ebe41c…`（与合入前的本文件常量**逐字相同** ⇒ 基点可复现、未夹带历史漂移），
+# 与本树 digest 逐键比对 = 新增 12 项
+# `['config_get.description', 'config_get.params.path', 'config_get.required',
+#   'config_ls.description', 'config_ls.params.json', 'config_ls.params.section',
+#   'config_ls.required', 'config_test.description', 'config_test.params.target',
+#   'config_test.required', 'config_validate.description', 'config_validate.required']`
+# / 删除 `[]` / 内容变更 1 项 `['console.params.command']`；工具数 57 → 61、参数数 182 → 186、
+# 其余 `required` 逐项不变。
+# #658（T3）：digest 变更（`76961ea3…` → `10771265…`）—— 新增 3 个模型可见工具
 # （`list_jobs` 0 参 / `claim_job` 1 参 / `confirm_job` 2 参）。**这是「模型接口确实该变」**：
 # job 收件箱三件套（看队列 → 认领 → 确认）是 T3 的新入口，`finish_action` 的语义已收归
 # `confirm_job`（过渡期 `finish_action` 壳只转调，工具面不新增）。
-# **增量已实测为恰好 9 个键**：把 HEAD `450670f2` 整树 `git archive` 出来后跑同一套
-# `_text_digest` 口径得 `c0179c0e…`（与改前常量**逐字相同** ⇒ 基点可复现、未夹带历史漂移），
-# 逐键比对 = 新增 9 项（`claim_job.description/required/params.job_id`、
+# **增量已实测为恰好 9 个键**：把 `origin/0.8_dev`（`80e594fd`，digest `76961ea3…`）整树
+# `git archive` 出来后跑同一套 `_text_digest` 口径（与合入前的本文件常量**逐字相同** ⇒ 基点可复现、
+# 未夹带历史漂移），逐键比对 = 新增 9 项（`claim_job.description/required/params.job_id`、
 # `confirm_job.description/required/params.job_id/params.confirm_no_need_talk`、
 # `list_jobs.description/required`，`list_jobs` 无参数）/ 删除 `[]` / 内容变更 `[]`；
-# 工具数 57 → 60、参数数 182 → 185，其余 `required` 逐项不变。
-BASELINE_TEXT_DIGEST = "c98943f09fe899c78f32b2ff4ea90d4105ab649e9bc91bdfb609c42fefb2b992"
+# 工具数 61 → 64、参数数 186 → 189，其余 `required` 逐项不变。
+BASELINE_TEXT_DIGEST = "10771265b14d43fccfba8e8088f0d43c8d8b1cb6914b130b9ee04f9d6c81a15f"
 
 
 def _text_digest() -> tuple[str, int, int]:
@@ -1092,7 +1120,7 @@ def _text_digest() -> tuple[str, int, int]:
 
 
 def test_descriptions_and_required_do_not_drift() -> None:
-    """108 个参数的说明与 required 与基线**逐字相同**（本单最高风险点）。
+    """186 个参数的说明与 required 与基线**逐字相同**（本单最高风险点）。
 
     #195 把生成器换成 pydantic `TypeAdapter` —— 它**不产出 docstring 描述**。如果
     `_parse_param_descriptions` 的合并被漏掉，模型会失去全部参数说明，而「全量测试
@@ -1118,15 +1146,18 @@ def test_descriptions_and_required_do_not_drift() -> None:
     # #557：54 → 55 工具（`list_task_folders`，模型可见参数 0 个）/ 173 → 176 参数
     # （`create_task.folder_id` + `update_task.folder_id` + `update_task.clear_folder`）。
     # #652：55 → 57 工具（`create_task_folder` 2 参 / `modify_task_folder` 4 参）/ 176 → 182 参数。
-    # #658：57 → 60 工具（`list_jobs` 0 参 / `claim_job` 1 参 / `confirm_job` 2 参）/ 182 → 185 参数。
-    assert tools == 60, tools
+    # #665：57 → 61 工具（`config_ls` 2 参 / `config_get` 1 参 / `config_validate` 0 参 /
+    # `config_test` 1 参）/ 182 → 186 参数。
+    # #658：61 → 64 工具（`list_jobs` 0 参 / `claim_job` 1 参 / `confirm_job` 2 参）/ 186 → 189 参数。
+    assert tools == 64, tools
     # #453：169 → 172（`room ls` 三个过滤参数；`match` 有枚举默认值，`required` 不在其中，
     # 所以本文件盯的 `BASELINE_TEXT_DIGEST` 不变 —— 变的是参数个数）。
     # #464：172 → 173（`get_room_info.tag`）。它带说明文案，故 digest 也变了（见下方常量）。
     # #557：173 → 176（上面三个新参数的说明文案；`list_task_folders` 无参数，只进工具数）。
     # #652：176 → 182（`create_task_folder` 2 个参数 + `modify_task_folder` 4 个参数的说明）。
-    # #658：182 → 185（`claim_job.job_id` + `confirm_job.job_id` + `confirm_job.confirm_no_need_talk`）。
-    assert params == 185, params
+    # #665：182 → 186（config 四工具的 4 个参数说明），工具数 57 → 61，digest 变（见上方常量）。
+    # #658：186 → 189（`claim_job.job_id` + `confirm_job.job_id` + `confirm_job.confirm_no_need_talk`）。
+    assert params == 189, params
     assert digest == BASELINE_TEXT_DIGEST, (
         "description 或 required 与基线不一致（摘要变化）。\n"
         "若确为有意变更，请先确认「模型看到的接口说明确实该变」，再更新本文件的 "

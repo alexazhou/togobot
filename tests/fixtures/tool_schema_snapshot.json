@@ -14,6 +14,60 @@
     },
     "required": []
   },
+  "config_get": {
+    "description": "按配置路径查询单个生效值（已脱敏）及其来源（custom / default）。",
+    "parameters": {
+      "path": {
+        "description": "配置路径，如 default_models.primary、language、llm_providers.default.api_key。",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "path"
+    ]
+  },
+  "config_ls": {
+    "description": "列出当前生效的系统配置（敏感项已脱敏，只读）。",
+    "parameters": {
+      "json": {
+        "description": "true 时返回结构化 JSON（`sections`，每项含 `name` / `kind` / `entries`，`entries` 每项含 `path` / `value` / `source`）；false（默认）返回分组文本。",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "section": {
+        "description": "只看指定分段：顶层分段名（llm_providers / default_models / context_config / availability_config / third_party_services / auth / demo_mode / dev）、general（顶层标量聚合视图）或具体顶层标量字段名（如 language）；省略表示全部分段。",
+        "schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "required": []
+  },
+  "config_test": {
+    "description": "测试指定模型或供应商的 LLM 连通性（与设置页「测试」按钮同一实现，只读）。",
+    "parameters": {
+      "target": {
+        "description": "测试目标：`<模型名>@<供应商名>` 或 `llm_providers.<供应商名>`。",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "target"
+    ]
+  },
+  "config_validate": {
+    "description": "检查当前已保存配置的合法性（与设置页同一套校验规则，只读）。",
+    "parameters": {},
+    "required": []
+  },
   "confirm_job": {
     "description": "确认一条你已认领（处理中）的 job 已处理完毕，使它进入完成态。",
     "parameters": {
@@ -38,7 +92,7 @@
     "description": "团队/组织/成员/房间/角色模板的管理控制台，用命令行完成管理操作。",
     "parameters": {
       "command": {
-        "description": "要执行的命令。资源名：dept(部门) / agent(成员) / room(房间) / role(角色模板) / task(协作任务) / container(容器)。示例：'dept ls'、'agent create --from payload'、'dept get 7'、'task ls --status TODO'、'task update 187 --action advance --note \"已完成\"'、'container note a1b2c3d4e5f6 \"跑前端构建\"'。输入 'help' 查看全部命令；任意命令加 --help / -h 可看该命令的参数清单。",
+        "description": "要执行的命令。资源名：dept(部门) / agent(成员) / room(房间) / role(角色模板) / task(协作任务) / container(容器) / config(系统配置)。示例：'dept ls'、'agent create --from payload'、'dept get 7'、'task ls --status TODO'、'task update 187 --action advance --note \"已完成\"'、'container note a1b2c3d4e5f6 \"跑前端构建\"'、'config ls --section llm_providers'、'config get default_models.primary'。输入 'help' 查看全部命令；任意命令加 --help / -h 可看该命令的参数清单。",
         "schema": {
           "type": "string"
         }
@@ -689,7 +743,7 @@
     ]
   },
   "get_room_info": {
-    "description": "查询房间，返回房间名、类型、状态、成员与标签；详情另含当前轮次与消息数。",
+    "description": "查询房间，返回房间名、类型、状态、成员与标签；详情另含当前轮次与消息数。\n**列表只返回你自己所在的房间**（以房间成员关系为准，各类房间同此口径）：自己不在的\n房间不出现在列表里；按 id / name 单查是精确查找，不受此限（照旧返回该房间）。\n不传过滤参数时列出自己所在的全部房间；传入过滤参数后在该范围内再按「房间里包含的\n人 / 房间标签」过滤列表（详见各参数——与「自己所在」是**同时满足**）。\n**两条路径的返回结构完全一致**：`{success, rooms}`，条数即 `len(rooms)`\n（#467 删掉了 `count` 与 `applied_filters`）。",
     "parameters": {
       "match": {
         "description": "过滤组合方式：any（默认）= 含任一给定成员；all = 同时含全部给定成员。",
@@ -735,7 +789,7 @@
         }
       },
       "room_id": {
-        "description": "房间 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回团队全部房间的列表。",
+        "description": "房间 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回自己所在房间的列表。",
         "schema": {
           "type": [
             "integer",
@@ -744,7 +798,7 @@
         }
       },
       "tag": {
-        "description": "按房间标签过滤（仅列表生效），取值见 `RoomTag`。**只做标签过滤，不隐含任何身份限定** ——`tag=\"CONTROL\"` 返回团队内所有带该标签的房间（所有人的控制房）。要一步定位 「我自己的控制房」，请**显式**同时给出自己的成员条件： `tag=\"CONTROL\", member_names=[\"<自己的名字>\"]`。与 `member_names` / `member_ids` 同时给出时按「同时满足」处理。",
+        "description": "按房间标签过滤（仅列表生效），取值见 `RoomTag`；只在「你自己所在的房间」范围内 生效（如 `tag=\"CONTROL\"` 返回你自己所在的带该标签的房间）。与 `member_names` / `member_ids` 同时给出时按「同时满足」处理。",
         "schema": {
           "type": [
             "string",

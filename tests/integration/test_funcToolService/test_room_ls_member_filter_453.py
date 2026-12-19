@@ -11,6 +11,11 @@
 为什么单开一个类而不是塞进 `test_console_tool.py`：那个类有「成员集合相同的房间不能重复
 创建」的既有约束（`ROOM_DUPLICATE`）与用例顺序耦合，往里面加房间会把别人的用例弄红。
 这里自建团队与房间，互不干扰。
+
+#668 迁移：`room ls` 的**列表只返回调用者自己所在的房间**（这里调用者是 alice）。
+样本里 `r_bob_only`（只有 bob）因此不再出现在 alice 的列表结果里 —— 原「无过滤返回全部 4 间」
+与「`--member-id bob` 返回 r_alice_bob + r_bob_only」两条已按新口径改写；
+`--member-id` 的精确通道语义本身不变（仍是按 id 过滤，只是范围限在 alice 所在的房间）。
 """
 
 from __future__ import annotations
@@ -156,12 +161,15 @@ class TestRoomLsMemberFilter453(ServiceTestCase):
         assert [room["room_name"] for room in listed["rooms"]] == ["r_alice_bob"], listed
 
     async def test_room_ls_member_id_channel(self):
-        """`--member-id` 是精确通道，绕过名称解析。"""
+        """`--member-id` 是精确通道，绕过名称解析（#668：结果只在调用者所在的房间范围内）。
+
+        单看成员过滤，`r_bob_only` 也含 bob；但调用者 alice 不在其中 ⇒ 列表不返回它。
+        """
         bob_id = self.agents["bob"].id
         listed = await self._call(f"room ls --member-id {bob_id}")
 
         assert listed["success"] is True, listed
-        assert [room["room_name"] for room in listed["rooms"]] == ["r_alice_bob", "r_bob_only"]
+        assert [room["room_name"] for room in listed["rooms"]] == ["r_alice_bob"], listed
         assert set(listed) == {"success", "rooms"}, sorted(listed)
 
     # ---------------- ② 真库口径：离职成员 / OPERATOR / SYSTEM ----------------
@@ -199,11 +207,14 @@ class TestRoomLsMemberFilter453(ServiceTestCase):
         assert "没有这个人" in result["message"], result["message"]
 
     async def test_no_filter_response_has_no_new_fields(self):
-        """无过滤的 `room ls` 顶层仍只有 `success` / `rooms`（与改动前逐字段一致）。"""
+        """无过滤的 `room ls` 顶层仍只有 `success` / `rooms`（#668：只列调用者所在的 3 间）。"""
         listed = await self._call("room ls")
 
         assert set(listed) == {"success", "rooms"}, sorted(listed)
-        assert len(listed["rooms"]) == 4, listed
+        assert [room["room_name"] for room in listed["rooms"]] == [
+            "r_alice_bob", "r_alice_gone", "r_operator_alice_system",
+        ], listed
+        assert len(listed["rooms"]) == 3, listed
 
     async def test_room_get_is_unaffected(self):
         """`room get <id>` 不受过滤参数影响：返回体是单数 `room`，不带 `count`。"""

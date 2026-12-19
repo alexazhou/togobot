@@ -14,6 +14,11 @@
 
 `match` 与 `SYSTEM` 两条判据都做过变异验证（把 `all` 当 `any`、去掉 SYSTEM 剔除 ⇒ 对应用例
 变红），否则「恒真断言」也能让它们绿。
+
+#668 迁移：`get_room_info` 起**只返回调用者自己所在的房间**（房间成员关系为口径）。
+本文件里「member 过滤在起作用」的用例，样本都让**调用者同时待在对照组房间里**——
+否则调用者过滤会顺手把对照组筛掉，成员过滤删了用例也照样绿（判据失去鉴别力）。
+调用者过滤本身与单查被拒的判据另见 `test_room_caller_filter_668.py`。
 """
 
 from __future__ import annotations
@@ -37,8 +42,8 @@ SYSTEM_ID = int(SpecialAgent.SYSTEM.value)
 OPERATOR_ID = int(SpecialAgent.OPERATOR.value)
 
 
-def _ctx() -> ToolCallContext:
-    return ToolCallContext(agent_id=1, team_id=TEAM_ID, tool_name="get_room_info")
+def _ctx(agent_id: int = 1) -> ToolCallContext:
+    return ToolCallContext(agent_id=agent_id, team_id=TEAM_ID, tool_name="get_room_info")
 
 
 def _agent(
@@ -181,10 +186,13 @@ def test_member_id_accepts_csv_of_integers_and_rejects_quoted_strings() -> None:
 
 @pytest.mark.asyncio
 async def test_no_filter_response_keys_unchanged(monkeypatch) -> None:
-    """不传过滤参数 ⇒ 顶层只有 `success` / `rooms`，且不出现 `count` / `applied_filters`。"""
+    """不传过滤参数 ⇒ 顶层只有 `success` / `rooms`，且不出现 `count` / `applied_filters`。
+
+    两个样本房间都含调用者（#668）：否则「条数 = 全部房间」与「只返回自己的房间」分不开。
+    """
     _patch(
         monkeypatch,
-        [_room(11, "r_alpha", [1, 2]), _room(22, "r_beta", [2])],
+        [_room(11, "r_alpha", [1, 2]), _room(22, "r_beta", [1, 2])],
         [_agent(1, "alice"), _agent(2, "bob")],
     )
 
@@ -235,23 +243,33 @@ async def test_explicit_empty_lists_match_zero_rooms(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_filter_matches_member_name(monkeypatch) -> None:
-    """按**成员名**过滤：返回的每个房间都真的含这个人（逐条断言，不抽样）。"""
+    """按**成员名**过滤：返回的每个房间都真的含这个人（逐条断言，不抽样）。
+
+    #668：调用者（carol=3）同时待在两个房间里 —— 不传过滤时两间都返回（对照组），
+    才证明「只返回 with_alice」是成员过滤起的作用、不是调用者过滤顺手筛掉的。
+    """
     _patch(
         monkeypatch,
         [
-            _room(11, "with_alice", [1, 2]),
+            _room(11, "with_alice", [1, 2, 3]),
             _room(22, "without_alice", [2, 3]),
         ],
         [_agent(1, "alice"), _agent(2, "bob"), _agent(3, "carol")],
     )
+    ctx = _ctx(agent_id=3)
 
-    result = await tools.get_room_info(member_names=["alice"], _context=_ctx())
+    unfiltered = await tools.get_room_info(_context=ctx)
+    assert [room["room_name"] for room in unfiltered["rooms"]] == [
+        "with_alice", "without_alice"
+    ], unfiltered
+
+    result = await tools.get_room_info(member_names=["alice"], _context=ctx)
 
     assert result["success"] is True, result
     assert [room["room_name"] for room in result["rooms"]] == ["with_alice"]
     assert all("alice" in room["members"] for room in result["rooms"])
     # 名字通道与 id 通道必须命中同一批房间（替代被删掉的 `resolved_member_ids` 回显断言）
-    by_id = await tools.get_room_info(member_ids=[1], _context=_ctx())
+    by_id = await tools.get_room_info(member_ids=[1], _context=ctx)
     assert [room["room_name"] for room in by_id["rooms"]] == [
         room["room_name"] for room in result["rooms"]
     ], by_id
@@ -259,17 +277,26 @@ async def test_filter_matches_member_name(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_filter_matches_display_name(monkeypatch) -> None:
-    """按**显示名**过滤：界面上看到的名字必须能用（文档 §2.4 的坑）。"""
+    """按**显示名**过滤：界面上看到的名字必须能用（文档 §2.4 的坑）。
+
+    #668：调用者（bob=2）同时待在两个房间里，对照组就能区分「成员过滤生效」与「调用者过滤顺手筛掉」。
+    """
     _patch(
         monkeypatch,
         [_room(11, "with_alice", [1, 2]), _room(22, "other", [2])],
         [_agent(1, "alice", "阿丽丝"), _agent(2, "bob")],
     )
+    ctx = _ctx(agent_id=2)
 
-    result = await tools.get_room_info(member_names=["阿丽丝"], _context=_ctx())
+    unfiltered = await tools.get_room_info(_context=ctx)
+    assert [room["room_name"] for room in unfiltered["rooms"]] == [
+        "with_alice", "other"
+    ], unfiltered
+
+    result = await tools.get_room_info(member_names=["阿丽丝"], _context=ctx)
 
     assert [room["room_name"] for room in result["rooms"]] == ["with_alice"], result
-    by_id = await tools.get_room_info(member_ids=[1], _context=_ctx())
+    by_id = await tools.get_room_info(member_ids=[1], _context=ctx)
     assert [room["room_name"] for room in by_id["rooms"]] == ["with_alice"], by_id
 
 
@@ -407,22 +434,27 @@ async def test_members_never_show_system_but_filtering_by_system_id_is_rejected(
 
 @pytest.mark.asyncio
 async def test_match_any_requires_one_and_all_requires_every(monkeypatch) -> None:
-    """`any` = 含任一；`all` = 同时含全部 —— 同一份数据两种口径结果必须不同。"""
+    """`any` = 含任一；`all` = 同时含全部 —— 同一份数据两种口径结果必须不同。
+
+    #668：调用者（carol=3）同时待在三个房间里 —— 否则「any 三段全出」会因为调用者过滤
+    只剩一部分房间，「any 与 all 结果不同」就不再证明 `match` 生效（鉴别力丢失）。
+    """
     _patch(
         monkeypatch,
         [
-            _room(11, "only_alice", [1]),
-            _room(22, "alice_and_bob", [1, 2]),
-            _room(33, "only_bob", [2]),
+            _room(11, "only_alice", [1, 3]),
+            _room(22, "alice_and_bob", [1, 2, 3]),
+            _room(33, "only_bob", [2, 3]),
         ],
-        [_agent(1, "alice"), _agent(2, "bob")],
+        [_agent(1, "alice"), _agent(2, "bob"), _agent(3, "carol")],
     )
+    ctx = _ctx(agent_id=3)
 
     any_result = await tools.get_room_info(
-        member_names=["alice", "bob"], _context=_ctx(),
+        member_names=["alice", "bob"], _context=ctx,
     )
     all_result = await tools.get_room_info(
-        member_names=["alice", "bob"], match="all", _context=_ctx(),
+        member_names=["alice", "bob"], match="all", _context=ctx,
     )
 
     assert [room["room_name"] for room in any_result["rooms"]] == [
@@ -433,15 +465,24 @@ async def test_match_any_requires_one_and_all_requires_every(monkeypatch) -> Non
 
 @pytest.mark.asyncio
 async def test_member_ids_and_names_take_union(monkeypatch) -> None:
-    """名称通道与 id 通道取并集（两者语义正交，不报错）。"""
+    """名称通道与 id 通道取并集（两者语义正交，不报错）。
+
+    #668：调用者（carol=3）同时待在三间房里，r_c 只会被「成员过滤没命中」筛掉。
+    """
     _patch(
         monkeypatch,
-        [_room(11, "r_a", [1]), _room(22, "r_b", [2]), _room(33, "r_c", [3])],
+        [_room(11, "r_a", [1, 3]), _room(22, "r_b", [2, 3]), _room(33, "r_c", [3])],
         [_agent(1, "alice"), _agent(2, "bob"), _agent(3, "carol")],
     )
+    ctx = _ctx(agent_id=3)
+
+    unfiltered = await tools.get_room_info(_context=ctx)
+    assert [room["room_name"] for room in unfiltered["rooms"]] == [
+        "r_a", "r_b", "r_c"
+    ], unfiltered
 
     result = await tools.get_room_info(
-        member_names=["alice"], member_ids=[2], _context=_ctx(),
+        member_names=["alice"], member_ids=[2], _context=ctx,
     )
 
     assert [room["room_name"] for room in result["rooms"]] == ["r_a", "r_b"], result

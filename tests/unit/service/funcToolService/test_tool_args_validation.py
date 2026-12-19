@@ -46,8 +46,10 @@ WARNING_KEYWORD = "已跳过校验"
 # #557：`list_task_folders` 进默认组（无参数）⇒ 49 / 49+6=55。
 # #652：`create_task_folder` / `modify_task_folder` 两工具进默认组（各 2 / 4 个参数）⇒
 #   51 / 51+6=57。（新工具的声明口径即 18e228c6 的 `tools.py`，本单只同步基线。）
-# #658：`list_jobs` / `claim_job` / `confirm_job` 进默认组（0 / 1 / 2 个参数）⇒ 54 / 54+6=60。
-DEFAULT_TOOL_COUNT = 54
+# #665：console `config` 四工具（`config_ls` 2 参 / `config_get` 1 参 /
+#   `config_validate` 0 参 / `config_test` 1 参）进默认组 ⇒ 55 / 55+6=61。
+# #658：`list_jobs` / `claim_job` / `confirm_job` 进默认组（0 / 1 / 2 个参数）⇒ 58 / 58+6=64。
+DEFAULT_TOOL_COUNT = 58
 CONTAINER_TOOL_COUNT = 6
 
 
@@ -1023,9 +1025,11 @@ async def test_null_injection_exhaustive_table() -> None:
     #   `update_task.clear_folder: bool = False` 进 required 侧 ⇒ 应拦 +1、应放行 +2）。
     # #652：176 → 182（`create_task_folder` 2 个参数 / `modify_task_folder` 4 个参数 ⇒
     #   应拦 +3、应放行 +3：见下面 p1_required / p1_optional 两条）。
-    # #658：182 → 185（`claim_job.job_id` 进应放行侧；`confirm_job.job_id` 必填 +
+    # #665：182 → 186（`config_ls.section` 应放行 +1；`config_ls.json` / `config_get.path` /
+    #   `config_test.target` 应拦 +3）。
+    # #658：186 → 189（`claim_job.job_id` 进应放行侧；`confirm_job.job_id` 必填 +
     #   `confirm_job.confirm_no_need_talk: bool = False` 进应拦侧 ⇒ 应拦 +2、应放行 +1）。
-    assert p1_required + p1_optional == 185, (p1_required, p1_optional)
+    assert p1_required + p1_optional == 189, (p1_required, p1_optional)
     # #315 P0：create_* 的必填项进签名（10 项）+ update_* 的 `*_id` 定位参数（4 项）
     #          − 删掉的 overwrite（各自有默认值，不计入 required）⇒ 55 → 64。
     # #417：64 → 63（−2 `list_tasks.mine` / `include_upcoming` 删除，+1
@@ -1038,8 +1042,10 @@ async def test_null_injection_exhaustive_table() -> None:
     # #557：71 → 72（`update_task.clear_folder: bool = False`）。
     # #652：72 → 75（`create_task_folder.name` / `modify_task_folder.folder_id` 两个真必填
     #   + `modify_task_folder.clear_parent: bool = False`（有默认值但注解不含 None））。
-    # #658：75 → 77（`confirm_job.job_id` 真必填 + `confirm_job.confirm_no_need_talk: bool = False`）。
-    assert p1_required == 77, p1_required
+    # #665：75 → 78（`config_ls.json: bool = False` + `config_get.path` / `config_test.target`
+    #   两个真必填）。
+    # #658：78 → 80（`confirm_job.job_id` 真必填 + `confirm_job.confirm_no_need_talk: bool = False`）。
+    assert p1_required == 80, p1_required
     # #417：99 → 92（−2 create_task.status/reviewer_id、−3 list_tasks.assignee/reviewer/scope、
     #   +2 list_tasks.view/owner_id、−4 update_task 四个 v2 参数、+1 update_task.action、
     #   −1 `create_task.stages` 转必填）
@@ -1049,8 +1055,9 @@ async def test_null_injection_exhaustive_table() -> None:
     # #557：102 → 104（两个 `folder_id: Optional[int] = None`）。
     # #652：104 → 107（`create_task_folder.parent_id` / `modify_task_folder.name` /
     #   `modify_task_folder.parent_id` 三个 `Optional[...] = None`）。
-    # #658：107 → 108（`claim_job.job_id: Optional[int] = None`）。
-    assert p1_optional == 108, p1_optional
+    # #665：107 → 108（`config_ls.section: Optional[str] = None`）。
+    # #658：108 → 109（`claim_job.job_id: Optional[int] = None`）。
+    assert p1_optional == 109, p1_optional
     # #417：数组参数 20 → 19（`update_task.clear_fields` 删除）
     # #453：19 → 21（room ls 的两个数组参数）。
     assert p2 == 21, f"P2={p2}"
@@ -1083,9 +1090,11 @@ async def test_null_injection_exhaustive_table() -> None:
     # #652 重定基线：57 + 75 + 107 + 21 + 0 = **260**（p0 +2 新工具 `create_task_folder` /
     #   `modify_task_folder`；p1_required +3 / p1_optional +3 见上面三条；新参数都是标量，
     #   P2 不变）。
-    # #658 重定基线：60 + 77 + 108 + 21 + 0 = **266**（p0 +3 新工具 `list_jobs` / `claim_job` /
+    # #665 重定基线：61 + 78 + 108 + 21 + 0 = **268**（p0 +4 新工具 config 四件；
+    #   p1_required +3 / p1_optional +1 见上面三条；新参数都是标量，P2 不变）。
+    # #658 重定基线：64 + 80 + 109 + 21 + 0 = **274**（p0 +3 新工具 `list_jobs` / `claim_job` /
     #   `confirm_job`；p1_required +2 / p1_optional +1 见上面三条；新参数都是标量，P2 不变）。
-    assert total == 266, total
+    assert total == 274, total
     assert not mismatched, f"{len(mismatched)} 处不符预期：\n" + "\n".join(mismatched)
 
 

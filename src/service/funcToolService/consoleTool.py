@@ -173,6 +173,25 @@ _HELP_OVERLAY: dict[str, tuple[str, ...]] = {
         "修改任务目录的名称或父目录；需指定 folder_id，至少传 --name / --parent-id / --clear-parent 之一。",
         "已有目录 ID 可用 list_task_folders 查询。",
     ),
+    # #665 T3：`config` 只读命令组（Phase 1）。点号路径 / 两种 test 目标写法是推导不出来的
+    # 命令级事实，必须写进 help，否则模型只能靠试错（一次试探就是一轮工具调用）。
+    "config ls": (
+        "--section 取顶层分段名（如 llm_providers / default_models / auth）、general（顶层标量聚合）"
+        "或具体顶层标量字段名（如 language）；非法分段名报 unknown_config_section 并附合法取值。",
+        "敏感项（api_key / token / extra_headers）只显示 <已设置> / <未设置>；--json 返回结构化 sections。",
+    ),
+    "config get": (
+        "路径点号分隔；名称含点号等特殊字符时用下标写法，如 llm_providers.default.models[\"glm-5.4\"].protocol。",
+        "语法非法报 invalid_config_path；路径不存在报 config_path_not_found。",
+    ),
+    "config validate": (
+        "只读校验当前已保存配置；合法返回 valid=true，不合法一次列出全部 issues（每项含 path / code / message）。",
+    ),
+    "config test": (
+        "目标两种写法：<模型名>@<供应商名>（如 glm-5.4@default），或 llm_providers.<供应商名>"
+        "（如 llm_providers.default，自动选该供应商下第一个启用的模型）。",
+        "其他写法报 invalid_test_target；请求失败报 llm_test_failed（原因已做敏感值脱敏）。",
+    ),
     # 「会中断当前行动」是必然性表述（`ToolSpec.self_interrupt`）；工具 docstring 写的是
     # 「可能中断团队内正在执行的任务」，两处措辞不一致属既有事实，本单只报不改（改
     # docstring 会进模型 schema，那是行为面）。
@@ -1067,7 +1086,7 @@ async def console(command: str, payload: Optional[dict] = None, _context: ToolCa
     """团队/组织/成员/房间/角色模板的管理控制台，用命令行完成管理操作。
 
     Args:
-        command: 要执行的命令。资源名：dept(部门) / agent(成员) / room(房间) / role(角色模板) / task(协作任务) / container(容器)。示例：'dept ls'、'agent create --from payload'、'dept get 7'、'task ls --status TODO'、'task update 187 --action advance --note "已完成"'、'container note a1b2c3d4e5f6 "跑前端构建"'。输入 'help' 查看全部命令；任意命令加 --help / -h 可看该命令的参数清单。
+        command: 要执行的命令。资源名：dept(部门) / agent(成员) / room(房间) / role(角色模板) / task(协作任务) / container(容器) / config(系统配置)。示例：'dept ls'、'agent create --from payload'、'dept get 7'、'task ls --status TODO'、'task update 187 --action advance --note "已完成"'、'container note a1b2c3d4e5f6 "跑前端构建"'、'config ls --section llm_providers'、'config get default_models.primary'。输入 'help' 查看全部命令；任意命令加 --help / -h 可看该命令的参数清单。
         payload: 仅当 command 使用 --from payload 时提供，作为 create/update 的 JSON 配置对象；其他命令不得提供。
     """
     try:
