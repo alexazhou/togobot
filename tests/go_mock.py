@@ -1,17 +1,19 @@
 """Go `llm_mock_server` 子进程驱动，供 `tests/real/` 场景测试使用。
 
 与 `tests/mock_llm_server.py`（in-process Tornado）的区别：
-- 不起 Python mock，而是拉起 CI 产物 `mock-server serve --config <生成的 server.yaml>`；
+- 不起 Python mock，而是拉起发布的 `mock-server serve --config <生成的 server.yaml>`；
 - 响应剧本由受版本控制的 YAML 声明式表达（`mock/scripts/*.yaml`），不再由测试代码
   `set_mock_response()` 逐条推队列；round 由请求历史里的模型输出数定位；
 - 起停日志、PID、端口归属（监听 socket 的 owner 进程）都打到 logger，且端口归属会被
   **断言**：若 19876+offset 的监听进程不是本次拉起的 Go 进程，直接报错，避免
   「以为换了驱动、实际还是 Python mock 在应答」这类假绿。
 
-二进制来源：**GitHub Actions 产物**（不在本地/容器内编译）。Linux 产物名
-`mock-server-linux-amd64`，用 `gh run download <run_id> -R alexazhou/llm_mock_server
--n mock-server-linux-amd64 -D <dir>` 下载，把路径交给环境变量
-`TEAMAGENT_LLM_MOCK_BIN`；产物保留期 14 天。可选 `TEAMAGENT_LLM_MOCK_SHA256`
+二进制来源：**GitHub Release 资产**（不在本地/容器内编译）。`alexazhou/llm_mock_server`
+的「最新发布」Release 带四平台资产（`mock-server-linux-amd64` / `mock-server-linux-arm64` /
+`mock-server-darwin-arm64` / `mock-server-windows-amd64.exe`）。CI（以及本地）用
+`bash scripts/fetch_mock_server.sh` 取：它按 `published_at` 挑最新发布、按 uname 自动选
+资产（也可用 `MOCK_SERVER_ASSET` 指定），装到 `~/.local/bin/mock-server` 并冒烟。
+把路径交给环境变量 `TEAMAGENT_LLM_MOCK_BIN`；可选 `TEAMAGENT_LLM_MOCK_SHA256`
 用来 pin 期望的 sha256（不设则只校验「运行中的 exe == 指定的二进制」）。
 """
 import hashlib
@@ -29,9 +31,7 @@ MOCK_LLM_HOST = "127.0.0.1"
 _HEALTH_PATH = "/health.json"
 _ENV_BIN = "TEAMAGENT_LLM_MOCK_BIN"
 _ENV_SHA = "TEAMAGENT_LLM_MOCK_SHA256"
-_ENV_RUN_ID = "TEAMAGENT_LLM_MOCK_RUN_ID"
-# 本次交付用的 CI 产物来源（硬编码：不让「最新」漂移；需要换版本时改这里或用环境变量覆盖）
-_PINNED_RUN_ID = "46288104703"
+_ENV_TAG = "TEAMAGENT_LLM_MOCK_TAG"
 _OPENAI_PATH = "/v1/chat/completions"
 _ANTHROPIC_PATH = "/v1/messages"
 _READY_TIMEOUT = 15.0
@@ -52,12 +52,12 @@ def get_go_mock_url(script_id: str, port: int, protocol: str = "openai") -> str:
 
 
 def resolve_binary() -> str:
-    """定位 CI 产物里的 mock-server 二进制，找不到就给出可执行的修法（下载，不本地构建）。"""
+    """定位发布的 mock-server 二进制，找不到就给出可执行的修法（下载，不本地构建）。"""
     env_value = os.environ.get(_ENV_BIN)
     if env_value:
         if not (os.path.isfile(env_value) and os.access(env_value, os.X_OK)):
             raise RuntimeError(
-                f"{_ENV_BIN}={env_value} 不是可执行文件；请确认已从 Actions 产物下载并 chmod +x：\n"
+                f"{_ENV_BIN}={env_value} 不是可执行文件；请确认已从 Release 资产下载并 chmod +x：\n"
                 f"  {download_hint()}"
             )
         return env_value
@@ -65,18 +65,20 @@ def resolve_binary() -> str:
     if found:
         return found
     raise RuntimeError(
-        f"未找到 mock-server 可执行文件：请设置 {_ENV_BIN}（或把产物放到 PATH 上）。\n"
+        f"未找到 mock-server 可执行文件：请设置 {_ENV_BIN}（或把二进制放到 PATH 上）。\n"
         f"  {download_hint()}"
     )
 
 
-def download_hint(run_id: str | None = None) -> str:
-    """给出「从 CI 产物下载二进制」的可复制命令（不在本地/容器内编译）。"""
-    run_id = run_id or os.environ.get(_ENV_RUN_ID) or _PINNED_RUN_ID
+def download_hint(tag: str | None = None) -> str:
+    """给出「从 GitHub Release 下载二进制」的可复制命令（不在本地/容器内编译）。"""
+    tag = tag or os.environ.get(_ENV_TAG) or "<最新发布的 tag>"
     return (
-        "gh run list -R alexazhou/llm_mock_server --branch master --limit 5   # 选一个成功 run\n"
-        f"  gh run download {run_id} -R alexazhou/llm_mock_server "
-        "-n mock-server-linux-amd64 -D /tmp/mock-artifact\n"
+        f"bash scripts/fetch_mock_server.sh   # 推荐：按平台取「最新发布」资产（tag 如 {tag}）\n"
+        "  或手动：\n"
+        "  gh release list -R alexazhou/llm_mock_server --limit 5   # 选最新发布的 tag\n"
+        f"  gh release download {tag} -R alexazhou/llm_mock_server "
+        "-p mock-server-linux-amd64 -D /tmp/mock-artifact --clobber\n"
         "  install -m 0755 /tmp/mock-artifact/mock-server-linux-amd64 /usr/local/bin/mock-server\n"
         f"  export {_ENV_BIN}=/usr/local/bin/mock-server"
     )
