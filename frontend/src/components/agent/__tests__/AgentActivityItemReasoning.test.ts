@@ -47,7 +47,32 @@ describe('AgentActivityItem 思考内容默认四行', () => {
     const block = wrapper.find('.agent-activity-item__reasoning');
     expect(block.exists()).toBe(true);
     expect(block.classes()).toContain('agent-activity-item__reasoning--collapsed');
+    // #646：可折叠（有箭头）的思考正文块挂 --collapsible，展开态的底部让位带只认这个类
+    expect(block.classes()).toContain('agent-activity-item__reasoning--collapsible');
     expect(block.text()).toContain('第 1 行内容');
+  });
+
+  /**
+   * #646：展开态的折叠箭头（绝对定位贴右下角）靠思考正文块底部 32px 的让位带避让文字，
+   * 让位带只在「可折叠 + 展开态」生效（CSS 规则 …--collapsible:not(…--collapsed)），
+   * 所以模板必须把这两个状态类如实挂上：折叠态截断（6em）/ 箭头行为保持原样、短思考不预留让位带。
+   */
+  it('#646 可折叠思考块挂 --collapsible；展开后去掉 --collapsed，再收起叠加回来', async () => {
+    const wrapper = mountItem(activity({ detail: LONG_TEXT }));
+    await flushPromises();
+
+    const collapsedBlock = wrapper.find('.agent-activity-item__reasoning');
+    expect(collapsedBlock.classes()).toContain('agent-activity-item__reasoning--collapsible');
+    expect(collapsedBlock.classes()).toContain('agent-activity-item__reasoning--collapsed');
+
+    await wrapper.find('.agent-activity-item__chat-reply-toggle').trigger('click');
+    const expandedBlock = wrapper.find('.agent-activity-item__reasoning');
+    expect(expandedBlock.classes()).toContain('agent-activity-item__reasoning--collapsible');
+    expect(expandedBlock.classes()).not.toContain('agent-activity-item__reasoning--collapsed');
+
+    await wrapper.find('.agent-activity-item__chat-reply-toggle').trigger('click');
+    expect(wrapper.find('.agent-activity-item__reasoning').classes())
+      .toContain('agent-activity-item__reasoning--collapsed');
   });
 
   it('思考内容不再挤进单行摘要，而是用开头一个 💭 标记', async () => {
@@ -134,7 +159,10 @@ describe('AgentActivityItem 思考内容默认四行', () => {
     const wrapper = mountItem(activity({ detail: '两行以内容'.repeat(3) }));
     await flushPromises();
 
-    expect(wrapper.find('.agent-activity-item__reasoning').exists()).toBe(true);
+    const block = wrapper.find('.agent-activity-item__reasoning');
+    expect(block.exists()).toBe(true);
+    // #646：短思考不可折叠 ⇒ 不带 --collapsible，展开态让位带不挂在它身上
+    expect(block.classes()).not.toContain('agent-activity-item__reasoning--collapsible');
     expect(wrapper.find('.agent-activity-item__chat-reply-toggle').exists()).toBe(false);
   });
 });
