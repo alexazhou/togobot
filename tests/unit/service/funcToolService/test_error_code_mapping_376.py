@@ -40,12 +40,15 @@ EXPECTED_CODES = {
     # #467：−1（该报错点随「`tag=CONTROL` 自动锁定」一起删除 ⇒ 回到 24；
     #        缺身份不再是 `get_room_info` 的失败条件，见 #467 判据 B）
     # #557：+1（`list_task_folders` 缺团队上下文）⇒ 24 → 25
-    "MISSING_CONTEXT": 25,
+    # #652：+2（`create_task_folder` / `modify_task_folder` 各一处「无法获取团队上下文」）⇒ 25 → 27
+    "MISSING_CONTEXT": 27,
     # #453：+2（`--match` 非法值、`--member-id` 非正整数）
     # #464：+1（非法 tag）⇒ 5 → 6
     # #557：+2（`update_task` 的「目录变更与其它变更互斥」「folder_id 与 clear_folder 互斥」）
     #        ⇒ 6 → 8
-    "INVALID_TOOL_ARGS": 8,  # 角色模板 type 非法 + driver 非法 + 优先级非法 + match / member_ids / tag 非法 + 目录互斥 2
+    # #652：+2（`modify_task_folder` 的「parent_id 与 clear_parent 不能同时指定」与
+    #        「至少提供 name、parent_id 或 clear_parent 之一」）⇒ 8 → 10
+    "INVALID_TOOL_ARGS": 10,  # 角色模板 type 非法 + driver 非法 + 优先级非法 + match / member_ids / tag 非法 + 目录互斥 2
     "INVALID_STATE": 1,  # 房间成员不足 2 人
     # #453：新增码。成员名多命中 ⇒ 换通道（`--member-id`），与 `NOT_FOUND`（去找名字）
     # 是两种不同的自纠动作，所以独立成码（改善文档 §5 / #376「一码一动作」口径）。
@@ -117,7 +120,7 @@ def _bare_failure_dicts() -> list[tuple[str, str]]:
 
 
 def test_converged_code_distribution() -> None:
-    """九类已收敛的 65 处（#467 前为 66），按最终码分组后的处数必须与裁定一致。
+    """九类已收敛的 69 处（#467 前为 66、#652 后为 69），按最终码分组后的处数必须与裁定一致。
 
     `AGENT_NOT_FAILED` **不计入九类分布**：它是 B5 专项（wake 对非 FAILED 成员），
     不属于 §二 B4 点名的那九类场景；混进来会让"九类 69 处"这个口径说不清。

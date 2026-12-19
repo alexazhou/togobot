@@ -48,7 +48,8 @@ KEYWORD = "x-gtsp-strict-integer"
 _MODEL_FIELDS = ("type", "properties", "required", "additionalProperties")
 
 #: 本地工具注册面（与 `test_tool_args_validation.py` 同口径，写死防抽样）。
-DEFAULT_TOOL_COUNT = 49
+#: #652：`create_task_folder` / `modify_task_folder` 进默认组 ⇒ 49 → 51（合 51+6=57）。
+DEFAULT_TOOL_COUNT = 51
 CONTAINER_TOOL_COUNT = 6
 
 
@@ -217,12 +218,12 @@ def test_validation_side_schema_equals_payload(gtsp_tools: list[dict[str, Any]])
 
 
 # --------------------------------------------------------------------------- #
-# 本地工具：55 个全遍历 0 命中（配「确实有整数字段」的正向对照）
+# 本地工具：57 个全遍历 0 命中（配「确实有整数字段」的正向对照）
 # --------------------------------------------------------------------------- #
 
 
 def test_local_tool_payloads_have_no_keyword() -> None:
-    """本地工具 55 个逐个看 payload：0 命中；并证明遍历面里确实存在整数字段。
+    """本地工具 57 个逐个看 payload：0 命中；并证明遍历面里确实存在整数字段。
 
     本地 schema 由 `funcToolType.get_function_metadata` 现造（pydantic TypeAdapter），
     本来就不产出 `x-` 扩展键 ⇒ 这条是**守卫**：将来谁往本地 schema 里塞校验用关键字，
@@ -230,7 +231,7 @@ def test_local_tool_payloads_have_no_keyword() -> None:
     """
 
     names = [tool.function.name for tool in funcCore.get_all_tools(include_container_tools=True)]
-    assert len(names) == DEFAULT_TOOL_COUNT + CONTAINER_TOOL_COUNT == 55, names
+    assert len(names) == DEFAULT_TOOL_COUNT + CONTAINER_TOOL_COUNT == 57, names
 
     integer_fields: list[str] = []
     for name in names:

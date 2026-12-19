@@ -44,7 +44,9 @@ WARNING_KEYWORD = "已跳过校验"
 # #224：MCP 注册表三工具进默认组（默认组 +3）⇒ 37 / 37+6=43。
 # #434：团队资源五工具进默认组（默认组 +5）⇒ 48 / 48+6=54。
 # #557：`list_task_folders` 进默认组（无参数）⇒ 49 / 49+6=55。
-DEFAULT_TOOL_COUNT = 49
+# #652：`create_task_folder` / `modify_task_folder` 两工具进默认组（各 2 / 4 个参数）⇒
+#   51 / 51+6=57。（新工具的声明口径即 18e228c6 的 `tools.py`，本单只同步基线。）
+DEFAULT_TOOL_COUNT = 51
 CONTAINER_TOOL_COUNT = 6
 
 
@@ -1018,7 +1020,9 @@ async def test_null_injection_exhaustive_table() -> None:
     #   实测 (p1_required, p1_optional) = (71, 102)，应拦侧不变，只增应放行侧）。
     # #557：173 → 176（`create_task.folder_id` / `update_task.folder_id` 进 optional，
     #   `update_task.clear_folder: bool = False` 进 required 侧 ⇒ 应拦 +1、应放行 +2）。
-    assert p1_required + p1_optional == 176, (p1_required, p1_optional)
+    # #652：176 → 182（`create_task_folder` 2 个参数 / `modify_task_folder` 4 个参数 ⇒
+    #   应拦 +3、应放行 +3：见下面 p1_required / p1_optional 两条）。
+    assert p1_required + p1_optional == 182, (p1_required, p1_optional)
     # #315 P0：create_* 的必填项进签名（10 项）+ update_* 的 `*_id` 定位参数（4 项）
     #          − 删掉的 overwrite（各自有默认值，不计入 required）⇒ 55 → 64。
     # #417：64 → 63（−2 `list_tasks.mine` / `include_upcoming` 删除，+1
@@ -1029,7 +1033,9 @@ async def test_null_injection_exhaustive_table() -> None:
     # #453：70 → 71（`get_room_info.match` 是 `Literal["any","all"] = "any"`：有默认值但注解
     # 不含 None，按本表口径归入「注入 null 必须被拦」那一类）。
     # #557：71 → 72（`update_task.clear_folder: bool = False`）。
-    assert p1_required == 72, p1_required
+    # #652：72 → 75（`create_task_folder.name` / `modify_task_folder.folder_id` 两个真必填
+    #   + `modify_task_folder.clear_parent: bool = False`（有默认值但注解不含 None））。
+    assert p1_required == 75, p1_required
     # #417：99 → 92（−2 create_task.status/reviewer_id、−3 list_tasks.assignee/reviewer/scope、
     #   +2 list_tasks.view/owner_id、−4 update_task 四个 v2 参数、+1 update_task.action、
     #   −1 `create_task.stages` 转必填）
@@ -1037,7 +1043,9 @@ async def test_null_injection_exhaustive_table() -> None:
     # #453：99 → 101（room ls 的 member_names / member_ids；`match` 计在 required 那一侧）。
     # #464：101 → 102（`get_room_info.tag: Optional[str] = None`）。
     # #557：102 → 104（两个 `folder_id: Optional[int] = None`）。
-    assert p1_optional == 104, p1_optional
+    # #652：104 → 107（`create_task_folder.parent_id` / `modify_task_folder.name` /
+    #   `modify_task_folder.parent_id` 三个 `Optional[...] = None`）。
+    assert p1_optional == 107, p1_optional
     # #417：数组参数 20 → 19（`update_task.clear_fields` 删除）
     # #453：19 → 21（room ls 的两个数组参数）。
     assert p2 == 21, f"P2={p2}"
@@ -1067,7 +1075,10 @@ async def test_null_injection_exhaustive_table() -> None:
     #   标量不是数组 ⇒ 只进 p1_optional(+1)，P2 不变）。
     # #557 重定基线：55 + 72 + 104 + 21 + 0 = **252**（p0 +1 新工具 `list_task_folders`；
     #   p1_required +1 / p1_optional +2 见上面三条；`folder_id` 是标量，P2 不变）。
-    assert total == 252, total
+    # #652 重定基线：57 + 75 + 107 + 21 + 0 = **260**（p0 +2 新工具 `create_task_folder` /
+    #   `modify_task_folder`；p1_required +3 / p1_optional +3 见上面三条；新参数都是标量，
+    #   P2 不变）。
+    assert total == 260, total
     assert not mismatched, f"{len(mismatched)} 处不符预期：\n" + "\n".join(mismatched)
 
 
