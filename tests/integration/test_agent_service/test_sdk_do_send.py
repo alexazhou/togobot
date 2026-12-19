@@ -110,7 +110,7 @@ class TestSdkDoSend(ServiceTestCase):
         await driver._build_claude_sdk_tool("send_chat_msg").handler({"room_name": "lobby", "msg": "hi everyone"})
         assert not driver._turn_done
 
-    async def test_finish_action_sets_done(self) -> None:
+    async def test_confirm_job_sets_done(self) -> None:
         """`confirm_job` 成功且队列清空后，本轮应结束（`_turn_done` 置 True）。
 
         T5 起退出判定改为 `tool_name == "confirm_job" and await self.host.all_jobs_confirmed()`：
