@@ -90,11 +90,12 @@ describe('#624 手机端与 PC 看板画同一个状态环', () => {
     expect(pc, 'PC 端回退').toEqual(mobile);
   });
 
-  it('PC 端的环比手机端小（16 vs 20），但几何一致：尺寸只是 style，不影响图形数据', () => {
+  it('PC 端的环比手机端小（16 vs 24），但几何一致：尺寸只是 style，不影响图形数据', () => {
     const fixture = task('IN_PROGRESS', 4, 2);
     const mobileRing = mountMobile(fixture).find('.task-status-ring');
     const pcRing = mountCard(fixture).find('.task-status-ring');
-    expect(mobileRing.attributes('style')).toContain('width: 20px');
+    // 手机行直径 24（#651 前是 20，73304195 的行布局调整改成 24）；PC 看板卡片 16。
+    expect(mobileRing.attributes('style')).toContain('width: 24px');
     expect(pcRing.attributes('style')).toContain('width: 16px');
     // 直径变了，弧长数据不变（同一个 r、同一份模型）
     expect(pcRing.findAll('svg circle').map((c) => c.attributes('stroke-dasharray')))

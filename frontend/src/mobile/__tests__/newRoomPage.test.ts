@@ -4,12 +4,12 @@ import { createI18n } from 'vue-i18n';
 import { ref } from 'vue';
 import zhCN from '../../locales/zh-CN.json';
 import en from '../../locales/en.json';
-import type { AgentInfo, RoleTemplate } from '../../types';
+import type { AgentInfo, RoleTemplateSummary } from '../../types';
 
 const createTeamRoom = vi.fn();
 const loadRoleTemplates = vi.fn().mockResolvedValue(undefined);
-const roleTemplatesRef = ref<RoleTemplate[]>([
-  { id: 10, name: 'Architect', i18n: { display_name: { 'zh-CN': '架构师' } }, soul: '', prompt_file: '' } as unknown as RoleTemplate,
+const roleTemplatesRef = ref<RoleTemplateSummary[]>([
+  { id: 10, name: 'Architect', i18n: { display_name: { 'zh-CN': '架构师' } }, soul: '', prompt_file: '' } as unknown as RoleTemplateSummary,
 ]);
 
 vi.mock('../../api', () => ({

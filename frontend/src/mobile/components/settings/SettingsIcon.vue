@@ -123,6 +123,12 @@ const style = computed(() => {
         <circle cx="16" cy="9" r="2" />
         <circle cx="11" cy="15" r="2" />
       </g>
+      <!-- 访问认证：挂锁（锁身 + 锁环 + 锁孔） -->
+      <g v-else-if="name === 'auth'">
+        <rect x="5.5" y="10.5" width="13" height="9" rx="2.2" />
+        <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+        <circle cx="12" cy="15" r="1.2" fill="currentColor" stroke="none" />
+      </g>
       <!-- 服务端 / 主机：机架 -->
       <g v-else>
         <rect x="4" y="5" width="16" height="6" rx="2" />
