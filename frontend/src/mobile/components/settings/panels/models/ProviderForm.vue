@@ -62,10 +62,18 @@ const apiKeyVisible = ref(false);
 type SubView = 'main' | 'type' | { kind: 'urlProto'; index: number };
 const subView = ref<SubView>('main');
 
+function snapshotProviderForm(): string {
+  return JSON.stringify({ form: form.value, urlsForm: urlsForm.value });
+}
+
+const initialSnapshot = ref(snapshotProviderForm());
+const isDirty = computed(() => snapshotProviderForm() !== initialSnapshot.value);
+
 // 手机端「进入即编辑」：父组件切换编辑对象时重置表单。
 // 必须写在 `subView` 声明之后（`immediate` 会立刻执行，提前引用会撞 TDZ）。
 watch(() => props.initial, (initial) => {
   load(initial);
+  initialSnapshot.value = snapshotProviderForm();
   subView.value = 'main';
 }, { immediate: true });
 
@@ -158,7 +166,7 @@ defineExpose({ handleBack });
           :aria-label="apiKeyVisible ? t('settings.models.hideKey') : t('settings.models.showKey')"
           @click="apiKeyVisible = !apiKeyVisible"
         >
-          <svg v-if="apiKeyVisible" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg v-if="!apiKeyVisible" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/>
             <line x1="1" y1="1" x2="23" y2="23"/>
           </svg>
@@ -197,10 +205,10 @@ defineExpose({ handleBack });
       </button>
     </div>
 
-    <button type="button" class="mx-cell-action mx-cell-action--primary" data-test="provider-save" :disabled="!canSave" @click="handleSave">
+    <button type="button" class="mx-cell-action mx-cell-action--primary" data-test="provider-save" :disabled="!canSave || !isDirty" @click="handleSave">
       {{ t('common.save') }}
     </button>
-    <button type="button" class="mx-cell-action" @click="emit('cancel')">
+    <button v-if="isDirty" type="button" class="mx-cell-action" data-test="provider-cancel" @click="emit('cancel')">
       {{ t('common.cancel') }}
     </button>
     <p v-if="!canSave" class="mx-panel-note">

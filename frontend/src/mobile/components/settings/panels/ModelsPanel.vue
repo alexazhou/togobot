@@ -1013,20 +1013,6 @@ onMounted(() => {
   font-weight: 500;
 }
 
-.mx-menu-row__badge {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--surface-panel-muted);
-  color: var(--text-tertiary);
-  font-size: 0.74rem;
-  white-space: nowrap;
-}
-
-.mx-menu-row__badge.is-enabled {
-  background: color-mix(in srgb, var(--state-success) 18%, var(--surface-panel));
-  color: var(--state-success);
-}
-
 .mx-menu-row--split {
   box-sizing: border-box;
   cursor: default;

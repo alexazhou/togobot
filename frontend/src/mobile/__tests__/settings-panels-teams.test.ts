@@ -191,6 +191,31 @@ describe('#512 设置面板 · 团队管理（详情与信息保存）', () => {
     expect(wrapper.get('[data-test="info-save"]').attributes('disabled')).toBeDefined();
   });
 
+  it('团队详情不显示团队 ID，团队职责通过二级子页编辑并保存', async () => {
+    const wrapper = mountPanel();
+    await flushPromises();
+    await wrapper.get('[data-test="detail-1"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('.mx-panel-line__note').exists()).toBe(false);
+    expect(wrapper.find('[data-test="info-rules"]').exists()).toBe(false);
+
+    await wrapper.get('[data-test="info-rules-nav"]').trigger('click');
+    await flushPromises();
+
+    await wrapper.get('[data-test="info-rules"]').setValue('新团队职责');
+    await wrapper.get('[data-test="info-rules-done"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="info-rules"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="info-rules-nav"]').text()).toContain('新团队职责');
+
+    await wrapper.get('[data-test="info-save"]').trigger('click');
+    await flushPromises();
+    const [, payload] = updateTeam.mock.calls[0] as [number, { config: Record<string, unknown> }];
+    expect(payload.config.rules).toBe('新团队职责');
+  });
+
   it('删除团队要确认：确认前不删，确认后按 id 删并回列表', async () => {
     const wrapper = mountPanel();
     await flushPromises();

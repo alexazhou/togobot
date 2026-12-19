@@ -46,12 +46,16 @@ const view = ref<View>({ kind: 'list' });
 
 const orgTreeRef = ref<InstanceType<typeof TeamOrgTree> | null>(null);
 const orgSubpageTitle = ref('');
+const rulesEditing = ref(false);
 
 const currentSubpageTitle = computed(() => {
   if (view.value.kind === 'create') {
     return t('settings.teams.newTeam');
   }
   if (view.value.kind === 'detail') {
+    if (rulesEditing.value) {
+      return t('team.responsibility');
+    }
     if (orgSubpageTitle.value) {
       return orgSubpageTitle.value;
     }
@@ -65,6 +69,10 @@ watch(currentSubpageTitle, (title) => {
 }, { immediate: true });
 
 function handleBack(): boolean {
+  if (view.value.kind === 'detail' && rulesEditing.value) {
+    rulesEditing.value = false;
+    return true;
+  }
   if (view.value.kind === 'detail' && orgTreeRef.value?.handleBack()) {
     return true;
   }
@@ -155,6 +163,7 @@ async function openDetail(teamId: number): Promise<void> {
   detailError.value = '';
   detailLoading.value = true;
   confirming.value = null;
+  rulesEditing.value = false;
   try {
     const loaded = await getTeamDetail(teamId);
     detail.value = loaded;
@@ -171,6 +180,7 @@ function backToList(): void {
   view.value = { kind: 'list' };
   detail.value = null;
   confirming.value = null;
+  rulesEditing.value = false;
   void loadList();
 }
 
@@ -396,12 +406,11 @@ onMounted(() => {
       <p v-else-if="detailError" class="mx-inline-error">{{ detailError }}</p>
 
       <template v-else-if="detail">
-        <SettingsSection v-show="!orgSubpageTitle">
+        <SettingsSection v-show="!orgSubpageTitle && !rulesEditing">
           <div class="mx-panel-block">
             <div class="mx-panel-line">
               <div class="mx-panel-line__text">
                 <span class="mx-panel-line__label">{{ t('settings.teams.enabled') }}</span>
-                <span class="mx-panel-line__note">#{{ detail.id }}</span>
               </div>
               <SettingsToggle
                 :model-value="Boolean(detail.enabled)"
@@ -423,7 +432,7 @@ onMounted(() => {
           </div>
         </SettingsSection>
 
-        <SettingsSection v-show="!orgSubpageTitle" :title="t('team.info')">
+        <SettingsSection v-show="!orgSubpageTitle && !rulesEditing" :title="t('team.info')">
           <div class="mx-panel-block">
             <label class="mx-kv-row">
               <span class="mx-kv-row__label">{{ t('team.name') }}</span>
@@ -437,10 +446,18 @@ onMounted(() => {
               <span class="mx-kv-row__label">{{ t('team.slogan') }}</span>
               <input v-model="infoDraft.slogan" class="mx-kv-row__input" data-test="info-slogan" type="text" />
             </label>
-            <div class="mx-kv-textarea-wrap">
+            <button
+              type="button"
+              class="mx-kv-row mx-kv-row--link"
+              data-test="info-rules-nav"
+              @click="rulesEditing = true"
+            >
               <span class="mx-kv-row__label">{{ t('team.responsibility') }}</span>
-              <textarea v-model="infoDraft.rules" class="mx-kv-textarea" data-test="info-rules" rows="4" />
-            </div>
+              <span class="mx-kv-row__right">
+                <span class="mx-kv-row__value">{{ infoDraft.rules.trim() || t('common.notSet') }}</span>
+                <span class="mx-kv-row__chevron" aria-hidden="true">›</span>
+              </span>
+            </button>
             <button
               type="button"
               class="mx-cell-action mx-cell-action--primary"
@@ -458,6 +475,7 @@ onMounted(() => {
 
         <!-- 组织树：逐能力对齐 PC（见 teams/TeamOrgTree.vue 顶部说明） -->
         <TeamOrgTree
+          v-show="!rulesEditing"
           ref="orgTreeRef"
           :team-id="detail.id"
           :team-name="detail.name"
@@ -467,7 +485,33 @@ onMounted(() => {
           @subpage-title="orgSubpageTitle = $event"
         />
 
-        <SettingsSection v-show="!orgSubpageTitle">
+        <template v-if="rulesEditing">
+          <SettingsSection :title="t('team.responsibility')">
+            <div class="mx-panel-block">
+              <textarea
+                v-model="infoDraft.rules"
+                class="mx-kv-textarea mx-rules-textarea"
+                data-test="info-rules"
+                rows="8"
+              />
+            </div>
+          </SettingsSection>
+
+          <SettingsSection>
+            <div class="mx-panel-block">
+              <button
+                type="button"
+                class="mx-cell-action mx-cell-action--primary"
+                data-test="info-rules-done"
+                @click="rulesEditing = false"
+              >
+                {{ t('common.confirm') }}
+              </button>
+            </div>
+          </SettingsSection>
+        </template>
+
+        <SettingsSection v-show="!orgSubpageTitle && !rulesEditing">
           <div class="mx-panel-block">
             <button
               type="button"
@@ -648,5 +692,9 @@ onMounted(() => {
 .mx-team-id {
   color: var(--text-secondary);
   font-size: 0.78rem;
+}
+
+.mx-rules-textarea {
+  font-size: 1rem;
 }
 </style>
