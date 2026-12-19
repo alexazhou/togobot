@@ -4,6 +4,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { showQuickInit, totalMessageCount, appVersion, hasUpdate, latestVersion } from '../appUiState';
+import ConfirmDialog from '../components/ui/ConfirmDialog.vue';
 import ModelsSettingsSection from '../components/settings/ModelsSettingsSection.vue';
 import RolesSettingsSection from '../components/settings/RolesSettingsSection.vue';
 import SkillsSettingsSection from '../components/settings/SkillsSettingsSection.vue';
@@ -48,6 +49,7 @@ const settingsScrollbarHovered = ref(false);
  * 挂载前后标记变化都能跟上（测试亦依赖这点）。
  */
 const showDeviceSwitch = computed(() => !isTauri());
+const deviceSwitchConfirmOpen = ref(false);
 
 const navItems = useSettingsNavItems();
 const {
@@ -138,7 +140,7 @@ function clearSettingsScrollbarHover(): void {
           <!-- #543 手动设备切换（方案 §4.2）：普通 `<a>` 整页导航，由后端 `/?view=mobile`
                写 `tg_view` Cookie 后 302 回干净 `/`，不依赖客户端脚本。
                #547：Tauri 壳不经后端 `/` 分流，切不动，故只在浏览器形态渲染。 -->
-          <a class="settings-device-switch" href="/?view=mobile">
+          <a class="settings-device-switch" href="/?view=mobile" @click.prevent="deviceSwitchConfirmOpen = true">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <rect x="6" y="2" width="12" height="20" rx="2.5" />
               <line x1="11" y1="18" x2="13" y2="18" stroke-linecap="round" />
@@ -232,6 +234,16 @@ function clearSettingsScrollbarHover(): void {
         />
       </main>
     </div>
+
+    <ConfirmDialog
+      :open="deviceSwitchConfirmOpen"
+      :title="t('settings.deviceSwitch.toMobileConfirmTitle')"
+      :message="t('settings.deviceSwitch.toMobileConfirmMsg')"
+      :confirm-label="t('settings.deviceSwitch.toMobile')"
+      confirm-href="/?view=mobile"
+      @close="deviceSwitchConfirmOpen = false"
+      @confirm="deviceSwitchConfirmOpen = false"
+    />
   </section>
 </template>
 

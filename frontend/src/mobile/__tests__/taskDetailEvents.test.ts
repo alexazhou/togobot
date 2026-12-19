@@ -112,7 +112,6 @@ describe('手机端任务详情 · 事件时间线（#613）', () => {
     expect(getTaskEventsPageMock).toHaveBeenCalledWith(155, { limit: 20 });
     const text = wrapper.find('[data-testid="mx-task-events"]').text();
     expect(text).toContain('事件时间线');
-    expect(text).toContain('共 2 条');
     // 操作者：-1 由组件译成「操作者」，正数按成员表解析
     expect(text).toContain('操作者');
     expect(text).toContain('alice');
@@ -228,5 +227,35 @@ describe('手机端任务详情 · 事件时间线（#613）', () => {
 
     expect(itemTexts(wrapper)).toHaveLength(1);
     expect(itemTexts(wrapper)[0]).toContain('详情自带的事件');
+  });
+
+  it('点击事件行进入事件详情子页，点返回回到任务详情', async () => {
+    getTaskEventsPageMock.mockResolvedValue({
+      events: [
+        makeEvent({
+          id: 9,
+          actor_id: 7,
+          from_status: 'TODO',
+          to_status: 'IN_PROGRESS',
+          content: '**完整内容** 说明',
+        }),
+      ],
+      total: 1,
+    });
+
+    const wrapper = await mountPanel();
+    await wrapper.get('.mx-event-row').trigger('click');
+    await flushPromises();
+
+    const detail = wrapper.find('[data-testid="mx-task-event-detail"]');
+    expect(detail.exists()).toBe(true);
+    expect(detail.text()).toContain('alice');
+    expect(detail.text()).toContain('待开始 → 进行中');
+    expect(detail.text()).toContain('完整内容 说明');
+
+    await wrapper.get('.mx-page__header--detail button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="mx-task-event-detail"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="mx-task-events"]').exists()).toBe(true);
   });
 });

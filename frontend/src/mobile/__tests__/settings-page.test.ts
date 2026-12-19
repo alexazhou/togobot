@@ -900,26 +900,42 @@ describe('mobile/pages/MobileSettingsPage · #512 主题预设（对齐 PC appea
  * 3. 文案两种语言都能解析（vue-i18n 缺 key 只会原样渲染 key，肉眼很容易当成设计如此）。
  */
 describe('mobile/pages/MobileSettingsPage · #543 设备切换入口', () => {
-  it('系统分组里是普通 `<a href="/?view=pc">`，不是 button', () => {
+  it('点击切换到电脑版先展开内联确认，确认链接为 `<a href="/?view=pc">`', async () => {
     const { wrapper } = mountPage();
-    const link = wrapper.find('a[href="/?view=pc"]');
+    const row = wrapper.find('[data-test="switch-to-pc-row"]');
 
-    expect(link.exists()).toBe(true);
-    expect(link.element.tagName).toBe('A');
-    expect(link.text()).toContain('切换到电脑版');
-    // 有 href 就不该带 button 的语义属性
-    expect(link.attributes('type')).toBeUndefined();
-    expect(link.attributes('disabled')).toBeUndefined();
+    expect(row.exists()).toBe(true);
+    expect(row.element.tagName).toBe('BUTTON');
+    expect(row.text()).toContain('切换到电脑版');
+    expect(wrapper.find('[data-test="switch-to-pc-confirm"]').exists()).toBe(false);
+
+    await row.trigger('click');
+    const confirmBox = wrapper.find('[data-test="switch-to-pc-confirm"]');
+    expect(confirmBox.exists()).toBe(true);
+    expect(confirmBox.attributes('role')).toBe('alertdialog');
+    expect(confirmBox.text()).toContain('确认切换到电脑版页面');
+
+    const confirmLink = confirmBox.find('[data-test="switch-to-pc-confirm-ok"]');
+    expect(confirmLink.exists()).toBe(true);
+    expect(confirmLink.element.tagName).toBe('A');
+    expect(confirmLink.attributes('href')).toBe('/?view=pc');
+
+    await confirmBox.find('[data-test="switch-to-pc-cancel"]').trigger('click');
+    expect(wrapper.find('[data-test="switch-to-pc-confirm"]').exists()).toBe(false);
   });
 
-  it('英文界面同样有文案（不是把 key 原样渲染出来）', () => {
+  it('英文界面同样有切换与确认文案（不是把 key 原样渲染出来）', async () => {
     const i18n = makeI18n('en');
     const wrapper = mount(MobileSettingsPage, { global: { plugins: [i18n] } });
-    const link = wrapper.find('a[href="/?view=pc"]');
+    const row = wrapper.find('[data-test="switch-to-pc-row"]');
 
-    expect(link.exists()).toBe(true);
-    expect(link.text()).toContain('Switch to desktop');
-    expect(link.text()).not.toContain('settings.deviceSwitch');
+    expect(row.exists()).toBe(true);
+    expect(row.text()).toContain('Switch to desktop');
+    expect(row.text()).not.toContain('settings.deviceSwitch');
+
+    await row.trigger('click');
+    const confirmBox = wrapper.find('[data-test="switch-to-pc-confirm"]');
+    expect(confirmBox.text()).toContain('Switch to the desktop interface');
   });
 
   it('`SettingsRow` 拿到 href 时不 emit select（点击留给浏览器导航）', async () => {

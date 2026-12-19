@@ -73,6 +73,7 @@ const { mode: themeMode, isDark, setMode: setThemeMode } = useMobileTheme();
  * 原先这里传小写 `'operator'`，哈希结果与 PC 不同 ⇒ 同一个「操作者」在两端是两张图。
  */
 const operatorAvatar = getAgentAvatarUrl('OPERATOR');
+const confirmingPcSwitch = ref(false);
 
 // ── 页内二级层（不新增路由）──
 type Panel =
@@ -763,18 +764,49 @@ onMounted(async () => {
             :value-tone="versionFailed ? 'danger' : 'muted'"
             :interactive="false"
           />
-          <!-- #543 手动设备切换（方案 §4.2）：必须是**普通 `<a>` 整页导航**——点击后由后端
-               `/?view=pc` 写 `tg_view` Cookie 再 302 回干净 `/`。这样 PWA standalone（无地址栏）
-               里也能用，且不依赖任何客户端脚本。 -->
           <SettingsRow
-            href="/?view=pc"
             icon="system"
             tone="gray"
             :label="t('settings.deviceSwitch.toPc')"
             :value="t('settings.deviceSwitch.currentMobile')"
+            data-test="switch-to-pc-row"
+            @select="confirmingPcSwitch = true"
           />
         </SettingsSection>
       </template>
+    </div>
+
+    <div
+      v-if="confirmingPcSwitch"
+      class="mx-alert-backdrop"
+      role="alertdialog"
+      aria-modal="true"
+      :aria-label="t('settings.deviceSwitch.toPc')"
+      data-test="switch-to-pc-confirm"
+      @click.self="confirmingPcSwitch = false"
+    >
+      <div class="mx-alert-card">
+        <h3 class="mx-alert-title">{{ t('settings.deviceSwitch.toPc') }}</h3>
+        <p class="mx-alert-message">{{ t('settings.deviceSwitch.toPcConfirmMsg') }}</p>
+        <div class="mx-alert-actions">
+          <button
+            type="button"
+            class="mx-alert-btn"
+            data-test="switch-to-pc-cancel"
+            @click="confirmingPcSwitch = false"
+          >
+            {{ t('common.cancel') }}
+          </button>
+          <a
+            href="/?view=pc"
+            class="mx-alert-btn mx-alert-btn--primary"
+            data-test="switch-to-pc-confirm-ok"
+            @click="confirmingPcSwitch = false"
+          >
+            {{ t('settings.deviceSwitch.toPc') }}
+          </a>
+        </div>
+      </div>
     </div>
 
     <SettingsToast v-if="notice" :message="notice.message" :tone="notice.tone" />
@@ -791,5 +823,77 @@ onMounted(async () => {
    `margin-top` 是 0，所以间距由卡片自己补，避免卡片与「外观与通用」标头贴在一起。 */
 .mx-page__body > .mx-set-teamcard {
   margin-bottom: 18px;
+}
+
+.mx-alert-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(6, 10, 16, 0.45);
+  backdrop-filter: blur(6px);
+}
+
+.mx-alert-card {
+  width: min(300px, 100%);
+  border-radius: 16px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+  text-align: center;
+}
+
+.mx-alert-title {
+  margin: 18px 16px 6px;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.mx-alert-message {
+  margin: 0 16px 18px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mx-alert-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mx-alert-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.96rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mx-alert-btn + .mx-alert-btn {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.mx-alert-btn:active {
+  background: var(--surface-panel-muted);
+}
+
+.mx-alert-btn--primary {
+  color: var(--state-info);
+  font-weight: 600;
 }
 </style>

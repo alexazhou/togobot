@@ -9,6 +9,7 @@ withDefaults(defineProps<{
   busy?: boolean;
   dataTest?: string;
   confirmDataTest?: string;
+  confirmHref?: string;
 }>(), {
   confirmLabel: undefined,
   cancelLabel: undefined,
@@ -16,6 +17,7 @@ withDefaults(defineProps<{
   busy: false,
   dataTest: undefined,
   confirmDataTest: undefined,
+  confirmHref: undefined,
 });
 
 const emit = defineEmits<{
@@ -29,7 +31,18 @@ const { t } = useI18n();
 <template>
   <div class="mx-confirm" :data-test="dataTest">
     <p class="mx-panel-note">{{ message }}</p>
+    <a
+      v-if="confirmHref"
+      :href="confirmHref"
+      class="mx-cell-action"
+      :class="tone === 'danger' ? 'mx-cell-action--danger' : 'mx-cell-action--primary'"
+      :data-test="confirmDataTest"
+      @click="emit('confirm')"
+    >
+      {{ confirmLabel ?? t('common.confirm') }}
+    </a>
     <button
+      v-else
       type="button"
       class="mx-cell-action"
       :class="tone === 'danger' ? 'mx-cell-action--danger' : 'mx-cell-action--primary'"

@@ -9,6 +9,7 @@ defineProps<{
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  confirmHref?: string;
 }>();
 
 const emit = defineEmits<{
@@ -42,7 +43,17 @@ const { t } = useI18n();
         <button type="button" class="ghost-button" @click="emit('close')">
           {{ cancelLabel || t('common.cancel') }}
         </button>
+        <a
+          v-if="confirmHref"
+          :href="confirmHref"
+          class="secondary-button confirm-link-button"
+          :class="{ 'secondary-button--danger': danger }"
+          @click="emit('confirm')"
+        >
+          {{ confirmLabel || t('common.confirm') }}
+        </a>
         <button
+          v-else
           type="button"
           class="secondary-button"
           :class="{ 'secondary-button--danger': danger }"
@@ -111,6 +122,13 @@ const { t } = useI18n();
   height: 32px;
   padding: 0 14px;
   font-size: 0.84rem;
+}
+
+.confirm-link-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
 }
 
 .secondary-button--danger {

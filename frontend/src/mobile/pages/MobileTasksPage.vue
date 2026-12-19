@@ -429,9 +429,9 @@ function selectFilter(filter: TaskScopeFilter): void {
   font-variant-numeric: tabular-nums;
 }
 
-/* 分组由上面那排 chips 表达，下面只有一张平铺列表 */
+/* 分组由上面那排 chips 表达，下面只有一张平铺列表；外层 .mx-page__body 已有 12px 内边距，不再叠加左右 margin */
 .mx-tasks__list {
-  margin: 14px 14px 0;
+  margin: 0;
 }
 
 /* iOS Inset Grouped 列表卡片 */

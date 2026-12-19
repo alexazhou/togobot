@@ -16,8 +16,15 @@ import {
   setTaskEvents,
   setTeamTaskFolders,
 } from '../../../realtime/runtimeStore';
-import type { AgentTask, AgentTaskDependencySummary, AgentTaskEvent, TaskFolder } from '../../../types';
-import AgentTaskEventTimeline from '../../../components/agent/AgentTaskEventTimeline.vue';
+import type {
+  AgentTask,
+  AgentTaskDependencySummary,
+  AgentTaskEvent,
+  AgentTaskEventKind,
+  AgentTaskStatus,
+  TaskFolder,
+} from '../../../types';
+import { MIGRATION_CONTENT_PREFIX } from '../../../types';
 import { formatBackendDateTime } from '../../../utils';
 import { resolveAgentName, taskOwnerName, taskReviewerName } from './taskView';
 
@@ -210,6 +217,10 @@ const hasMoreEvents = computed(() => events.value.length < eventsTotal.value);
 const eventsLoading = ref(false);
 const eventsLoadingMore = ref(false);
 const eventsError = ref('');
+const selectedEvent = ref<AgentTaskEvent | null>(null);
+
+const SYSTEM_ACTOR_ID = -2;
+const OPERATOR_ACTOR_ID = -1;
 
 /** 时间线里的操作者名：与 PC 同一口径（系统/操作者由组件自己拦，其余按成员表解析，查不到回退 #id）。 */
 function eventActorLabel(id: number): string {
@@ -217,6 +228,57 @@ function eventActorLabel(id: number): string {
     return t('common.none');
   }
   return actorLabel(id) || `#${id}`;
+}
+
+function eventKind(event: AgentTaskEvent): AgentTaskEventKind {
+  if (event.from_status !== null && event.to_status !== null) {
+    return 'transition';
+  }
+  if (event.from_status === null && event.to_status === null) {
+    return 'comment';
+  }
+  return event.content.startsWith(MIGRATION_CONTENT_PREFIX) ? 'snapshot' : 'create';
+}
+
+function eventActorName(event: AgentTaskEvent): string {
+  if (event.actor_id === SYSTEM_ACTOR_ID) {
+    return t('agent.taskEventActorSystem');
+  }
+  if (event.actor_id === OPERATOR_ACTOR_ID) {
+    return t('agent.taskEventActorOperator');
+  }
+  return eventActorLabel(event.actor_id);
+}
+
+function taskStatusText(status: AgentTaskStatus): string {
+  return t(`agent.taskStatus.${status}`);
+}
+
+function eventContent(event: AgentTaskEvent, kind: AgentTaskEventKind = eventKind(event)): string {
+  const content = event.content ?? '';
+  if (kind === 'snapshot' && content.startsWith(MIGRATION_CONTENT_PREFIX)) {
+    return content.slice(MIGRATION_CONTENT_PREFIX.length).trim();
+  }
+  return content;
+}
+
+function stripMarkdown(markdown: string): string {
+  return markdown
+    .replace(/```[\s\S]*?```/g, ' [代码] ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s{0,3}>\s?/gm, '')
+    .replace(/^\s{0,3}[-*+]\s+/gm, '')
+    .replace(/^\s{0,3}\d+\.\s+/gm, '')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/~~(.*?)~~/g, '$1');
+}
+
+function eventExcerpt(event: AgentTaskEvent, kind: AgentTaskEventKind = eventKind(event)): string {
+  return stripMarkdown(eventContent(event, kind)).replace(/\s+/g, ' ').trim();
 }
 
 let eventsRequestToken = 0;
@@ -284,6 +346,7 @@ watch(
 watch(
   taskId,
   (id) => {
+    selectedEvent.value = null;
     if (id === null) {
       eventsRequestToken += 1;
       eventsError.value = '';
@@ -300,11 +363,13 @@ watch(
 <template>
   <section class="mx-page mx-page--detail">
     <header class="mx-page__header mx-page__header--detail">
-      <MobileBackButton @click="emit('back')" />
+      <MobileBackButton @click="selectedEvent ? (selectedEvent = null) : emit('back')" />
 
       <div class="mx-page__title-block">
-        <h1 class="mx-page__title mx-page__title--detail">{{ title || t('agent.taskDetail') }}</h1>
-        <p class="mx-page__subtitle">
+        <h1 class="mx-page__title mx-page__title--detail">
+          {{ selectedEvent ? t('agent.taskEventDetail') : t('agent.taskDetail') }}
+        </h1>
+        <p v-if="!selectedEvent" class="mx-page__subtitle">
           <span v-if="task">#{{ task.id }}</span>
           <span v-if="task"> · {{ statusLabel }}</span>
         </p>
@@ -315,12 +380,41 @@ watch(
       <p v-if="loading && !task" class="mx-hint">{{ t('common.loading') }}</p>
       <p v-else-if="!task" class="mx-hint mx-hint--error">{{ errorText || t('agent.taskDetailLoadFailed') }}</p>
 
+      <template v-else-if="selectedEvent">
+        <div data-testid="mx-task-event-detail">
+          <SettingsSection :title="t('agent.taskEventBasicInfo')">
+            <div class="mx-kv-row">
+              <span class="mx-kv-row__label">{{ eventActorName(selectedEvent) }}</span>
+              <span class="mx-kv-row__value">{{ formatBackendDateTime(selectedEvent.created_at) }}</span>
+            </div>
+            <div class="mx-kv-row">
+              <span class="mx-kv-row__label">{{ t('agent.activityStatusLabel') }}</span>
+              <span class="mx-kv-row__value">
+                <template v-if="eventKind(selectedEvent) === 'transition'">
+                  {{ taskStatusText(selectedEvent.from_status!) }} → {{ taskStatusText(selectedEvent.to_status!) }}
+                </template>
+                <template v-else>
+                  {{ t(`agent.taskEventKind.${eventKind(selectedEvent)}`) }}
+                </template>
+              </span>
+            </div>
+          </SettingsSection>
+
+          <SettingsSection v-if="eventContent(selectedEvent)" :title="t('agent.taskEventContentLabel')">
+            <div class="mx-task-detail__markdown-wrap">
+              <MarkdownContent :content="eventContent(selectedEvent)" class="mx-task-detail__markdown" />
+            </div>
+          </SettingsSection>
+        </div>
+      </template>
+
       <template v-else>
         <p v-if="errorText" class="mx-task-detail__notice">{{ errorText }}</p>
 
         <SettingsSection :title="t('agent.taskDetail')">
-          <div class="mx-task-detail__title-row">
-            <p class="mx-task-detail__title">{{ title }}</p>
+          <div class="mx-kv-row">
+            <span class="mx-kv-row__label">{{ t('agent.taskTitleLabel') }}</span>
+            <span class="mx-kv-row__value mx-task-detail__title-value">{{ title }}</span>
           </div>
           <div class="mx-kv-row">
             <span class="mx-kv-row__label">{{ t('agent.activityStatusLabel') }}</span>
@@ -406,21 +500,73 @@ watch(
           </div>
         </SettingsSection>
 
-        <!-- #613：事件时间线 —— 复用 PC 同一个 `AgentTaskEventTimeline`（同一套事件类型/文案/展开口径），
-             外层把字号与触控高度提到手机端尺寸（覆盖见 style 里的 :deep 块） -->
-        <SettingsSection :title="t('agent.taskEventsLabel')">
-          <div class="mx-task-detail__events" data-testid="mx-task-events">
-            <AgentTaskEventTimeline
-              :events="events"
-              :total="eventsTotal"
-              :loading="eventsLoading || loading"
-              :loading-more="eventsLoadingMore"
-              :has-more="hasMoreEvents"
-              :error="eventsError"
-              :actor-label="eventActorLabel"
-              @load-more="loadEarlierEvents().catch(console.error)"
-              @retry="taskId !== null && loadEvents(taskId).catch(console.error)"
-            />
+        <!-- #613：事件时间线（手机端标准表格 + 点击进子菜单查看详情） -->
+        <SettingsSection :title="t('agent.taskEventsLabel')" data-testid="mx-task-events">
+          <div class="mx-task-detail__events">
+            <div v-if="eventsError" class="task-timeline__error">
+              <span>{{ eventsError }}</span>
+              <button
+                type="button"
+                class="task-timeline__retry"
+                @click="taskId !== null && loadEvents(taskId).catch(console.error)"
+              >
+                {{ t('agent.taskEventsRetry') }}
+              </button>
+            </div>
+
+            <div v-else-if="(eventsLoading || loading) && events.length === 0" class="task-timeline__empty">
+              {{ t('common.loading') }}
+            </div>
+
+            <div v-else-if="events.length === 0" class="task-timeline__empty">
+              {{ t('agent.taskEventsEmpty') }}
+            </div>
+
+            <template v-else>
+              <button
+                v-if="hasMoreEvents"
+                type="button"
+                class="task-timeline__more"
+                :disabled="eventsLoadingMore"
+                @click="loadEarlierEvents().catch(console.error)"
+              >
+                {{ eventsLoadingMore ? t('agent.taskEventsLoadingMore') : t('agent.taskEventsLoadMore') }}
+              </button>
+
+              <ol class="task-timeline__list">
+                <li
+                  v-for="event in events"
+                  :key="event.id"
+                  class="task-timeline__item"
+                  :data-kind="eventKind(event)"
+                >
+                  <button
+                    type="button"
+                    class="mx-event-row"
+                    @click="selectedEvent = event"
+                  >
+                    <span class="mx-event-row__main">
+                      <span class="mx-event-row__meta">
+                        <span class="mx-event-row__actor">{{ eventActorName(event) }}</span>
+                        <span class="mx-event-row__time">{{ formatBackendDateTime(event.created_at) }}</span>
+                        <template v-if="eventKind(event) === 'transition'">
+                          <span class="mx-event-row__badge">{{ taskStatusText(event.from_status!) }}</span>
+                          <span class="mx-event-row__arrow" aria-hidden="true">→</span>
+                          <span class="mx-event-row__badge">{{ taskStatusText(event.to_status!) }}</span>
+                        </template>
+                        <span v-else class="mx-event-row__badge">
+                          {{ t(`agent.taskEventKind.${eventKind(event)}`) }}
+                        </span>
+                      </span>
+                      <span v-if="eventExcerpt(event)" class="mx-event-row__excerpt">
+                        {{ eventExcerpt(event) }}
+                      </span>
+                    </span>
+                    <span class="mx-kv-row__chevron" aria-hidden="true">›</span>
+                  </button>
+                </li>
+              </ol>
+            </template>
           </div>
         </SettingsSection>
 
@@ -458,17 +604,11 @@ watch(
   font-size: 0.84rem;
 }
 
-.mx-task-detail__title-row {
-  padding: 12px 14px;
-}
-
-.mx-task-detail__title {
-  margin: 0;
-  font-size: 0.98rem;
-  font-weight: 600;
-  line-height: 1.45;
-  color: var(--text-primary);
-  word-break: break-word;
+.mx-task-detail__title-value {
+  max-width: 65%;
+  white-space: normal;
+  text-align: right;
+  line-height: 1.4;
 }
 
 .mx-task-detail__status {
@@ -537,65 +677,140 @@ watch(
   padding: 14px;
 }
 
-/* #613：事件时间线（复用 PC `AgentTaskEventTimeline`）。
-   外层补内边距；字号与可点高度按手机端尺寸抬高（PC 那套是 0.7rem 的紧凑排版 + 2px 内边距的按钮）。 */
+/* #613：事件时间线按手机端标准表格展示，点击行进入事件详情子页。 */
 .mx-task-detail__events {
+  padding: 0;
+}
+
+.task-timeline__error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 12px 14px;
-}
-
-.mx-task-detail__events :deep(.task-timeline) {
-  margin-top: 0;
-}
-
-/* 分组标题已由 `SettingsSection` 给出：组件自带的那行标题不再重复显示（「共 N 条」保留）。 */
-.mx-task-detail__events :deep(.task-timeline__title) {
-  display: none;
-}
-
-.mx-task-detail__events :deep(.task-timeline__head) {
-  margin-bottom: 10px;
-}
-
-.mx-task-detail__events :deep(.task-timeline__total) {
-  font-size: 0.76rem;
-}
-
-.mx-task-detail__events :deep(.task-timeline__summary) {
-  min-height: 44px;
-  margin: 0;
-  padding: 6px;
-  gap: 4px;
-  font-size: 0.8rem;
-}
-
-/* PC 那行 meta 是 `nowrap` + `overflow: hidden`（宽弹窗放得下）；393px 下「操作者 + 时间 + 旧状态 → 新状态」
-   放不下，会把新状态和右侧箭头裁掉。手机端改成可折行，宁可占两行也不裁字。 */
-.mx-task-detail__events :deep(.task-timeline__meta) {
-  flex-wrap: wrap;
-  white-space: normal;
-  row-gap: 2px;
-}
-
-.mx-task-detail__events :deep(.task-timeline__excerpt) {
-  font-size: 0.78rem;
-}
-
-.mx-task-detail__events :deep(.task-timeline__chevron) {
-  font-size: 0.8rem;
-}
-
-.mx-task-detail__events :deep(.task-timeline__more) {
-  min-height: 44px;
-  font-size: 0.8rem;
-}
-
-.mx-task-detail__events :deep(.task-timeline__retry) {
-  min-height: 36px;
-  padding: 4px 14px;
-  font-size: 0.78rem;
-}
-
-.mx-task-detail__events :deep(.task-timeline__detail-text) {
+  color: var(--state-danger);
   font-size: 0.84rem;
+}
+
+.task-timeline__retry {
+  margin-left: auto;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: 8px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.task-timeline__empty {
+  padding: 14px;
+  color: var(--text-tertiary);
+  font-size: 0.86rem;
+}
+
+.task-timeline__more {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--state-info);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: center;
+  cursor: pointer;
+}
+
+.task-timeline__more:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.task-timeline__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-timeline__item {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.task-timeline__item:last-child {
+  border-bottom: 0;
+}
+
+.mx-event-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 11px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mx-event-row:active {
+  background: var(--surface-panel-muted);
+}
+
+.mx-event-row__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mx-event-row__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  font-size: 0.84rem;
+}
+
+.mx-event-row__actor {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.mx-event-row__time {
+  color: var(--text-tertiary);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.mx-event-row__badge {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-panel-muted);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+}
+
+.mx-event-row__arrow {
+  color: var(--text-tertiary);
+  font-size: 0.74rem;
+}
+
+.mx-event-row__excerpt {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>

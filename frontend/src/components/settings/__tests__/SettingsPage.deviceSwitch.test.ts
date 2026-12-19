@@ -63,13 +63,18 @@ describe('#543 PC 设置页设备切换入口', () => {
     expect(link.text()).not.toContain('settings.deviceSwitch');
   });
 
-  it('入口不拦截点击（不调 router.push，交给浏览器整页导航）', async () => {
+  it('点击切换到手机版时弹出确认框，确认链接指向 `/?view=mobile`，不调 router.push', async () => {
     const wrapper = mountPage();
     const link = wrapper.find('a[href="/?view=mobile"]');
 
+    expect(wrapper.findComponent({ name: 'ConfirmDialog' }).props('open')).toBe(false);
     await link.trigger('click');
 
     expect(push).not.toHaveBeenCalled();
+    const dialog = wrapper.findComponent({ name: 'ConfirmDialog' });
+    expect(dialog.props('open')).toBe(true);
+    expect(dialog.props('confirmHref')).toBe('/?view=mobile');
+    expect(dialog.props('message')).toContain('确认切换到手机版页面');
   });
 
   it('设备切换入口弱化在侧栏底部，头部动作区只保留返回按钮', () => {

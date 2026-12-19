@@ -390,6 +390,10 @@
     "taskEventsLoadMore": "Load earlier events",
     "taskEventsLoadingMore": "Loading…",
     "taskEventsRetry": "Retry",
+    "taskTitleLabel": "Title",
+    "taskEventDetail": "Event Details",
+    "taskEventBasicInfo": "Basic Info",
+    "taskEventContentLabel": "Event notes",
     "taskDetailLoadFailed": "Failed to load task detail; showing list data.",
     "taskDependencyItem": "{title} ({status})",
     "taskDependencyDeleted": "{title} (deleted)",
@@ -1461,7 +1465,10 @@
     },
     "deviceSwitch": {
       "toMobile": "Switch to mobile",
+      "toMobileConfirmTitle": "Switch to mobile",
+      "toMobileConfirmMsg": "Switch to the mobile interface? The page will reload.",
       "toPc": "Switch to desktop",
+      "toPcConfirmMsg": "Switch to the desktop interface? The page will reload.",
       "currentMobile": "Mobile now"
     }
   },
