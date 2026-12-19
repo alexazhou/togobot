@@ -1396,6 +1396,9 @@
     },
     "advanced": {
       "title": "高级设置",
+      "tabs": {
+        "updates": "系统更新"
+      },
       "autoCheckUpdate": "自动检查更新",
       "autoCheckUpdateNote": "设置页面打开时自动检查是否有新版本可用",
       "manualCheck": "手动检查更新",
@@ -1407,7 +1410,7 @@
       "goToDownload": "前往下载",
       "hint": "自动检查更新的开关状态写入后端配置，PC 端刷新后同样生效。",
       "auth": {
-        "title": "访问认证",
+        "title": "访问控制",
         "enable": "开启访问认证",
         "enableNote": "开启后访问管理后台需要输入口令（保存后立即生效，无需重启）",
         "token": "访问口令",
@@ -1423,7 +1426,19 @@
         "saving": "保存中...",
         "saved": "访问认证设置已保存",
         "loadFailed": "读取访问认证设置失败",
-        "generateFailed": "生成口令失败：{reason}"
+        "generateFailed": "生成口令失败：{reason}",
+        "enabled": "已启用",
+        "disabled": "未启用"
+      },
+      "listen": {
+        "title": "服务监听",
+        "host": "监听地址",
+        "hostPlaceholder": "例如 0.0.0.0 或 127.0.0.1",
+        "hostRequired": "监听地址不能为空",
+        "port": "监听端口",
+        "portInvalid": "端口必须是 1 - 65535 的整数",
+        "note": "修改监听地址或端口后，需要重启后端服务才会生效",
+        "saved": "监听设置已保存（重启后端后生效）"
       }
     },
     "section": {

@@ -3,6 +3,8 @@ import {
   appVersion,
   authEnabled,
   autoCheckUpdate,
+  bindHost,
+  bindPort,
   darkTheme,
   lightTheme,
   setGlobalRequestErrorAutoDismiss,
@@ -37,6 +39,12 @@ export function applySystemStatusSnapshot(
   }
   if (typeof status.auto_check_update === 'boolean') {
     autoCheckUpdate.value = status.auto_check_update;
+  }
+  if (typeof status.bind_host === 'string' && status.bind_host.trim()) {
+    bindHost.value = status.bind_host.trim();
+  }
+  if (typeof status.bind_port === 'number' && Number.isFinite(status.bind_port)) {
+    bindPort.value = status.bind_port;
   }
   if (status.light_theme !== undefined) {
     lightTheme.value = normalizeLightTheme(status.light_theme);

@@ -4,19 +4,27 @@ import { ref } from 'vue';
 const modelValue = defineModel<string>({ default: '' });
 
 withDefaults(defineProps<{
+  id?: string;
+  inputDataTest?: string;
   placeholder?: string;
   disabled?: boolean;
   readonly?: boolean;
   inputClass?: string;
   showTitle?: string;
   hideTitle?: string;
+  autocomplete?: string;
+  autocapitalize?: string;
 }>(), {
+  id: undefined,
+  inputDataTest: undefined,
   placeholder: '',
   disabled: false,
   readonly: false,
   inputClass: 'gu-input',
   showTitle: 'Show',
   hideTitle: 'Hide',
+  autocomplete: 'off',
+  autocapitalize: 'off',
 });
 
 const visible = ref(false);
@@ -25,13 +33,17 @@ const visible = ref(false);
 <template>
   <div class="ui-password-input">
     <input
+      :id="id"
       v-model="modelValue"
       :type="visible ? 'text' : 'password'"
       :class="inputClass"
       class="ui-password-input__field"
+      :data-test="inputDataTest"
       :placeholder="placeholder"
       :disabled="disabled"
       :readonly="readonly"
+      :autocomplete="autocomplete"
+      :autocapitalize="autocapitalize"
       spellcheck="false"
     />
     <button
@@ -42,7 +54,7 @@ const visible = ref(false);
       :aria-label="visible ? hideTitle : showTitle"
       @click="visible = !visible"
     >
-      <svg v-if="!visible" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <svg v-if="visible" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
         <circle cx="12" cy="12" r="3"></circle>
       </svg>

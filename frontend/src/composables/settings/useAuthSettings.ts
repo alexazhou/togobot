@@ -43,12 +43,15 @@ export function useAuthSettings() {
   const generating = ref(false);
   /** 表单：是否开启访问控制 */
   const enabled = ref(false);
-  /** 表单：口令（明文可见/可复制；仅点保存才落库） */
+  /** 表单：口令（默认掩码，可切换可见/可复制；仅点保存才落库） */
   const token = ref('');
+  const savedEnabled = ref(false);
+  const savedToken = ref('');
 
   /** 开启但口令为空：前端先拦（禁用保存 + 行内提示），不把后端 400 丢给用户看。 */
   const tokenMissing = computed(() => enabled.value && token.value.trim().length === 0);
-  const canSave = computed(() => loaded.value && !loading.value && !saving.value && !tokenMissing.value);
+  const isDirty = computed(() => enabled.value !== savedEnabled.value || token.value.trim() !== savedToken.value);
+  const canSave = computed(() => loaded.value && !loading.value && !saving.value && !tokenMissing.value && isDirty.value);
 
   async function load(): Promise<AuthSettingsLoadResult> {
     if (loading.value) {
@@ -57,8 +60,12 @@ export function useAuthSettings() {
     loading.value = true;
     try {
       const config = await getAuthConfig();
-      enabled.value = config.enabled === true;
-      token.value = typeof config.token === 'string' ? config.token : '';
+      const nextEnabled = config.enabled === true;
+      const nextToken = typeof config.token === 'string' ? config.token : '';
+      enabled.value = nextEnabled;
+      token.value = nextToken;
+      savedEnabled.value = nextEnabled;
+      savedToken.value = nextToken.trim();
       loaded.value = true;
       return { ok: true };
     } catch (error) {
@@ -104,6 +111,8 @@ export function useAuthSettings() {
       const nextToken = typeof config.token === 'string' ? config.token : normalized;
       enabled.value = nextEnabled;
       token.value = nextToken;
+      savedEnabled.value = nextEnabled;
+      savedToken.value = nextToken.trim();
 
       // 后端保存即生效：本地必须立刻跟上（否则下一笔请求自己就 401、WS 还拿旧 token）。
       authEnabled.value = nextEnabled;

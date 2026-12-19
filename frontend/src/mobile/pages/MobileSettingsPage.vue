@@ -141,6 +141,7 @@ const skillsPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 const teamsPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 const resourcesPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 const maintenancePanelRef = ref<{ handleBack?: () => boolean } | null>(null);
+const advancedPanelRef = ref<{ handleBack?: () => boolean } | null>(null);
 
 const effectivePanelTitle = computed(() => subPanelTitle.value || panelTitle.value);
 
@@ -177,6 +178,9 @@ function handleTopBack(): void {
     return;
   }
   if (panel.value === 'maintenance' && maintenancePanelRef.value?.handleBack?.()) {
+    return;
+  }
+  if (panel.value === 'advanced' && advancedPanelRef.value?.handleBack?.()) {
     return;
   }
   closePanel();
@@ -597,7 +601,7 @@ onMounted(async () => {
       </template>
 
       <template v-else-if="panel === 'advanced'">
-        <AdvancedPanel @notify="showNotice" />
+        <AdvancedPanel ref="advancedPanelRef" @notify="showNotice" @subpage-title="subPanelTitle = $event" />
       </template>
 
       <template v-else-if="panel === 'tokenUsage'">

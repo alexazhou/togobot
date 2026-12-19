@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   autoCheckUpdate,
+  bindHost,
+  bindPort,
   hasUpdate,
   latestVersion,
   releaseUrl,
@@ -10,8 +12,10 @@ import {
   showGlobalSuccessToast,
   showGlobalRequestError,
 } from '../../appUiState';
+import { updateSystemConfig } from '../../api';
 import { useUpdateSettings } from '../../composables/settings/useUpdateSettings';
 import { useAuthSettings } from '../../composables/settings/useAuthSettings';
+import PasswordInput from '../ui/PasswordInput.vue';
 import ToggleSwitch from '../ui/ToggleSwitch.vue';
 import SettingsBreadcrumb from './SettingsBreadcrumb.vue';
 import { openExternal } from '../../utils/platform';
@@ -24,6 +28,9 @@ defineProps<{
 const emit = defineEmits<{
   navigateBreadcrumb: [key: string];
 }>();
+
+type AdvancedTabKey = 'auth' | 'updates';
+const activeTab = ref<AdvancedTabKey>('auth');
 
 const { t } = useI18n();
 const {
@@ -92,14 +99,220 @@ async function handleSaveAuth(): Promise<void> {
   }
   // 失败：请求层（api/client）已弹既有错误提示；校验不过（开启但口令为空）在按钮上先拦。
 }
+
+const listenHost = ref(bindHost.value);
+const listenPort = ref(String(bindPort.value));
+const listenSaving = ref(false);
+
+watch(bindHost, (val) => {
+  listenHost.value = val;
+});
+watch(bindPort, (val) => {
+  listenPort.value = String(val);
+});
+
+const normalizedListenHost = computed(() => listenHost.value.trim());
+const parsedListenPort = computed(() => {
+  const raw = listenPort.value.trim();
+  if (!/^\d+$/.test(raw)) return null;
+  const num = Number(raw);
+  return Number.isInteger(num) && num >= 1 && num <= 65535 ? num : null;
+});
+const listenHostMissing = computed(() => normalizedListenHost.value.length === 0);
+const listenPortInvalid = computed(() => parsedListenPort.value === null);
+const listenDirty = computed(
+  () => normalizedListenHost.value !== bindHost.value || parsedListenPort.value !== bindPort.value,
+);
+const canSaveListen = computed(
+  () => !listenSaving.value && !listenHostMissing.value && !listenPortInvalid.value && listenDirty.value,
+);
+
+async function handleSaveListen(): Promise<void> {
+  if (!canSaveListen.value || parsedListenPort.value === null) return;
+  listenSaving.value = true;
+  try {
+    const updated = await updateSystemConfig({
+      bind_host: normalizedListenHost.value,
+      bind_port: parsedListenPort.value,
+    });
+    bindHost.value =
+      typeof updated.bind_host === 'string' && updated.bind_host.trim()
+        ? updated.bind_host.trim()
+        : normalizedListenHost.value;
+    bindPort.value =
+      typeof updated.bind_port === 'number' && Number.isFinite(updated.bind_port)
+        ? updated.bind_port
+        : parsedListenPort.value;
+    showGlobalSuccessToast(t('settings.advanced.listen.saved'));
+  } catch (error) {
+    console.error('[AdvancedSettingsSection] save listen config failed', error);
+  } finally {
+    listenSaving.value = false;
+  }
+}
 </script>
 
 <template>
   <section id="advanced" class="config-section advanced-section">
     <SettingsBreadcrumb :items="breadcrumbItems" @navigate="emit('navigateBreadcrumb', $event)" />
 
-    <section class="advanced-panel panel">
+    <div class="advanced-tabs" role="tablist" :aria-label="t('settings.advanced.title')">
+      <button
+        type="button"
+        role="tab"
+        class="advanced-tab-btn"
+        :class="{ active: activeTab === 'auth' }"
+        :aria-selected="activeTab === 'auth'"
+        data-test="advanced-tab-auth"
+        @click="activeTab = 'auth'"
+      >{{ t('settings.advanced.auth.title') }}</button>
+      <button
+        type="button"
+        role="tab"
+        class="advanced-tab-btn"
+        :class="{ active: activeTab === 'updates' }"
+        :aria-selected="activeTab === 'updates'"
+        data-test="advanced-tab-updates"
+        @click="activeTab = 'updates'"
+      >{{ t('settings.advanced.tabs.updates') }}</button>
+    </div>
 
+    <!-- 访问控制（第 1 页）：访问认证 + 服务监听 -->
+    <div v-show="activeTab === 'auth'" class="advanced-tab-group" role="tabpanel">
+      <section class="advanced-panel panel">
+        <div class="advanced-body">
+          <div class="advanced-row">
+            <div class="advanced-row-info">
+              <span class="advanced-row-label">{{ t('settings.advanced.auth.enable') }}</span>
+              <span class="advanced-row-note">{{ t('settings.advanced.auth.enableNote') }}</span>
+            </div>
+            <div class="advanced-row-actions">
+              <ToggleSwitch
+                variant="inline"
+                :checked="authEnabledModel"
+                :disabled="authSaving || !authLoaded"
+                :aria-label="t('settings.advanced.auth.enable')"
+                @toggle="(next) => (authEnabledModel = next)"
+              />
+            </div>
+          </div>
+
+          <div v-if="authEnabledModel" class="advanced-auth-field" data-test="auth-token-field">
+            <label class="advanced-row-label" for="settings-auth-token">
+              {{ t('settings.advanced.auth.token') }}
+            </label>
+            <div class="advanced-auth-token-row">
+              <PasswordInput
+                id="settings-auth-token"
+                v-model="authToken"
+                class="advanced-auth-password"
+                input-data-test="auth-token-input"
+                input-class="gu-input"
+                :placeholder="t('settings.advanced.auth.tokenPlaceholder')"
+                :disabled="authSaving || !authLoaded"
+              />
+              <button
+                type="button"
+                class="secondary-button btn-sm"
+                data-test="auth-copy"
+                :disabled="!authToken.trim()"
+                @click="handleCopyToken"
+              >{{ t('settings.advanced.auth.copy') }}</button>
+              <button
+                type="button"
+                class="secondary-button btn-sm"
+                data-test="auth-generate"
+                :disabled="authGenerating || authSaving || !authLoaded"
+                @click="generateAuthTokenValue"
+              >{{ authGenerating ? t('settings.advanced.auth.generating') : t('settings.advanced.auth.generate') }}</button>
+            </div>
+            <span v-if="authTokenMissing" class="advanced-auth-warn" data-test="auth-token-required">
+              {{ t('settings.advanced.auth.tokenRequired') }}
+            </span>
+          </div>
+
+          <div class="advanced-auth-actions">
+            <span v-if="authLoadFailed" class="advanced-auth-warn" data-test="auth-load-failed">
+              {{ t('settings.advanced.auth.loadFailed') }}
+            </span>
+            <button
+              v-else-if="!authLoaded"
+              type="button"
+              class="secondary-button btn-sm"
+              :disabled="authLoading"
+              @click="loadAuth"
+            >{{ authLoading ? t('common.loading') : t('settings.feedback.retry') }}</button>
+            <span v-else class="advanced-auth-spacer" />
+            <button
+              type="button"
+              class="primary-button btn-sm"
+              data-test="auth-save"
+              :disabled="!authCanSave"
+              @click="handleSaveAuth"
+            >{{ authSaving ? t('settings.advanced.auth.saving') : t('settings.advanced.auth.save') }}</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="advanced-panel panel" data-test="listen-panel">
+        <h3 class="advanced-auth-title">{{ t('settings.advanced.listen.title') }}</h3>
+        <div class="advanced-body">
+          <div class="advanced-listen-grid">
+            <div class="advanced-auth-field">
+              <label class="advanced-row-label" for="settings-listen-host">
+                {{ t('settings.advanced.listen.host') }}
+              </label>
+              <input
+                id="settings-listen-host"
+                v-model="listenHost"
+                type="text"
+                class="gu-input"
+                data-test="listen-host-input"
+                autocomplete="off"
+                spellcheck="false"
+                :placeholder="t('settings.advanced.listen.hostPlaceholder')"
+                :disabled="listenSaving"
+              />
+              <span v-if="listenHostMissing" class="advanced-auth-warn" data-test="listen-host-required">
+                {{ t('settings.advanced.listen.hostRequired') }}
+              </span>
+            </div>
+
+            <div class="advanced-auth-field advanced-listen-port-field">
+              <label class="advanced-row-label" for="settings-listen-port">
+                {{ t('settings.advanced.listen.port') }}
+              </label>
+              <input
+                id="settings-listen-port"
+                v-model="listenPort"
+                type="text"
+                inputmode="numeric"
+                class="gu-input"
+                data-test="listen-port-input"
+                autocomplete="off"
+                :disabled="listenSaving"
+              />
+              <span v-if="listenPortInvalid" class="advanced-auth-warn" data-test="listen-port-invalid">
+                {{ t('settings.advanced.listen.portInvalid') }}
+              </span>
+            </div>
+          </div>
+
+          <div class="advanced-auth-actions">
+            <span class="advanced-row-note">{{ t('settings.advanced.listen.note') }}</span>
+            <button
+              type="button"
+              class="primary-button btn-sm"
+              data-test="listen-save"
+              :disabled="!canSaveListen"
+              @click="handleSaveListen"
+            >{{ listenSaving ? t('settings.advanced.auth.saving') : t('settings.advanced.auth.save') }}</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section v-show="activeTab === 'updates'" class="advanced-panel panel" role="tabpanel">
       <div class="advanced-body">
         <!-- Combined Check Update row -->
         <div class="advanced-row">
@@ -142,93 +355,52 @@ async function handleSaveAuth(): Promise<void> {
         </div>
       </div>
     </section>
-
-    <!-- #636 访问认证：开关 + 口令（可生成 / 可复制）+ 保存 -->
-    <section class="advanced-panel panel advanced-auth-panel">
-      <h3 class="advanced-auth-title">{{ t('settings.advanced.auth.title') }}</h3>
-      <div class="advanced-body">
-        <div class="advanced-row">
-          <div class="advanced-row-info">
-            <span class="advanced-row-label">{{ t('settings.advanced.auth.enable') }}</span>
-            <span class="advanced-row-note">{{ t('settings.advanced.auth.enableNote') }}</span>
-          </div>
-          <div class="advanced-row-actions">
-            <ToggleSwitch
-              variant="inline"
-              :checked="authEnabledModel"
-              :disabled="authSaving || !authLoaded"
-              :aria-label="t('settings.advanced.auth.enable')"
-              @toggle="(next) => (authEnabledModel = next)"
-            />
-          </div>
-        </div>
-
-        <div class="advanced-auth-field">
-          <label class="advanced-row-label" for="settings-auth-token">
-            {{ t('settings.advanced.auth.token') }}
-          </label>
-          <div class="advanced-auth-token-row">
-            <input
-              id="settings-auth-token"
-              v-model="authToken"
-              type="text"
-              class="gu-input gu-input--flex"
-              data-test="auth-token-input"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              :placeholder="t('settings.advanced.auth.tokenPlaceholder')"
-              :disabled="authSaving || !authLoaded"
-            />
-            <button
-              type="button"
-              class="secondary-button btn-sm"
-              data-test="auth-copy"
-              :disabled="!authToken.trim()"
-              @click="handleCopyToken"
-            >{{ t('settings.advanced.auth.copy') }}</button>
-            <button
-              type="button"
-              class="secondary-button btn-sm"
-              data-test="auth-generate"
-              :disabled="authGenerating || authSaving || !authLoaded"
-              @click="generateAuthTokenValue"
-            >{{ authGenerating ? t('settings.advanced.auth.generating') : t('settings.advanced.auth.generate') }}</button>
-          </div>
-          <span v-if="authTokenMissing" class="advanced-auth-warn" data-test="auth-token-required">
-            {{ t('settings.advanced.auth.tokenRequired') }}
-          </span>
-          <span v-else class="advanced-row-note">{{ t('settings.advanced.auth.tokenNote') }}</span>
-        </div>
-
-        <div class="advanced-auth-actions">
-          <span v-if="authLoadFailed" class="advanced-auth-warn" data-test="auth-load-failed">
-            {{ t('settings.advanced.auth.loadFailed') }}
-          </span>
-          <button
-            v-else-if="!authLoaded"
-            type="button"
-            class="secondary-button btn-sm"
-            :disabled="authLoading"
-            @click="loadAuth"
-          >{{ authLoading ? t('common.loading') : t('settings.feedback.retry') }}</button>
-          <span v-else class="advanced-auth-spacer" />
-          <button
-            type="button"
-            class="primary-button btn-sm"
-            data-test="auth-save"
-            :disabled="!authCanSave"
-            @click="handleSaveAuth"
-          >{{ authSaving ? t('settings.advanced.auth.saving') : t('settings.advanced.auth.save') }}</button>
-        </div>
-      </div>
-    </section>
   </section>
 </template>
 
 <style scoped>
 .advanced-section {
   padding: 12px 0 0;
+}
+
+.advanced-tabs {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  border-bottom: 1px solid var(--panel-border);
+  margin: 4px 0 16px;
+}
+
+.advanced-tab-btn {
+  position: relative;
+  background: none;
+  border: none;
+  padding: 10px 2px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+
+.advanced-tab-btn:hover {
+  color: var(--text-strong);
+}
+
+.advanced-tab-btn.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.advanced-tab-btn.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 2px 2px 0 0;
 }
 
 .advanced-panel {
@@ -239,10 +411,6 @@ async function handleSaveAuth(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.advanced-auth-panel {
-  margin-top: 12px;
 }
 
 
@@ -321,7 +489,31 @@ async function handleSaveAuth(): Promise<void> {
   gap: 8px;
 }
 
-.advanced-auth-token-row .gu-input {
+.advanced-auth-password {
+  flex: 1;
+  min-width: 0;
+}
+
+.advanced-auth-token-row :deep(.gu-input) {
+  height: 30px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+}
+
+.advanced-tab-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.advanced-listen-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px;
+  gap: 12px;
+  align-items: start;
+}
+
+.advanced-listen-grid .gu-input {
   height: 30px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.78rem;

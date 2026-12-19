@@ -86,13 +86,37 @@ describe('#636 PC 高级设置 · 访问认证区块', () => {
     expect(getAuthConfig).toHaveBeenCalledTimes(1);
     expect(authToggle(wrapper).attributes('aria-checked')).toBe('true');
     expect((tokenInput(wrapper).element as HTMLInputElement).value).toBe('tok-existing');
-    expect(wrapper.text()).toContain('访问认证');
+    expect(wrapper.text()).toContain('访问控制');
+    expect(wrapper.text()).not.toContain('口令为明文显示');
+    // 未修改时保存按钮不可点击
+    expect(saveButton(wrapper).attributes('disabled')).toBeDefined();
+  });
+
+  it('关闭访问认证时隐藏口令输入框；开启后默认掩码，点眼睛图标切换明文', async () => {
+    const wrapper = mountSection();
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="auth-token-field"]').exists()).toBe(false);
+
+    await authToggle(wrapper).trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="auth-token-field"]').exists()).toBe(true);
+    expect(tokenInput(wrapper).attributes('type')).toBe('password');
+
+    await wrapper.find('.ui-password-input__toggle').trigger('click');
+    expect(tokenInput(wrapper).attributes('type')).toBe('text');
+
+    await wrapper.find('.ui-password-input__toggle').trigger('click');
+    expect(tokenInput(wrapper).attributes('type')).toBe('password');
   });
 
   it('生成随机口令：只填输入框，不落库（不调 updateAuthConfig）', async () => {
     const wrapper = mountSection();
     await flushPromises();
 
+    await authToggle(wrapper).trigger('click');
+    await flushPromises();
     await generateButton(wrapper).trigger('click');
     await flushPromises();
 
@@ -163,12 +187,68 @@ describe('#636 PC 高级设置 · 访问认证区块', () => {
   });
 
   it('英文界面文案齐全（不出现中文原文）', async () => {
+    getAuthConfig.mockResolvedValueOnce({ enabled: true, token: 'tok-existing' });
     const wrapper = mountSection('en');
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Access Authentication');
+    expect(wrapper.text()).toContain('Access Control');
     expect(wrapper.text()).toContain('Generate random token');
     expect(wrapper.text()).toContain('Save');
+    expect(wrapper.text()).toContain('Server Listen');
     expect(wrapper.text()).not.toContain('生成随机口令');
+  });
+
+  it('分组标签页：默认选中第一页「访问控制」，点「系统更新」切换显示对应分组', async () => {
+    const wrapper = mountSection();
+    await flushPromises();
+
+    const authTab = wrapper.find('[data-test="advanced-tab-auth"]');
+    const updatesTab = wrapper.find('[data-test="advanced-tab-updates"]');
+    const panels = wrapper.findAll('[role="tabpanel"]');
+
+    expect(authTab.attributes('aria-selected')).toBe('true');
+    expect(updatesTab.attributes('aria-selected')).toBe('false');
+    expect(panels).toHaveLength(2);
+    expect((panels[0].element as HTMLElement).style.display).not.toBe('none');
+    expect((panels[1].element as HTMLElement).style.display).toBe('none');
+
+    await updatesTab.trigger('click');
+    expect(authTab.attributes('aria-selected')).toBe('false');
+    expect(updatesTab.attributes('aria-selected')).toBe('true');
+    expect((panels[0].element as HTMLElement).style.display).toBe('none');
+    expect((panels[1].element as HTMLElement).style.display).not.toBe('none');
+  });
+
+  it('服务监听：未修改时禁用保存；校验地址与端口后调 updateSystemConfig 保存', async () => {
+    updateSystemConfig.mockResolvedValueOnce({
+      auto_check_update: true,
+      light_theme: 'cloud',
+      dark_theme: 'abyss',
+      bind_host: '127.0.0.1',
+      bind_port: 9090,
+    });
+    const wrapper = mountSection();
+    await flushPromises();
+
+    const hostInput = wrapper.find('[data-test="listen-host-input"]');
+    const portInput = wrapper.find('[data-test="listen-port-input"]');
+    const listenSave = wrapper.find('[data-test="listen-save"]');
+
+    expect(listenSave.attributes('disabled')).toBeDefined();
+
+    await portInput.setValue('70000');
+    expect(wrapper.find('[data-test="listen-port-invalid"]').exists()).toBe(true);
+    expect(listenSave.attributes('disabled')).toBeDefined();
+
+    await hostInput.setValue('127.0.0.1');
+    await portInput.setValue('9090');
+    expect(wrapper.find('[data-test="listen-port-invalid"]').exists()).toBe(false);
+    expect(listenSave.attributes('disabled')).toBeUndefined();
+
+    await listenSave.trigger('click');
+    await flushPromises();
+
+    expect(updateSystemConfig).toHaveBeenCalledWith({ bind_host: '127.0.0.1', bind_port: 9090 });
+    expect(showGlobalSuccessToast).toHaveBeenCalledWith('监听设置已保存（重启后端后生效）');
   });
 });

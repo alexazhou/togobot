@@ -85,6 +85,8 @@ const darkTheme = ref<'dark-blue'>('dark-blue');
 
 const appVersion = ref('0.6.14');
 const autoCheckUpdate = ref(true);
+const bindHost = ref('0.0.0.0');
+const bindPort = ref(8180);
 const hasUpdate = ref(false);
 const latestVersion = ref('');
 const releaseUrl = ref('');
@@ -96,6 +98,8 @@ vi.mock('../../appUiState', () => ({
   lightTheme,
   darkTheme,
   autoCheckUpdate,
+  bindHost,
+  bindPort,
   hasUpdate,
   latestVersion,
   releaseUrl,
@@ -811,8 +815,13 @@ describe('mobile/pages/MobileSettingsPage · #512 新增分区入口', () => {
     await flushPromises();
 
     expect(wrapper.find('.mx-page__title--detail').text()).toBe('高级设置');
-    expect(wrapper.find('[role="switch"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('访问控制');
     expect(wrapper.text()).toContain('v0.6.14');
+
+    await wrapper.find('[data-test="mx-advanced-row-updates"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.mx-page__title--detail').text()).toBe('系统更新');
+    expect(wrapper.find('[role="switch"]').exists()).toBe(true);
   });
 });
 

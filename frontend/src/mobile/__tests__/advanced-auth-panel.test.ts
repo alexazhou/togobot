@@ -49,6 +49,12 @@ function mountPanel(locale: 'zh-CN' | 'en' = 'zh-CN') {
   return mount(AdvancedPanel, { global: { plugins: [i18n] } });
 }
 
+async function openAuthSubpage(wrapper: ReturnType<typeof mountPanel>) {
+  await flushPromises();
+  await wrapper.find('[data-test="mx-advanced-row-auth"]').trigger('click');
+  await flushPromises();
+}
+
 type Wrapper = ReturnType<typeof mountPanel>;
 
 const authToggle = (wrapper: Wrapper) => wrapper.find('[data-test="mx-auth-toggle"]');
@@ -73,21 +79,46 @@ describe('#636 手机端高级面板 · 访问认证', () => {
     checkUpdate.mockResolvedValue({ has_update: false, latest_version: '', release_url: '' });
   });
 
-  it('挂载即读后端配置：开关与口令回填（与 PC 同口径）', async () => {
+  it('挂载即读后端配置：一级菜单展示「访问控制」状态，点进去回填开关与口令', async () => {
     getAuthConfig.mockResolvedValueOnce({ enabled: true, token: 'tok-existing' });
     const wrapper = mountPanel();
     await flushPromises();
 
     expect(getAuthConfig).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).toContain('访问控制');
+    expect(wrapper.find('[data-test="mx-advanced-row-auth"]').text()).toContain('已启用');
+
+    await wrapper.find('[data-test="mx-advanced-row-auth"]').trigger('click');
+    await flushPromises();
+
     expect(authToggle(wrapper).attributes('aria-checked')).toBe('true');
     expect((tokenInput(wrapper).element as HTMLInputElement).value).toBe('tok-existing');
-    expect(wrapper.text()).toContain('访问认证');
+    expect(wrapper.text()).not.toContain('口令为明文显示');
+    expect(saveButton(wrapper).attributes('disabled')).toBeDefined();
+  });
+
+  it('关闭访问认证时隐藏口令输入区；开启后默认掩码，点眼睛图标切换明文', async () => {
+    const wrapper = mountPanel();
+    await openAuthSubpage(wrapper);
+
+    expect(wrapper.find('[data-test="mx-auth-token-field"]').exists()).toBe(false);
+
+    await authToggle(wrapper).trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="mx-auth-token-field"]').exists()).toBe(true);
+    expect(tokenInput(wrapper).attributes('type')).toBe('password');
+
+    await wrapper.find('.ui-password-input__toggle').trigger('click');
+    expect(tokenInput(wrapper).attributes('type')).toBe('text');
   });
 
   it('生成随机口令：只填输入框、不落库', async () => {
     const wrapper = mountPanel();
-    await flushPromises();
+    await openAuthSubpage(wrapper);
 
+    await authToggle(wrapper).trigger('click');
+    await flushPromises();
     await generateButton(wrapper).trigger('click');
     await flushPromises();
 
@@ -98,7 +129,7 @@ describe('#636 手机端高级面板 · 访问认证', () => {
 
   it('开启但口令为空：行内提示 + 保存禁用；点了也不发请求', async () => {
     const wrapper = mountPanel();
-    await flushPromises();
+    await openAuthSubpage(wrapper);
 
     await authToggle(wrapper).trigger('click');
     await flushPromises();
@@ -118,7 +149,7 @@ describe('#636 手机端高级面板 · 访问认证', () => {
 
   it('保存开启：调 updateAuthConfig 并 notify 成功；WS 重连一次', async () => {
     const wrapper = mountPanel();
-    await flushPromises();
+    await openAuthSubpage(wrapper);
 
     await authToggle(wrapper).trigger('click');
     await generateButton(wrapper).trigger('click');
@@ -137,7 +168,7 @@ describe('#636 手机端高级面板 · 访问认证', () => {
   it('保存关闭：带 enabled:false 提交', async () => {
     getAuthConfig.mockResolvedValueOnce({ enabled: true, token: 'tok-existing' });
     const wrapper = mountPanel();
-    await flushPromises();
+    await openAuthSubpage(wrapper);
 
     await authToggle(wrapper).trigger('click');
     await flushPromises();
@@ -149,7 +180,7 @@ describe('#636 手机端高级面板 · 访问认证', () => {
 
   it('保存失败：给可读错误提示，不静默', async () => {
     const wrapper = mountPanel();
-    await flushPromises();
+    await openAuthSubpage(wrapper);
     await authToggle(wrapper).trigger('click');
     await generateButton(wrapper).trigger('click');
     await flushPromises();
@@ -165,6 +196,8 @@ describe('#636 手机端高级面板 · 访问认证', () => {
 
   it('生成口令失败：给可读错误提示', async () => {
     const wrapper = mountPanel();
+    await openAuthSubpage(wrapper);
+    await authToggle(wrapper).trigger('click');
     await flushPromises();
 
     generateAuthToken.mockRejectedValueOnce(new Error('Request failed: 500'));
@@ -180,18 +213,48 @@ describe('#636 手机端高级面板 · 访问认证', () => {
   it('读取失败：显示读取失败提示且不放开保存', async () => {
     getAuthConfig.mockRejectedValueOnce(new Error('network down'));
     const wrapper = mountPanel();
-    await flushPromises();
+    await openAuthSubpage(wrapper);
 
     expect(wrapper.find('[data-test="mx-auth-load-failed"]').exists()).toBe(true);
     expect(saveButton(wrapper).attributes('disabled')).toBeDefined();
   });
 
   it('英文界面文案齐全（不出现中文原文）', async () => {
+    getAuthConfig.mockResolvedValueOnce({ enabled: true, token: 'tok-existing' });
     const wrapper = mountPanel('en');
     await flushPromises();
+    expect(wrapper.text()).toContain('Access Control');
 
-    expect(wrapper.text()).toContain('Access Authentication');
+    await wrapper.find('[data-test="mx-advanced-row-auth"]').trigger('click');
+    await flushPromises();
+
     expect(wrapper.text()).toContain('Generate random token');
+    expect(wrapper.text()).toContain('Server Listen');
     expect(wrapper.text()).not.toContain('生成随机口令');
+  });
+
+  it('服务监听：可校验并保存监听地址和端口（未修改时禁用保存）', async () => {
+    updateSystemConfig.mockResolvedValueOnce({
+      auto_check_update: true,
+      light_theme: 'cloud',
+      dark_theme: 'abyss',
+      bind_host: '127.0.0.1',
+      bind_port: 9090,
+    });
+    const wrapper = mountPanel();
+    await openAuthSubpage(wrapper);
+
+    const listenSave = wrapper.find('[data-test="mx-listen-save"]');
+    expect(listenSave.attributes('disabled')).toBeDefined();
+
+    await wrapper.find('[data-test="mx-listen-host-input"]').setValue('127.0.0.1');
+    await wrapper.find('[data-test="mx-listen-port-input"]').setValue('9090');
+    expect(listenSave.attributes('disabled')).toBeUndefined();
+
+    await listenSave.trigger('click');
+    await flushPromises();
+    expect(updateSystemConfig).toHaveBeenCalledWith({ bind_host: '127.0.0.1', bind_port: 9090 });
+    const [message] = lastNotify(wrapper);
+    expect(message).toBe('监听设置已保存（重启后端后生效）');
   });
 });

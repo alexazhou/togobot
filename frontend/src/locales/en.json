@@ -1396,6 +1396,9 @@
     },
     "advanced": {
       "title": "Advanced Settings",
+      "tabs": {
+        "updates": "System Updates"
+      },
       "autoCheckUpdate": "Auto Check Updates",
       "autoCheckUpdateNote": "Automatically check for new versions when opening the settings page",
       "manualCheck": "Manual Update Check",
@@ -1407,7 +1410,7 @@
       "goToDownload": "Go to download",
       "hint": "The auto-check setting is stored on the backend, so it takes effect on desktop after a refresh.",
       "auth": {
-        "title": "Access Authentication",
+        "title": "Access Control",
         "enable": "Require access authentication",
         "enableNote": "When enabled, signing in to the admin console requires a token (takes effect right after saving, no restart)",
         "token": "Access token",
@@ -1423,7 +1426,19 @@
         "saving": "Saving...",
         "saved": "Access authentication settings saved",
         "loadFailed": "Failed to load access authentication settings",
-        "generateFailed": "Failed to generate token: {reason}"
+        "generateFailed": "Failed to generate token: {reason}",
+        "enabled": "Enabled",
+        "disabled": "Disabled"
+      },
+      "listen": {
+        "title": "Server Listen",
+        "host": "Listen Address",
+        "hostPlaceholder": "e.g. 0.0.0.0 or 127.0.0.1",
+        "hostRequired": "Listen address is required",
+        "port": "Listen Port",
+        "portInvalid": "Port must be an integer between 1 and 65535",
+        "note": "Restart the backend service for listen address or port changes to take effect",
+        "saved": "Listen settings saved (restart backend to take effect)"
       }
     },
     "section": {

@@ -13,6 +13,8 @@ export interface SystemStatus {
   auto_check_update?: boolean;
   light_theme?: string;
   dark_theme?: string;
+  bind_host?: string;
+  bind_port?: number;
   /** 后端是否打开了前端日志开关（TOGOSPACE_FRONTEND_DEBUG），决定是否经 ws 转发日志。 */
   frontend_debug?: boolean;
 }
@@ -62,12 +64,16 @@ export interface SystemConfigUpdatePayload {
   auto_check_update?: boolean;
   light_theme?: string;
   dark_theme?: string;
+  bind_host?: string;
+  bind_port?: number;
 }
 
 export interface SystemConfigUpdateResult {
   auto_check_update: boolean;
   light_theme: string;
   dark_theme: string;
+  bind_host?: string;
+  bind_port?: number;
 }
 
 export async function updateSystemConfig(payload: SystemConfigUpdatePayload): Promise<SystemConfigUpdateResult> {

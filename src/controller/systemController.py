@@ -42,6 +42,8 @@ class SystemStatusHandler(BaseHandler):
             "auto_check_update": setting.auto_check_update,
             "light_theme": setting.light_theme,
             "dark_theme": setting.dark_theme,
+            "bind_host": setting.bind_host,
+            "bind_port": setting.bind_port,
         }
         if initialized:
             response["default_llm_server"] = setting.default_models.primary
@@ -98,6 +100,28 @@ class UpdateConfigHandler(BaseHandler):
         auto_check = body.get("auto_check_update")
         light_theme = body.get("light_theme")
         dark_theme = body.get("dark_theme")
+        bind_host = body.get("bind_host")
+        bind_port = body.get("bind_port")
+
+        normalized_host: str | None = None
+        if bind_host is not None:
+            if not isinstance(bind_host, str) or not bind_host.strip():
+                self.return_with_error(
+                    error_code="validation_error",
+                    error_desc="监听地址不能为空",
+                )
+                return
+            normalized_host = bind_host.strip()
+
+        normalized_port: int | None = None
+        if bind_port is not None:
+            if isinstance(bind_port, bool) or not isinstance(bind_port, int) or not (1 <= bind_port <= 65535):
+                self.return_with_error(
+                    error_code="validation_error",
+                    error_desc="监听端口必须是 1-65535 的整数",
+                )
+                return
+            normalized_port = bind_port
 
         def _apply(s) -> None:
             if auto_check is not None:
@@ -106,14 +130,26 @@ class UpdateConfigHandler(BaseHandler):
                 s.light_theme = light_theme.strip()
             if isinstance(dark_theme, str) and dark_theme.strip():
                 s.dark_theme = dark_theme.strip()
+            if normalized_host is not None:
+                s.bind_host = normalized_host
+            if normalized_port is not None:
+                s.bind_port = normalized_port
 
-        if auto_check is not None or light_theme is not None or dark_theme is not None:
+        if (
+            auto_check is not None
+            or light_theme is not None
+            or dark_theme is not None
+            or normalized_host is not None
+            or normalized_port is not None
+        ):
             configUtil.update_setting(_apply)
         setting = configUtil.get_app_config().setting
         self.return_success(
             auto_check_update=setting.auto_check_update,
             light_theme=setting.light_theme,
             dark_theme=setting.dark_theme,
+            bind_host=setting.bind_host,
+            bind_port=setting.bind_port,
         )
 
 

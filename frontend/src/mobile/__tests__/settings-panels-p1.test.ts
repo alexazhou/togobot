@@ -28,6 +28,8 @@ const generateAuthToken = vi.fn();
 
 const appVersion = ref('0.6.14');
 const autoCheckUpdate = ref(true);
+const bindHost = ref('0.0.0.0');
+const bindPort = ref(8180);
 const hasUpdate = ref(false);
 const latestVersion = ref('');
 const releaseUrl = ref('');
@@ -49,6 +51,8 @@ vi.mock('../../api', () => ({
 vi.mock('../../appUiState', () => ({
   appVersion,
   autoCheckUpdate,
+  bindHost,
+  bindPort,
   hasUpdate,
   latestVersion,
   releaseUrl,
@@ -125,8 +129,10 @@ describe('#512 设置面板 · 高级', () => {
   it('自动检查更新：点开关 → 调 updateSystemConfig 且本地值随后端返回同步', async () => {
     const wrapper = mountPanel(AdvancedPanel);
     await flushPromises();
+    await wrapper.find('[data-test="mx-advanced-row-updates"]').trigger('click');
+    await flushPromises();
 
-    const toggle = wrapper.find('[role="switch"]');
+    const toggle = wrapper.find('[role="switch"][aria-label="自动检查更新"]');
     expect(toggle.attributes('aria-checked')).toBe('true');
 
     await toggle.trigger('click');
@@ -143,8 +149,10 @@ describe('#512 设置面板 · 高级', () => {
     updateSystemConfig.mockRejectedValueOnce(new Error('boom'));
     const wrapper = mountPanel(AdvancedPanel);
     await flushPromises();
+    await wrapper.find('[data-test="mx-advanced-row-updates"]').trigger('click');
+    await flushPromises();
 
-    await wrapper.find('[role="switch"]').trigger('click');
+    await wrapper.find('[role="switch"][aria-label="自动检查更新"]').trigger('click');
     await flushPromises();
 
     expect(autoCheckUpdate.value).toBe(true);
@@ -164,6 +172,8 @@ describe('#512 设置面板 · 高级', () => {
       release_url: 'https://example.com/release',
     });
     const wrapper = mountPanel(AdvancedPanel);
+    await flushPromises();
+    await wrapper.find('[data-test="mx-advanced-row-updates"]').trigger('click');
     await flushPromises();
 
     const checkBtn = wrapper.findAll('button').find((b) => b.text().includes('立即检查'));
@@ -186,6 +196,8 @@ describe('#512 设置面板 · 高级', () => {
     checkUpdate.mockRejectedValueOnce(new Error('network down'));
     const wrapper = mountPanel(AdvancedPanel);
     await flushPromises();
+    await wrapper.find('[data-test="mx-advanced-row-updates"]').trigger('click');
+    await flushPromises();
 
     await wrapper.findAll('button').find((b) => b.text().includes('立即检查'))?.trigger('click');
     await flushPromises();
@@ -198,6 +210,8 @@ describe('#512 设置面板 · 高级', () => {
 
   it('版本行只读（无箭头、不是 button）', async () => {
     const wrapper = mountPanel(AdvancedPanel);
+    await flushPromises();
+    await wrapper.find('[data-test="mx-advanced-row-updates"]').trigger('click');
     await flushPromises();
     const row = wrapper.findAll('.mx-set-row').find((r) => r.text().includes('当前版本'));
     expect(row?.element.tagName).not.toBe('BUTTON');
