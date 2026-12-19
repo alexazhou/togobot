@@ -535,7 +535,7 @@ async def _claim_room_message_job(job: GtScheduleJob, agent_id: int) -> dict:
         )
         return result
 
-    prompt_text = promptBuilder.build_turn_begin_prompt_from_messages(room.name, new_msgs, agent_id)
+    prompt_text = promptBuilder.build_turn_update_prompt(room.name, new_msgs, agent_id)
     await _add_activity(
         agent_id,
         AgentActivityType.MESSAGE_RECEIVED,

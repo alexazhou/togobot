@@ -72,7 +72,7 @@ def inbox(monkeypatch):
     m.prompts = SimpleNamespace(
         build_task_turn_prompt=MagicMock(return_value="【任务详情 PROMPT】"),
         build_task_event_line=MagicMock(return_value="【最近事件行】"),
-        build_turn_begin_prompt_from_messages=MagicMock(return_value="【未读消息 PROMPT】"),
+        build_turn_update_prompt=MagicMock(return_value="【未读消息 PROMPT】"),
     )
     m.can_cancel = AsyncMock(return_value=False)
     m.claim_task = AsyncMock(return_value={"success": True})
@@ -336,7 +336,7 @@ async def test_claim_job_default_takes_earliest_unclaimed_and_returns_room_messa
     assert "confirm_no_need_talk=True" in result["message"]
     # 游标推进后广播读状态，前端据此把消息从浮动待读区移入主流
     room.publish_read_status.assert_called_once_with()
-    inbox.prompts.build_turn_begin_prompt_from_messages.assert_called_once_with(
+    inbox.prompts.build_turn_update_prompt.assert_called_once_with(
         "总部", room.get_unread_messages.return_value, AGENT_ID,
     )
     # 活动只记他人的消息（自己的那条不算「收到」）
@@ -398,7 +398,7 @@ async def test_claim_job_room_message_without_new_unread_points_to_direct_confir
     assert result["success"] is True and result["status"] == "RUNNING"
     assert "没有新增的未读消息" in result["message"]
     assert "confirm_job(job_id=61, confirm_no_need_talk=True)" in result["message"]
-    inbox.prompts.build_turn_begin_prompt_from_messages.assert_not_called()
+    inbox.prompts.build_turn_update_prompt.assert_not_called()
     inbox.activity.assert_not_awaited()
 
 
@@ -503,7 +503,7 @@ async def test_claim_job_cas_lost_reports_current_status(inbox):
 
     assert result["success"] is False and result["error_code"] == toolResult.INVALID_STATE
     assert "状态已被改变" in result["message"] and "CANCELLED" in result["message"]
-    inbox.prompts.build_turn_begin_prompt_from_messages.assert_not_called()
+    inbox.prompts.build_turn_update_prompt.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
