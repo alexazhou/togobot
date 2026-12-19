@@ -23,7 +23,9 @@ export type SettingsIconName =
   | 'resources'
   | 'token'
   | 'maintenance'
-  | 'advanced';
+  | 'advanced'
+  // 访问认证（高级设置一级行）：挂锁
+  | 'auth';
 
 /** 图标色相 → 决定底色与描边颜色（见 `SettingsIcon.vue` 的 `TONES`）。 */
 export type SettingsIconTone = 'blue' | 'green' | 'amber' | 'violet' | 'gray';

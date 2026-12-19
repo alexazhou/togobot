@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import { shallowMount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import zhCN from '../../../locales/zh-CN.json';
-import type { RoomSummary } from '../../../types';
+import type { RoomState } from '../../../types';
 import ChatPanel from '../ChatPanel.vue';
 
 vi.mock('../../../composables/useChatComposerResize', () => ({
@@ -28,7 +28,7 @@ function makeI18n() {
   });
 }
 
-function makeRoom(overrides: Partial<RoomSummary> = {}): RoomSummary {
+function makeRoom(overrides: Partial<RoomState> = {}): RoomState {
   return {
     room_id: 1,
     team_id: 2,
@@ -39,7 +39,7 @@ function makeRoom(overrides: Partial<RoomSummary> = {}): RoomSummary {
     tags: [],
     agents: [-1, 7],
     ...overrides,
-  } as RoomSummary;
+  } as RoomState;
 }
 
 describe('ChatPanel 控制房间头部按钮', () => {

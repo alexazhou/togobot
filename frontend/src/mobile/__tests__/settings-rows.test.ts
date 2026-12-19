@@ -19,13 +19,19 @@ const i18n = createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': z
 
 describe('mobile/components/settings/SettingsIcon', () => {
   it('每个语义名都渲染出字形（不会出现空白方块）', () => {
-    const names = ['appearance', 'language', 'team', 'system', 'version', 'account', 'server'] as const;
+    const names = ['appearance', 'language', 'team', 'system', 'version', 'account', 'server', 'auth'] as const;
     for (const name of names) {
       const wrapper = mount(SettingsIcon, { props: { name } });
       expect(wrapper.find('svg').exists()).toBe(true);
       // 至少一条绘制指令，否则就是个空图标
       expect(wrapper.findAll('path, circle, rect').length).toBeGreaterThan(0);
     }
+  });
+
+  it('auth（访问认证）有专属字形，不是落进 server 的 v-else 兜底', () => {
+    const authHtml = mount(SettingsIcon, { props: { name: 'auth' } }).html();
+    const serverHtml = mount(SettingsIcon, { props: { name: 'server' } }).html();
+    expect(authHtml).not.toEqual(serverHtml);
   });
 
   it('色调与尺寸落到样式变量上，尺寸可覆盖', () => {
