@@ -431,16 +431,22 @@
   overflow-wrap: anywhere;
 }
 
-.mx-menu-row__right {
+.mx-menu-row > .mx-menu-row__label {
   flex: 0 0 auto;
+}
+
+.mx-menu-row__right {
+  flex: 1 1 auto;
   min-width: 0;
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
 }
 
 .mx-menu-row__value {
-  max-width: 190px;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

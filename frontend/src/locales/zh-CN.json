@@ -788,6 +788,8 @@
       "disabled": "已禁用",
       "advanced": "高级设置",
       "contextConfigTitle": "上下文配置",
+      "emptyPlaceholder": "空",
+      "leaveBlankForGlobal": "留空使用全局配置",
       "contextConfigDesc": "上下文窗口和压缩设置",
       "contextWindowTokens": "上下文窗口大小",
       "contextWindowTokensDesc": "最大上下文窗口大小（token 数）",

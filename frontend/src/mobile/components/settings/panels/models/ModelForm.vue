@@ -41,6 +41,7 @@ const {
   headerRows,
   errorMessage: formError,
   isCreating,
+  isDirty,
   canSave,
   load,
   toggleInput,
@@ -52,6 +53,14 @@ const {
   initial: () => props.initial,
   t: (key, params) => t(key, params ?? {}),
 });
+
+function getModalityLetter(type: string): string {
+  if (type === 'text') return 'T';
+  if (type === 'image') return 'I';
+  if (type === 'audio') return 'A';
+  if (type === 'video') return 'V';
+  return type.slice(0, 1).toUpperCase();
+}
 
 const protocolChoices = computed<{ value: string; label: string }[]>(() => {
   const current = form.value.protocol.trim();
@@ -133,7 +142,13 @@ defineExpose({ handleBack });
             :data-test="`protocol-option-${opt.value}`"
             @click="form.protocol = opt.value; subView = 'main'"
           >
-            <span class="mx-check-option__label">{{ opt.label }}</span>
+            <span class="mx-check-option__label mx-input-opt-label">
+              <span
+                class="modality-mini-badge"
+                :class="`modality-mini-badge--${opt.value}`"
+              >{{ getModalityLetter(opt.value) }}</span>
+              <span>{{ opt.label }}</span>
+            </span>
             <span
               v-if="form.protocol === opt.value"
               class="mx-check-option__mark"
@@ -146,23 +161,23 @@ defineExpose({ handleBack });
 
     <!-- 高级选项独立子菜单 -->
     <template v-else-if="subView === 'advanced'">
-      <SettingsSection :title="t('settings.models.contextConfigTitle')">
+      <SettingsSection :title="t('settings.models.contextConfigTitle')" :hint="t('settings.models.leaveBlankForGlobal')">
         <div class="mx-panel-block">
           <label class="mx-kv-row">
             <span class="mx-kv-row__label">{{ t('settings.models.contextWindowTokens') }}</span>
-            <input v-model.number="form.context_window_tokens" class="mx-kv-row__input" type="number" inputmode="numeric" placeholder="-" />
+            <input v-model.number="form.context_window_tokens" class="mx-kv-row__input" type="number" inputmode="numeric" :placeholder="t('settings.models.emptyPlaceholder')" />
           </label>
           <label class="mx-kv-row">
             <span class="mx-kv-row__label">{{ t('settings.models.reserveOutputTokens') }}</span>
-            <input v-model.number="form.reserve_output_tokens" class="mx-kv-row__input" type="number" inputmode="numeric" placeholder="-" />
+            <input v-model.number="form.reserve_output_tokens" class="mx-kv-row__input" type="number" inputmode="numeric" :placeholder="t('settings.models.emptyPlaceholder')" />
           </label>
           <label class="mx-kv-row">
             <span class="mx-kv-row__label">{{ t('settings.models.compactTriggerRatio') }}</span>
-            <input v-model.number="form.compact_trigger_ratio" class="mx-kv-row__input" type="number" step="0.01" inputmode="decimal" placeholder="-" />
+            <input v-model.number="form.compact_trigger_ratio" class="mx-kv-row__input" type="number" step="0.01" inputmode="decimal" :placeholder="t('settings.models.emptyPlaceholder')" />
           </label>
           <label class="mx-kv-row">
             <span class="mx-kv-row__label">{{ t('settings.models.compactSummaryMaxTokens') }}</span>
-            <input v-model.number="form.compact_summary_max_tokens" class="mx-kv-row__input" type="number" inputmode="numeric" placeholder="-" />
+            <input v-model.number="form.compact_summary_max_tokens" class="mx-kv-row__input" type="number" inputmode="numeric" :placeholder="t('settings.models.emptyPlaceholder')" />
           </label>
         </div>
       </SettingsSection>
@@ -248,7 +263,13 @@ defineExpose({ handleBack });
             :disabled="opt.value === 'text'"
             @click="toggleInput(opt.value)"
           >
-            <span class="mx-check-option__label">{{ opt.label }}</span>
+            <span class="mx-check-option__label mx-input-opt-label">
+              <span
+                class="modality-mini-badge"
+                :class="`modality-mini-badge--${opt.value}`"
+              >{{ getModalityLetter(opt.value) }}</span>
+              <span>{{ opt.label }}</span>
+            </span>
             <span
               v-if="form.input.includes(opt.value)"
               class="mx-check-option__mark"
@@ -279,10 +300,10 @@ defineExpose({ handleBack });
       <!-- 独立操作段落（iOS Table View 无框动作行） -->
       <SettingsSection :hint="!isCreating ? t('settings.models.unexposedKeptHint') : undefined">
         <div class="mx-panel-block">
-          <button type="button" class="mx-cell-action mx-cell-action--primary" data-test="model-save" :disabled="!canSave" @click="handleSave">
+          <button type="button" class="mx-cell-action mx-cell-action--primary" data-test="model-save" :disabled="!canSave || !isDirty" @click="handleSave">
             {{ t('common.save') }}
           </button>
-          <button type="button" class="mx-cell-action" @click="emit('cancel')">
+          <button v-if="isDirty" type="button" class="mx-cell-action" data-test="model-cancel" @click="emit('cancel')">
             {{ t('common.cancel') }}
           </button>
         </div>
@@ -358,6 +379,50 @@ defineExpose({ handleBack });
 .mx-menu-expand__arrow {
   font-size: 1rem;
   color: var(--text-tertiary);
+}
+
+.mx-input-opt-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modality-mini-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1;
+  border: 1px solid transparent;
+}
+
+.modality-mini-badge--text {
+  color: #6366f1;
+  background: color-mix(in srgb, #6366f1 14%, var(--surface-panel) 86%);
+  border-color: color-mix(in srgb, #6366f1 34%, transparent);
+}
+
+.modality-mini-badge--image {
+  color: #0284c7;
+  background: color-mix(in srgb, #0284c7 14%, var(--surface-panel) 86%);
+  border-color: color-mix(in srgb, #0284c7 34%, transparent);
+}
+
+.modality-mini-badge--audio {
+  color: #059669;
+  background: color-mix(in srgb, #059669 14%, var(--surface-panel) 86%);
+  border-color: color-mix(in srgb, #059669 34%, transparent);
+}
+
+.modality-mini-badge--video {
+  color: #e11d48;
+  background: color-mix(in srgb, #e11d48 14%, var(--surface-panel) 86%);
+  border-color: color-mix(in srgb, #e11d48 34%, transparent);
 }
 
 </style>

@@ -246,6 +246,7 @@ function confirmDelete(): void {
     pendingDelete.value = null;
     testResult.value = null;
     testModelIndex.value = 0;
+    backToProvider(pending.providerIndex);
   }
   // 与 PC 同一句话：只是从本地列表移除，保存后才生效
   emit('notify', t('settings.models.deletePending'));
@@ -464,6 +465,14 @@ function defineMaskedKey(key: string | undefined): string {
   return `${raw.slice(0, 3)}••••${raw.slice(-3)}`;
 }
 
+function getModalityLetter(type: string): string {
+  if (type === 'text') return 'T';
+  if (type === 'image') return 'I';
+  if (type === 'audio') return 'A';
+  if (type === 'video') return 'V';
+  return type.slice(0, 1).toUpperCase();
+}
+
 defineExpose({ handleBack });
 
 onMounted(() => {
@@ -504,6 +513,21 @@ onMounted(() => {
           @save="saveModel"
           @cancel="backToProvider(view.providerIndex)"
         />
+        <SettingsSection v-if="view.modelIndex !== null">
+          <div class="mx-panel-block">
+            <template v-if="pendingDelete && pendingDelete.kind === 'model' && pendingDelete.providerIndex === view.providerIndex && pendingDelete.modelIndex === view.modelIndex">
+              <button type="button" class="mx-cell-action mx-cell-action--danger" data-test="model-delete-confirm" @click="confirmDelete()">
+                {{ t('common.confirm') }}
+              </button>
+              <button type="button" class="mx-cell-action" data-test="model-delete-cancel" @click="cancelDelete()">
+                {{ t('common.cancel') }}
+              </button>
+            </template>
+            <button v-else type="button" class="mx-cell-action mx-cell-action--danger" data-test="model-delete-btn" @click="askDeleteModel(view.providerIndex, view.modelIndex)">
+              {{ t('common.delete') }}
+            </button>
+          </div>
+        </SettingsSection>
       </template>
 
       <!-- ═══ 默认模型选择器（手机端原生单选列表；再次点击已选项可取消） ═══ -->
@@ -539,8 +563,19 @@ onMounted(() => {
               @click="pickSlotModel(view.slotKey, `${model.name}@${provider.name}`)"
             >
               <span class="mx-picker-row__text">
-                <span class="mx-picker-row__title">{{ model.name }}</span>
-                <span class="mx-picker-row__sub">{{ model.protocol || 'openai' }} · {{ (model.input && model.input.length ? model.input : ['text']).join(' / ') }}</span>
+                <span class="mx-model-title-row">
+                  <span class="mx-picker-row__title">{{ model.name }}</span>
+                  <span class="mx-model-modalities">
+                    <span
+                      v-for="mType in (model.input && model.input.length ? model.input : ['text'])"
+                      :key="mType"
+                      class="modality-mini-badge"
+                      :class="`modality-mini-badge--${mType}`"
+                    >
+                      {{ getModalityLetter(mType) }}
+                    </span>
+                  </span>
+                </span>
               </span>
               <span
                 v-if="slotValue(config.default_models?.[view.slotKey] ?? null) === `${model.name}@${provider.name}`"
@@ -593,8 +628,19 @@ onMounted(() => {
                   @click="testModelIndex = mIndex; testResult = null"
                 >
                   <span class="mx-picker-row__text">
-                    <span class="mx-picker-row__title">{{ model.name }}</span>
-                    <span class="mx-picker-row__sub">{{ model.protocol || 'openai' }} · {{ (model.input && model.input.length ? model.input : ['text']).join(' / ') }}</span>
+                    <span class="mx-model-title-row">
+                      <span class="mx-picker-row__title">{{ model.name }}</span>
+                      <span class="mx-model-modalities">
+                        <span
+                          v-for="mType in (model.input && model.input.length ? model.input : ['text'])"
+                          :key="mType"
+                          class="modality-mini-badge"
+                          :class="`modality-mini-badge--${mType}`"
+                        >
+                          {{ getModalityLetter(mType) }}
+                        </span>
+                      </span>
+                    </span>
                   </span>
                   <span v-if="testModelIndex === mIndex" class="mx-picker-row__check" aria-hidden="true">✓</span>
                 </button>
@@ -693,41 +739,41 @@ onMounted(() => {
           </SettingsSection>
 
           <SettingsSection :title="t('settings.models.table.modelCount')">
-            <div v-if="!providers[view.index].models.length" class="mx-empty">
-              {{ t('settings.models.table.emptyModels') }}
-            </div>
-            <div
-              v-for="(model, mIndex) in providers[view.index].models"
-              :key="mIndex"
-              class="mx-panel-block"
-            >
-              <div class="mx-panel-line">
-                <div class="mx-panel-line__text">
-                  <span class="mx-panel-line__label">{{ model.name }}</span>
-                  <span class="mx-panel-line__note">
-                    {{ model.protocol || 'openai' }} ·
-                    {{ (model.input && model.input.length ? model.input : ['text']).join(' / ') }}
-                  </span>
-                </div>
-                <div class="mx-row-btns">
-                  <button type="button" class="mx-inline-link" :data-test="`model-edit-${mIndex}`" @click="openModelForm(view.index, mIndex)">
-                    {{ t('common.edit') }}
-                  </button>
-                  <template v-if="pendingDelete && pendingDelete.kind === 'model' && pendingDelete.providerIndex === view.index && pendingDelete.modelIndex === mIndex">
-                    <button type="button" class="mx-inline-link--danger" @click="confirmDelete()">
-                      {{ t('common.confirm') }}
-                    </button>
-                    <button type="button" class="mx-inline-link" @click="cancelDelete()">{{ t('common.cancel') }}</button>
-                  </template>
-                  <button v-else type="button" class="mx-inline-link--danger" @click="askDeleteModel(view.index, mIndex)">
-                    {{ t('common.delete') }}
-                  </button>
-                </div>
+            <div class="mx-panel-block">
+              <div v-if="!providers[view.index].models.length" class="mx-empty">
+                {{ t('settings.models.table.emptyModels') }}
               </div>
+              <button
+                v-for="(model, mIndex) in providers[view.index].models"
+                :key="mIndex"
+                type="button"
+                class="mx-menu-row"
+                :data-test="`model-edit-${mIndex}`"
+                @click="openModelForm(view.index, mIndex)"
+              >
+                <span class="mx-menu-row__main">
+                  <span class="mx-model-title-row">
+                    <span class="mx-menu-row__label">{{ model.name }}</span>
+                    <span class="mx-model-modalities">
+                      <span
+                        v-for="mType in (model.input && model.input.length ? model.input : ['text'])"
+                        :key="mType"
+                        class="modality-mini-badge"
+                        :class="`modality-mini-badge--${mType}`"
+                      >
+                        {{ getModalityLetter(mType) }}
+                      </span>
+                    </span>
+                  </span>
+                </span>
+                <span class="mx-menu-row__right">
+                  <span class="mx-menu-row__chevron" aria-hidden="true">›</span>
+                </span>
+              </button>
+              <button type="button" class="mx-text-action-row" data-test="add-model" @click="openModelForm(view.index, null)">
+                {{ t('settings.models.newModelTitle') }}
+              </button>
             </div>
-            <button type="button" class="mx-text-action-row" data-test="add-model" @click="openModelForm(view.index, null)">
-              {{ t('settings.models.newModelTitle') }}
-            </button>
           </SettingsSection>
 
           <SettingsSection :title="t('settings.models.testBtn')">
@@ -740,9 +786,6 @@ onMounted(() => {
               >
                 <span class="mx-menu-row__label">{{ t('settings.models.testBtn') }}</span>
                 <span class="mx-menu-row__right">
-                  <span class="mx-menu-row__value">
-                    {{ providers[view.index].models.length ? `${providers[view.index].models.length}` : t('settings.models.table.emptyModels') }}
-                  </span>
                   <span class="mx-menu-row__chevron" aria-hidden="true">›</span>
                 </span>
               </button>
@@ -805,27 +848,35 @@ onMounted(() => {
         <SettingsSection :title="t('settings.models.providersTitle')">
           <div class="mx-panel-block">
             <div v-if="!providers.length" class="mx-empty">{{ t('settings.models.table.emptyProviders') }}</div>
-            <button
+            <div
               v-for="(provider, pIndex) in providers"
               :key="pIndex"
-              type="button"
-              class="mx-menu-row"
-              :data-test="`provider-open-${pIndex}`"
-              @click="openProvider(pIndex)"
+              class="mx-menu-row mx-menu-row--split"
             >
-              <span class="mx-menu-row__main">
-                <span class="mx-menu-row__label">{{ provider.name }}</span>
-                <span class="mx-menu-row__sub">
-                  {{ provider.type }} · {{ t('settings.models.table.modelCount') }} {{ provider.models.length }}
+              <button
+                type="button"
+                class="mx-menu-row__nav"
+                :data-test="`provider-open-${pIndex}`"
+                @click="openProvider(pIndex)"
+              >
+                <span class="mx-menu-row__main">
+                  <span class="mx-menu-row__label">{{ provider.name }}</span>
+                  <span class="mx-menu-row__sub">
+                    {{ provider.models.length }}{{ t('settings.models.table.modelCount') }}
+                  </span>
                 </span>
-              </span>
+              </button>
               <span class="mx-menu-row__right">
-                <span class="mx-menu-row__badge" :class="{ 'is-enabled': provider.enable }">
-                  {{ provider.enable ? t('settings.models.enabled') : t('settings.models.disabled') }}
-                </span>
-                <span class="mx-menu-row__chevron" aria-hidden="true">›</span>
+                <SettingsToggle
+                  :model-value="provider.enable"
+                  :label="`${provider.name} ${t('settings.models.enabled')}`"
+                  :disabled="isSaving"
+                  :data-test="`provider-toggle-${pIndex}`"
+                  @update:model-value="(next) => toggleProviderEnable(pIndex, next)"
+                />
+                <span class="mx-menu-row__chevron" aria-hidden="true" @click="openProvider(pIndex)">›</span>
               </span>
-            </button>
+            </div>
             <button type="button" class="mx-text-action-row" data-test="add-provider" @click="openProviderForm(null)">
               {{ t('settings.models.addProvider') }}
             </button>
@@ -838,7 +889,6 @@ onMounted(() => {
             <button type="button" class="mx-menu-row" data-test="open-context" @click="openContext()">
               <span class="mx-menu-row__label">{{ t('settings.models.contextConfigTitle') }}</span>
               <span class="mx-menu-row__right">
-                <span class="mx-menu-row__value">{{ config.context_config?.context_window_tokens ?? '-' }}</span>
                 <span class="mx-menu-row__chevron" aria-hidden="true">›</span>
               </span>
             </button>
@@ -934,16 +984,23 @@ onMounted(() => {
   font-size: 0.78rem;
 }
 
+.mx-menu-row > .mx-menu-row__label {
+  flex: 0 0 auto;
+}
+
 .mx-menu-row__right {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
 }
 
 .mx-menu-row__value {
-  max-width: 190px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -970,11 +1027,88 @@ onMounted(() => {
   color: var(--state-success);
 }
 
+.mx-menu-row--split {
+  box-sizing: border-box;
+  cursor: default;
+}
+
+.mx-menu-row--split .mx-menu-row__right {
+  flex: 0 0 auto;
+}
+
+.mx-menu-row__nav {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mx-model-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mx-model-modalities {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.modality-mini-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1;
+  border: 1px solid transparent;
+}
+
+.modality-mini-badge--text {
+  color: #6366f1;
+  background: color-mix(in srgb, #6366f1 14%, var(--surface-panel) 86%);
+  border-color: color-mix(in srgb, #6366f1 34%, transparent);
+}
+
+.modality-mini-badge--image {
+  color: #0284c7;
+  background: color-mix(in srgb, #0284c7 14%, var(--surface-panel) 86%);
+  border-color: color-mix(in srgb, #0284c7 34%, transparent);
+}
+
+.modality-mini-badge--audio {
+  color: #059669;
+  background: color-mix(in srgb, #059669 14%, var(--surface-panel) 86%);
+  border-color: color-mix(in srgb, #059669 34%, transparent);
+}
+
+.modality-mini-badge--video {
+  color: #e11d48;
+  background: color-mix(in srgb, #e11d48 14%, var(--surface-panel) 86%);
+  border-color: color-mix(in srgb, #e11d48 34%, transparent);
+}
+
 .mx-menu-row__chevron {
   flex: 0 0 auto;
   color: var(--text-tertiary);
   font-size: 1.2rem;
   line-height: 1;
+  cursor: pointer;
 }
 
 .mx-picker-row.is-selected {

@@ -63,6 +63,16 @@ export function useModelFormState(options: UseModelFormStateOptions) {
   const headerRows = ref<HeaderRow[]>([]);
   const errorMessage = ref('');
 
+  function snapshotForm(): string {
+    return JSON.stringify({
+      fields: fields.value,
+      headerRows: headerRows.value,
+    });
+  }
+
+  const initialSnapshot = ref(snapshotForm());
+  const isDirty = computed(() => snapshotForm() !== initialSnapshot.value);
+
   const isCreating = computed(() => options.initial() === null);
 
   /** 必填：名称与协议都非空（两端原有的 `canSave`）。 */
@@ -160,6 +170,7 @@ export function useModelFormState(options: UseModelFormStateOptions) {
         extra_params: serializeExtraParams(initial.extra_params),
       }
       : emptyFields();
+    initialSnapshot.value = snapshotForm();
   }
 
   /** `text` 是基线能力，不允许取消（两端同）。 */
@@ -233,6 +244,7 @@ export function useModelFormState(options: UseModelFormStateOptions) {
     headerRows,
     errorMessage,
     isCreating,
+    isDirty,
     canSave,
     contextConfig,
     headers,

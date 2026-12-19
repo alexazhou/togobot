@@ -788,6 +788,8 @@
       "disabled": "Disabled",
       "advanced": "Advanced Settings",
       "contextConfigTitle": "Context Config",
+      "emptyPlaceholder": "Empty",
+      "leaveBlankForGlobal": "Leave blank to use global config",
       "contextConfigDesc": "Context window and compaction settings",
       "contextWindowTokens": "Context Window Tokens",
       "contextWindowTokensDesc": "Maximum context window size in tokens",

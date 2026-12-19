@@ -220,7 +220,6 @@ describe('mobile/pages/MobileSettingsPage · 结构与行式入口（标准 1/4�
       '大模型服务管理',
       '三方服务集成',
       'MCP 服务',
-      '模型服务',
       '团队管理',
       '角色管理',
       '技能管理',
@@ -264,12 +263,9 @@ describe('mobile/pages/MobileSettingsPage · 结构与行式入口（标准 1/4�
     expect(versionRow?.element.tagName).not.toBe('A');
     expect(versionRow?.find('.mx-set-row__chevron').exists()).toBe(false);
 
-    // 注意：标签要**精确**匹配。`大模型服务管理` 也含「模型服务」子串，
-    // 用 includes 会命中那一行（它是可点的入口），把这条断言测成假绿。
+    // 不再保留重复的静态「模型服务」行，状态值直接展示在「大模型服务管理」行右侧
     const modelRow = rows.find((row) => row.find('.mx-set-row__label').text() === '模型服务');
-    expect(modelRow).toBeTruthy();
-    expect(modelRow?.element.tagName).not.toBe('BUTTON');
-    expect(modelRow?.find('.mx-set-row__chevron').exists()).toBe(false);
+    expect(modelRow).toBeUndefined();
 
     // 正向对照：可点的「大模型服务管理」必须是 button 且有箭头
     const modelsEntry = rows.find((row) => row.find('.mx-set-row__label').text() === '大模型服务管理');
@@ -292,10 +288,12 @@ describe('mobile/pages/MobileSettingsPage · 结构与行式入口（标准 1/4�
     expect(wrapper.text()).not.toContain('0.6.14');
   });
 
-  it('模型服务行只读且取真实状态：已配置显示后端给的真模型名', async () => {
+  it('大模型服务管理行：已配置时不显示多余模型名', async () => {
     const configured = mountPage();
     await flushPromises();
-    expect(configured.wrapper.text()).toContain('已配置（gpt-4o）');
+    expect(configured.wrapper.text()).toContain('大模型服务管理');
+    expect(configured.wrapper.text()).not.toContain('gpt-4o');
+    expect(configured.wrapper.text()).not.toContain('已配置');
   });
 
   it('未配置时显示后端 `message` 原话，而不是我们写死的「未配置」（PM 硬条件）', async () => {

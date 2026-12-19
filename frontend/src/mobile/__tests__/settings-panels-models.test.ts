@@ -308,8 +308,17 @@ describe('#512 设置面板 · 模型服务（增删改）', () => {
     await wrapper.get('[data-test="model-edit-0"]').trigger('click');
     await flushPromises();
 
-    const saveButtons = wrapper.findAll('button').filter((b) => b.text() === zhCN.common.save);
-    await saveButtons[saveButtons.length - 1].trigger('click');
+    // 未修改时保存禁用且不显示取消
+    expect(wrapper.get('[data-test="model-save"]').attributes('disabled')).toBeDefined();
+    expect(wrapper.find('[data-test="model-cancel"]').exists()).toBe(false);
+
+    // 勾选「视频」产生修改后，保存可点且出现取消
+    await wrapper.findAll('button.mx-check-option').find((b) => b.text().includes('视频'))!.trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[data-test="model-save"]').attributes('disabled')).toBeUndefined();
+    expect(wrapper.find('[data-test="model-cancel"]').exists()).toBe(true);
+
+    await wrapper.get('[data-test="model-save"]').trigger('click');
     await flushPromises();
 
     await saveWithConfirm(wrapper);

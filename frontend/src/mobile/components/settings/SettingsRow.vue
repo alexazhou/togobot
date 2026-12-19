@@ -84,6 +84,7 @@ function onClick(): void {
 
 <style scoped>
 .mx-set-row {
+  position: relative;
   display: flex;
   /* 显式 border-box：`button` 默认就是 border-box，`div`（不可点行）却是 content-box，
      不写这一行会让静态行比卡片宽出 padding 的 28px，值被裁在卡片外面。 */
@@ -97,16 +98,22 @@ function onClick(): void {
   background: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: 0.94rem;
+  font-size: 1.0625rem;
   text-align: left;
   text-decoration: none;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 
-.mx-set-row + .mx-set-row,
-.mx-set-row + .mx-set-row--static {
-  border-top: 1px solid var(--border-subtle);
+.mx-set-row + .mx-set-row::before,
+.mx-set-row + .mx-set-row--static::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 56px;
+  right: 14px;
+  height: 1px;
+  background: var(--border-subtle);
 }
 
 .mx-set-row--static {
@@ -125,6 +132,7 @@ function onClick(): void {
 .mx-set-row__label {
   flex: 1 1 auto;
   min-width: 0;
+  color: var(--text-strong);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -134,7 +142,7 @@ function onClick(): void {
   flex: none;
   max-width: 46%;
   overflow: hidden;
-  font-size: 0.86rem;
+  font-size: 1rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

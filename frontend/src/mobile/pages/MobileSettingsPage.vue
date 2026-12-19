@@ -462,9 +462,7 @@ const modelValue = computed(() => {
     // 后端没给 message 时兜底（例如更老的后端），否则等于把「未配置」写死。
     return backendMessage.value || t('settings.modelStatus.notConfigured');
   }
-  return defaultModelName.value
-    ? t('settings.modelStatus.configured', { model: defaultModelName.value })
-    : t('settings.modelStatus.configured', { model: '-' });
+  return '';
 });
 
 onMounted(async () => {
@@ -667,31 +665,20 @@ onMounted(async () => {
             icon="server"
             tone="violet"
             :label="t('settings.nav.models')"
-            :value="t('settings.nav.modelsNote')"
+            :value="modelValue"
             @select="openPanel('models')"
           />
           <SettingsRow
             icon="thirdParty"
             tone="blue"
             :label="t('settings.nav.thirdPartyServices')"
-            :value="t('settings.nav.thirdPartyServicesNote')"
             @select="openPanel('thirdParty')"
           />
           <SettingsRow
             icon="mcp"
             tone="green"
             :label="t('settings.nav.mcpServers')"
-            :value="t('settings.nav.mcpServersNote')"
             @select="openPanel('mcp')"
-          />
-          <!-- 参考图该组的三项（LLM Providers & API Keys / Default Model / Agent Sandbox & Runtime）
-               本轮#507 明确不做；这里只放一行**只读**的真实状态，不可点、无箭头。 -->
-          <SettingsRow
-            icon="server"
-            tone="violet"
-            :label="t('settings.modelStatus.title')"
-            :value="modelValue"
-            :interactive="false"
           />
         </SettingsSection>
 
@@ -702,28 +689,24 @@ onMounted(async () => {
             icon="team"
             tone="blue"
             :label="t('settings.nav.teams')"
-            :value="t('settings.nav.teamsNote')"
             @select="openPanel('teams')"
           />
           <SettingsRow
             icon="roles"
             tone="violet"
             :label="t('settings.nav.roles')"
-            :value="t('settings.nav.rolesNote')"
             @select="openPanel('roles')"
           />
           <SettingsRow
             icon="skills"
             tone="amber"
             :label="t('settings.nav.skills')"
-            :value="t('settings.nav.skillsNote')"
             @select="openPanel('skills')"
           />
           <SettingsRow
             icon="resources"
             tone="green"
             :label="t('settings.nav.resources')"
-            :value="t('settings.nav.resourcesNote')"
             data-test="open-resources"
             @select="openPanel('resources')"
           />
@@ -735,21 +718,18 @@ onMounted(async () => {
             icon="token"
             tone="blue"
             :label="t('settings.nav.tokenUsage')"
-            :value="t('settings.nav.tokenUsageNote')"
             @select="openPanel('tokenUsage')"
           />
           <SettingsRow
             icon="maintenance"
             tone="amber"
             :label="t('settings.nav.maintenance')"
-            :value="t('settings.nav.maintenanceNote')"
             @select="openPanel('maintenance')"
           />
           <SettingsRow
             icon="advanced"
             tone="gray"
             :label="t('settings.nav.advanced')"
-            :value="t('settings.nav.advancedNote')"
             @select="openPanel('advanced')"
           />
           <!-- #512 / PC 导航第 12 项 `quickInit`。
@@ -765,7 +745,6 @@ onMounted(async () => {
             icon="models"
             tone="violet"
             :label="t('settings.nav.quickInit')"
-            :value="t('settings.nav.quickInitNote')"
             data-test="quick-init-row"
             @select="openPanel('models')"
           />
