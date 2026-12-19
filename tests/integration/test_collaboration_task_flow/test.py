@@ -5,7 +5,7 @@
   2. 自动调度：ROOM_MESSAGE turn 完成后，若有 TODO/IN_PROGRESS 协作任务，自动创建调度记录
   3. 幂等保护：重复触发不会创建多条 TODO_TASK 调度记录
   4. Turn 执行：TODO_TASK turn 注入任务上下文后正常完成
-  5. 自动重唤醒：agent 调用 finish_action 但未完成协作任务时，下一轮 turn 结束后再次创建调度
+  5. 自动重唤醒：agent 调用 confirm_job 但未完成协作任务时，下一轮 turn 结束后再次创建调度
 """
 import asyncio
 import json
@@ -479,7 +479,7 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
         await gtAgentTaskManager.update_task(agent_task, [GtAgentTask.status])
 
     async def test_collaboration_task_turn_completes_without_room(self):
-        """TODO_TASK turn 不依赖房间，finish_action 应成功终止 turn。"""
+        """TODO_TASK turn 不依赖房间，confirm_job 应成功终止 turn。"""
         team, alice_db, alice = await self._get_alice()
 
         agent_task = await self._create_collab_task(alice_db.id, team.id, title="无房间任务")
@@ -550,6 +550,57 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
         assert all(s.status == ScheduleJobStatus.COMPLETED for s in rewake_scheds), (
             f"重唤醒调度应被第二个行动处理完成: {[(s.id, s.status.name) for s in rewake_scheds]}"
         )
+
+    async def test_single_action_handles_room_and_task_jobs_in_order(self):
+        """§4.2 端到端混排：同一个行动连续处理「房间消息 + 协作任务」两条 job。
+
+        claim_job（不传 id → 最早一条）→ 发言 → confirm_job 房间 job → 队列未空 ⇒ 行动继续
+        → claim_job 协作任务 → update_task advance → confirm_job → 队列清空 ⇒ 行动自动结束，
+        且房间轮次在确认房间 job 时已推进。
+        """
+        await self.create_room(TEAM, "mixed_room", ["alice", "bob"])
+        room = roomService.get_room_by_key(f"mixed_room@{TEAM}")
+        team, alice_db, alice = await self._get_alice()
+        bob_db = await gtAgentManager.get_agent(team.id, "bob")
+
+        await room.activate_scheduling()
+        assert room.get_current_turn_agent_id() == alice_db.id
+        # 给 alice 一条 bobs 的消息：claim_job 会把它作为 tool_result 返回，且发言门禁生效
+        await room.add_message(bob_db.id, "请处理一下这条消息")
+
+        room_sched = await gtScheduleJobManager.create_job(
+            alice_db.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
+        )
+        agent_task = await self._create_collab_task(alice_db.id, team.id, title="混排协作任务")
+        task_sched = await gtScheduleJobManager.create_job(
+            alice_db.id, ScheduleJobType.TODO_TASK, {"agent_task_id": agent_task.id},
+        )
+        assert room_sched.id < task_sched.id
+
+        await self._run_consume(alice, [
+            # 1) 认领最早一条（不传 job_id）：房间消息 job
+            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+            {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "mixed_room", "msg": "收到，马上处理"}}]},
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": room_sched.id}}]},
+            # 2) 队列未空 ⇒ 行动继续；不传 job_id 认领下一条：协作任务 job
+            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+            {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已完成"}}]},
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": task_sched.id}}]},
+        ])
+
+        room_done = await gtScheduleJobManager.get_job(room_sched.id)
+        task_done = await gtScheduleJobManager.get_job(task_sched.id)
+        assert room_done.status == ScheduleJobStatus.COMPLETED
+        assert task_done.status == ScheduleJobStatus.COMPLETED
+        assert not await gtScheduleJobManager.has_unfinished_job(alice_db.id), "队列清空后行动应结束"
+
+        reloaded_task = await gtAgentTaskManager.get_task(agent_task.id)
+        assert reloaded_task.status == TaskStatus.DONE
+        assert any(m.content == "收到，马上处理" for m in room.messages)
+        # 房间轮次在确认房间 job 时已推进：发言棒不再停在 alice，但房间仍处于调度中
+        assert room.get_current_turn_agent_id() != alice_db.id
+        assert room.state.name == "SCHEDULING"
+        assert alice.job_consumer.status == AgentStatus.IDLE
 
 
 class TestTaskDrivenToolUsage(_CollabTaskCase):

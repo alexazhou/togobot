@@ -1,14 +1,25 @@
 version: 1
 id: simple-chat-two-agents
-# real/simple_chat 场景剧本（原 tests/mock_llm_server.py 的 4 条响应队列，顺序：
-# Alice 发「你好 Bob！」→ Alice finish_action → Bob 发「你好 Alice！」→ Bob finish_action）。
+# real/simple_chat 场景剧本：两个 agent 在 general 房间各处理一条 ROOM_MESSAGE job 后退房。
 #
-# round 由「请求历史里已有的模型输出数」定位，不按服务端调用次数推进；Alice 与 Bob
-# 各自维护自己的对话历史，两个 agent 的同一行动阶段会落在同一个 round，因此
-# 「谁在说话」只能靠 round 内的 when 分支区分（角色名来自 role_template 的 soul，
-# 即请求的 system prompt）。
-#   output_count = 0 → 该 agent 行动的第 1 次推理 → 发消息（按角色名二选一）
-#   output_count = 1 → 同一 agent 的第 2 次推理 → finish_action 结束行动
+# T4 起行动由「Agent Job 收件箱」驱动（见 docs/design/2026-12-15-agent-job-inbox）：
+#   claim_job → （按认领结果干活）→ confirm_job(job_id=…)
+# 队列里所有 job 都确认后行动自动结束，不再有 finish_action。
+# 因此每个 agent 的一次行动是 3 次推理（round 由请求历史里已有的模型输出数定位，
+# 与 before 一样不按服务端调用次数推进）：
+#   output_count = 0 → claim_job{} 认领队列里唯一一条 room_message job
+#   output_count = 1 → 按角色名（system prompt 里的 soul）二选一，send_chat_msg 发言
+#   output_count = 2 → confirm_job(job_id=<本 agent 那条 job 的 id>) 确认并结束行动
+#
+# 【job_id 为什么写成字面量】Go mock 的 `input.capture` 只能从请求里取出**字符串**
+# （`{var: …}` 整值替换进 arguments 后仍是 JSON 字符串，例如 "job_id": "1"），
+# 而本仓 confirm_job 的 schema 要求 `job_id: integer`，字符串会被 validate_tool_args
+# 直接拒（"参数 job_id 应为 integer，实际收到 '1'"），所以不能靠 capture 取 id。
+# 本用例的 DB 每个测试类开始时都会删掉重建（tests/base.py:369 cleanup_sqlite_files），
+# 房间 general@default 只有 alice → bob 两条 ROOM_MESSAGE job，id 依次为 1、2：
+# 谁先轮到发言由房间轮次（turn_pos）决定，与下面 when 分支的 job_id 严格对应；
+# 若将来用例前置创建了别的 job，这里的字面量必须跟着改（改错会直接执行失败，
+# 不会静默放过）。
 #
 # 【前提】按角色名分支只在「两个 agent 共用同一个 provider/model」时才是恰当做法：
 # 那时请求 URL 相同、round 也相同，除了 system prompt 没有别的区分维度。
@@ -16,6 +27,10 @@ id: simple-chat-two-agents
 # rounds 只描述那一个 agent 的历史），而不是继续在 when 里堆角色名——不要把这里
 # 当成「多 agent 场景的通用做法」。
 rounds:
+  - output:
+      tool_calls:
+        - name: claim_job
+          arguments: {}
   - outputs:
       - when:
           - name: speaker_is_alice
@@ -39,7 +54,24 @@ rounds:
             arguments:
               room_name: general
               msg: 你好 Alice！
-  - output:
-      tool_calls:
-        - name: finish_action
-          arguments: {}
+  - outputs:
+      - when:
+          - name: speaker_is_alice
+            key: request.json_body
+            path: $.messages[0].content
+            op: contains
+            expected: Alice
+        tool_calls:
+          - name: confirm_job
+            arguments:
+              job_id: 1
+      - when:
+          - name: speaker_is_bob
+            key: request.json_body
+            path: $.messages[0].content
+            op: contains
+            expected: Bob
+        tool_calls:
+          - name: confirm_job
+            arguments:
+              job_id: 2
