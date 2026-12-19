@@ -204,40 +204,24 @@ def _start_consumer_if_needed(agent_id: int) -> None:
     agent.start_consumer_task()
 
 
-#: 房间事件（`ROOM_STATUS_CHANGED`）的去重口径：**未认领**的 job（PENDING / NOTIFIED）+ FAILED。
-#:
-#: 不含 `RUNNING`（与 `has_pending_room_job(include_failed=True)` 同口径）：`RUNNING` 的房间 job
-#: 代表「Agent 的本次 turn 已认领该房间」，而当前 turn 此刻已把该轮房间消息读完、不会再回头
-#: 取新消息；此时再来的 `need_scheduling=True` 是一次**新的**房间轮次，必须落新 job 才有人接。
-#: 若把它并进 `RUNNING` job 只刷新 task_data，新消息就没人处理（`tests/api/test_room_controller
-#: /test.py::TestRoomControllerPrivate::test_post_message_to_private_room` 实测基线 5/5 绿 → 吞事件下 2/5 红）。
-#: T4 的队列驱动 turn（队列清空才结束 + `confirm_job` 后私聊未读尾唤醒）落地后才可把 `RUNNING` 并入房间去重。
-#: 启动补建 `_ensure_scheduling_room_jobs` 不走这里：按设计用四态（含 `RUNNING`）防热重载重复补建。
-_ROOM_EVENT_DEDUPE_STATUSES = (
-    ScheduleJobStatus.PENDING,
-    ScheduleJobStatus.NOTIFIED,
-    ScheduleJobStatus.FAILED,
-)
-
-
 async def _find_unfinished_job(
     agent_id: int,
     job_type: ScheduleJobType,
     task_data: dict,
-    dedupe_statuses=UNFINISHED_JOB_STATUSES,
 ) -> GtScheduleJob | None:
     """按来源键（`room_id` / `agent_task_id`）查该 Agent 名下已存在的未完成 job（命中即去重）。
 
     「未完成」= `UNFINISHED_JOB_STATUSES`（PENDING / NOTIFIED / RUNNING / FAILED）：
     已通知待认领、已认领处理中、被打断待重跑的 job 都算「已有」，否则同一来源会在
-    收件箱里堆出多条。`dedupe_statuses` 可按调用方收窄（房间事件见 `_ROOM_EVENT_DEDUPE_STATUSES`）。
+    收件箱里堆出多条。这是 step2_technical.md §3.1 的**唯一**口径：房间事件、任务事件、
+    启动补建与兜底扫描都走这一个集合，不再有更窄的第二套。
     """
     room_id = _as_int((task_data or {}).get("room_id"))
     agent_task_id = _as_int((task_data or {}).get("agent_task_id"))
     if room_id is None and agent_task_id is None:
         return None
     candidates = await gtScheduleJobManager.get_jobs_by_status(
-        agent_id, dedupe_statuses, job_type=job_type,
+        agent_id, UNFINISHED_JOB_STATUSES, job_type=job_type,
     )
     for job in candidates or []:
         if room_id is not None and job_room_id(job) == room_id:
@@ -251,8 +235,6 @@ async def ensure_job(
     agent_id: int,
     job_type: ScheduleJobType,
     task_data: dict,
-    *,
-    dedupe_statuses=UNFINISHED_JOB_STATUSES,
 ) -> GtScheduleJob | None:
     """创建 / 去重刷新 / 拉起 Agent 消费协程的**唯一入口**（step2_technical.md §3.1）。
 
@@ -268,7 +250,7 @@ async def ensure_job(
     再各自插入一条，去重被并发绕开。
     """
     async with _ensure_job_lock():
-        job = await _find_unfinished_job(agent_id, job_type, task_data, dedupe_statuses)
+        job = await _find_unfinished_job(agent_id, job_type, task_data)
         if job is not None:
             patch = {
                 key: task_data[key]
@@ -293,7 +275,20 @@ async def ensure_job(
 
 
 async def _on_room_status_changed(msg: EventBusMessage) -> None:
-    """订阅 ROOM_STATUS_CHANGED：need_scheduling=True 时经 `ensure_job` 落库并在需要时拉起。"""
+    """订阅 ROOM_STATUS_CHANGED：need_scheduling=True 时经 `ensure_job` 落库并在需要时拉起。
+
+    去重口径 = step2_technical.md §3.1 的「未完成 job」统一口径（PENDING / NOTIFIED /
+    RUNNING / FAILED），**含 `RUNNING`**，不再收窄成未认领三态。含 `RUNNING` 不会吞掉
+    新房间轮次：房间 job 的结束点只有 Agent 的 `confirm_job`（先 CAS 迁 `COMPLETED`，
+    再 `handle_finish_request` 推进房间轮次 / 私聊未读尾唤醒），轮次推进发出的下一条
+    `need_scheduling=True` 事件一定落在 `COMPLETED` 之后 ⇒ 不命中未完成口径 ⇒ 自然落新
+    job；同一轮次内重复到达的事件则只刷新 `task_data`（房间来源没有 updated_at /
+    latest_event ⇒ 不写库），不堆出第二条 job。
+    回归证据：`tests/api/test_room_controller/test.py::TestRoomControllerPrivate::
+    test_post_message_to_private_room`（私聊发消息 → Agent 回复，会走真实轮次推进）通过；
+    pin 用例见 `tests/integration/test_scheduler_service/test.py::
+    test_running_room_job_absorbs_new_room_event`。
+    """
     if not msg.payload["need_scheduling"]:
         return
 
@@ -313,7 +308,6 @@ async def _on_room_status_changed(msg: EventBusMessage) -> None:
         agent_id,
         ScheduleJobType.ROOM_MESSAGE,
         {"room_id": room_id},
-        dedupe_statuses=_ROOM_EVENT_DEDUPE_STATUSES,
     )
 
 
