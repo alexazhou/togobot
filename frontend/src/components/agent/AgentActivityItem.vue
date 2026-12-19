@@ -592,8 +592,17 @@ const toolArgsParts = computed(() =>
   color: var(--text-description);
 }
 
-/* bash 描述与左侧 18px chip 保持中线对齐（必须在 --expanded / --tool-result 之后覆盖） */
-.agent-activity-item--bash-result .agent-activity-item__summary--bash-description {
+/*
+ * bash 描述与左侧 18px chip 保持中线对齐。
+ * 选择器写成 `__summary.__summary--bash-description`（3 个类）不是为了冗余：
+ *   `.agent-activity-item--expanded .agent-activity-item__summary:not(.…__tool-args)` 也是 3 个类，
+ *   只靠书写顺序压不住它。而 execute_bash 只要有 description/command 就带 `--expanded`
+ *   （activityViewModel 的 `hasExecuteBashDetails` → `expandedContent`），于是展开态那条把
+ *   描述改成 `white-space: pre-wrap; overflow: visible`、行高 1.55，本规则只剩 height:18px 生效
+ *   → 长描述折到第二行、溢出 18px 的行盒，压到下面的 `$ command` / 输出上（手机端截图）。
+ *   加一个类把特异性抬到同级、再靠后面的书写顺序覆盖。
+ */
+.agent-activity-item--bash-result .agent-activity-item__summary.agent-activity-item__summary--bash-description {
   align-self: center;
   height: 18px;
   line-height: 18px;

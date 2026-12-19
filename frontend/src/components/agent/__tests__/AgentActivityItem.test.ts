@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { mount } from '@vue/test-utils';
 import AgentActivityItem from '../AgentActivityItem.vue';
 import i18n from '../../../i18n';
@@ -243,6 +244,33 @@ describe('AgentActivityItem bash 首行描述', () => {
     }));
 
     expect(wrapper.find('.agent-activity-item__summary--bash-description').exists()).toBe(false);
+  });
+
+  /**
+   * execute_bash 只要带 description/command 就同时挂 `--expanded`（hasExecuteBashDetails → expandedContent），
+   * 展开态那条 summary 规则（`--expanded … __summary:not(.__tool-args)`，3 个类）会把描述改成
+   * pre-wrap / overflow:visible；描述规则若特异性不够，长描述就折到第二行、溢出 18px 行盒压到正文上。
+   * jsdom 不算布局，这里锁住源码里两条规则的「特异性 + 先后」。
+   */
+  it('描述的 CSS 规则必须压过 --expanded 的 summary 规则（同特异性且写在后面）', () => {
+    const source = readFileSync('src/components/agent/AgentActivityItem.vue', 'utf8');
+    const style = source.slice(source.indexOf('<style'));
+    const blocks = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m, index) => ({
+      selector: m[1].trim(),
+      body: m[2],
+      index,
+    }));
+
+    const expandedRule = blocks.find((b) => b.selector.includes('--expanded') && b.selector.includes('__summary:not('));
+    const bashRule = blocks.find((b) => b.selector.includes('__summary--bash-description'));
+    expect(expandedRule).toBeTruthy();
+    expect(bashRule).toBeTruthy();
+
+    const dots = (selector: string) => (selector.match(/\./g) ?? []).length;
+    expect(dots(bashRule!.selector)).toBeGreaterThanOrEqual(dots(expandedRule!.selector));
+    expect(bashRule!.index).toBeGreaterThan(expandedRule!.index);
+    expect(bashRule!.body).toContain('white-space: nowrap');
+    expect(bashRule!.body).toContain('overflow: hidden');
   });
 });
 
