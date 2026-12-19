@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
 import { createMemoryHistory, createRouter } from 'vue-router';
@@ -87,6 +87,8 @@ function makeI18n() {
   return createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhCN } });
 }
 
+const mountedWrappers: Array<ReturnType<typeof mount>> = [];
+
 async function mountPage(initialLocation = '/tasks', props: { taskId?: number } = {}) {
   const i18n = makeI18n();
   const router = createRouter({
@@ -104,9 +106,16 @@ async function mountPage(initialLocation = '/tasks', props: { taskId?: number } 
     props,
     global: { plugins: [i18n, router] },
   });
+  mountedWrappers.push(wrapper);
   await flushPromises();
   return { wrapper, router, t: i18n.global.t };
 }
+
+afterEach(() => {
+  while (mountedWrappers.length > 0) {
+    mountedWrappers.pop()?.unmount();
+  }
+});
 
 beforeEach(() => {
   getTeamTasks.mockReset();
@@ -543,7 +552,7 @@ describe('mobile 任务页 · 合并头部（#510）', () => {
 
   it('团队在别处被切换后，任务列表仍跟着新团队 id 重拉（数据跟着团队走）', async () => {
     getTeamTasks.mockResolvedValue([makeTask({ id: 1, status: 'IN_PROGRESS', title: '在做的事' })]);
-    await mountPage();
+    const { wrapper } = await mountPage();
     expect(getTeamTasks).toHaveBeenLastCalledWith(2, true, 1000);
 
     // 模拟在会话列表页切了团队：运行时 teamId 变 3，任务页要跟着重拉。
@@ -551,5 +560,79 @@ describe('mobile 任务页 · 合并头部（#510）', () => {
     await flushPromises();
 
     expect(getTeamTasks).toHaveBeenLastCalledWith(3, true, 1000);
+    wrapper.unmount();
+  });
+
+  it('搜索与 PC 对齐：默认右上角显示搜索按钮，点击弹出搜索框，支持标题与 #编号匹配及关闭收起', async () => {
+    getTeamTasks.mockResolvedValue([
+      makeTask({ id: 635, status: 'DONE', title: '访问认证（一）：后端 auth 接口' }),
+      makeTask({ id: 634, status: 'DONE', title: '房间隐藏前端' }),
+      makeTask({ id: 12, status: 'IN_PROGRESS', title: 'Auth 登录弹窗' }),
+    ]);
+    const { wrapper, router, t } = await mountPage();
+
+    // 默认收起搜索框，右上角显示搜索按钮
+    expect(wrapper.find('[data-testid="mobile-tasks-search"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="mobile-tasks-search-open"]').trigger('click');
+    await flushPromises();
+
+    const searchInput = wrapper.get('[data-testid="mobile-tasks-search"]');
+    expect(searchInput.attributes('placeholder')).toBe(t('taskBoard.searchPlaceholder'));
+
+    // 1. 关键词（大小写不敏感）：命中 635 与 12
+    await searchInput.setValue('AUTH');
+    await flushPromises();
+    expect(wrapper.findAll('.mx-task-row')).toHaveLength(2);
+    expect(router.currentRoute.value.query.q).toBe('AUTH');
+
+    const chips = wrapper.findAll('.mx-filters__chip').map((chip) => chip.text().replace(/\s+/g, ''));
+    expect(chips).toEqual([
+      `${t('agent.taskFilterAll')}(2)`,
+      `${t('taskBoard.column.todo')}(0)`,
+      `${t('taskBoard.column.inProgress')}(1)`,
+      `${t('taskBoard.column.review')}(0)`,
+      `${t('taskBoard.column.done')}(1)`,
+      `${t('taskBoard.column.cancelled')}(0)`,
+    ]);
+
+    // 2. 切分组保留搜索词
+    await wrapper.findAll('.mx-filters__chip')[4]!.trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({ filter: 'done', q: 'AUTH' });
+    expect(wrapper.findAll('.mx-task-row')).toHaveLength(1);
+    expect(wrapper.find('.mx-task-row__title').text()).toContain('访问认证');
+
+    // 3. #编号精确匹配（切回全部）
+    await wrapper.findAll('.mx-filters__chip')[0]!.trigger('click');
+    await flushPromises();
+    await searchInput.setValue('#634');
+    await flushPromises();
+    expect(wrapper.findAll('.mx-task-row')).toHaveLength(1);
+    expect(wrapper.find('.mx-task-row__title').text()).toBe('房间隐藏前端');
+
+    // 4. 搜索无结果提示
+    await searchInput.setValue('不存在的关键词');
+    await flushPromises();
+    expect(wrapper.findAll('.mx-task-row')).toHaveLength(0);
+    expect(wrapper.text()).toContain(t('agent.taskFilterEmpty'));
+
+    // 5. 关闭按钮清空搜索并收起搜索框
+    await wrapper.get('[data-testid="mobile-tasks-search-close"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-testid="mobile-tasks-search"]').exists()).toBe(false);
+    expect(wrapper.findAll('.mx-task-row')).toHaveLength(3);
+    expect(router.currentRoute.value.query.q).toBeUndefined();
+  });
+
+  it('从详情返回 / 深链带 ?q= 时自动恢复搜索关键词', async () => {
+    getTeamTasks.mockResolvedValue([
+      makeTask({ id: 635, status: 'DONE', title: '访问认证' }),
+      makeTask({ id: 634, status: 'DONE', title: '房间隐藏' }),
+    ]);
+    const { wrapper } = await mountPage('/tasks?q=635');
+    const searchInput = wrapper.get('[data-testid="mobile-tasks-search"]');
+    expect((searchInput.element as HTMLInputElement).value).toBe('635');
+    expect(wrapper.findAll('.mx-task-row')).toHaveLength(1);
+    expect(wrapper.find('.mx-task-row__title').text()).toBe('访问认证');
   });
 });

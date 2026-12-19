@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { getTaskDetail, getTeamTasks } from '../../api';
 import { getAgentAvatarUrl } from '../../avatar';
 import { useTeamAgents } from '../../realtime/selectors';
 import { displayName } from '../../utils';
+import { applyTaskBoardFilters } from '../../utils/taskBoard';
 import type { AgentTask } from '../../types';
 import { useKeyboardViewport } from '../composables/useKeyboardViewport';
 import { useMobileBack } from '../composables/useMobileBack';
@@ -86,16 +87,41 @@ const agentKeyById = computed(() => {
  * 「进详情 → 返回」后原样恢复分组。query 不改变 `router.ts` 的任何路由条目。
  */
 const activeFilter = computed<TaskScopeFilter>(() => normalizeTaskScopeFilter(route.query.filter));
-const filterCounts = computed(() => taskScopeCounts(tasks.value));
+
+function normalizeSearchQuery(raw: unknown): string {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return typeof value === 'string' ? value : '';
+}
+
+const searchQuery = ref(normalizeSearchQuery(route.query.q));
+const searchOpen = ref(searchQuery.value.trim() !== '');
+const searchInputRef = useTemplateRef<HTMLInputElement>('searchInputRef');
+
+watch(
+  () => route.query.q,
+  (next) => {
+    const normalized = normalizeSearchQuery(next);
+    if (normalized !== searchQuery.value) {
+      searchQuery.value = normalized;
+    }
+    if (normalized.trim() !== '') {
+      searchOpen.value = true;
+    }
+  },
+);
+
+const searchedTasks = computed(() => applyTaskBoardFilters(tasks.value, { keyword: searchQuery.value }));
+const filterCounts = computed(() => taskScopeCounts(searchedTasks.value));
 
 /**
- * 列表 = 当前分组过滤 + 分组内排序。
+ * 列表 = 搜索过滤 + 当前分组过滤 + 分组内排序。
  *
+ * 搜索口径复用 PC `applyTaskBoardFilters`（标题子串大小写不敏感，或 `#id` / 纯数字精确匹配 id）；
  * 分组与排序都复用 `utils/taskBoard`（PC 看板同一份实现）：列归属 8 个状态 → 5 列，
  * 列内排序 `sortColumnTasks`（待开始按优先级 + 创建时间，其余按更新时间倒序）；
  * 「全部任务」按 PC 列序拼接。手机端不另算一套，否则「同一任务 PC 在这列、手机在另一列」查不出来。
  */
-const filteredTasks = computed(() => filterTasksByScope(tasks.value, activeFilter.value));
+const filteredTasks = computed(() => filterTasksByScope(searchedTasks.value, activeFilter.value));
 const sortedTasks = computed(() => sortTasksByScope(filteredTasks.value, activeFilter.value));
 const visibleTasks = computed(() => visibleSlice(sortedTasks.value, visibleCount.value));
 const remainingTasks = computed(() => remainingCount(sortedTasks.value, visibleCount.value));
@@ -264,6 +290,42 @@ function filterLabel(filter: TaskScopeFilter): string {
   return t(`taskBoard.column.${filter}`);
 }
 
+function buildTasksQuery(filter: TaskScopeFilter, keyword: string): Record<string, string> {
+  const query: Record<string, string> = {};
+  if (filter !== 'all') {
+    query.filter = filter;
+  }
+  if (keyword.trim() !== '') {
+    query.q = keyword;
+  }
+  return query;
+}
+
+watch(searchQuery, (next) => {
+  resetPaging();
+  const nextQuery = buildTasksQuery(activeFilter.value, next);
+  const currentQ = normalizeSearchQuery(route.query.q);
+  if ((nextQuery.q ?? '') === currentQ) {
+    return;
+  }
+  void router.replace({
+    name: 'mobile-tasks',
+    query: nextQuery,
+  });
+});
+
+function openSearch(): void {
+  searchOpen.value = true;
+  void nextTick(() => {
+    searchInputRef.value?.focus();
+  });
+}
+
+function closeSearch(): void {
+  searchQuery.value = '';
+  searchOpen.value = false;
+}
+
 /**
  * 切档写进 query：`all` 不留参数（地址干净），其余写 `?filter=`。
  * 用 `replace` 而不是 `push`——用户点分组不该在返回栈里堆一层，「返回」仍是一次回上一页。
@@ -274,7 +336,7 @@ function selectFilter(filter: TaskScopeFilter): void {
   }
   void router.replace({
     name: 'mobile-tasks',
-    query: filter === 'all' ? {} : { filter },
+    query: buildTasksQuery(filter, searchQuery.value),
   });
 }
   useKeyboardViewport(useTemplateRef<HTMLElement>('pageRef'));
@@ -296,14 +358,62 @@ function selectFilter(filter: TaskScopeFilter): void {
          **不给团队切换**——任务列表跟随当前团队，在这一页切团队只会让人分不清看到的是哪队任务；
          也**不给搜索与新建任务**（搜索后端无接口、手机端无新建任务能力，放上去是空壳）。 -->
     <header class="mx-page__header mx-tasks__header">
-      <div class="mx-tasks__header-row">
+      <div v-if="searchOpen" class="mx-tasks__search-wrap">
+        <label class="mx-tasks__search-field">
+          <svg viewBox="0 0 24 24" class="mx-tasks__search-icon" aria-hidden="true">
+            <circle cx="11" cy="11" r="6.2" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <path d="M15.6 15.6 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          <input
+            ref="searchInputRef"
+            v-model="searchQuery"
+            class="mx-tasks__search-input"
+            type="search"
+            :placeholder="t('taskBoard.searchPlaceholder')"
+            :aria-label="t('taskBoard.searchPlaceholder')"
+            data-testid="mobile-tasks-search"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            enterkeyhint="search"
+          />
+          <button
+            type="button"
+            class="mx-tasks__search-clear"
+            :aria-label="t('mobile.closeSearch')"
+            data-testid="mobile-tasks-search-close"
+            @click="closeSearch"
+          >
+            <svg viewBox="0 0 24 24" class="mx-tasks__search-icon" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </button>
+        </label>
+      </div>
+
+      <div v-else class="mx-tasks__header-row">
         <div class="mx-page__title-block">
           <h1 class="mx-page__title">{{ t('console.taskListTitle') }}</h1>
           <p class="mx-page__subtitle">
             {{ t('console.taskSummary', { count: tasks.length }) }}
           </p>
         </div>
-        <MobileThemeButton />
+        <div class="mx-tasks__header-actions">
+          <button
+            v-if="!loading && !failed && tasks.length > 0"
+            type="button"
+            class="mx-tasks__icon-btn"
+            :aria-label="t('taskBoard.searchPlaceholder')"
+            data-testid="mobile-tasks-search-open"
+            @click="openSearch"
+          >
+            <svg viewBox="0 0 24 24" class="mx-tasks__btn-icon" aria-hidden="true">
+              <circle cx="11" cy="11" r="6.2" fill="none" stroke="currentColor" stroke-width="1.8" />
+              <path d="M15.6 15.6 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </button>
+          <MobileThemeButton />
+        </div>
       </div>
 
       <!-- 分组 chips = PC 任务看板的列分组（全部任务 + 待开始 / 进行中 / 验收中 / 已完成 / 已取消），
@@ -394,6 +504,100 @@ function selectFilter(filter: TaskScopeFilter): void {
 
 .mx-tasks__header-row .mx-page__title-block {
   flex: 1 1 auto;
+}
+
+.mx-tasks__header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.mx-tasks__icon-btn {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mx-tasks__icon-btn:active {
+  background: var(--surface-panel-muted);
+  color: var(--text-primary);
+}
+
+.mx-tasks__btn-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.mx-tasks__search-wrap {
+  flex: 0 0 auto;
+}
+
+.mx-tasks__search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--mx-row-divider);
+  border-radius: 10px;
+  background: var(--surface-panel-muted);
+  color: var(--text-secondary);
+}
+
+.mx-tasks__search-field:focus-within {
+  border-color: var(--state-info);
+}
+
+.mx-tasks__search-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+.mx-tasks__search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.86rem;
+  outline: none;
+}
+
+.mx-tasks__search-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.mx-tasks__search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+.mx-tasks__search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mx-tasks__search-clear:active {
+  background: var(--mx-row-divider);
 }
 
 /* 筛选 chips（#508）：胶囊 + 真实条数；选中态用既有 info 色实心，不用装饰色。
