@@ -1043,7 +1043,17 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 #   'modify_task_folder.params.folder_id', 'modify_task_folder.params.name',
 #   'modify_task_folder.params.parent_id', 'modify_task_folder.required']`
 # / 删除 `[]` / 内容变更 `[]`；工具数 55 → 57、参数数 176 → 182、其余 `required` 逐项不变。
-BASELINE_TEXT_DIGEST = "c0179c0e14b615895afbbdc28cd1dfaed5dfa4a0430bcabcd9767e333e179310"
+# #668：digest 变更（`c0179c0e…` → `22ebe41c…`）—— **只改 `get_room_info` 三处模型可见文案**
+# （`description`：补「列表只返回你自己所在的房间；按 id / name 单查照旧返回」；`room_id`：
+# 省略定位参数时返回的是「自己所在房间的列表」；`tag`：只在「你自己所在的房间」范围内生效 ——
+# 旧文写「`tag="CONTROL"` 返回团队内所有带该标签的房间（所有人的控制房）」，与新实现相反）。
+# 零新增工具/参数（工具数 57 / 参数数 182 / `required` 逐项不变）——
+# **增量已实测为恰好 3 个键**：`261aa79f` 基线与交付树各跑同一套 `_text_digest` 口径
+# （先 `funcCore.load_func_tools()`；基线得 `c0179c0e…` 与本常量上一版逐字相同），flatten 后
+# 逐键比对 = 内容变更 3 项 `get_room_info.description` / `get_room_info.params.room_id` /
+# `get_room_info.params.tag` / 新增 `[]` / 删除 `[]`；结构化快照 diff 同样只有这三处
+# （`tests/fixtures/tool_schema_snapshot.json`）。
+BASELINE_TEXT_DIGEST = "22ebe41cc6f941dc7c2eed21227ec6e03d6b755e7d8b4102d8ed5149132da48a"
 
 
 def _text_digest() -> tuple[str, int, int]:

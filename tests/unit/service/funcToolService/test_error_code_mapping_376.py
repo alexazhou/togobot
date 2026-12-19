@@ -1,4 +1,4 @@
-"""#376 B4 判据（第二步）：九类 69 处（#467 前为 70）的最终错误码映射（按 message 文本钉，不按行号）。
+"""#376 B4 判据（第二步）：九类 70 处（#467 前为 70、#467 后 69、#668 后 70）的最终错误码映射（按 message 文本钉，不按行号）。
 
 为什么用 **AST 扫源码**而不是逐条调函数：
 1. 66 处散在两个文件、分布在几十个函数里，逐条调需要各自的 DB/上下文替身，
@@ -26,7 +26,7 @@ SRC = Path(__file__).resolve().parents[4] / "src"
 TASK_SERVICE = SRC / "service" / "taskService.py"
 TOOLS = SRC / "service" / "funcToolService" / "tools.py"
 
-#: 九类 69 处的最终码分布（4 处已有具体码的记在 `KEPT_SPECIFIC` 里）
+#: 九类 70 处（#668：+1，「自己所在房间」过滤需要调用者身份）的最终码分布（4 处已有具体码的记在 `KEPT_SPECIFIC` 里）
 #: #467：删掉「`tag=CONTROL` 无身份」出口后总处数 70 → 69，`MISSING_CONTEXT` 25 → 24。
 # 键是 `toolResult.<CONST>` 的常量名（判据按常量名收集，不必 import 常量，
 # 这样常量值改了也不会让判据假绿）。
@@ -41,7 +41,9 @@ EXPECTED_CODES = {
     #        缺身份不再是 `get_room_info` 的失败条件，见 #467 判据 B）
     # #557：+1（`list_task_folders` 缺团队上下文）⇒ 24 → 25
     # #652：+2（`create_task_folder` / `modify_task_folder` 各一处「无法获取团队上下文」）⇒ 25 → 27
-    "MISSING_CONTEXT": 27,
+    # #668：+1（`get_room_info` 缺调用者身份 `agent_id` —— 结果按「自己所在的房间」过滤，
+    #        没身份就没法过滤，故新增一处 `missing_context`）⇒ 27 → 28
+    "MISSING_CONTEXT": 28,
     # #453：+2（`--match` 非法值、`--member-id` 非正整数）
     # #464：+1（非法 tag）⇒ 5 → 6
     # #557：+2（`update_task` 的「目录变更与其它变更互斥」「folder_id 与 clear_folder 互斥」）
@@ -120,10 +122,10 @@ def _bare_failure_dicts() -> list[tuple[str, str]]:
 
 
 def test_converged_code_distribution() -> None:
-    """九类已收敛的 69 处（#467 前为 66、#652 后为 69），按最终码分组后的处数必须与裁定一致。
+    """九类已收敛的 70 处（#467 前为 66、#652 后为 69、#668 后为 70），按最终码分组后的处数必须与裁定一致。
 
     `AGENT_NOT_FAILED` **不计入九类分布**：它是 B5 专项（wake 对非 FAILED 成员），
-    不属于 §二 B4 点名的那九类场景；混进来会让"九类 69 处"这个口径说不清。
+    不属于 §二 B4 点名的那九类场景；混进来会让"九类 70 处"这个口径说不清。
     """
     counter = Counter(
         code for _, _, code in _failure_calls() if code != "AGENT_NOT_FAILED"
