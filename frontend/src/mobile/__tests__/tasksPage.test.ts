@@ -176,6 +176,24 @@ describe('mobile 任务页 · 列表', () => {
     expect(wrapper.find('.mx-tasks__more').exists()).toBe(false);
   });
 
+  it('滚动接近底部时自动加载更多（55 条：先 30，滚到底部附近自动变成 55）', async () => {
+    getTeamTasks.mockResolvedValue(
+      Array.from({ length: 55 }, (_, index) => makeTask({ id: index + 1, status: 'IN_PROGRESS', title: `任务-${index + 1}` })),
+    );
+    const { wrapper } = await mountPage();
+    expect(wrapper.findAll('.mx-task-row')).toHaveLength(30);
+
+    const body = wrapper.get('.mx-page__body');
+    const el = body.element as HTMLElement;
+    Object.defineProperty(el, 'scrollHeight', { value: 1000, configurable: true });
+    Object.defineProperty(el, 'clientHeight', { value: 600, configurable: true });
+    Object.defineProperty(el, 'scrollTop', { value: 320, configurable: true });
+    await body.trigger('scroll');
+
+    expect(wrapper.findAll('.mx-task-row')).toHaveLength(55);
+    expect(wrapper.find('.mx-tasks__more').exists()).toBe(false);
+  });
+
   it('空态：没有任务时给明确提示，不白屏', async () => {
     getTeamTasks.mockResolvedValue([]);
     const { wrapper, t } = await mountPage();

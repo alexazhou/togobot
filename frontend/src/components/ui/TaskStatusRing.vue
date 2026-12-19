@@ -215,7 +215,10 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
 <style scoped>
 .task-status-ring {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
+  vertical-align: middle;
   /* 直径由 `size` prop 内联下发（默认 20px）。不用 CSS 变量：手机端的样式变量守卫
      （#512 reused-pc-styles）只认 CSS 里声明的自定义属性，内联下发的变量会被判成
      「手机端没定义」。 */
@@ -225,6 +228,7 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
 }
 
 .task-status-ring svg {
+  display: block;
   width: 100%;
   height: 100%;
 }

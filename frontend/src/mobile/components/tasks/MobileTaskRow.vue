@@ -36,38 +36,41 @@ const timeLabel = computed(() => formatRoomListTime(props.task.updated_at ?? pro
 
 <template>
   <button type="button" class="mx-task-row" @click="emit('open')">
-    <span class="mx-task-row__main">
-      <span class="mx-task-row__title">{{ task.title }}</span>
+    <span class="mx-task-row__title">{{ task.title }}</span>
+    <span class="mx-task-row__footer">
       <span class="mx-task-row__meta">
         <span class="mx-task-row__id">#{{ task.id }}</span>
         <span class="mx-task-row__tag">{{ priorityLabel }}</span>
         <span class="mx-task-row__time">{{ timeLabel }}</span>
       </span>
+
+      <span class="mx-task-row__icons">
+        <img
+          v-if="avatarUrl"
+          class="mx-task-row__avatar"
+          :src="avatarUrl"
+          :alt="owner"
+          :title="owner"
+          loading="lazy"
+        >
+
+        <TaskStatusRing
+          :status="task.status"
+          :stage-total="task.stage_total"
+          :stage-done="task.stage_done"
+          :size="24"
+        />
+      </span>
     </span>
-
-    <img
-      v-if="avatarUrl"
-      class="mx-task-row__avatar"
-      :src="avatarUrl"
-      :alt="owner"
-      :title="owner"
-      loading="lazy"
-    >
-
-    <TaskStatusRing
-      :status="task.status"
-      :stage-total="task.stage_total"
-      :stage-done="task.stage_done"
-      :size="20"
-    />
   </button>
 </template>
 
 <style scoped>
 .mx-task-row {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
   width: 100%;
   padding: 12px 16px;
   border: 0;
@@ -83,18 +86,6 @@ const timeLabel = computed(() => formatRoomListTime(props.task.updated_at ?? pro
   background: var(--surface-panel-muted);
 }
 
-.mx-task-row__main {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-  /* #515：右侧再让 8px。行内 `gap: 10px` 之外，标题/时间与头像之间原来只有 10px，
-     两行标题时第二行会一直顶到头像左边（实测 titleRight 299 / avatar 309），
-     在 393 视口下读作「文字和图标挤在一起」；让出 8px 后稳定为 18px。 */
-  padding-right: 8px;
-}
-
 .mx-task-row__title {
   display: -webkit-box;
   overflow: hidden;
@@ -102,13 +93,22 @@ const timeLabel = computed(() => formatRoomListTime(props.task.updated_at ?? pro
   font-size: 0.94rem;
   font-weight: 600;
   line-height: 1.35;
-  /* 参考图允许两行标题：单行省略会把「手机端任务页：列表可读可用 + 任务详情」压到看不出主旨 */
+  /* 允许两行标题，占满整行宽度 */
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 
+.mx-task-row__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
 .mx-task-row__meta {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   gap: 6px;
   min-width: 0;
@@ -116,7 +116,14 @@ const timeLabel = computed(() => formatRoomListTime(props.task.updated_at ?? pro
   font-size: 0.72rem;
 }
 
-.mx-task-row__id,
+.mx-task-row__id {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .mx-task-row__tag {
   flex: 0 0 auto;
   padding: 1px 7px;
@@ -129,19 +136,28 @@ const timeLabel = computed(() => formatRoomListTime(props.task.updated_at ?? pro
 
 .mx-task-row__time {
   flex: 0 0 auto;
-  margin-left: auto;
   white-space: nowrap;
 }
 
-.mx-task-row__avatar {
+.mx-task-row__icons {
   flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
+  display: flex;
+  align-items: center;
+  height: 24px;
+  gap: 8px;
+  line-height: 0;
+}
+
+.mx-task-row__avatar {
+  display: block;
+  flex: 0 0 auto;
+  width: 21px;
+  height: 21px;
   box-sizing: border-box;
-  padding: 2px 1px 0;
+  padding: 0;
   border-radius: 50%;
   background: var(--surface-panel-muted);
   object-fit: contain;
-  object-position: center bottom;
+  object-position: center center;
 }
 </style>

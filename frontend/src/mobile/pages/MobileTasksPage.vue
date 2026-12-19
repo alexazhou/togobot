@@ -132,8 +132,23 @@ function resetPaging(): void {
   visibleCount.value = PAGE_STEP;
 }
 
+const SCROLL_LOAD_THRESHOLD = 120;
+
 function showMore(): void {
   visibleCount.value = nextVisibleCount(visibleCount.value, sortedTasks.value.length);
+}
+
+function handleScroll(): void {
+  if (remainingTasks.value <= 0) {
+    return;
+  }
+  const el = containerRef.value;
+  if (!el) {
+    return;
+  }
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - SCROLL_LOAD_THRESHOLD) {
+    showMore();
+  }
 }
 
 async function load(): Promise<void> {
@@ -314,7 +329,7 @@ function selectFilter(filter: TaskScopeFilter): void {
       </div>
     </header>
 
-    <div ref="containerRef" class="mx-page__body">
+    <div ref="containerRef" class="mx-page__body mx-tasks__body" @scroll="handleScroll">
       <MobilePullRefresh
         :distance="distance"
         :armed="armed"
@@ -429,20 +444,24 @@ function selectFilter(filter: TaskScopeFilter): void {
   font-variant-numeric: tabular-nums;
 }
 
-/* 分组由上面那排 chips 表达，下面只有一张平铺列表；外层 .mx-page__body 已有 12px 内边距，不再叠加左右 margin */
+/* 平铺列表页：去掉外层卡片边框与左右留白，只保留行间分割线 */
+.mx-tasks__body {
+  padding: 0;
+}
+
+.mx-tasks__body .mx-hint {
+  padding: 0 16px;
+}
+
 .mx-tasks__list {
   margin: 0;
 }
 
-/* iOS Inset Grouped 列表卡片 */
 .mx-tasks {
   margin: 0;
   padding: 0;
   list-style: none;
-  border-radius: 14px;
-  background: var(--surface-panel);
-  border: 1px solid var(--panel-border, var(--border-subtle));
-  overflow: hidden;
+  background: transparent;
 }
 
 .mx-tasks__more,
@@ -465,7 +484,7 @@ function selectFilter(filter: TaskScopeFilter): void {
 }
 
 .mx-tasks__truncated {
-  margin: 0 16px 16px;
+  margin: 12px 16px 16px;
   color: var(--text-tertiary);
   font-size: 0.74rem;
 }
