@@ -221,12 +221,13 @@ function handleResizeStart(event: PointerEvent): void {
         <template v-if="isControlRoom">
           <button
             type="button"
-            class="chat-members-button"
+            class="chat-members-button chat-settings-button"
             data-test="control-room-properties"
             :disabled="controlAgentId === null"
             @click="controlAgentId !== null && emit('clickAgent', controlAgentId)"
           >
-            {{ t('agent.properties') }}
+            <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+            <span>{{ t('agent.properties') }}</span>
           </button>
         </template>
         <template v-else>
@@ -395,9 +396,9 @@ function handleResizeStart(event: PointerEvent): void {
 }
 
 .chat-head-role-badge--main-bot {
-  color: #b45309;
-  background: color-mix(in srgb, #f59e0b 14%, var(--surface-panel) 86%);
-  border: 1px solid color-mix(in srgb, #f59e0b 36%, transparent);
+  color: var(--state-warning);
+  background: color-mix(in srgb, var(--state-warning) 14%, var(--surface-panel) 86%);
+  border: 1px solid color-mix(in srgb, var(--state-warning) 36%, transparent);
 }
 
 .chat-head-role-badge--leader {

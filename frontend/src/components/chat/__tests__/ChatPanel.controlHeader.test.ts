@@ -63,9 +63,10 @@ describe('ChatPanel 控制房间头部按钮', () => {
     });
 
     expect(wrapper.find('.chat-head-pill').exists()).toBe(false);
-    expect(wrapper.find('.chat-settings-button').exists()).toBe(false);
+    expect(wrapper.findAll('.chat-side-info button')).toHaveLength(1);
     const propBtn = wrapper.find('[data-test="control-room-properties"]');
     expect(propBtn.exists()).toBe(true);
+    expect(propBtn.find('i.fa-sliders').exists()).toBe(true);
     expect(propBtn.text()).toBe('属性');
 
     await propBtn.trigger('click');

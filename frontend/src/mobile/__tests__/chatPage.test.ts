@@ -801,3 +801,50 @@ describe('#630 不能发言的房间禁止输入（对齐 PC 观察模式）', (
     expect(wrapper.find('.mx-composer__notice').exists()).toBe(false);
   });
 });
+
+describe('控制房间头部对齐 PC 端', () => {
+  it('控制房间不显示「2 人」人数副标题，右上角改为「属性」按钮并打开 Agent 详情', async () => {
+    const { createRouter, createMemoryHistory } = await import('vue-router');
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/agent/:agentId', name: 'mobile-agent-card', component: { template: '<div />' } },
+        { path: '/:pathMatch(.*)*', component: { template: '<div />' } },
+      ],
+    });
+    const pushSpy = vi.spyOn(router, 'push');
+
+    seedTeamAgents(TEAM_ID, [{
+      id: 3,
+      name: 'pony',
+      i18n: { display_name: { 'zh-CN': '小马哥' } },
+      model: 'm',
+      status: 'idle',
+    } as never]);
+    seedTeamRooms(TEAM_ID, [room({
+      room_type: 'private',
+      tags: ['CONTROL'],
+      agents: [-1, 3],
+    })]);
+
+    const wrapper = mount(MobileChatPage, {
+      props: { roomId: ROOM_ID },
+      global: { plugins: [i18n, router], stubs },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('.mx-page__subtitle').exists()).toBe(false);
+    expect(wrapper.find('[aria-label="2 人"]').exists()).toBe(false);
+
+    const propBtn = wrapper.find('[data-test="control-room-properties"]');
+    expect(propBtn.exists()).toBe(true);
+    expect(propBtn.attributes('aria-label')).toBe('属性');
+
+    await propBtn.trigger('click');
+    await flushPromises();
+    expect(pushSpy).toHaveBeenCalledWith({
+      name: 'mobile-agent-card',
+      params: { agentId: '3' },
+    });
+  });
+});

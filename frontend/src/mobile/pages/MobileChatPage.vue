@@ -146,6 +146,10 @@ const headerAgent = computed(() => {
 });
 
 const memberCount = computed(() => room.value?.agents.length ?? 0);
+const isControlRoom = computed(() => room.value?.tags?.includes('CONTROL') ?? false);
+const controlAgentId = computed(() => (
+  isControlRoom.value ? (room.value?.agents.find((id) => id > 0) ?? null) : null
+));
 const membersDrawerOpen = ref(false);
 
 /**
@@ -399,13 +403,30 @@ watch(
 
       <div class="mx-page__title-block">
         <h1 class="mx-page__title mx-page__title--detail">{{ roomTitle || t('chat.noRoom') }}</h1>
-        <p v-if="room" class="mx-page__subtitle">
+        <p v-if="room && !isControlRoom" class="mx-page__subtitle">
           {{ t('room.membersCount', { count: memberCount }) }}
         </p>
       </div>
 
       <button
-        v-if="roomMembers.length"
+        v-if="isControlRoom"
+        type="button"
+        class="mx-chat__members-btn"
+        data-test="control-room-properties"
+        :aria-label="t('agent.properties')"
+        :title="t('agent.properties')"
+        :disabled="controlAgentId === null"
+        @click="controlAgentId !== null && openAgentCard(controlAgentId)"
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+          <circle cx="9" cy="7" r="2.1" fill="var(--mx-page-bg)" stroke="currentColor" stroke-width="1.7" />
+          <circle cx="15" cy="12" r="2.1" fill="var(--mx-page-bg)" stroke="currentColor" stroke-width="1.7" />
+          <circle cx="10" cy="17" r="2.1" fill="var(--mx-page-bg)" stroke="currentColor" stroke-width="1.7" />
+        </svg>
+      </button>
+      <button
+        v-else-if="roomMembers.length"
         type="button"
         class="mx-chat__members-btn"
         :aria-label="t('room.membersCount', { count: memberCount })"
