@@ -445,6 +445,7 @@ watch(
       :agent-id="workingAgent.id"
       :name="workingAgent.name"
       :avatar-url="workingAgent.avatarUrl"
+      :hide-name="room?.room_type === 'private'"
       @click="openAgentCard"
     />
 

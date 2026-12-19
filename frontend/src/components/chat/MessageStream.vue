@@ -498,6 +498,7 @@ onBeforeUnmount(() => {
       :avatar-url="getAgentAvatarUrl(workingAgent.name)"
       :dock-bottom="shouldDockWorkingIndicator"
       :above-queue="isWorkingAboveQueue"
+      :hide-name="Boolean(isPrivate)"
       @click="emit('clickWorkingAgent', $event)"
     />
 

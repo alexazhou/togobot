@@ -12,10 +12,12 @@ const props = withDefaults(defineProps<{
   variant?: 'stream' | 'bar';
   dockBottom?: boolean;
   aboveQueue?: boolean;
+  hideName?: boolean;
 }>(), {
   variant: 'stream',
   dockBottom: false,
   aboveQueue: false,
+  hideName: false,
 });
 
 const emit = defineEmits<{
@@ -59,6 +61,21 @@ const processingText = computed(() => {
     ? t('chat.processingWithActivity', { name: props.name, activity: label })
     : t('chat.processing', { name: props.name });
 });
+const displayText = computed(() => {
+  const { label, reasoning } = indicatorActivity.value;
+  if (props.hideName) {
+    if (reasoning) {
+      return label || thinkingMarker.value;
+    }
+    return label || t('chat.processing', { name: '' }).trim();
+  }
+  if (reasoning) {
+    return label
+      ? t('chat.processingWithActivity', { name: props.name, activity: label })
+      : props.name;
+  }
+  return processingText.value;
+});
 </script>
 
 <template>
@@ -77,10 +94,25 @@ const processingText = computed(() => {
       width="22"
       height="22"
     />
-    <span class="mx-working__text">{{ processingText }}</span>
-    <span class="mx-working__dots" aria-hidden="true">
-      <i></i><i></i><i></i>
-    </span>
+    <span class="mx-working__text">{{ displayText }}</span>
+    <svg
+      v-if="indicatorActivity.reasoning"
+      class="working-thinking-icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      data-testid="working-thinking-icon"
+    >
+      <path
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="M8.5 15.5h7.2a3.3 3.3 0 0 0 .4-6.58A4.6 4.6 0 0 0 7.3 8a3.6 3.6 0 0 0 1.2 7.5Z"
+      />
+      <circle cx="7.2" cy="18.2" r="1.15" fill="currentColor" />
+      <circle cx="4.8" cy="20.4" r="0.8" fill="currentColor" />
+    </svg>
     <span class="mx-working__chevron" aria-hidden="true">›</span>
   </button>
 
@@ -102,12 +134,25 @@ const processingText = computed(() => {
       :src="avatarUrl"
       :alt="`${name} avatar`"
     />
-    <span class="working-indicator-text">{{ processingText }}</span>
-    <span class="working-indicator-dots">
-      <span class="dot"></span>
-      <span class="dot"></span>
-      <span class="dot"></span>
-    </span>
+    <span class="working-indicator-text">{{ displayText }}</span>
+    <svg
+      v-if="indicatorActivity.reasoning"
+      class="working-thinking-icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      data-testid="working-thinking-icon"
+    >
+      <path
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        d="M8.5 15.5h7.2a3.3 3.3 0 0 0 .4-6.58A4.6 4.6 0 0 0 7.3 8a3.6 3.6 0 0 0 1.2 7.5Z"
+      />
+      <circle cx="7.2" cy="18.2" r="1.15" fill="currentColor" />
+      <circle cx="4.8" cy="20.4" r="0.8" fill="currentColor" />
+    </svg>
     <span class="working-indicator-icon" aria-hidden="true">›</span>
   </div>
 </template>
@@ -167,29 +212,36 @@ html.bp-compact .working-indicator {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  background: linear-gradient(
+    90deg,
+    var(--text-secondary) 0%,
+    var(--text-secondary) 30%,
+    var(--text-primary) 50%,
+    var(--text-secondary) 70%,
+    var(--text-secondary) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: working-text-shimmer 3.2s linear infinite;
 }
 
-.working-indicator-dots {
+.working-thinking-icon {
   flex: 0 0 auto;
-  display: inline-flex;
-  gap: 3px;
-  align-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-secondary);
+  animation: working-thinking-pulse 1.8s ease-in-out infinite;
 }
 
-.working-indicator-dots .dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--text-secondary);
-  animation: working-dot-pulse 1.4s infinite ease-in-out;
-}
-
-.working-indicator-dots .dot:nth-child(2) {
-  animation-delay: 0.2s;
-}
-
-.working-indicator-dots .dot:nth-child(3) {
-  animation-delay: 0.4s;
+@keyframes working-thinking-pulse {
+  0%, 100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 .working-indicator-icon {
@@ -255,51 +307,43 @@ html.bp-compact .working-indicator {
 }
 
 .mx-working__text {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.mx-working__dots {
-  flex: 0 0 auto;
-  display: inline-flex;
-  gap: 3px;
-}
-
-.mx-working__dots i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.3;
-  animation: mx-working-dot 1.1s ease-in-out infinite;
-}
-
-.mx-working__dots i:nth-child(2) {
-  animation-delay: 0.15s;
-}
-
-.mx-working__dots i:nth-child(3) {
-  animation-delay: 0.3s;
+  color: var(--text-primary);
+  font-weight: 500;
+  background: linear-gradient(
+    90deg,
+    var(--text-secondary) 0%,
+    var(--text-secondary) 30%,
+    var(--text-primary) 50%,
+    var(--text-secondary) 70%,
+    var(--text-secondary) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: working-text-shimmer 3.2s linear infinite;
 }
 
 .mx-working__chevron {
   flex: 0 0 auto;
+  margin-left: auto;
   color: var(--text-tertiary);
   font-size: 1rem;
   line-height: 1;
 }
 
-@keyframes working-dot-pulse {
-  0%, 80%, 100% { opacity: 0.3; transform: scale(0.8); }
-  40% { opacity: 1; transform: scale(1); }
-}
-
-@keyframes mx-working-dot {
-  0%, 80%, 100% { opacity: 0.25; }
-  40% { opacity: 1; }
+@keyframes working-text-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
 }
 
 @keyframes working-fade-in {
@@ -309,13 +353,15 @@ html.bp-compact .working-indicator {
 
 @media (prefers-reduced-motion: reduce) {
   .working-indicator,
-  .mx-working {
+  .mx-working,
+  .working-thinking-icon {
     animation: none;
   }
-  .working-indicator-dots .dot,
-  .mx-working__dots i {
+  .working-indicator-text,
+  .mx-working__text {
     animation: none;
-    opacity: 0.6;
+    background: none;
+    -webkit-text-fill-color: currentColor;
   }
 }
 </style>

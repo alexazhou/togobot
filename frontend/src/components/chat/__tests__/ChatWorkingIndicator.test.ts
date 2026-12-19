@@ -198,14 +198,15 @@ describe('#626「单行条内成立」的样式口径（静态断言，happy-dom
     expect(body).toContain('overflow: hidden');
     expect(body).toContain('text-overflow: ellipsis');
     expect(body).toContain('min-width: 0');
-    // 缩的只能是中间那段文字：头像 / 点 / 箭头固定不缩
+    // 缩的只能是中间那段文字：头像 / 思考气泡 / 箭头固定不缩
     expect(bodyOf('.working-indicator-avatar')).toContain('flex-shrink: 0');
-    expect(bodyOf('.working-indicator-dots')).toContain('flex: 0 0 auto');
+    expect(bodyOf('.working-thinking-icon')).toContain('flex: 0 0 auto');
     expect(bodyOf('.working-indicator-icon')).toContain('flex: 0 0 auto');
   });
 
-  it('两个变体的文案都走同一份 processingText（不许只改手机端漏掉 PC）', () => {
-    expect((source.match(/\{\{\s*processingText\s*\}\}/g) ?? []).length).toBe(2);
+  it('两个变体的文案都走同一份 displayText（不许只改手机端漏掉 PC）', () => {
+    expect((source.match(/\{\{\s*displayText\s*\}\}/g) ?? []).length).toBe(2);
+    expect((source.match(/data-testid="working-thinking-icon"/g) ?? []).length).toBe(2);
   });
 });
 
@@ -223,43 +224,46 @@ describe('#628 推理态：保留上一条说明 + 思考标记（手机 bar / P
     metadata: { tool_name: 'execute_bash', tool_arguments: { description } },
   });
 
-  it('bar：最新是 llm_infer ⇒「小马哥 · 追加值守记录 · 思考中...」（aria-label / title 同步）', () => {
+  it('bar：最新是 llm_infer ⇒ 显示「小马哥 · 追加值守记录」+ 思考气泡图标（aria-label / title 同步保留思考中）', () => {
     pushActivity(received(1));
     pushActivity(bash(2, '追加值守记录'));
     pushActivity(infer(3));
     const wrapper = mountIndicator({ variant: 'bar' });
-    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录 · 思考中...');
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录');
+    expect(wrapper.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
     expect(wrapper.find('.mx-working').attributes('aria-label')).toBe('小马哥 · 追加值守记录 · 思考中...');
     expect(wrapper.find('.mx-working').attributes('title')).toBe('小马哥 · 追加值守记录 · 思考中...');
   });
 
-  it('bar：最新是 reasoning 同样保留上一条说明 + 标记；连续多条推理期间文案稳定', async () => {
+  it('bar：最新是 reasoning 同样保留上一条说明 + 思考气泡；连续多条推理期间稳定', async () => {
     pushActivity(received(1));
     pushActivity(bash(2, '追加值守记录'));
     pushActivity(reasoning(3));
     const wrapper = mountIndicator({ variant: 'bar' });
-    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录 · 思考中...');
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录');
+    expect(wrapper.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
 
     pushActivity(reasoning(4));
     pushActivity(infer(5));
     await flushPromises();
-    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录 · 思考中...');
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录');
+    expect(wrapper.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
   });
 
-  it('bar：新非推理活动到来 ⇒ 换成新说明、思考标记消失', async () => {
+  it('bar：新非推理活动到来 ⇒ 换成新说明、思考气泡消失', async () => {
     pushActivity(received(1));
     pushActivity(bash(2, '追加值守记录'));
     pushActivity(reasoning(3));
     const wrapper = mountIndicator({ variant: 'bar' });
-    expect(wrapper.find('.mx-working__text').text()).toContain('思考中...');
+    expect(wrapper.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
 
     pushActivity(bash(4, '跑一遍前端门禁'));
     await flushPromises();
     expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 跑一遍前端门禁');
-    expect(wrapper.find('.mx-working__text').text()).not.toContain('思考中...');
+    expect(wrapper.find('[data-testid="working-thinking-icon"]').exists()).toBe(false);
   });
 
-  it('bar：新一轮一上来就是推理 ⇒ 兜底「小马哥 · 思考中...」（#631 起不再带「处理中」），不残留上一轮说明', async () => {
+  it('bar：新一轮一上来就是推理 ⇒ 显示「小马哥」+ 思考气泡（不带「处理中」），不残留上一轮说明', async () => {
     pushActivity(received(1));
     pushActivity(bash(2, '上一轮的说明'));
     pushActivity(act({ id: 3, detail: 'finish_action', metadata: { tool_name: 'finish_action' } }));
@@ -270,24 +274,27 @@ describe('#628 推理态：保留上一条说明 + 思考标记（手机 bar / P
     pushActivity(infer(5));
     await flushPromises();
     const text = wrapper.find('.mx-working__text').text();
-    expect(text).toBe('小马哥 · 思考中...');
+    expect(text).toBe('小马哥');
+    expect(wrapper.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
     expect(text).not.toContain('处理中');
     expect(text).not.toContain('上一轮的说明');
   });
 
-  it('stream（PC）：推理态文案与手机端一致', () => {
+  it('stream（PC）：推理态展示与手机端一致', () => {
     pushActivity(received(1));
     pushActivity(bash(2, '追加值守记录'));
     pushActivity(reasoning(3));
     const wrapper = mountIndicator({ variant: 'stream' });
-    expect(wrapper.find('.working-indicator-text').text()).toBe('小马哥 · 追加值守记录 · 思考中...');
+    expect(wrapper.find('.working-indicator-text').text()).toBe('小马哥 · 追加值守记录');
+    expect(wrapper.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
     expect(wrapper.find('.working-indicator').attributes('title')).toBe('小马哥 · 追加值守记录 · 思考中...');
   });
 
-  it('无活动 / 无回合边界时推理：兜底文案是「{name} · 思考中...」', () => {
+  it('无活动 / 无回合边界时推理：显示「{name}」+ 思考气泡', () => {
     pushActivity(infer(1));
     const wrapper = mountIndicator({ variant: 'bar' });
-    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 思考中...');
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥');
+    expect(wrapper.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
   });
 });
 
@@ -321,31 +328,34 @@ describe('#631 带「思考中」标记 ⇒ 文案不再出现「处理中」', 
     });
   }
 
-  it('截图那条（手机 bar）：无上一条说明 + 推理 ⇒「小马哥 · 思考中...」，不含「处理中」；aria/title 同步', () => {
+  it('截图那条（手机 bar）：无上一条说明 + 推理 ⇒「小马哥」+ 思考气泡，不含「处理中」；aria/title 同步', () => {
     pushActivity(received(1));
     pushActivity(infer(2));
     const wrapper = mountIndicator({ variant: 'bar' });
     const text = wrapper.find('.mx-working__text').text();
-    expect(text).toBe('小马哥 · 思考中...');
+    expect(text).toBe('小马哥');
+    expect(wrapper.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
     expect(text).not.toContain('处理中');
     expect(wrapper.find('.mx-working').attributes('aria-label')).toBe('小马哥 · 思考中...');
     expect(wrapper.find('.mx-working').attributes('title')).toBe('小马哥 · 思考中...');
   });
 
-  it('PC stream 同一组件同一文案（两端一致）', () => {
+  it('PC stream 同一组件同一展示（两端一致）', () => {
     pushActivity(received(1));
     pushActivity(reasoning(2));
     const wrapper = mountIndicator({ variant: 'stream' });
-    expect(wrapper.find('.working-indicator-text').text()).toBe('小马哥 · 思考中...');
+    expect(wrapper.find('.working-indicator-text').text()).toBe('小马哥');
+    expect(wrapper.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
     expect(wrapper.find('.working-indicator').attributes('title')).toBe('小马哥 · 思考中...');
   });
 
-  it('有上一条说明的推理态保持 #628 现状：「小马哥 · 追加值守记录 · 思考中...」', () => {
+  it('有上一条说明的推理态：「小马哥 · 追加值守记录」+ 思考气泡', () => {
     pushActivity(received(1));
     pushActivity(bash(2, '追加值守记录'));
     pushActivity(infer(3));
     const wrapper = mountIndicator({ variant: 'bar' });
-    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录 · 思考中...');
+    expect(wrapper.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录');
+    expect(wrapper.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
   });
 
   it('非推理的两种形态原样不动：「小马哥 处理中」/「小马哥 · 追加值守记录」', () => {
@@ -377,7 +387,7 @@ describe('#631 带「思考中」标记 ⇒ 文案不再出现「处理中」', 
       pushActivity(step);
       await flushPromises();
       const current = text();
-      const thinking = current.includes('思考中');
+      const thinking = wrapper.find('[data-testid="working-thinking-icon"]').exists();
       const processing = current.includes('处理中');
       if (thinking) sawThinking += 1;
       if (processing) sawProcessing += 1;
@@ -388,20 +398,53 @@ describe('#631 带「思考中」标记 ⇒ 文案不再出现「处理中」', 
     expect(sawProcessing).toBeGreaterThan(0);
   });
 
-  it('英文 locale 一致：`小马哥 · Thinking...` / `小马哥 · 追加值守记录 · Thinking...` / `小马哥 processing`', async () => {
+  it('英文 locale 一致：`小马哥` + 思考气泡 / `小马哥 processing`', async () => {
     pushActivity(received(1));
     pushActivity(infer(2));
     const thinking = mountWithLocale('en', { variant: 'bar' });
-    expect(thinking.find('.mx-working__text').text()).toBe('小马哥 · Thinking...');
+    expect(thinking.find('.mx-working__text').text()).toBe('小马哥');
+    expect(thinking.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
+    expect(thinking.find('.mx-working').attributes('aria-label')).toBe('小马哥 · Thinking...');
     expect(thinking.find('.mx-working__text').text()).not.toContain('processing');
 
     pushActivity(bash(3, '追加值守记录'));
     pushActivity(infer(4));
     await flushPromises();
-    expect(thinking.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录 · Thinking...');
+    expect(thinking.find('.mx-working__text').text()).toBe('小马哥 · 追加值守记录');
+    expect(thinking.find('.mx-working').attributes('aria-label')).toBe('小马哥 · 追加值守记录 · Thinking...');
 
     clearRuntimeStore();
     const fallback = mountWithLocale('en', { variant: 'bar' });
     expect(fallback.find('.mx-working__text').text()).toBe('小马哥 processing');
+  });
+
+  it('单聊房间（hideName=true）：去掉名字，仅显示活动说明或状态', async () => {
+    const receivedAct = act({ id: 1, activity_type: 'message_received', detail: '', metadata: {} });
+    const inferAct = act({ id: 2, activity_type: 'llm_infer', detail: '', metadata: {} });
+    const bashAct = act({
+      id: 3,
+      activity_type: 'tool_call',
+      detail: 'execute_bash',
+      metadata: { tool_name: 'execute_bash', tool_arguments: { description: '查看构建脚本' } },
+    });
+
+    const bare = mountIndicator({ variant: 'stream', hideName: true });
+    expect(bare.find('.working-indicator-text').text()).toBe('处理中');
+
+    pushActivity(receivedAct);
+    pushActivity(inferAct);
+    await flushPromises();
+    expect(bare.find('.working-indicator-text').text()).toBe('思考中...');
+    expect(bare.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
+
+    pushActivity(bashAct);
+    await flushPromises();
+    expect(bare.find('.working-indicator-text').text()).toBe('查看构建脚本');
+    expect(bare.find('[data-testid="working-thinking-icon"]').exists()).toBe(false);
+
+    pushActivity(act({ id: 4, activity_type: 'llm_infer', detail: '', metadata: {} }));
+    await flushPromises();
+    expect(bare.find('.working-indicator-text').text()).toBe('查看构建脚本');
+    expect(bare.find('[data-testid="working-thinking-icon"]').exists()).toBe(true);
   });
 });
