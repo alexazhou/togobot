@@ -40,7 +40,7 @@ const timeLabel = computed(() => formatRoomListTime(props.task.updated_at ?? pro
     <span class="mx-task-row__footer">
       <span class="mx-task-row__meta">
         <span class="mx-task-row__id">#{{ task.id }}</span>
-        <span class="mx-task-row__tag">{{ priorityLabel }}</span>
+        <span class="mx-task-row__tag" :data-priority="task.priority">{{ priorityLabel }}</span>
         <span class="mx-task-row__time">{{ timeLabel }}</span>
       </span>
 
@@ -124,14 +124,51 @@ const timeLabel = computed(() => formatRoomListTime(props.task.updated_at ?? pro
   white-space: nowrap;
 }
 
+/*
+ * 优先级 tag 的配色（#671）。
+ *
+ * 之前是 `background: var(--surface-chip)` + `color: var(--text-secondary)`：深色主题下
+ * `--surface-chip = --border-strong = #315a7e`（蓝底）+ `#8095ac` 亮字，对比只有 2.35:1，
+ * 且三档优先级长得一模一样。
+ *
+ * 现在照 PC 看板 `.task-kanban-card__priority` 的**同一套语义**取值：HIGH = danger 红、
+ * NORMAL = success 绿、LOW = 中性灰；底色一律是「语义色 10% 叠在 --surface-pill 上」。
+ * 语义色用 tokens.css 的原名（`--state-danger` / `--state-success`），不依赖别名层
+ * （PC 的 `--danger` 就是 `var(--state-danger)`，见 theme/legacy-aliases.css）。
+ * 未知值（类型只有三档，防御性）落回中性灰，不会再回到蓝底。
+ */
 .mx-task-row__tag {
   flex: 0 0 auto;
   padding: 1px 7px;
   border-radius: 7px;
-  background: var(--surface-chip);
+  background: color-mix(in srgb, var(--text-secondary) 7%, var(--surface-pill) 93%);
   color: var(--text-secondary);
   font-size: 0.66rem;
   white-space: nowrap;
+}
+
+.mx-task-row__tag[data-priority='HIGH'] {
+  background: color-mix(in srgb, var(--state-danger) 10%, var(--surface-pill) 90%);
+  color: var(--state-danger);
+}
+
+.mx-task-row__tag[data-priority='NORMAL'] {
+  background: color-mix(in srgb, var(--state-success) 10%, var(--surface-pill) 90%);
+  color: var(--state-success);
+}
+
+/*
+ * 浅色主题：上面的 10% 混色底本身是浅的，danger / success 原色在上面只有 3.24 / 2.81:1
+ * （PC 看板浅色同值）。手机端 tag 是 0.66rem 小字，低于 WCAG AA 的 4.5:1 ⇒ 把文字
+ * 往 `--text-primary` 压一档（60% 语义色 + 40% text-primary），实测 5.40 / 4.68:1，
+ * 色相仍是红 / 绿。深色主题不动（本来就 4.75 / 6.37:1）。
+ */
+:root[data-theme='light'] .mx-task-row__tag[data-priority='HIGH'] {
+  color: color-mix(in srgb, var(--state-danger) 60%, var(--text-primary) 40%);
+}
+
+:root[data-theme='light'] .mx-task-row__tag[data-priority='NORMAL'] {
+  color: color-mix(in srgb, var(--state-success) 60%, var(--text-primary) 40%);
 }
 
 .mx-task-row__time {
