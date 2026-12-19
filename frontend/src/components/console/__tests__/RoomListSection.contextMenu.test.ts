@@ -135,4 +135,55 @@ describe('RoomListSection right-click context menu', () => {
     await w.vm.$nextTick();
     expect(w.find('[data-testid="room-context-menu"]').exists()).toBe(false);
   });
+
+  it('requires confirmation before emitting deleteRoom on normal group rooms', async () => {
+    const w = mountSection([makeRoom({ room_id: 30, room_name: 'Temp Group', room_type: 'group' })]);
+
+    await w.find('.room-card').trigger('contextmenu', { clientX: 10, clientY: 10 });
+    const deleteItem = w.find('[data-testid="room-context-delete"]');
+    expect((deleteItem.element as HTMLButtonElement).disabled).toBe(false);
+
+    await deleteItem.trigger('click');
+    expect(w.emitted('deleteRoom')).toBeUndefined();
+    expect(w.find('.confirm-dialog').exists()).toBe(true);
+    expect(w.find('.confirm-message').text()).toContain('Temp Group');
+
+    await w.find('.confirm-actions .ghost-button').trigger('click');
+    expect(w.emitted('deleteRoom')).toBeUndefined();
+    expect(w.find('.confirm-dialog').exists()).toBe(false);
+
+    await w.find('.room-card').trigger('contextmenu', { clientX: 10, clientY: 10 });
+    await w.find('[data-testid="room-context-delete"]').trigger('click');
+    await w.find('.confirm-actions .secondary-button').trigger('click');
+    expect(w.emitted('deleteRoom')).toEqual([[30]]);
+    expect(w.find('.confirm-dialog').exists()).toBe(false);
+  });
+
+  it('disables deleteRoom only on control and department rooms; allows agent-to-agent rooms', async () => {
+    const w = mountSection([
+      makeRoom({ room_id: 31, room_type: 'private', agents: [-1, 1] }),
+      makeRoom({ room_id: 32, room_type: 'group', tags: ['DEPT'], agents: [-1, 1, 2] }),
+      makeRoom({ room_id: 33, room_type: 'private', agents: [1, 2] }),
+    ]);
+
+    const cards = w.findAll('.room-card');
+    await cards[0].trigger('contextmenu', { clientX: 10, clientY: 10 });
+    const privateDelete = w.find('[data-testid="room-context-delete"]');
+    expect((privateDelete.element as HTMLButtonElement).disabled).toBe(true);
+    expect(privateDelete.attributes('title')).toBeUndefined();
+    await w.find('.room-context-menu__tooltip-wrap').trigger('mouseenter');
+    expect(w.find('.hover-tooltip').text()).toBe('单聊房间不能删除');
+
+    await cards[1].trigger('contextmenu', { clientX: 10, clientY: 10 });
+    const deptDelete = w.find('[data-testid="room-context-delete"]');
+    expect((deptDelete.element as HTMLButtonElement).disabled).toBe(true);
+    expect(deptDelete.attributes('title')).toBeUndefined();
+    await w.find('.room-context-menu__tooltip-wrap').trigger('mouseenter');
+    expect(w.find('.hover-tooltip').text()).toBe('部门房间不能删除');
+    expect(w.find('.confirm-dialog').exists()).toBe(false);
+
+    await cards[2].trigger('contextmenu', { clientX: 10, clientY: 10 });
+    const agentChatDelete = w.find('[data-testid="room-context-delete"]');
+    expect((agentChatDelete.element as HTMLButtonElement).disabled).toBe(false);
+  });
 });

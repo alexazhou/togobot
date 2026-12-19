@@ -5,10 +5,13 @@ import pinIconSvg from '../../assets/icons/pin.svg?raw';
 import pinSlashSvg from '../../assets/icons/pin-slash.svg?raw';
 import { getAgentAvatarUrl } from '../../avatar';
 import { useResizeObserver } from '../../composables/useResizeObserver';
+import { isHumanParticipatingRoom } from '../../composables/useRoomListFilter';
 import { isPinnedRoom, placeholderAgentIdOf } from '../../realtime/roomOrdering';
 import type { AgentInfo, RoomState } from '../../types';
 import { displayName, formatRoomListTime } from '../../utils';
 import { cleanRoomPreview, roomDisplayName } from '../../utils/roomDisplay';
+import ConfirmDialog from '../ui/ConfirmDialog.vue';
+import HoverTooltip from '../ui/HoverTooltip.vue';
 import RoomAvatarCollage from '../ui/RoomAvatarCollage.vue';
 
 const props = defineProps<{
@@ -44,6 +47,7 @@ const emit = defineEmits<{
    * 与置顶一样，接口调用与本地回写由容器组件负责 —— 本组件不碰接口。
    */
   setRoomHidden: [roomId: number, hidden: boolean];
+  deleteRoom: [roomId: number];
 }>();
 
 const { t } = useI18n();
@@ -414,6 +418,46 @@ function runContextHideToggle(): void {
   if (room) {
     handleToggleHidden(room);
   }
+}
+
+const pendingDeleteRoom = ref<RoomState | null>(null);
+
+function isControlRoom(room: RoomState): boolean {
+  return room.room_type === 'private' && isHumanParticipatingRoom(room);
+}
+
+function canDeleteRoom(room: RoomState): boolean {
+  return !isPlaceholder(room) && !isDeptRoom(room) && !isControlRoom(room);
+}
+
+function deleteDisabledReason(room: RoomState): string {
+  if (isDeptRoom(room)) {
+    return t('room.deleteDisabledDept');
+  }
+  if (isControlRoom(room)) {
+    return t('room.deleteDisabledPrivate');
+  }
+  return '';
+}
+
+function runContextDeleteRoom(): void {
+  const room = contextMenuRoom.value;
+  closeContextMenu();
+  if (room && canDeleteRoom(room)) {
+    pendingDeleteRoom.value = room;
+  }
+}
+
+function confirmDeleteRoom(): void {
+  const room = pendingDeleteRoom.value;
+  pendingDeleteRoom.value = null;
+  if (room) {
+    emit('deleteRoom', room.room_id);
+  }
+}
+
+function closeDeleteConfirm(): void {
+  pendingDeleteRoom.value = null;
 }
 </script>
 
@@ -830,8 +874,61 @@ function runContextHideToggle(): void {
           </svg>
           <span>{{ hideActionLabel(contextMenuRoom) }}</span>
         </button>
+
+        <HoverTooltip
+          v-if="!canDeleteRoom(contextMenuRoom)"
+          class="room-context-menu__tooltip-wrap"
+          :text="deleteDisabledReason(contextMenuRoom)"
+          position="bottom"
+        >
+          <button
+            type="button"
+            class="room-context-menu__item room-context-menu__item--danger"
+            role="menuitem"
+            disabled
+            :aria-description="deleteDisabledReason(contextMenuRoom)"
+            data-testid="room-context-delete"
+            @mouseenter="pinSubmenuOpen = false"
+          >
+            <svg class="room-context-menu__icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M9 3h6l1 2h4v2H4V5h4l1-2Zm1 6h2v9h-2V9Zm4 0h2v9h-2V9ZM6 9h12l-1 11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 9Z"
+              />
+            </svg>
+            <span>{{ t('room.deleteRoom') }}</span>
+          </button>
+        </HoverTooltip>
+
+        <button
+          v-else
+          type="button"
+          class="room-context-menu__item room-context-menu__item--danger"
+          role="menuitem"
+          data-testid="room-context-delete"
+          @mouseenter="pinSubmenuOpen = false"
+          @click="runContextDeleteRoom"
+        >
+          <svg class="room-context-menu__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M9 3h6l1 2h4v2H4V5h4l1-2Zm1 6h2v9h-2V9Zm4 0h2v9h-2V9ZM6 9h12l-1 11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 9Z"
+            />
+          </svg>
+          <span>{{ t('room.deleteRoom') }}</span>
+        </button>
       </div>
     </Teleport>
+
+    <ConfirmDialog
+      :open="pendingDeleteRoom !== null"
+      :title="t('room.deleteRoomTitle')"
+      :message="pendingDeleteRoom ? t('room.deleteRoomConfirm', { name: roomDisplayName(pendingDeleteRoom) }) : ''"
+      :confirm-label="t('room.deleteRoom')"
+      danger
+      @close="closeDeleteConfirm"
+      @confirm="confirmDeleteRoom"
+    />
   </section>
 </template>
 
@@ -1625,6 +1722,24 @@ function runContextHideToggle(): void {
   align-items: center;
   justify-content: center;
   color: var(--text-secondary);
+}
+
+.room-context-menu__item--danger:not(:disabled) {
+  color: var(--state-danger);
+}
+
+.room-context-menu__item--danger:not(:disabled) .room-context-menu__icon {
+  color: var(--state-danger);
+}
+
+.room-context-menu__item--danger:hover:not(:disabled),
+.room-context-menu__item--danger:focus-visible:not(:disabled) {
+  background: color-mix(in srgb, var(--state-danger) 14%, transparent);
+}
+
+.room-context-menu__tooltip-wrap {
+  width: 100%;
+  display: flex;
 }
 
 .room-context-menu__divider {

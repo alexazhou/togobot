@@ -36,6 +36,15 @@ export async function updateTeamRoom(teamId: number, roomId: number, payload: {
   });
 }
 
+export async function deleteTeamRoom(
+  teamId: number,
+  roomId: number,
+): Promise<{ status: string; room_name: string }> {
+  return requestJson(`/teams/${teamId}/rooms/${roomId}/delete.json`, {
+    method: 'POST',
+  });
+}
+
 export type RoomPinResult = {
   status: 'pinned' | 'unpinned';
   room_id: number;

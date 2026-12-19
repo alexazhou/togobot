@@ -1,5 +1,5 @@
 import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue';
-import { moveTeamRoomPin, setTeamRoomHidden, setTeamRoomPinned } from '../api/rooms';
+import { deleteTeamRoom, moveTeamRoomPin, setTeamRoomHidden, setTeamRoomPinned } from '../api/rooms';
 import { showGlobalSuccessToast } from '../appUiState';
 import { t } from '../i18n';
 import { appendMemberPlaceholderRooms, isOnboardAgent } from '../realtime/memberPlaceholderRooms';
@@ -147,4 +147,30 @@ export function useRoomPinActions(
     handleTogglePin,
     handleMovePin,
   };
+}
+
+export function useRoomDeleteActions(
+  teamId: MaybeRefOrGetter<number | null>,
+  rooms: MaybeRefOrGetter<RoomState[]>,
+) {
+  async function handleDeleteRoom(roomId: number): Promise<boolean> {
+    const currentTeamId = toValue(teamId);
+    if (currentTeamId === null) {
+      return false;
+    }
+    try {
+      await deleteTeamRoom(currentTeamId, roomId);
+      seedTeamRooms(
+        currentTeamId,
+        toValue(rooms).filter((room) => room.room_id !== roomId),
+      );
+      showGlobalSuccessToast(t('room.deleteSuccess'));
+      return true;
+    } catch {
+      // requestJson 统一弹出全局错误提示
+      return false;
+    }
+  }
+
+  return { handleDeleteRoom };
 }

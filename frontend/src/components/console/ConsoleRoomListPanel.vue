@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getAgentControlRoom } from '../../api/agents';
-import { filterAndSortRooms, useRoomHideActions, useRoomPinActions } from '../../composables/useRoomListFilter';
+import { filterAndSortRooms, useRoomDeleteActions, useRoomHideActions, useRoomPinActions } from '../../composables/useRoomListFilter';
 import { loadTeamRooms } from '../../realtime/runtimeActions';
 import { useTeamAgentsWithDepartmentPath, useTeamRooms } from '../../realtime/selectors';
 import RoomListSection from './RoomListSection.vue';
@@ -35,6 +35,7 @@ const sortedRooms = computed(() =>
 
 const { handleTogglePin, handleMovePin } = useRoomPinActions(() => props.teamId, rooms);
 const { handleSetHidden } = useRoomHideActions(() => props.teamId, rooms);
+const { handleDeleteRoom } = useRoomDeleteActions(() => props.teamId, rooms);
 
 /**
  * #634：点选房间。若这间房是「不显示」状态（只可能在搜索态里被点到），**先解除隐藏再选中** ——
@@ -99,6 +100,7 @@ const emptyText = computed(() => (
       @toggle-pin="handleTogglePin"
       @move-pin="handleMovePin"
       @set-room-hidden="handleSetHidden"
+      @delete-room="handleDeleteRoom"
     />
   </div>
 </template>

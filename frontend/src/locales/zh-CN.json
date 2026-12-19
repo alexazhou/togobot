@@ -243,7 +243,9 @@
       "list_containers": "查看容器",
       "exit_to_host": "退出容器",
       "get_time": "获取时间",
+      "get_agent_info": "获取 Agent 信息",
       "get_room_info": "查询房间",
+      "create_room": "创建房间",
       "get_task_detail": "查询任务信息",
       "get_task_event": "查询任务事件"
     },
@@ -461,7 +463,13 @@
     "hideChat": "不显示该聊天",
     "hideSuccess": "隐藏成功，可以通过搜索找到房间",
     "showChat": "重新显示",
-    "hiddenChat": "已隐藏"
+    "hiddenChat": "已隐藏",
+    "deleteRoom": "删除房间",
+    "deleteRoomTitle": "删除房间",
+    "deleteRoomConfirm": "确定要删除房间「{name}」吗？删除后将无法恢复。",
+    "deleteSuccess": "房间已删除",
+    "deleteDisabledPrivate": "单聊房间不能删除",
+    "deleteDisabledDept": "部门房间不能删除"
   },
   "message": {
     "noMessage": "暂无消息"

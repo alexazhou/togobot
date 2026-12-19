@@ -243,7 +243,9 @@
       "list_containers": "List Containers",
       "exit_to_host": "Exit to Host",
       "get_time": "Get Time",
+      "get_agent_info": "Get Agent Info",
       "get_room_info": "Get Room Info",
+      "create_room": "Create Room",
       "get_task_detail": "Get Task Info",
       "get_task_event": "Get Task Event"
     },
@@ -461,7 +463,13 @@
     "hideChat": "Hide this chat",
     "hideSuccess": "Chat hidden. You can find it via search.",
     "showChat": "Show again",
-    "hiddenChat": "Hidden"
+    "hiddenChat": "Hidden",
+    "deleteRoom": "Delete room",
+    "deleteRoomTitle": "Delete Room",
+    "deleteRoomConfirm": "Delete room \"{name}\"? This action cannot be undone.",
+    "deleteSuccess": "Room deleted",
+    "deleteDisabledPrivate": "Private rooms cannot be deleted",
+    "deleteDisabledDept": "Department rooms cannot be deleted"
   },
   "message": {
     "noMessage": "No messages"
