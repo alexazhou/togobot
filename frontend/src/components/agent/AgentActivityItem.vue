@@ -532,7 +532,8 @@ const toolArgsParts = computed(() =>
   color: var(--text-danger-muted);
 }
 
-.agent-activity-item[data-status='failed'] .agent-activity-item__summary {
+.agent-activity-item[data-status='failed'] .agent-activity-item__summary,
+.agent-activity-item[data-status='failed'] :deep(.agent-activity-item__tool-result) {
   color: var(--danger);
 }
 

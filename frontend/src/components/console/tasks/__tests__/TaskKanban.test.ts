@@ -339,7 +339,7 @@ describe('TaskKanbanToolbar（#558 T7 工具栏）', () => {
 describe('#624 卡片状态环（取代文字标签）', () => {
   const CIRC = 2 * Math.PI * 9.6;
   const ringCircles = (wrapper: ReturnType<typeof mountCard>) => (
-    wrapper.findAll('[data-testid="card-status-ring"] svg circle')
+    wrapper.findAll('[data-testid="card-status-ring"] svg > circle')
   );
   const dashNumbers = (dash: string | undefined) => (dash ?? '').split(' ').map(Number);
 
@@ -367,14 +367,15 @@ describe('#624 卡片状态环（取代文字标签）', () => {
     }
   });
 
-  it('进行中：弧长 = 已完成阶段 / 总阶段（卡片也吃 stage_total / stage_done）', () => {
+  it('进行中：分段进度环（总段数=步骤数，已完成绿色，进行中蓝色）', () => {
     const half = mountCard(createTask({ id: 2, status: 'IN_PROGRESS', stage_total: 4, stage_done: 2 }));
     const circles = ringCircles(half);
-    expect(circles).toHaveLength(2);
-    expect(dashNumbers(circles[1].attributes('stroke-dasharray'))[0] / CIRC).toBeCloseTo(0.5, 2);
+    expect(circles).toHaveLength(3);
+    expect(circles[1].attributes('stroke')).toBe('#86efac');
+    expect(circles[2].attributes('stroke')).toBe('#16a34a');
 
     const zero = mountCard(createTask({ id: 3, status: 'IN_PROGRESS', stage_total: 4, stage_done: 0 }));
-    expect(ringCircles(zero)).toHaveLength(1);
+    expect(ringCircles(zero)).toHaveLength(2);
   });
 
   it('待开始：段数 = 节点数；拿不到节点数则回退旧虚线圆（不画空环）', () => {
@@ -387,14 +388,17 @@ describe('#624 卡片状态环（取代文字标签）', () => {
     expect(ringCircles(legacy)[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
   });
 
-  it('#643 待验收 / 验收中：卡片同样按段数画（与手机端同源），已完成段按 stage_done 区分', () => {
+  it('#643 待验收 / 验收中：卡片各段无缝连接，已完成段深绿、进行中段浅绿', () => {
     for (const status of ['WAIT_REVIEW', 'REVIEWING'] as const) {
       const card = mountCard(createTask({ id: 6, status, stage_total: 3, stage_done: 2 }));
       const circles = ringCircles(card);
-      expect(circles, status).toHaveLength(2);
+      expect(circles, status).toHaveLength(3);
       const [seg, gap] = dashNumbers(circles[0].attributes('stroke-dasharray'));
-      expect(Math.round(CIRC / (seg + gap)), status).toBe(3);
-      expect(dashNumbers(circles[1].attributes('stroke-dasharray')), status).toHaveLength(4);
+      expect(gap, status).toBe(0);
+      expect(seg, status).toBeCloseTo(CIRC, 2);
+      expect(circles[1].attributes('stroke'), status).toBe('#86efac');
+      expect(circles[2].attributes('stroke'), status).toBe('#16a34a');
+      expect(dashNumbers(circles[2].attributes('stroke-dasharray'))[0], status).toBeCloseTo(CIRC * (2 / 3), 2);
     }
 
     const legacy = mountCard(createTask({ id: 7, status: 'WAIT_REVIEW' }));

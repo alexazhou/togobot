@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils';
 import i18n from '../../../i18n';
 import type { AgentTaskStatus } from '../../../types';
 import TaskStatusRing from '../TaskStatusRing.vue';
+import { SEGMENT_GAP } from '../taskStatusRing';
 
 /**
  * #624：独立组件 `TaskStatusRing`（从 `MobileTaskRow.vue` 抽出来的手机端同款圆环）。
@@ -22,7 +23,7 @@ function mountRing(props: Record<string, unknown> = {}) {
   });
 }
 
-const circles = (wrapper: ReturnType<typeof mountRing>) => wrapper.findAll('svg circle');
+const circles = (wrapper: ReturnType<typeof mountRing>) => wrapper.findAll('svg > circle');
 const dashNumbers = (dash: string | undefined) => (dash ?? '').split(' ').map(Number);
 
 describe('#624 TaskStatusRing · 8 个状态', () => {
@@ -67,40 +68,46 @@ describe('#624 TaskStatusRing · 8 个状态', () => {
     expect(circles(todo)[0].attributes('stroke-dasharray')).toBeTruthy();
     // paused：空心圆 + 暂停条
     expect(mountRing({ status: 'ON_HOLD' }).findAll('svg path')).toHaveLength(1);
-    // running：底环 + 进度弧（2 circle）
-    expect(circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 2 }) )).toHaveLength(2);
-    // review（#643）：也是分段圆环 —— 淡色底环 + 已完成段实色，两个 circle 都带 dasharray
+    // running：分段底环 + 进行中蓝段 + 已完成绿段（3 circle）
+    expect(circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 2 }) )).toHaveLength(3);
+    // review：分段底环 + 进行中蓝段 + 已完成绿段（3 circle）
     const review = mountRing({ status: 'REVIEWING', stageTotal: 4, stageDone: 1 });
-    expect(circles(review)).toHaveLength(2);
-    expect(circles(review).map((c) => c.attributes('stroke-dasharray')).filter(Boolean)).toHaveLength(2);
+    expect(circles(review)).toHaveLength(3);
+    expect(circles(review).map((c) => c.attributes('stroke-dasharray')).filter(Boolean)).toHaveLength(3);
   });
 });
 
-describe('#643 TaskStatusRing · 验收态也按段数画（段数 = 节点总数，含创建节点）', () => {
-  it('分段数 = stage_total：3 个节点 3 段（底部淡色环）', () => {
+describe('#643 TaskStatusRing · 验收态（各段无缝连接）', () => {
+  it('底环为整圆（无分段缝隙）', () => {
     const wrapper = mountRing({ status: 'WAIT_REVIEW', stageTotal: 3, stageDone: 1 });
     const list = circles(wrapper);
     const [seg, gap] = dashNumbers(list[0].attributes('stroke-dasharray'));
-    expect(Math.round(CIRC / (seg + gap))).toBe(3);
+    expect(gap).toBe(0);
+    expect(seg).toBeCloseTo(CIRC, 2);
     expect(list[0].attributes('opacity')).toBe('0.32');
   });
 
-  it('已完成段数 = stage_done：只叠画前 k 段（k 段 dash + 尾部整周长空隙）', () => {
+  it('已完成段深绿（#15803d）、进行中段浅绿（#4ade80）、未开始段浅灰（--text-tertiary）', () => {
     const wrapper = mountRing({ status: 'REVIEWING', stageTotal: 3, stageDone: 2 });
     const list = circles(wrapper);
-    expect(list).toHaveLength(2);
-    const done = dashNumbers(list[1].attributes('stroke-dasharray'));
-    expect(done).toHaveLength(4);
-    expect(done[1]).toBe(3.4);
-    expect(done[3]).toBeCloseTo(CIRC, 2);
+    expect(list).toHaveLength(3);
+    expect(list[0].attributes('stroke')).toBe('var(--text-tertiary)');
+    expect(list[1].attributes('stroke')).toBe('#86efac');
+    expect(list[2].attributes('stroke')).toBe('#16a34a');
+    const done = dashNumbers(list[2].attributes('stroke-dasharray'));
+    expect(done).toHaveLength(2);
+    expect(done[0]).toBeCloseTo(CIRC * (2 / 3), 2);
+    expect(done[1]).toBeCloseTo(CIRC, 2);
     // 已完成层不写 opacity（实色），与淡色底环区分
-    expect(list[1].attributes('opacity')).toBeUndefined();
+    expect(list[2].attributes('opacity')).toBeUndefined();
   });
 
-  it('0 段完成 ⇒ 只画淡色分段底环（1 个 circle，没有已完成层）', () => {
+  it('0 段完成 ⇒ 淡色分段底环 + 第 1 段蓝色进行中（2 个 circle，没有已完成绿层）', () => {
     const wrapper = mountRing({ status: 'WAIT_REVIEW', stageTotal: 3, stageDone: 0 });
-    expect(circles(wrapper)).toHaveLength(1);
-    expect(circles(wrapper)[0].attributes('stroke-dasharray')).toBeTruthy();
+    const list = circles(wrapper);
+    expect(list).toHaveLength(2);
+    expect(list[0].attributes('stroke-dasharray')).toBeTruthy();
+    expect(list[1].attributes('stroke')).toBe('#86efac');
   });
 
   it('拿不到阶段数 / 段数超上限 ⇒ 回退橙色整环（2 circle、无 dasharray —— 与 #643 之前一致）', () => {
@@ -111,10 +118,10 @@ describe('#643 TaskStatusRing · 验收态也按段数画（段数 = 节点总�
     }
   });
 
-  it('两端同源：待验收 / 验收中用的段几何与 todo 完全一致（同一份模型）', () => {
-    const review = circles(mountRing({ status: 'REVIEWING', stageTotal: 3, stageDone: 3 }))[0];
-    const todo = circles(mountRing({ status: 'TODO', stageTotal: 3, stageDone: 0 }))[0];
-    expect(review.attributes('stroke-dasharray')).toBe(todo.attributes('stroke-dasharray'));
+  it('已完成段与底环均为连续整圆口径（无分段缝隙）', () => {
+    const review = circles(mountRing({ status: 'REVIEWING', stageTotal: 3, stageDone: 3 }));
+    expect(review).toHaveLength(2);
+    expect(review[1].attributes('stroke-dasharray')).toBe(review[0].attributes('stroke-dasharray'));
   });
 });
 
@@ -134,12 +141,18 @@ describe('#624 TaskStatusRing · 进度（stage_total / stage_done）', () => {
     expect(circles(mountRing({ status: 'TODO', stageTotal: 12 }))[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
   });
 
-  it('进行中：弧长 = 已完成 / 总数；0% 只留底环', () => {
-    expect(circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 0 }))).toHaveLength(1);
+  it('进行中：总段数=步骤数，完成段深绿（#15803d），进行中段浅绿（#4ade80），未开始段浅灰', () => {
+    const zeroDone = circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 0 }));
+    expect(zeroDone).toHaveLength(2);
+    expect(zeroDone[0].attributes('stroke')).toBe('var(--text-tertiary)');
+    expect(zeroDone[1].attributes('stroke')).toBe('#86efac');
 
     const half = circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 2 }));
-    expect(half).toHaveLength(2);
-    expect(dashNumbers(half[1].attributes('stroke-dasharray'))[0] / CIRC).toBeCloseTo(0.5, 2);
+    expect(half).toHaveLength(3);
+    expect(half[1].attributes('stroke')).toBe('#86efac');
+    expect(half[2].attributes('stroke')).toBe('#16a34a');
+    expect(dashNumbers(half[1].attributes('stroke-dasharray'))[0]).toBeCloseTo(CIRC * 0.75, 2);
+    expect(dashNumbers(half[2].attributes('stroke-dasharray'))[0]).toBeCloseTo(CIRC * 0.5, 2);
   });
 
   it('进行中：拿不到阶段数 ⇒ 回退旧的 70% 弧', () => {

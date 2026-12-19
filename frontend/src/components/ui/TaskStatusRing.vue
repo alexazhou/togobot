@@ -95,15 +95,14 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
         :r="RING_RADIUS"
         fill="none"
         stroke="currentColor"
-        stroke-width="1.7"
+        stroke-width="2.3"
         :stroke-dasharray="model.todoDash ?? LEGACY_TODO_DASH"
-        stroke-linecap="round"
+        :stroke-dashoffset="model.todoDash ? model.segmentDashOffset : 0"
         transform="rotate(-90 12 12)"
       />
     </svg>
 
-    <!-- 待验收 / 验收中（#643）：按段数画（段数 = 节点总数，含创建节点）—— 未完成段淡色，
-         已完成段（stage_done，含创建）实色叠在上面；拿不到段数时回退原来的橙色整环 -->
+    <!-- 待验收 / 验收中：按段数画（已完成段深绿、进行中段浅绿、未开始段浅灰） -->
     <svg v-else-if="model.tone === 'review'" viewBox="0 0 24 24" aria-hidden="true">
       <template v-if="model.reviewDash">
         <circle
@@ -111,12 +110,22 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
           cy="12"
           :r="RING_RADIUS"
           fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
+          stroke="var(--text-tertiary)"
+          stroke-width="2.3"
           :stroke-dasharray="model.reviewDash"
-          stroke-linecap="round"
           transform="rotate(-90 12 12)"
           opacity="0.32"
+        />
+        <circle
+          v-if="model.runningActiveDash"
+          cx="12"
+          cy="12"
+          :r="RING_RADIUS"
+          fill="none"
+          stroke="#86efac"
+          stroke-width="2.3"
+          :stroke-dasharray="model.runningActiveDash"
+          transform="rotate(-90 12 12)"
         />
         <circle
           v-if="model.reviewDoneDash"
@@ -124,10 +133,9 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
           cy="12"
           :r="RING_RADIUS"
           fill="none"
-          stroke="currentColor"
-          stroke-width="1.7"
+          stroke="#16a34a"
+          stroke-width="2.3"
           :stroke-dasharray="model.reviewDoneDash"
-          stroke-linecap="round"
           transform="rotate(-90 12 12)"
         />
       </template>
@@ -149,22 +157,57 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
       />
     </svg>
 
-    <!-- 进行中：蓝色进度环（#581：弧长 = 已完成阶段数 / 总阶段数，缺口留在起点下方） -->
+    <!-- 进行中：分段进度环（总段数 = 步骤数；已完成段深绿，进行中段浅绿，未开始段浅灰） -->
     <svg v-else viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="9.6" fill="none" stroke="currentColor" stroke-width="2.4" opacity="0.22" />
-      <!-- 0%：只留底环（不画 0 长度的 dash） -->
-      <circle
-        v-if="model.runningDash !== null"
-        cx="12"
-        cy="12"
-        :r="RING_RADIUS"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2.4"
-        :stroke-dasharray="model.runningDash === 'legacy' ? LEGACY_RUNNING_DASH : model.runningDash"
-        stroke-linecap="round"
-        transform="rotate(-90 12 12)"
-      />
+      <template v-if="model.runningTrackDash">
+        <circle
+          cx="12"
+          cy="12"
+          :r="RING_RADIUS"
+          fill="none"
+          stroke="var(--text-tertiary)"
+          stroke-width="2.3"
+          :stroke-dasharray="model.runningTrackDash"
+          transform="rotate(-90 12 12)"
+          opacity="0.32"
+        />
+        <circle
+          v-if="model.runningActiveDash"
+          cx="12"
+          cy="12"
+          :r="RING_RADIUS"
+          fill="none"
+          stroke="#86efac"
+          stroke-width="2.3"
+          :stroke-dasharray="model.runningActiveDash"
+          transform="rotate(-90 12 12)"
+        />
+        <circle
+          v-if="model.runningDoneDash"
+          cx="12"
+          cy="12"
+          :r="RING_RADIUS"
+          fill="none"
+          stroke="#16a34a"
+          stroke-width="2.3"
+          :stroke-dasharray="model.runningDoneDash"
+          transform="rotate(-90 12 12)"
+        />
+      </template>
+      <template v-else>
+        <circle cx="12" cy="12" r="9.6" fill="none" stroke="currentColor" stroke-width="2.4" opacity="0.22" />
+        <circle
+          cx="12"
+          cy="12"
+          :r="RING_RADIUS"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.4"
+          :stroke-dasharray="LEGACY_RUNNING_DASH"
+          stroke-linecap="round"
+          transform="rotate(-90 12 12)"
+        />
+      </template>
     </svg>
   </span>
 </template>
@@ -186,13 +229,13 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
   height: 100%;
 }
 
-/* 状态色只用既有 token：在跑=info、验收=warning、完成=success、取消=tertiary、暂停=warning */
+/* 状态色只用既有 token：在跑=info、验收=info（已完成段绿+进行中段蓝）、完成=success、取消=tertiary、暂停=warning */
 .task-status-ring--running {
   color: var(--state-info);
 }
 
 .task-status-ring--review {
-  color: var(--state-warning);
+  color: var(--state-info);
 }
 
 .task-status-ring--paused {

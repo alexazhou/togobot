@@ -104,7 +104,7 @@ describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、�
   const CIRC = 2 * Math.PI * 9.6;
   const dashNumbers = (dash: string | undefined) => (dash ?? '').split(' ').map(Number);
   const indicatorCircles = (wrapper: ReturnType<typeof mountRow>) => (
-    wrapper.findAll('.task-status-ring svg circle')
+    wrapper.findAll('.task-status-ring svg > circle')
   );
 
   it('未开始：段数 = 节点数（2 个节点 2 段、3 个节点 3 段）', () => {
@@ -138,20 +138,23 @@ describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、�
     expect(indicatorCircles(wrapper)[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
   });
 
-  it('进行中：弧长占比 = 已完成阶段数 / 总阶段数（0% / 50% / 100%）', () => {
+  it('进行中：总段数=步骤数，完成段绿色、进行中段蓝色', () => {
     const zero = mountRow(task({ id: 1, status: 'IN_PROGRESS', stage_total: 4, stage_done: 0 }));
-    // 0%：只有底环，不画 0 长度的 dash（round 线帽会把 0 长度画成一个小点）
-    expect(indicatorCircles(zero)).toHaveLength(1);
+    const zeroCircles = indicatorCircles(zero);
+    expect(zeroCircles).toHaveLength(2);
+    expect(zeroCircles[1].attributes('stroke')).toBe('#86efac');
 
     const half = mountRow(task({ id: 2, status: 'IN_PROGRESS', stage_total: 4, stage_done: 2 }));
     const halfCircles = indicatorCircles(half);
-    expect(halfCircles).toHaveLength(2);
-    expect(dashNumbers(halfCircles[1].attributes('stroke-dasharray'))[0] / CIRC).toBeCloseTo(0.5, 2);
+    expect(halfCircles).toHaveLength(3);
+    expect(halfCircles[1].attributes('stroke')).toBe('#86efac');
+    expect(halfCircles[2].attributes('stroke')).toBe('#16a34a');
 
     const full = mountRow(task({ id: 3, status: 'IN_PROGRESS', stage_total: 4, stage_done: 4 }));
     const fullCircles = indicatorCircles(full);
     expect(fullCircles).toHaveLength(2);
-    expect(dashNumbers(fullCircles[1].attributes('stroke-dasharray'))[0] / CIRC).toBeCloseTo(1, 2);
+    expect(fullCircles[1].attributes('stroke')).toBe('#16a34a');
+    expect(fullCircles[1].attributes('stroke-dasharray')).toBe(fullCircles[0].attributes('stroke-dasharray'));
   });
 
   it('进行中：拿不到阶段数时回退旧的 70% 弧（42.2 18.1）', () => {
@@ -159,10 +162,12 @@ describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、�
     expect(indicatorCircles(wrapper)[1].attributes('stroke-dasharray')).toBe('42.2 18.1');
   });
 
-  it('进行中：脏数据（已完成 > 总数）夹到 100%，不画出超过一圈的弧', () => {
+  it('进行中：脏数据（已完成 > 总数）夹到 100%，全段绿色', () => {
     const wrapper = mountRow(task({ id: 1, status: 'IN_PROGRESS', stage_total: 2, stage_done: 5 }));
-    const [seg] = dashNumbers(indicatorCircles(wrapper)[1].attributes('stroke-dasharray'));
-    expect(seg / CIRC).toBeCloseTo(1, 2);
+    const circles = indicatorCircles(wrapper);
+    expect(circles).toHaveLength(2);
+    expect(circles[1].attributes('stroke')).toBe('#16a34a');
+    expect(circles[1].attributes('stroke-dasharray')).toBe(circles[0].attributes('stroke-dasharray'));
   });
 
   it('其它状态（暂停 / 已完成 / 已取消）样式不变：不按阶段数分段也不画进度弧', () => {
@@ -175,18 +180,19 @@ describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、�
     }
   });
 
-  it('#643 待验收 / 验收中：也按段数画（段数 = 节点总数，含创建），已完成段按 stage_done 区分', () => {
+  it('#643 待验收 / 验收中：各段无缝连接，已完成段深绿、进行中段浅绿', () => {
     for (const status of ['WAIT_REVIEW', 'REVIEWING'] as const) {
       const wrapper = mountRow(task({ id: 1, status, stage_total: 3, stage_done: 2 }));
       const circles = indicatorCircles(wrapper);
-      expect(circles, status).toHaveLength(2);
+      expect(circles, status).toHaveLength(3);
       const [seg, gap] = dashNumbers(circles[0].attributes('stroke-dasharray'));
-      expect(gap, status).toBeGreaterThan(0);
-      expect(Math.round(CIRC / (seg + gap)), status).toBe(3);
-      // 已完成段：2 段 dash（+ 尾部整周长空隙）
-      const done = dashNumbers(circles[1].attributes('stroke-dasharray'));
-      expect(done, status).toHaveLength(4);
-      expect(done[3], status).toBeCloseTo(CIRC, 2);
+      expect(gap, status).toBe(0);
+      expect(seg, status).toBeCloseTo(CIRC, 2);
+      expect(circles[1].attributes('stroke'), status).toBe('#86efac');
+      expect(circles[2].attributes('stroke'), status).toBe('#16a34a');
+      const done = dashNumbers(circles[2].attributes('stroke-dasharray'));
+      expect(done[0], status).toBeCloseTo(CIRC * (2 / 3), 2);
+      expect(done[1], status).toBeCloseTo(CIRC, 2);
     }
   });
 

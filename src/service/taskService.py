@@ -642,7 +642,7 @@ def _publish_event_appended(team_id: int, task: GtAgentTask, event) -> None:
     )
 
 
-def _publish_task_changed(task: GtAgentTask, old_status_value: str) -> None:
+async def _publish_task_changed(task: GtAgentTask, old_status_value: str) -> None:
     """任务主表/节点链变化后广播 `TASK_CHANGED`（Web 列表实时刷新）。
 
     必须在 `atomic()` 事务块**之外**调用（回滚时不该有推送）。
@@ -650,7 +650,15 @@ def _publish_task_changed(task: GtAgentTask, old_status_value: str) -> None:
     from service import messageBus as _mb
     from constants import MessageBusTopic as _MBT
 
-    _mb.publish(_MBT.TASK_CHANGED, task=task, old_status=old_status_value)
+    stage_progress = await _resolve_stage_progress([task])
+    stage_total, stage_done = stage_progress.get(task.id, (0, 0))
+    _mb.publish(
+        _MBT.TASK_CHANGED,
+        task=task,
+        old_status=old_status_value,
+        stage_total=stage_total,
+        stage_done=stage_done,
+    )
 
 
 async def _resolve_display_names(agent_ids: Sequence[Optional[int]]) -> dict[int, str]:
@@ -1250,7 +1258,7 @@ async def create_task(
 
     from service import messageBus as _mb
     from constants import MessageBusTopic as _MBT
-    _mb.publish(_MBT.TASK_CREATED, task=task)
+    _mb.publish(_MBT.TASK_CREATED, task=task, stage_total=len(chain) + 1, stage_done=1)
     _publish_event_appended(team_id, task, event)
 
     stage_hint = f"，节点链共 {len(chain)} 个节点" if len(chain) > 1 else ""
@@ -1302,7 +1310,7 @@ async def move_task_folder(
         f"任务目录变更：task_id={task.id}, team_id={team_id}, "
         f"folder_id={target}, status={old_status}（状态未变）"
     )
-    _publish_task_changed(task, old_status)
+    await _publish_task_changed(task, old_status)
     return {"success": True, "task": task.to_json()}
 
 
@@ -1412,7 +1420,7 @@ async def _apply_task_action(
         if not result.get("success"):
             return result
         updated = result["task"]
-        _publish_task_changed(updated, old_status.value)
+        await _publish_task_changed(updated, old_status.value)
         stages_after = await gtAgentTaskStageManager.get_stages_by_task(task.id)
         names = await _resolve_display_names([_stage_field(s, "owner_id") for s in stages_after])
         return {
@@ -1662,7 +1670,7 @@ async def _apply_task_action(
         f"任务动作 {action}：task_id={task.id}, {old_status.value} → {new_status.value}, caller={caller_id}"
     )
 
-    _publish_task_changed(updated, old_status.value)
+    await _publish_task_changed(updated, old_status.value)
 
     if new_status == TaskStatus.DONE:
         try:
@@ -1852,7 +1860,7 @@ async def _apply_stage_update(
                 action_type=TaskEventAction.STAGE_ADD, from_stage=cursor, to_stage=last_index + 1,
             )
         _publish_event_appended(team_id, task, event)
-        _publish_task_changed(task, task.status.value)
+        await _publish_task_changed(task, task.status.value)
         names = await _resolve_display_names([_stage_field(s, "owner_id") for s in new_stages])
         return {
             "success": True,
@@ -1925,7 +1933,7 @@ async def _apply_stage_update(
                 from_stage=remove_stage_index, to_stage=remove_stage_index,
             )
         _publish_event_appended(team_id, task, event)
-        _publish_task_changed(task, task.status.value)
+        await _publish_task_changed(task, task.status.value)
         names = await _resolve_display_names([_stage_field(s, "owner_id") for s in remaining])
         return {
             "success": True,
@@ -2038,7 +2046,7 @@ async def _apply_stage_update(
             from_stage=raw_index, to_stage=raw_index,
         )
     _publish_event_appended(team_id, task, event)
-    _publish_task_changed(task, task.status.value)
+    await _publish_task_changed(task, task.status.value)
     names = await _resolve_display_names([_stage_field(s, "owner_id") for s in stages_after] + [old_owner])
     message = f"节点 {raw_index} 负责人已更换：{old_owner} → {raw_owner}"
     if raw_index == cursor:

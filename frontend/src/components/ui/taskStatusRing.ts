@@ -54,8 +54,8 @@ export function taskStatusTone(status: AgentTaskStatus): TaskStatusTone {
  * ------------------------------------------------------------------------- */
 export const RING_RADIUS = 9.6;
 export const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-/** 分段之间沿圆周留的缝（长度，含两端 round 线帽消耗 ≈ 1.7）。 */
-export const SEGMENT_GAP = 3.4;
+/** 分段之间沿圆周留的缝（长度，无圆角线帽，直接等于可视缝宽）。 */
+export const SEGMENT_GAP = 1.4;
 /** 20px 图标上最多画到 8 段：再多就分不出段数，宁可回退旧虚线圆。 */
 export const MAX_SEGMENTS = 8;
 
@@ -76,13 +76,19 @@ export interface TaskStatusRingModel {
    * - 1 段 ⇒ 整环（没有缝，一段就是完整一圈）；
    * - N 段 ⇒ 等分圆周，每段前后留 `SEGMENT_GAP`，`dasharray` 两个数会自动重复 N 次。
    */
+  /** 分段环的 stroke-dashoffset：将第一道缝隙居中对齐 12 点钟方向，避免圆环看起来歪斜。 */
+  segmentDashOffset: number;
   todoDash: string | null;
   /**
-   * 进行中（tone=running）的进度弧 `stroke-dasharray`。
-   * - `null` ⇒ 一个弧都不画：0% 只留底环（不能画 0 长度的 dash，round 线帽会画出一个小点）；
-   * - `'legacy'` ⇒ 拿不到节点数，回退旧的 70% 弧；
-   * - 100% ⇒ 整环。
+   * 进行中（tone=running）的进度分段：
+   * - `runningTrackDash`：全部步骤段（null 表示拿不到阶段数或超上限，回退旧 70% 弧）；
+   * - `runningActiveDash`：前 `min(stageDone + 1, stageTotal)` 段（蓝色，第 `stageDone` 段露出来）；
+   * - `runningDoneDash`：前 `stageDone` 段（绿色，盖在上面）。
    */
+  runningTrackDash: string | null;
+  runningActiveDash: string | null;
+  runningDoneDash: string | null;
+  /** 兼容旧字段：回退态为 `'legacy'`，分段态为 `runningDoneDash`。 */
   runningDash: string | null;
   /**
    * #643：验收（tone=review：待验收 / 验收中）的分段圆环 `stroke-dasharray`（全部段）。
@@ -123,14 +129,24 @@ export function taskStatusRingModel(
     ? 0
     : Math.min(Math.max(Math.floor(rawStageDone), 0), stageTotal);
 
+  const runningTrackDash = continuousTrackDash(stageTotal);
+  const runningDoneDash = leadingArcDash(stageTotal, stageDone);
+  const runningActiveDash = runningTrackDash !== null && stageTotal !== null && stageDone < stageTotal
+    ? leadingArcDash(stageTotal, stageDone + 1)
+    : null;
+
   return {
     tone,
     stageTotal,
     stageDone,
+    segmentDashOffset: stageTotal !== null && stageTotal > 1 ? -(SEGMENT_GAP / 2) : 0,
     todoDash: todoRingDash(stageTotal),
-    runningDash: runningArcDash(stageTotal, stageDone),
-    reviewDash: reviewRingDash(stageTotal),
-    reviewDoneDash: reviewDoneSegmentsDash(stageTotal, stageDone),
+    runningTrackDash,
+    runningActiveDash,
+    runningDoneDash,
+    runningDash: runningTrackDash === null ? 'legacy' : runningDoneDash,
+    reviewDash: continuousTrackDash(stageTotal),
+    reviewDoneDash: leadingArcDash(stageTotal, stageDone),
   };
 }
 
@@ -148,52 +164,23 @@ function todoRingDash(stageTotal: number | null): string | null {
   return `${segment.toFixed(2)} ${SEGMENT_GAP}`;
 }
 
-function runningArcDash(stageTotal: number | null, stageDone: number): string | null {
-  if (stageTotal === null) {
-    return 'legacy';
-  }
-  const ratio = stageDone / stageTotal;
-  if (ratio <= 0) {
+function continuousTrackDash(stageTotal: number | null): string | null {
+  if (stageTotal === null || stageTotal > MAX_SEGMENTS) {
     return null;
   }
-  if (ratio >= 1) {
+  return `${RING_CIRCUMFERENCE.toFixed(2)} 0`;
+}
+
+/**
+ * 前 `count` 段的连续弧长 `stroke-dasharray`（各段无缝连接，用于验收态与进行中态）。
+ */
+function leadingArcDash(stageTotal: number | null, count: number): string | null {
+  if (stageTotal === null || stageTotal > MAX_SEGMENTS || count <= 0) {
+    return null;
+  }
+  if (count >= stageTotal) {
     return `${RING_CIRCUMFERENCE.toFixed(2)} 0`;
   }
-  return `${(RING_CIRCUMFERENCE * ratio).toFixed(2)} ${RING_CIRCUMFERENCE.toFixed(2)}`;
-}
-
-/**
- * #643：验收（待验收 / 验收中）也按段数画 —— Operator 2026-12-19 16:55：这两个状态的圆环
- * 原先是一整圈橙色，要像未开始那样按段数画，段数口径同上（含创建节点）。
- *
- * 几何直接复用 `todoRingDash`：同一个半径、同一种留缝，两端与两档之间「段长 = 圆周 / 段数」
- * 只有一份算法。段数不可画（不知道节点数 / 超过 `MAX_SEGMENTS`）时返回 `null`，
- * 组件据此回退「橙色整环」。
- */
-function reviewRingDash(stageTotal: number | null): string | null {
-  return todoRingDash(stageTotal);
-}
-
-/**
- * #643：验收圆环里**已完成段**（`stage_done`，含创建节点）的 `stroke-dasharray`。
- *
- * 前 `stageDone` 段画实色、其余段留在淡色底环上。写法：k 段的 dash 序列写完后再跟一个
- * 整周长（`RING_CIRCUMFERENCE`）的空隙 —— 那段空隙把圆周剩余部分吃掉，后面的段不会再画
- * （dasharray 的循环到这里已经走完一圈）。
- */
-function reviewDoneSegmentsDash(stageTotal: number | null, stageDone: number): string | null {
-  const all = todoRingDash(stageTotal);
-  if (all === null || stageTotal === null || stageDone <= 0) {
-    return null;
-  }
-  if (stageDone >= stageTotal) {
-    return all;
-  }
-  const segment = (RING_CIRCUMFERENCE - SEGMENT_GAP * stageTotal) / stageTotal;
-  const values: string[] = [];
-  for (let index = 0; index < stageDone; index += 1) {
-    values.push(segment.toFixed(2));
-    values.push(index === stageDone - 1 ? RING_CIRCUMFERENCE.toFixed(2) : String(SEGMENT_GAP));
-  }
-  return values.join(' ');
+  const arc = RING_CIRCUMFERENCE * (count / stageTotal);
+  return `${arc.toFixed(2)} ${RING_CIRCUMFERENCE.toFixed(2)}`;
 }

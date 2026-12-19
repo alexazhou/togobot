@@ -462,8 +462,18 @@ function upsertAgentTask(teamId: number, task: AgentTask): void {
   updateTeamTasks(teamId, (currentTasks) => {
     const idx = currentTasks.findIndex((t) => t.id === task.id);
     if (idx >= 0) {
+      const prev = currentTasks[idx];
+      const merged: AgentTask = {
+        ...task,
+        ...(task.stage_total === undefined && prev.stage_total !== undefined
+          ? { stage_total: prev.stage_total }
+          : {}),
+        ...(task.stage_done === undefined && prev.stage_done !== undefined
+          ? { stage_done: prev.stage_done }
+          : {}),
+      };
       const updated = [...currentTasks];
-      updated[idx] = task;
+      updated[idx] = merged;
       return updated;
     }
     return [...currentTasks, task];

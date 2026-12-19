@@ -302,6 +302,7 @@ class TeamTasksHandler(BaseHandler):
                 team_id=team.id,
                 open_only=not include_closed,
                 limit=limit,
+                order=gtAgentTaskManager.ORDER_ID_DESC,
             )
         )
 

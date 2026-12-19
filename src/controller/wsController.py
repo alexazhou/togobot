@@ -240,6 +240,15 @@ class EventsWsHandler(tornado.websocket.WebSocketHandler):
             payload["event"] = "task_created"
         if msg.topic == MessageBusTopic.TASK_CHANGED:
             payload["event"] = "task_changed"
+        if msg.topic in (MessageBusTopic.TASK_CREATED, MessageBusTopic.TASK_CHANGED):
+            stage_total = payload.pop("stage_total", None)
+            stage_done = payload.pop("stage_done", None)
+            raw_task = payload.get("task")
+            if hasattr(raw_task, "to_json") and isinstance(stage_total, int) and stage_total > 0:
+                task_dict = raw_task.to_json()
+                task_dict["stage_total"] = stage_total
+                task_dict["stage_done"] = stage_done if isinstance(stage_done, int) else 0
+                payload["task"] = task_dict
         if msg.topic == MessageBusTopic.TASK_FOLDER_CHANGED:
             # 目录树变动（#557）：payload 已带 team_id / action / folder / deleted_*，
             # 前端据此增量更新本地树，不必整棵重拉。
