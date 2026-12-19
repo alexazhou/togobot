@@ -3043,9 +3043,9 @@ async def send_chat_msg(
     )
 
     if _context.chat_room is not None and target_room.room_id == _context.chat_room.room_id:
-        return {"success": True, "message": f"消息已送达房间{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 confirm_job 确认你已认领的 job（过渡期兼容：仍可调用 finish_action 结束行动）。"}
+        return {"success": True, "message": f"消息已送达房间{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 confirm_job 确认你已认领的 job。"}
 
-    return {"success": True, "message": f"消息已送达 {target_room.name}{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 confirm_job 确认你已认领的 job（过渡期兼容：仍可调用 finish_action 结束行动）。"}
+    return {"success": True, "message": f"消息已送达 {target_room.name}{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 confirm_job 确认你已认领的 job。"}
 
 
 @tool(visibility=ToolVisibility.TOOL_ONLY)

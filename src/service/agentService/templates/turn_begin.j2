@@ -8,4 +8,4 @@
 {% endif %}
 ```
 
-{{ turn_context_suffix | default("你现在可以开始发言（send_chat_msg）或调用工具。在全部完成后，请务必调用 finish_action 结束行动。") }}
+{{ turn_context_suffix | default("你现在可以开始发言（send_chat_msg）或调用工具。按队列处理 job：用 claim_job 认领一条（工具会返回它的内容），处理完后用 confirm_job 确认；队列中所有 job 都确认后行动自动结束。") }}

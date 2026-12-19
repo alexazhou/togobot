@@ -4,8 +4,9 @@ from service.agentService import toolRegistry
 from .base import AgentDriver, AgentTurnSetup
 
 _RUN_CHAT_TURN_HINT = (
-    "你必须通过调用工具来行动。如果你不需要发言，或者已经完成了所有行动，"
-    "请务必调用 finish_action 结束行动（即跳过）。"
+    "你必须通过调用工具来行动。请用 list_jobs 查看未完成的 job 队列，用 claim_job 认领一条 job"
+    "（工具会返回该 job 的内容），处理完后用 confirm_job 确认；队列中所有 job 都确认后行动自动结束。"
+    "如无需发言，认领后直接调用 confirm_job（房间消息 job 传 confirm_no_need_talk=True）。"
 )
 _RUN_CHAT_TURN_MAX_RETRIES = 3
 
@@ -25,7 +26,6 @@ class NativeAgentDriver(AgentDriver):
             self.host.tool_registry.register(
                 tool,
                 funcToolService.run_tool_call,
-                marks_turn_finish=function_name == "finish_action",
                 self_interrupt=function_name == "reload_team",
                 # `console` 只有路由到 reload 子命令才自中断，靠参数判定（#154 D6）。
                 self_interrupt_predicate=funcToolService.get_self_interrupt_predicate(function_name),

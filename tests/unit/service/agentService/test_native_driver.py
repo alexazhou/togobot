@@ -67,7 +67,10 @@ async def test_native_driver_setup_registers_tools(
     setup = driver.turn_setup
 
     assert setup.max_retries == 3
-    assert "finish_action" in setup.hint_prompt
+    # T5：提示词改为 job 队列口径（list_jobs / claim_job / confirm_job），不再提 finish_action
+    assert "claim_job" in setup.hint_prompt
+    assert "confirm_job" in setup.hint_prompt
+    assert "finish_action" not in setup.hint_prompt
 
     exported_names = [t.function.name for t in mock_host.tool_registry.export_openai_tools()]
     assert exported_names == ["send_chat_msg", "finish_action", "wake_up_agent", "get_time"]
@@ -80,6 +83,36 @@ async def test_native_driver_setup_registers_tools(
     assert called_context.team_id == 1
     assert called_context.tool_name == "finish_action"
     assert result.success is True
+
+
+@pytest.mark.asyncio
+async def test_native_driver_marks_turn_finish_removed(
+    driver: NativeAgentDriver,
+    mock_host: MagicMock,
+) -> None:
+    """T5：Driver 不再静态标记「哪个工具结束 turn」（`marks_turn_finish` 特判已去掉）。
+
+    结束由队列是否清空驱动：`agentTurnRunner` 在成功的 `confirm_job` 批次收尾时查
+    `all_jobs_confirmed()`。若还给 `finish_action` 打静态标记，旧壳一旦被调用就会
+    在没有清空队列的情况下提前结束行动。
+    """
+    finish_tool = _make_tool("finish_action")
+    confirm_tool = _make_tool("confirm_job")
+    claim_tool = _make_tool("claim_job")
+    run_tool_call = AsyncMock(return_value={"success": True})
+
+    with patch(
+        "service.funcToolService.get_all_tools",
+        return_value=[finish_tool, confirm_tool, claim_tool],
+    ), patch("service.funcToolService.run_tool_call", run_tool_call):
+        await driver.startup()
+
+    for name in ("finish_action", "confirm_job", "claim_job"):
+        registered = mock_host.tool_registry.get_registered_tool(name)
+        assert registered is not None, f"工具未注册: {name}"
+        assert registered.marks_turn_finish is False, (
+            f"T5 起不再用 marks_turn_finish 标记 turn 结束（{name} 仍为 True）"
+        )
 
 
 @pytest.mark.asyncio

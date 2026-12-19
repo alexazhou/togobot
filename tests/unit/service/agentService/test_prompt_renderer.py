@@ -18,6 +18,9 @@ def test_render_task_turn_single_stage():
     assert 'action="advance"' in out
     assert 'action="reject"' not in out
     assert "你无权自行取消任务" in out
+    # T5：任务尾声的收尾口径改为 confirm_job（job 确认），不再提 finish_action
+    assert "confirm_job" in out
+    assert "finish_action" not in out
 
 
 def test_render_task_turn_multi_stage_with_events():
@@ -51,19 +54,60 @@ def test_render_turn_begin_and_update():
     assert "roomName: room_a" in out_native
     assert "sender: Alice" in out_native
     assert "content: |" in out_native  # 多行使用 literal block 样式
-    assert "finish_action 结束行动" in out_native
+    assert "claim_job" in out_native and "confirm_job" in out_native
+    assert "finish_action" not in out_native
 
     # 兼容直接传入 yaml_block 字符串
     out_begin = render_prompt("turn_begin.j2", yaml_block="roomName: demo\nmessages: []")
     assert "当前轮到你行动，新消息如下:" in out_begin
     assert "roomName: demo" in out_begin
-    assert "finish_action 结束行动" in out_begin
+    assert "claim_job" in out_begin and "confirm_job" in out_begin
+    assert "finish_action" not in out_begin
 
     out_update = render_prompt("turn_update.j2", room_name="room_a", yaml_block="roomName: demo\nmessages: [content: hi]")
     assert "收到来自私聊房间【room_a】的补充消息，请在当前工作过程中参考" in out_update
     assert 'room_name="room_a"' in out_update
     assert "content: hi" in out_update
 
+
+
+def test_system_prompt_uses_job_queue_wording():
+    """T5：系统提示里的「结束 / 跳过行动」改为 job 队列口径（claim_job / confirm_job）。
+
+    旧文案教模型直接调 `finish_action`（T3 起仅剩过渡兼容壳、T6 删除），模型照旧认知行动
+    会停在「认领前 / 确认前」的悬空状态（job 留在 RUNNING）。
+    """
+    out = render_prompt(
+        "system_prompt.j2",
+        base_prompt="",
+        identity_prompt="",
+        language="zh-CN",
+        agent_id=1,
+        agent_name="Member",
+        template_name="Helper",
+        dept_context="",
+        template_soul="只做助手",
+        workdir="/workspace/member",
+        shared_workdir=None,
+        is_root_leader=False,
+        skills=[],
+    )
+    assert "finish_action" not in out, "系统提示仍在教模型调用 finish_action"
+    assert "confirm_job" in out
+    assert "claim_job" in out
+
+
+def test_role_template_souls_have_no_finish_action():
+    """T5：预设角色模板的 soul 文案同样不得再提 `finish_action`。"""
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[4] / "assets" / "preset" / "role_templates"
+    files = sorted(root.glob("*.json"))
+    assert files, f"未找到角色模板预设目录: {root}"
+    for path in files:
+        soul = json.loads(path.read_text(encoding="utf-8")).get("soul", "")
+        assert "finish_action" not in soul, f"{path.name} 的 soul 仍在提 finish_action"
 
 
 def test_render_task_event_line():
