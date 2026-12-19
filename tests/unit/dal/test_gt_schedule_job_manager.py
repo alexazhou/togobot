@@ -198,3 +198,262 @@ def test_job_room_id_tolerates_dirty_task_data():
     assert gtScheduleJobManager.job_room_id(_job({"room_id": "abc"})) is None
     assert gtScheduleJobManager.job_room_id(_job({})) is None
     assert gtScheduleJobManager.job_room_id(_job(None)) is None
+
+
+# ── #656（T1）：`NOTIFIED` 状态统一未完成口径 + 新增 DAL 能力 ──
+#
+# `NOTIFIED`（已通知待认领）是这一轮新增的状态。它的错法非常安静：
+# 任何一处「未完成」查询漏掉它，已通知但还没被认领的 job 就会被当成已完成——
+# Agent 不再被拉起、去重也会重复建 job，消息/任务静默丢失。
+# 所以下面每一条都**真跑 SQL**，把状态枚举、排序、CAS、合并刷新逐项钉死。
+
+async def _seed_job(
+    *,
+    agent_id: int = 1,
+    job_type: ScheduleJobType = ScheduleJobType.ROOM_MESSAGE,
+    task_data: dict | None = None,
+    status: ScheduleJobStatus = ScheduleJobStatus.PENDING,
+) -> GtScheduleJob:
+    return await GtScheduleJob.aio_create(
+        agent_id=agent_id,
+        job_type=job_type,
+        task_data=task_data if task_data is not None else {"room_id": 1},
+        status=status,
+    )
+
+
+async def test_notified_counts_as_unfinished_for_agent_level_queries(job_db):
+    """只有 NOTIFIED 的 Agent 也必须算「有未完成 job」：拉起/续起/首条查询/未认领查询全都要命中。"""
+    job = await _seed_job(agent_id=1, status=ScheduleJobStatus.NOTIFIED)
+
+    assert await gtScheduleJobManager.has_unfinished_job(1) is True
+    assert await gtScheduleJobManager.has_consumable_job(1) is True
+    assert await gtScheduleJobManager.get_agent_ids_with_unfinished_jobs([1, 2]) == {1}
+    first = await gtScheduleJobManager.get_first_unfinished_job(1)
+    assert first is not None and first.id == job.id
+    first_unclaimed = await gtScheduleJobManager.get_first_unclaimed_job(1)
+    assert first_unclaimed is not None and first_unclaimed.id == job.id
+
+
+async def test_notified_room_job_counts_for_room_level_queries(job_db):
+    """NOTIFIED 的房间 job 既算「已有同房间未完成 job」（防重复新建），也算房间仍忙碌（防假 idle）。"""
+    await _seed_job(
+        agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, task_data={"room_id": 7},
+        status=ScheduleJobStatus.NOTIFIED,
+    )
+
+    assert await gtScheduleJobManager.has_pending_room_job(1, 7) is True
+    assert await gtScheduleJobManager.has_pending_room_job(1, 8) is False
+    assert await gtScheduleJobManager.has_unfinished_room_job(7) is True
+    assert await gtScheduleJobManager.has_unfinished_room_job(8) is False
+
+    # 字符串 room_id 同样命中（与 job_room_id 同款 int 容错：漏判就是重复建 job）
+    await _seed_job(
+        agent_id=2, job_type=ScheduleJobType.ROOM_MESSAGE, task_data={"room_id": "7"},
+        status=ScheduleJobStatus.NOTIFIED,
+    )
+    assert await gtScheduleJobManager.has_pending_room_job(2, 7) is True
+
+
+async def test_notified_collaboration_job_is_pending(job_db):
+    """NOTIFIED 的 TODO_TASK 也算「已有调度记录」（幂等检查），并容错字符串 agent_task_id。"""
+    await _seed_job(
+        agent_id=1, job_type=ScheduleJobType.TODO_TASK,
+        task_data={"agent_task_id": "99"}, status=ScheduleJobStatus.NOTIFIED,
+    )
+
+    assert await gtScheduleJobManager.has_pending_collaboration_job(1, 99) is True
+    assert await gtScheduleJobManager.has_pending_collaboration_job(1, 100) is False
+    assert await gtScheduleJobManager.has_pending_collaboration_job(2, 99) is False
+
+
+async def test_has_consumable_job_only_false_when_no_unfinished_left(job_db):
+    """`has_consumable_job` 委托 `has_unfinished_job`：PENDING / NOTIFIED / RUNNING / FAILED 全为 True。"""
+    for idx, status in enumerate((
+        ScheduleJobStatus.PENDING,
+        ScheduleJobStatus.NOTIFIED,
+        ScheduleJobStatus.RUNNING,
+        ScheduleJobStatus.FAILED,
+    ), start=1):
+        await _seed_job(agent_id=idx, status=status)
+        assert await gtScheduleJobManager.has_consumable_job(idx) is True, status
+
+    for idx, status in enumerate(
+        (ScheduleJobStatus.COMPLETED, ScheduleJobStatus.CANCELLED), start=10,
+    ):
+        await _seed_job(agent_id=idx, status=status)
+        assert await gtScheduleJobManager.has_consumable_job(idx) is False, status
+
+    assert await gtScheduleJobManager.has_consumable_job(999) is False
+
+
+async def test_get_first_unfinished_job_orders_purely_by_id(job_db):
+    """按纯 `id ASC` 混排（不再 job_type 优先）：先到的 TODO_TASK 必须早于后到的 ROOM_MESSAGE。"""
+    todo = await _seed_job(
+        agent_id=1, job_type=ScheduleJobType.TODO_TASK,
+        task_data={"agent_task_id": 5}, status=ScheduleJobStatus.NOTIFIED,
+    )
+    room = await _seed_job(
+        agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE,
+        task_data={"room_id": 3}, status=ScheduleJobStatus.PENDING,
+    )
+    assert room.id > todo.id
+
+    first = await gtScheduleJobManager.get_first_unfinished_job(1)
+    assert first is not None and first.id == todo.id
+
+    # 首条被确认后，下一条才轮到后到的 ROOM_MESSAGE（混合状态也按 id 续排）
+    assert await gtScheduleJobManager.transition_job_status(
+        todo.id, ScheduleJobStatus.NOTIFIED, ScheduleJobStatus.COMPLETED,
+    ) is not None
+    second = await gtScheduleJobManager.get_first_unfinished_job(1)
+    assert second is not None and second.id == room.id
+
+
+async def test_get_first_unclaimed_job_skips_claimed_ones(job_db):
+    """`get_first_unclaimed_job` 跳过 RUNNING / COMPLETED / CANCELLED，取最早一条 PENDING/NOTIFIED/FAILED。"""
+    running = await _seed_job(agent_id=1, task_data={"room_id": 1}, status=ScheduleJobStatus.RUNNING)
+    notified = await _seed_job(agent_id=1, task_data={"room_id": 2}, status=ScheduleJobStatus.NOTIFIED)
+    pending = await _seed_job(agent_id=1, task_data={"room_id": 3}, status=ScheduleJobStatus.PENDING)
+    assert running.id < notified.id < pending.id
+
+    first = await gtScheduleJobManager.get_first_unclaimed_job(1)
+    assert first is not None and first.id == notified.id
+
+    await gtScheduleJobManager.update_job_status(notified.id, ScheduleJobStatus.COMPLETED)
+    assert (await gtScheduleJobManager.get_first_unclaimed_job(1)).id == pending.id
+
+    # FAILED 也在可认领之列（被打断的 job 要能重新认领重跑）
+    await gtScheduleJobManager.update_job_status(pending.id, ScheduleJobStatus.FAILED)
+    assert (await gtScheduleJobManager.get_first_unclaimed_job(1)).id == pending.id
+    assert await gtScheduleJobManager.get_first_unclaimed_job(2) is None
+
+
+async def test_get_jobs_by_status_filters_and_orders(job_db):
+    """按状态 + 可选 job_type 过滤，结果按 `id ASC`；空状态列表不得发 `IN ()`。"""
+    p1 = await _seed_job(agent_id=1, task_data={"room_id": 1}, status=ScheduleJobStatus.PENDING)
+    n1 = await _seed_job(agent_id=1, task_data={"room_id": 2}, status=ScheduleJobStatus.NOTIFIED)
+    await _seed_job(agent_id=1, task_data={"room_id": 3}, status=ScheduleJobStatus.COMPLETED)
+    t1 = await _seed_job(
+        agent_id=1, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": 7},
+        status=ScheduleJobStatus.NOTIFIED,
+    )
+    await _seed_job(agent_id=2, task_data={"room_id": 1}, status=ScheduleJobStatus.PENDING)
+
+    unfinished = await gtScheduleJobManager.get_jobs_by_status(
+        1, gtScheduleJobManager.UNFINISHED_JOB_STATUSES,
+    )
+    assert [j.id for j in unfinished] == [p1.id, n1.id, t1.id]
+
+    only_notified = await gtScheduleJobManager.get_jobs_by_status(
+        1, [ScheduleJobStatus.NOTIFIED],
+    )
+    assert [j.id for j in only_notified] == [n1.id, t1.id]
+
+    todo_only = await gtScheduleJobManager.get_jobs_by_status(
+        1, list(gtScheduleJobManager.UNFINISHED_JOB_STATUSES), job_type=ScheduleJobType.TODO_TASK,
+    )
+    assert [j.id for j in todo_only] == [t1.id]
+
+    assert await gtScheduleJobManager.get_jobs_by_status(1, []) == []
+
+
+async def test_has_unfinished_job_is_agent_scoped(job_db):
+    """`has_unfinished_job` 只看自己的 job；已完成/已取消不算。"""
+    await _seed_job(agent_id=1, status=ScheduleJobStatus.COMPLETED)
+    await _seed_job(agent_id=1, status=ScheduleJobStatus.CANCELLED)
+    await _seed_job(agent_id=2, status=ScheduleJobStatus.NOTIFIED)
+
+    assert await gtScheduleJobManager.has_unfinished_job(1) is False
+    assert await gtScheduleJobManager.has_unfinished_job(2) is True
+
+
+async def test_transition_status_bulk_cas_semantics(job_db):
+    """批量 CAS：只改「仍是 from_status」的行，返回实际条数；空列表/全不匹配返回 0。"""
+    a = await _seed_job(agent_id=1, status=ScheduleJobStatus.PENDING)
+    b = await _seed_job(agent_id=1, status=ScheduleJobStatus.PENDING)
+    c = await _seed_job(agent_id=1, status=ScheduleJobStatus.RUNNING)
+
+    assert await gtScheduleJobManager.transition_status_bulk(
+        [a.id, b.id, c.id], ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
+    ) == 2
+    assert await gtScheduleJobManager.get_job(a.id) is not None
+    assert (await gtScheduleJobManager.get_job(a.id)).status == ScheduleJobStatus.NOTIFIED
+    assert (await gtScheduleJobManager.get_job(b.id)).status == ScheduleJobStatus.NOTIFIED
+    assert (await gtScheduleJobManager.get_job(c.id)).status == ScheduleJobStatus.RUNNING
+
+    # 重复迁移：已不是 NOTIFIED 的不再命中
+    assert await gtScheduleJobManager.transition_status_bulk(
+        [a.id, b.id], ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
+    ) == 0
+    assert await gtScheduleJobManager.transition_status_bulk(
+        [], ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
+    ) == 0
+    # 已通知但未认领的 job 也能迁 RUNNING（恢复/认领路径可用）
+    assert await gtScheduleJobManager.transition_status_bulk(
+        [a.id], ScheduleJobStatus.NOTIFIED, ScheduleJobStatus.RUNNING,
+    ) == 1
+    assert (await gtScheduleJobManager.get_job(a.id)).status == ScheduleJobStatus.RUNNING
+
+
+async def test_refresh_task_data_merges_patch_and_keeps_locator_keys(job_db):
+    """刷新 task_data 是**合并**：只更新补丁里的键，`room_id` 这类定位键不得被抹掉。"""
+    job = await _seed_job(
+        agent_id=1, task_data={"room_id": 7, "updated_at": "t0"}, status=ScheduleJobStatus.NOTIFIED,
+    )
+
+    updated = await gtScheduleJobManager.refresh_task_data(
+        job.id, {"updated_at": "t1", "latest_event": "任务有更新"},
+    )
+    assert updated is not None
+    assert updated.task_data == {"room_id": 7, "updated_at": "t1", "latest_event": "任务有更新"}
+
+    # 落库（不是只改了内存对象）
+    reloaded = await gtScheduleJobManager.get_job(job.id)
+    assert reloaded is not None and reloaded.task_data["room_id"] == 7
+    assert reloaded.task_data["latest_event"] == "任务有更新"
+
+    assert await gtScheduleJobManager.refresh_task_data(99999, {"x": 1}) is None
+
+
+async def test_cancel_unclaimed_jobs_for_task_only_touches_unclaimed_of_that_task(job_db):
+    """任务终态：只取消该任务名下未认领（PENDING/NOTIFIED）的 job；RUNNING/别的任务/别的类型不动。"""
+    pending = await _seed_job(
+        agent_id=1, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": 99},
+        status=ScheduleJobStatus.PENDING,
+    )
+    notified = await _seed_job(
+        agent_id=2, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": "99"},
+        status=ScheduleJobStatus.NOTIFIED,
+    )
+    running = await _seed_job(
+        agent_id=3, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": 99},
+        status=ScheduleJobStatus.RUNNING,
+    )
+    other_task = await _seed_job(
+        agent_id=4, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": 100},
+        status=ScheduleJobStatus.PENDING,
+    )
+    room_job = await _seed_job(
+        agent_id=5, job_type=ScheduleJobType.ROOM_MESSAGE,
+        task_data={"room_id": 1, "agent_task_id": 99}, status=ScheduleJobStatus.PENDING,
+    )
+
+    assert await gtScheduleJobManager.cancel_unclaimed_jobs_for_task(999) == 0
+    assert await gtScheduleJobManager.cancel_unclaimed_jobs_for_task(99) == 2
+
+    for job, expected in (
+        (pending, ScheduleJobStatus.CANCELLED),
+        (notified, ScheduleJobStatus.CANCELLED),
+        (running, ScheduleJobStatus.RUNNING),
+        (other_task, ScheduleJobStatus.PENDING),
+        (room_job, ScheduleJobStatus.PENDING),
+    ):
+        row = await gtScheduleJobManager.get_job(job.id)
+        assert row is not None and row.status == expected, job.id
+
+    cancelled = await gtScheduleJobManager.get_job(pending.id)
+    assert cancelled is not None and cancelled.error_message
+
+    # 幂等：再取消一次没有可取消的行
+    assert await gtScheduleJobManager.cancel_unclaimed_jobs_for_task(99) == 0

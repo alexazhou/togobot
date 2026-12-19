@@ -482,11 +482,12 @@ class ScheduleJobType(EnhanceEnum):
 
 class ScheduleJobStatus(EnhanceEnum):
     """Agent 调度任务状态枚举。"""
-    PENDING = auto()      # 待处理
-    RUNNING = auto()      # 正在处理
-    COMPLETED = auto()    # 已完成
+    PENDING = auto()      # 待处理（已创建未通知）
+    NOTIFIED = auto()     # 已通知（已告知 Agent，待认领）
+    RUNNING = auto()      # 正在处理（已认领）
+    COMPLETED = auto()    # 已完成（已确认）
     FAILED = auto()       # 失败
-    CANCELLED = auto()    # 被人工停止
+    CANCELLED = auto()    # 被人工停止 / 任务终态取消
 
 
 class TurnStepResult(EnhanceEnum):

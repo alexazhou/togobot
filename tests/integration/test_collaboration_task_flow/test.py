@@ -155,10 +155,15 @@ class _CollabTaskCase(ServiceTestCase):
 
 
 class TestTaskPriority(_CollabTaskCase):
-    """验证 ROOM_MESSAGE 调度优先于 TODO_TASK 调度。"""
+    """验证未完成调度的排序口径：**纯 `id ASC`**（= 到达先后），不再按 `job_type` 优先。
 
-    async def test_room_message_priority_over_collaboration_task(self):
-        """同时存在 ROOM_MESSAGE 和 TODO_TASK 调度时，get_first_unfinish_task 应先返回 ROOM_MESSAGE。"""
+    #656（T1）按 step2_technical.md §3.3 把 `get_first_unfinished_job` 的排序改成纯 id ASC：
+    新方案里一次行动会清空整个队列，Agent 自己 `claim_job` 决定先处理哪条，
+    「消息一定先于协作任务」的隐含优先级已不存在。原「ROOM_MESSAGE 优先」用例随之迁移。
+    """
+
+    async def test_earliest_created_job_wins_regardless_of_job_type(self):
+        """先创建的是 TODO_TASK，即使后创建的是 ROOM_MESSAGE，也应先返回 TODO_TASK（按 id ASC）。"""
         team, alice_db, _ = await self._get_alice()
 
         collab_sched = await gtScheduleJobManager.create_job(
@@ -172,10 +177,11 @@ class TestTaskPriority(_CollabTaskCase):
             {"room_id": 9999},
         )
         try:
+            assert collab_sched.id < room_sched.id
             first = await gtScheduleJobManager.get_first_unfinished_job(alice_db.id)
             assert first is not None
-            assert first.job_type == ScheduleJobType.ROOM_MESSAGE, (
-                f"期望 ROOM_MESSAGE 优先，但得到 {first.job_type}"
+            assert first.job_type == ScheduleJobType.TODO_TASK, (
+                f"期望按 id ASC 取最早的 TODO_TASK，但得到 {first.job_type}"
             )
         finally:
             await gtScheduleJobManager.update_job_status(collab_sched.id, ScheduleJobStatus.CANCELLED)
