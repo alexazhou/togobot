@@ -76,8 +76,6 @@ def _make_runner_and_history():
     history.append_history_message = AsyncMock(return_value=item)
     history.insert_compact_summary = AsyncMock(return_value=item)
     runner._history = history
-    runner._current_room = MagicMock()
-    runner._current_room.room_id = 1
     return runner, history
 
 

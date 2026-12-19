@@ -1,4 +1,8 @@
-"""JobConsumer: 调度任务管道 — 取 job、执行、状态流转、恢复失败 job。"""
+"""JobConsumer: 调度任务管道 — 按未完成队列循环驱动 `run_queue_turn`。
+
+取 job 与认领归 Agent 的 `claim_job`、标完成归 `confirm_job`（step2_technical.md §1）；
+消费循环只负责「队列非空就开一轮行动」，取消/异常作用于当前 `RUNNING` job。
+"""
 from __future__ import annotations
 
 import asyncio
@@ -8,12 +12,11 @@ from typing import Awaitable, Callable
 
 from constants import ScheduleJobStatus, AgentStatus, AgentActivityType, AgentActivityStatus, MessageBusTopic, ScheduleJobType
 from model.dbModel.gtAgent import GtAgent
-from model.dbModel.gtScheduleJob import GtScheduleJob
 from dal.db import gtAgentTaskManager, gtScheduleJobManager
-from service import messageBus, agentActivityService, taskService
+from service import messageBus, agentActivityService
 from service.agentService.agentTurnRunner import AgentTurnRunner
 from service.agentService.driver import AgentDriverConfig
-from util import assertUtil, asyncUtil
+from util import asyncUtil
 
 logger = logging.getLogger(__name__)
 
@@ -98,40 +101,31 @@ class JobConsumer:
         return True
 
     async def _check_and_schedule_collaboration_tasks(self) -> None:
-        """扫描协作任务表，若有待处理任务且无对应 PENDING 调度记录，则自动创建。"""
+        """兜底扫描：本人有活跃协作任务时经 `ensure_job` 补建 job（进程崩溃丢事件时的保险）。
+
+        去重与拉起都归 `schedulerService.ensure_job`（唯一入口）：这里只负责「有没有该建的 job」，
+        不再自己判断是否已有未认领 job / 自己 `create_job`。
+        """
         agent_task = await gtAgentTaskManager.get_first_active_task(self.gt_agent.id)
         if agent_task is None:
             return
 
-        already_scheduled = await gtScheduleJobManager.has_pending_collaboration_job(
-            self.gt_agent.id, agent_task.id
-        )
-        if already_scheduled:
-            logger.debug(f"协作任务已有 PENDING 调度记录，跳过: {self.gt_agent.name}(agent_id={self.gt_agent.id}), agent_task_id={agent_task.id}")
-            return
-
-        logger.info(f"自动创建协作任务调度: {self.gt_agent.name}(agent_id={self.gt_agent.id}), agent_task_id={agent_task.id}, title={agent_task.title!r}")
-        await gtScheduleJobManager.create_job(
+        # 局部 import：schedulerService 依赖 agentService（本模块被 agentService 间接触发），
+        # 模块级 import 会成环。
+        from service import schedulerService
+        await schedulerService.ensure_job(
             self.gt_agent.id,
             ScheduleJobType.TODO_TASK,
             {"agent_task_id": agent_task.id},
         )
 
-    async def _claim_collaboration_task(self, agent_task_id: int) -> None:
-        """认领置位（D5=(a)）：把 assignee 名下 `TODO` 的协作任务置为 `IN_PROGRESS`。
-
-        系统操作、幂等、不唤醒 / 不通知；异常只记录、不阻断任务执行。
-        """
-        try:
-            await taskService.claim_task(self.gt_agent.id, agent_task_id)
-        except Exception:
-            logger.exception(
-                f"认领置位失败（不影响任务执行）: agent_id={self.gt_agent.id}, agent_task_id={agent_task_id}"
-            )
-
     # ─── 消费循环 ─────────────────────────────────────────────
     async def consume(self) -> None:
-        """从数据库获取并处理任务，直到没有待处理任务为止。"""
+        """队列非空就开一轮行动（`run_queue_turn`），直到队列清空 / 人工停止 / 异常。
+
+        取 job、认领、标完成都不在这里：认领归 Agent 的 `claim_job`，标完成归 `confirm_job`。
+        这里只按 `has_unfinished_job`（PENDING / NOTIFIED / RUNNING / FAILED 统一口径）循环。
+        """
         self._cancel_requested = False  # 防御性重置
 
         current_consumer = asyncio.current_task()
@@ -142,6 +136,7 @@ class JobConsumer:
                 f"existing_task={id(existing)}, current_task={id(current_consumer)}"
             )
 
+        cancelled_by_user = False
         while True:
             # 与「手动 compact」互斥：compact 会 `reload_from_db()` 整体覆盖 `_items`，
             # 这期间若开跑 turn，turn 在内存里 append 的消息会被旧快照抹掉（并进而
@@ -158,58 +153,39 @@ class JobConsumer:
                 await asyncio.sleep(_COMPACTING_POLL_INTERVAL_SECONDS)
 
             await self._set_status(AgentStatus.ACTIVE)
-            job = await gtScheduleJobManager.get_first_unfinished_job(self.gt_agent.id)
 
-            logger.info(f"检查待处理任务: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
-
-            if job is None:
-                logger.info(f"无待处理任务，退出消费循环: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+            if not await gtScheduleJobManager.has_unfinished_job(self.gt_agent.id):
+                logger.info(f"无未完成任务，退出消费循环: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
                 break
 
-            if job.status not in (ScheduleJobStatus.PENDING, ScheduleJobStatus.RUNNING, ScheduleJobStatus.FAILED):
-                logger.info(f"首个未完成任务状态不可消费，退出消费循环: {self.gt_agent.name}(agent_id={self.gt_agent.id}), job_id={job.id}, job_status={job.status}")
-                break
-
-            if job.status in (ScheduleJobStatus.PENDING, ScheduleJobStatus.FAILED):
-                claimed_job = await gtScheduleJobManager.transition_job_status(job.id, job.status, ScheduleJobStatus.RUNNING)
-                if claimed_job is None:
-                    logger.debug(f"任务认领失败（已被其他消费者抢占），重试: {self.gt_agent.name}(agent_id={self.gt_agent.id}), job_id={job.id}")
-                    continue
-                if job.status == ScheduleJobStatus.FAILED:
-                    logger.info(f"重跑 FAILED 任务: {self.gt_agent.name}(agent_id={self.gt_agent.id}), job_id={job.id}")
-            else:
-                claimed_job = job  # 已经是 RUNNING，直接使用
-
-            # 认领置位（D5=(a)）：执行人认领协作任务时，系统把 TODO → IN_PROGRESS（同事务写系统事件，不唤醒）
-            if claimed_job.job_type == ScheduleJobType.TODO_TASK:
-                agent_task_id = (claimed_job.task_data or {}).get("agent_task_id")
-                if agent_task_id:
-                    await self._claim_collaboration_task(agent_task_id)
-
-            logger.info(f"开始执行任务: {self.gt_agent.name}(agent_id={self.gt_agent.id}), job_id={claimed_job.id}")
-
+            logger.info(f"开始队列行动: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
             try:
-                await self._turn_runner.run_task_turn(claimed_job)
+                await self._turn_runner.run_queue_turn()
             except asyncio.CancelledError:
                 if not self._cancel_requested:
                     raise  # 非人工停止（hot reload / 服务关闭），保持原有穿透行为
                 self._cancel_requested = False
-                logger.info(f"Agent 任务被人工停止: {self.gt_agent.name}(agent_id={self.gt_agent.id}), job_id={claimed_job.id}")
-                await self._turn_runner.handle_cancel_turn(claimed_job)
-                await gtScheduleJobManager.update_job_status(claimed_job.id, ScheduleJobStatus.CANCELLED, error_message="cancelled by user")
+                cancelled_by_user = True
+                logger.info(f"Agent 任务被人工停止: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+                await self._turn_runner.handle_cancel_turn()
+                running_jobs = await gtScheduleJobManager.get_running_jobs(self.gt_agent.id)
+                for job in running_jobs:
+                    await gtScheduleJobManager.update_job_status(
+                        job.id, ScheduleJobStatus.CANCELLED, error_message="cancelled by user",
+                    )
                 await agentActivityService.add_activity(
                     gt_agent=self.gt_agent, activity_type=AgentActivityType.AGENT_STATE,
                     status=AgentActivityStatus.CANCELLED, detail="Turn 被操作者停止",
                 )
                 break
             except Exception as e:
-                logger.error(f"Agent 任务执行失败: {self.gt_agent.name}(agent_id={self.gt_agent.id}), job_id={claimed_job.id}, error={e}")
-                await gtScheduleJobManager.update_job_status(claimed_job.id, ScheduleJobStatus.FAILED, error_message=str(e))
+                logger.error(f"Agent 队列行动执行失败: {self.gt_agent.name}(agent_id={self.gt_agent.id}), error={e}")
+                for job in await gtScheduleJobManager.get_running_jobs(self.gt_agent.id):
+                    await gtScheduleJobManager.update_job_status(job.id, ScheduleJobStatus.FAILED, error_message=str(e))
                 await self._set_status(AgentStatus.FAILED, str(e))
                 break
 
-            logger.info(f"任务执行完成: {self.gt_agent.name}(agent_id={self.gt_agent.id}), job_id={claimed_job.id}")
-            await gtScheduleJobManager.update_job_status(claimed_job.id, ScheduleJobStatus.COMPLETED)
+            logger.info(f"队列行动结束: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
             await self._check_and_schedule_collaboration_tasks()
 
         # 清理逻辑
@@ -219,8 +195,10 @@ class JobConsumer:
 
         if self._aio_consumer_task is current_consumer:
             self._aio_consumer_task = None
-            if self.status != AgentStatus.FAILED:
-                has_pending = await gtScheduleJobManager.has_consumable_job(self.gt_agent.id)
-                if has_pending:
-                    logger.info(f"Agent 任务收尾时检测到待处理任务，自动续起消费: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+            # 人工停止退出时**不**自动续起：否则操作者点了「停止」，队列里还有别的
+            # PENDING / NOTIFIED job，就会立刻原地重启。
+            if self.status != AgentStatus.FAILED and not cancelled_by_user:
+                has_unfinished = await gtScheduleJobManager.has_unfinished_job(self.gt_agent.id)
+                if has_unfinished:
+                    logger.info(f"Agent 任务收尾时检测到未完成任务，自动续起消费: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
                     self.start()

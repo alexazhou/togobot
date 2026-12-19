@@ -111,13 +111,138 @@ def _new_tool_call_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
-def _default_openai_response(room_name: str = "general", with_send: bool = True) -> Dict[str, Any]:
+_QUEUE_JOB_ID_RE = re.compile(r"^\s*-\s*id:\s*(\d+)\s*$", flags=re.M)
+
+
+def _queue_job_state(
+    messages: list[Dict[str, Any]] | None, *, with_send: bool,
+) -> tuple[str | None, int | None, bool]:
+    """从请求消息反推「队列驱动的下一步动作」：`(action, job_id, confirm_no_need_talk)`。
+
+    `action` ∈ {"claim", "send", "confirm"}，`action is None` 表示**没有队列提示**（旧式响应）。
+    T4 起的行动由队列驱动：`job_queue.j2` / `job_notification.j2` 把队列 yaml 写进 USER 消息，
+    模型按 `claim_job` → 干活 → `confirm_job(job_id=...)` 推进。mock 无状态，只能从消息序列反推。
+
+    **不能拿「最近一条队列提示里的第一个 id」当目标 job**（旧实现就是这么写的，实测会死循环）：
+    同一条行动历史里可能有**多条**队列提示（轮次提示 `job_queue` + 之后到达的 `job_notification`），
+    通知里的 id 是**尚未认领**的 job，拿去 `confirm_job` 必被判 INVALID_STATE（"尚未认领"），
+    重试 4 次后 job 直接 FAILED、房间永久停在 SCHEDULING。所以判据只看**工具结果**：
+      - 最近一条 `claim_job` 成功 ⇒ 用结果里的 `job_id`：之后还没发过 tool_call ⇒ 发言
+        （`with_send=False` 则直接确认）；之后已发过 ⇒ `confirm_job`；
+      - 最近一条 `confirm_job` 成功 ⇒ 接着认领下一条（`claim_job {}`）；
+      - 最近一条 `confirm_job` 失败 ⇒ 带 `confirm_no_need_talk=True` 再确认一次；
+      - 最近一条 `claim_job` 失败（队列里没有可认领的） ⇒ 回退旧式响应。
+    """
+    msgs = messages or []
+    if not any(
+        m.get("role") == "user" and isinstance(m.get("content"), str)
+        and _QUEUE_JOB_ID_RE.search(m["content"])
+        for m in msgs
+    ):
+        return None, None, False
+
+    called: dict[Any, tuple[str | None, dict]] = {}
+    for m in msgs:
+        if m.get("role") != "assistant":
+            continue
+        for tc in (m.get("tool_calls") or []):
+            fn = tc.get("function") or {}
+            args = fn.get("arguments")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except Exception:
+                    args = {}
+            called[tc.get("id")] = (fn.get("name"), args if isinstance(args, dict) else {})
+
+    for idx in range(len(msgs) - 1, -1, -1):
+        msg = msgs[idx]
+        if msg.get("role") != "tool":
+            continue
+        name, args = called.get(msg.get("tool_call_id"), (None, {}))
+        if name not in ("claim_job", "confirm_job"):
+            continue
+        payload: dict = {}
+        content = msg.get("content")
+        if isinstance(content, str):
+            try:
+                loaded = json.loads(content)
+            except Exception:
+                loaded = None
+            if isinstance(loaded, dict):
+                payload = loaded
+
+        if name == "claim_job":
+            job_id = payload.get("job_id")
+            if payload.get("success") is False or not isinstance(job_id, int):
+                return None, None, False
+            steps = sum(
+                len(later.get("tool_calls") or [])
+                for later in msgs[idx + 1:]
+                if later.get("role") == "assistant"
+            )
+            if steps == 0 and with_send:
+                return "send", job_id, False
+            return "confirm", job_id, not with_send
+
+        # confirm_job 的结果
+        if payload.get("success") is True:
+            return "claim", None, False
+        job_id = args.get("job_id")
+        return "confirm", job_id if isinstance(job_id, int) else None, True
+
+    return "claim", None, False
+
+
+def _default_openai_response(
+    room_name: str = "general",
+    with_send: bool = True,
+    action: str | None = None,
+    job_id: int | None = None,
+    confirm_no_need_talk: bool = False,
+) -> Dict[str, Any]:
     """返回 OpenAI 格式的默认响应。
 
-    with_send=True：send_chat_msg + finish_action（有 Operator 消息时）
-    with_send=False：finish_action only（仅 SYSTEM 初始化消息时，避免污染房间历史）
+    队列驱动（`action` 非 None，取值见 `_queue_job_state`）：
+      "claim"   → `claim_job {}`（认领最早一条未认领的 job）；
+      "send"    → `send_chat_msg` 到 `room_name`；
+      "confirm" → `confirm_job(job_id=..., confirm_no_need_talk=...)`。
+    旧式（`action is None`，无队列提示）：send_chat_msg + finish_action。
     """
     tool_calls: list[Dict[str, Any]] = []
+    if action in ("claim", "send", "confirm"):
+        if action == "claim":
+            args: Dict[str, Any] = {}
+            name = "claim_job"
+        elif action == "send":
+            args = {"room_name": room_name, "msg": f"Mock LLM 在 {room_name} 的回复"}
+            name = "send_chat_msg"
+        else:
+            args = {"job_id": job_id}
+            if confirm_no_need_talk:
+                args["confirm_no_need_talk"] = True
+            name = "confirm_job"
+        tool_calls.append({
+            "id": _new_tool_call_id("call_mock"),
+            "type": "function",
+            "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)},
+        })
+        return {
+            "id": "mock-response-id",
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": "mock-model",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": None, "tool_calls": tool_calls},
+                    "finish_reason": "tool_calls",
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+        }
+
+    # 旧式（没有队列提示）
     if with_send:
         tool_calls.append({
             "id": _new_tool_call_id("call_mock"),
@@ -262,8 +387,14 @@ _ROOM_KEY_RE = re.compile(r"^\s*roomName:\s*(?P<room>[^\s#]+)\s*$", re.M)
 # `general` 会让「预置被别的房间取走」原地重演（比硬红难查）。改文案必须同步改这里。
 _ROOM_MARK_RES = (
     re.compile(r"【房间《(?P<room>[^》]{1,80})》】"),
+    # T4 起 `claim_job` / `confirm_job` 的结果文案是「已认领 job #9（房间【alice_private】）」，
+    # 队列型 prompt 本身不带 `roomName:` —— 少了这一条，请求会一路回退到历史里
+    # 其它房间的旧提示（实测把 alice_private 的发话发成了 测试组）。
+    re.compile(r"（房间【(?P<room>[^】]{1,80})】）"),
     re.compile(r"在 (?P<room>[^ ，。,、\n]{1,80}) 房间发言"),
-    re.compile(r"(?P<room>[^ ，。,、《》\s]{1,80}) 房间"),
+    # 冒号排除掉 yaml 键名：队列提示的 yaml 里有 `summary: 房间有消息等待你处理`，
+    # 不排除就会被当成 room="summary:"（T4 实测）。
+    re.compile(r"(?P<room>[^ ，。,、《》:：\s]{1,80}) 房间"),
 )
 
 
@@ -497,7 +628,11 @@ class ChatCompletionsHandler(tornado.web.RequestHandler):
             _record_consume(self.application, room_name, source, None, body_text,
                             exhausted=room_name if source == "default" else None)
             with_send = _has_operator_message(messages)
-            response_data = _default_openai_response(room_name, with_send=with_send)
+            action, job_id, no_need_talk = _queue_job_state(messages, with_send=with_send)
+            response_data = _default_openai_response(
+                room_name, with_send=with_send, action=action, job_id=job_id,
+                confirm_no_need_talk=no_need_talk,
+            )
 
         if is_stream:
             self.set_header("Content-Type", "text/event-stream")

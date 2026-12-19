@@ -10,11 +10,9 @@ from claude_agent_sdk import (
 )
 
 from service.roomService import ToolCallContext, ChatRoom
-from service.agentService import promptBuilder
 from service.funcToolService.funcToolType import get_function_metadata
 from service.agentService.toolRegistry import build_runtime_allow_specs
-from service import funcToolService, roomService
-from model.dbModel.gtScheduleJob import GtScheduleJob
+from service import funcToolService
 from model.dbModel.agentMessage import AgentMessage
 from model.dbModel.gtAgentHistory import GtAgentHistory
 from constants import AgentHistoryStatus, OpenaiApiRole, ToolCategory
@@ -156,34 +154,13 @@ class ClaudeSdkAgentDriver(AgentDriver):
             self._sdk_client = None
         await super().shutdown()
 
-    async def run_task_turn(self, job: GtScheduleJob, synced_count: int) -> None:
-        room_id = job.task_data.get("room_id")
-        if room_id is None:
-            logger.warning(f"run_task_turn 跳过：job 缺少 room_id, agent_id={self.host.gt_agent.id}, job_id={job.id}")
-            return
+    async def run_queue_turn(self, turn_prompt: str) -> None:
+        """执行一轮队列行动：把 `turn_prompt`（host 注入的队列概览 / 续跑提示）发给 SDK 会话。
 
-        room = roomService.get_room(room_id)
-        if room is None:
-            logger.warning(f"run_task_turn 跳过：room_id={room_id} 不存在, agent_id={self.host.gt_agent.id}")
-            return
-
+        不再绑定单条 job / 单个房间：房间上下文改由 `claim_job` 作为工具结果交给模型。
+        """
         self._turn_done = False
-        prompt_prefix = "当前轮到你行动，新消息如下:"
-
-        if synced_count > 0:
-            latest_history = self.host._history.last()
-            assert latest_history is not None, f"synced_count={synced_count} 时 history 不应为空: agent_id={self.host.gt_agent.id}"
-            turn_prompt = latest_history.content
-            assert turn_prompt is not None, f"turn_prompt 不应为 None: agent_id={self.host.gt_agent.id}, room={room.key}"
-
-            if turn_prompt.startswith(prompt_prefix) is False:
-                raise ValueError(
-                    f"ClaudeSdkAgentDriver 只接受完整 turn_prompt: agent_id={self.host.gt_agent.id}, room={room.key}"
-                )
-        else:
-            turn_prompt = promptBuilder.build_turn_begin_prompt(room.name, [])
-
-        await self._run_turn_sdk(room, turn_prompt, synced_count)
+        await self._run_turn_sdk(None, turn_prompt)
 
     def _next_tool_call_id(self) -> str:
         """生成下一个 tool_call_id。"""
@@ -235,7 +212,7 @@ class ClaudeSdkAgentDriver(AgentDriver):
 
         return _wrapped
 
-    async def _run_turn_sdk(self, room: ChatRoom, turn_prompt: str, synced_count: int) -> None:
+    async def _run_turn_sdk(self, room: ChatRoom | None, turn_prompt: str) -> None:
         """执行一次 SDK turn：发送 prompt → 多次尝试等待 agent 使用工具完成发言。"""
         client = self._sdk_client
 
@@ -244,7 +221,8 @@ class ClaudeSdkAgentDriver(AgentDriver):
 
         turn_setup = self.turn_setup
         failed_action_count = 0
-        logger.info(f"SDK 注入增量消息: agent_id={self.host.gt_agent.id}, room={room.key}, new_msgs={synced_count}")
+        room_key = room.key if room is not None else "-"
+        logger.info(f"SDK 注入增量消息: agent_id={self.host.gt_agent.id}, room={room_key}")
 
         last_error_text: str | None = None
         try:
@@ -266,7 +244,7 @@ class ClaudeSdkAgentDriver(AgentDriver):
                     raise RuntimeError(f"SDK 会话返回错误: agent_id={self.host.gt_agent.id}, error={error_text}")
 
                 if self._turn_done is True:
-                    if has_direct_text and room.current_turn_has_content is False:
+                    if room is not None and has_direct_text and room.current_turn_has_content is False:
                         logger.warning(f"SDK Agent 输出了文字但未调用 send_chat_msg，强制提醒: agent_id={self.host.gt_agent.id}")
                         self._turn_done = False
                         failed_action_count += 1
@@ -285,7 +263,7 @@ class ClaudeSdkAgentDriver(AgentDriver):
                 if failed_action_count > turn_setup.max_retries:
                     break
         except Exception as e:
-            logger.error(f"SDK 会话异常: agent_id={self.host.gt_agent.id}, room={room.key}, error={e}", exc_info=True)
+            logger.error(f"SDK 会话异常: agent_id={self.host.gt_agent.id}, room={room_key}, error={e}", exc_info=True)
             raise
 
         if not self._turn_done:
@@ -294,7 +272,7 @@ class ClaudeSdkAgentDriver(AgentDriver):
                 f"failed_actions={failed_action_count}, max_retries={turn_setup.max_retries}, last_error={last_error_text}"
             )
 
-    async def _consume_response_stream(self, client: ClaudeSDKClient, room: ChatRoom) -> tuple[bool, bool, str | None]:
+    async def _consume_response_stream(self, client: ClaudeSDKClient, room: ChatRoom | None) -> tuple[bool, bool, str | None]:
         """消费一轮 SDK 响应流，处理各类消息。返回 (是否检测到直接文本输出, 是否有工具推进, 错误文本或None)。"""
         has_direct_text = False
         has_tool_progress = False
@@ -332,7 +310,7 @@ class ClaudeSdkAgentDriver(AgentDriver):
             elif isinstance(msg, ResultMessage):
                 if msg.is_error is True:
                     error_text = str(msg.result) if msg.result else "unknown SDK error"
-                    logger.error(f"SDK 执行失败: agent_id={self.host.gt_agent.id}, room={room.key}, result={msg.result}")
+                    logger.error(f"SDK 执行失败: agent_id={self.host.gt_agent.id}, room={room.key if room is not None else '-'}, result={msg.result}")
                 else:
                     logger.info(f"SDK 会话完成: agent_id={self.host.gt_agent.id}, num_turns={msg.num_turns}, duration_ms={msg.duration_ms}, cost_usd={msg.total_cost_usd}")
 

@@ -25,7 +25,6 @@ from service import containerService, funcToolService, roomService, messageBus
 from service.funcToolService import toolArgsValidation
 from toolResult import error_result, invalid_json_args
 from service.agentService import toolRegistry
-from model.dbModel.gtScheduleJob import GtScheduleJob
 from util import containerUtil, llmApiUtil
 
 from .base import AgentDriver, AgentTurnSetup
@@ -698,8 +697,8 @@ class TspAgentDriver(AgentDriver):
             hint_prompt_error_action=_RUN_CHAT_TURN_ERROR_ACTION_HINT,
         )
 
-    async def run_task_turn(self, job: GtScheduleJob, synced_count: int) -> None:
-        raise RuntimeError("TspAgentDriver 不再直接执行 run_task_turn，请使用 Agent.run_task_turn")
+    async def run_queue_turn(self, turn_prompt: str) -> None:
+        raise RuntimeError("TspAgentDriver 不再直接执行 run_queue_turn，请使用 AgentTurnRunner.run_queue_turn")
 
     async def _execute_tsp_tool(
         self,

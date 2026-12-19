@@ -8,11 +8,10 @@ from unittest.mock import patch
 
 import pytest
 
-from dal.db import gtTeamManager
+from dal.db import gtScheduleJobManager, gtTeamManager
 from model.dbModel.agentMessage import AgentMessage
 from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtAgentHistory import GtAgentHistory
-from model.dbModel.gtScheduleJob import GtScheduleJob
 from service import roomService, agentService, ormService, persistenceService
 from service import funcToolService, presetService
 from service.agentService import Agent
@@ -21,7 +20,14 @@ from service.agentService.driver.claudeSdkDriver import ClaudeSdkAgentDriver
 from service.agentService.driver.base import AgentDriverConfig
 from service.funcToolService.core import get_tools
 from service.agentService.toolRegistry import CATEGORY_CONFIG
-from constants import DriverType, RoleTemplateType, ScheduleJobType, SpecialAgent, ToolCategory
+from constants import (
+    DriverType,
+    RoleTemplateType,
+    ScheduleJobStatus,
+    ScheduleJobType,
+    SpecialAgent,
+    ToolCategory,
+)
 from util import llmApiUtil, configUtil
 from util.configUtil.configTypes import TeamPreset, AgentPreset, DeptNodePreset
 from ...base import ServiceTestCase
@@ -75,7 +81,11 @@ class TestSdkDoSend(ServiceTestCase):
         agent_name: str,
         current_room_name: str,
     ) -> tuple[ClaudeSdkAgentDriver, Agent, Any]:
-        """创建房间并从服务获取 agent，模拟调度器注入当前任务上下文的行为。"""
+        """创建房间并从服务获取 agent。
+
+        T4 起回合不再绑定房间 / job：房间上下文由 `claim_job` 作为工具结果交给模型，
+        runner 也不再往 consumer 上挂 `current_db_task` / `_current_room`（两个字段已删）。
+        """
         # 1. roomService 处理持久化和成员关系
         await self.create_room(TEAM, current_room_name, [agent_name])
         room = roomService.get_room_by_key(f"{current_room_name}@{TEAM}")
@@ -84,19 +94,7 @@ class TestSdkDoSend(ServiceTestCase):
         # 2. 从 agentService 获取在内存中已注册好的 agent
         agent = agentService.get_agent(agentService.get_agent_id_by_stable_name(room.team_id, agent_name))
 
-        # 3. 模拟 schedulerService：进入该房间回合前注入运行时的 current_db_task
-        task = GtScheduleJob(
-            id=1,
-            agent_id=agent.gt_agent.id,
-            job_type=ScheduleJobType.ROOM_MESSAGE,
-            task_data={"room_id": room.room_id},
-        )
-        agent.job_consumer.current_db_task = task
-
-        # 4. 模拟 TurnRunner.run_task_turn 中设置的 _current_room 上下文
-        agent.job_consumer._turn_runner._current_room = room
-
-        # 5. 驱动绑定（不调 startup，手动注册 tool_registry）
+        # 3. 驱动绑定（不调 startup，手动注册 tool_registry）
         driver = ClaudeSdkAgentDriver(agent.job_consumer._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
         agent.job_consumer._turn_runner.tool_registry.clear()
         for t in funcToolService.get_tools_by_names(["send_chat_msg", "finish_action"]):
@@ -115,10 +113,21 @@ class TestSdkDoSend(ServiceTestCase):
         assert not driver._turn_done
 
     async def test_finish_action_sets_done(self) -> None:
-        """调用 finish_action 后，本轮应结束（_turn_done 置 True）。"""
+        """调用 finish_action 后，本轮应结束（_turn_done 置 True）。
+
+        T4 起 `finish_action` 是过渡壳：新上下文（无 chat_room / schedule_job）下它取本 Agent
+        当前 RUNNING job 转调 `confirm_job`，所以这里要先有一条真正认领（RUNNING）的 job。
+        """
         driver, agent, room = await self._make_driver_with_room("alice", "lobby")
+        job = await gtScheduleJobManager.create_job(
+            agent.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
+        )
+        await gtScheduleJobManager.transition_job_status(
+            job.id, ScheduleJobStatus.PENDING, ScheduleJobStatus.RUNNING,
+        )
         await driver._build_claude_sdk_tool("finish_action").handler({"confirm_no_need_talk": True})
         assert driver._turn_done
+        assert (await gtScheduleJobManager.get_job(job.id)).status == ScheduleJobStatus.COMPLETED
 
     async def test_send_to_current_room_message_appears(self) -> None:
         """发到当前房间的消息应出现在该房间里。"""
@@ -193,24 +202,17 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
         await persistenceService.shutdown()
         await ormService.shutdown()
 
-    async def test_run_task_turn_requires_started_client(self) -> None:
+    async def test_run_queue_turn_requires_started_client(self) -> None:
         await self.create_room(TEAM, "lobby", ["alice"])
-        room = roomService.get_room_by_key(f"lobby@{TEAM}")
         agent = Agent(
             gt_agent=GtAgent(id=1, team_id=1, name="alice", role_template_id=1, model="test-model"),
             system_prompt="test",
             driver_config=AgentDriverConfig(driver_type="native"),
         )
         driver = ClaudeSdkAgentDriver(agent.job_consumer._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
-        task = GtScheduleJob(
-            id=1,
-            agent_id=1,
-            job_type=ScheduleJobType.ROOM_MESSAGE,
-            task_data={"room_id": room.room_id},
-        )
 
         try:
-            await driver.run_task_turn(task, synced_count=0)
+            await driver.run_queue_turn("queue prompt")
             assert False, "expected RuntimeError"
         except RuntimeError as exc:
             assert "尚未初始化" in str(exc)
@@ -321,72 +323,49 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
         assert exported_names == ["send_chat_msg", "finish_action"]
         assert "allowed_tools" not in captured_options
 
-    async def test_run_task_turn_uses_max_retries_as_failed_action_retry_limit(self) -> None:
+    async def test_run_queue_turn_uses_max_retries_as_failed_action_retry_limit(self) -> None:
         await self.create_room(TEAM, "lobby", ["alice"])
-        room = roomService.get_room_by_key(f"lobby@{TEAM}")
         agent = Agent(
             gt_agent=GtAgent(id=1, team_id=1, name="alice", role_template_id=1, model="test-model"),
             system_prompt="test",
             driver_config=AgentDriverConfig(driver_type="native"),
         )
-        task = GtScheduleJob(
-            id=1,
-            agent_id=1,
-            job_type=ScheduleJobType.ROOM_MESSAGE,
-            task_data={"room_id": room.room_id},
-        )
-        agent.job_consumer.current_db_task = task
-        agent.job_consumer._turn_runner._current_room = room
         driver = ClaudeSdkAgentDriver(agent.job_consumer._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
         fake_client = _FakeClaudeClient()
         driver._sdk_client = fake_client
 
         with patch("service.agentService.driver.claudeSdkDriver._RUN_CHAT_TURN_MAX_RETRIES", 1):
             with pytest.raises(RuntimeError, match="SDK 达到失败行动重试上限仍未完成行动"):
-                await driver.run_task_turn(task, synced_count=0)
+                await driver.run_queue_turn("queue prompt")
 
         assert len(fake_client.queries) == 2
 
-    async def test_run_task_turn_prompt_has_context_wrappers_and_blank_lines(self) -> None:
+    async def test_run_queue_turn_sends_turn_prompt_verbatim(self) -> None:
+        """T4：驱动不再自造 room prompt（房间上下文改由 `claim_job` 交回模型），
+        首个 query 必须就是 host 传进来的 `turn_prompt` 原文。
+
+        旧的「roomName / sender / content 与会话包裹、空行」判据随驱动侧 prompt 拼装一起下线，
+        文案格式由 `tests/unit/service/agentService/test_prompt_builder.py` 的
+        `test_build_turn_begin_prompt_yaml_format` 覆盖。
+        """
         await self.create_room(TEAM, "lobby", ["alice", "bob"])
-        room = roomService.get_room_by_key(f"lobby@{TEAM}")
         agent = Agent(
             gt_agent=GtAgent(id=1, team_id=1, name="alice", role_template_id=1, model="test-model"),
             system_prompt="test",
             driver_config=AgentDriverConfig(driver_type="native"),
         )
-        task = GtScheduleJob(
-            id=1,
-            agent_id=1,
-            job_type=ScheduleJobType.ROOM_MESSAGE,
-            task_data={"room_id": room.room_id},
-        )
         driver = ClaudeSdkAgentDriver(agent.job_consumer._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
         fake_client = _FakeClaudeClient()
         driver._sdk_client = fake_client
 
-        # 使用 YAML 格式构建 turn prompt
         turn_prompt = promptBuilder.build_turn_begin_prompt("lobby", [
             ("系统提醒", "房间初始化", datetime(2024, 1, 1, 9, 0)),
             ("bob", "hello alice", datetime(2024, 1, 1, 9, 1)),
         ])
-        item = GtAgentHistory.build(
-            AgentMessage.from_openai(llmApiUtil.OpenAIMessage.text(llmApiUtil.OpenaiApiRole.USER, turn_prompt)),
-        )
-        item.agent_id = agent.gt_agent.id
-        item.seq = 0
-        agent.inject_history_messages([item])
 
         with patch("service.agentService.driver.claudeSdkDriver._RUN_CHAT_TURN_MAX_RETRIES", 0):
             with pytest.raises(RuntimeError, match="SDK 达到失败行动重试上限仍未完成行动"):
-                await driver.run_task_turn(task, synced_count=1)
+                await driver.run_queue_turn(turn_prompt)
 
         assert len(fake_client.queries) == 1
-        first_prompt = fake_client.queries[0]
-        assert "当前轮到你行动" in first_prompt
-        assert "roomName: lobby" in first_prompt
-        assert "sender: 系统提醒" in first_prompt
-        assert "sender: bob" in first_prompt
-        assert "content: 房间初始化" in first_prompt
-        assert "content: hello alice" in first_prompt
-        assert "你现在可以开始发言（send_chat_msg）或调用工具。在全部完成后，请务必调用 finish_action 结束行动。" in first_prompt
+        assert fake_client.queries[0] == turn_prompt

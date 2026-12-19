@@ -474,7 +474,7 @@ class AgentToolRegistry:
             #
             # 为什么要在这里兜 `except`（#164）：`post_process` 是外部回调，抛异常时
             # 原来会穿透 `execute_tool_call` → `_run_tool_to_item` → `_advance_step` →
-            # `_run_turn_loop` → `run_task_turn`（只捕 CancelledError）→ `jobConsumer`
+            # `_run_turn_loop` → `run_queue_turn`（只捕 CancelledError）→ `jobConsumer`
             # 的 `except Exception`，结果是 **job FAILED + agent 置 FAILED**，属 turn 级
             # 崩溃而非工具级失败。更糟的是崩在 `finalize_history_item` 之前，TOOL 条目
             # 永久停在 INIT，续跑时会命中 `_advance_step` 的 TOOL/INIT 分支把**同一个

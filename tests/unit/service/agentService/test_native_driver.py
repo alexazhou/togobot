@@ -83,10 +83,10 @@ async def test_native_driver_setup_registers_tools(
 
 
 @pytest.mark.asyncio
-async def test_native_driver_run_task_turn_is_disabled(driver: NativeAgentDriver) -> None:
-    job = MagicMock(spec=GtScheduleJob)
-    with pytest.raises(RuntimeError, match="不再直接执行 run_task_turn"):
-        await driver.run_task_turn(job=job, synced_count=0)
+async def test_native_driver_run_queue_turn_is_disabled(driver: NativeAgentDriver) -> None:
+    """host 自己跑 turn loop：driver 侧的 run_queue_turn 入口必须显式拒绝（不静默空跑）。"""
+    with pytest.raises(RuntimeError, match="不再直接执行 run_queue_turn"):
+        await driver.run_queue_turn(turn_prompt="queue prompt")
 
 
 @pytest.mark.asyncio

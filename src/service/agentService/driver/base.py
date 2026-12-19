@@ -9,7 +9,6 @@ from exception import TogoException
 from model.coreModel.agentModel import ExecEnvState
 from model.coreModel.containerModel import ContainerTarget
 from model.dbModel.gtAgent import GtAgent
-from model.dbModel.gtScheduleJob import GtScheduleJob
 from service.agentService.agentHistoryStore import AgentHistoryStore
 from service.agentService.toolRegistry import AgentToolRegistry
 
@@ -107,7 +106,12 @@ class AgentDriver:
     def turn_setup(self) -> AgentTurnSetup:
         return AgentTurnSetup()
 
-    async def run_task_turn(self, job: GtScheduleJob, synced_count: int) -> None:
+    async def run_queue_turn(self, turn_prompt: str) -> None:
+        """执行一轮队列行动（`turn_prompt` = 本轮注入 history 的队列概览 prompt）。
+
+        由 host 跑 loop 的驱动（`host_managed_turn_loop=True`）不走这里；
+        自己跑 loop 的驱动（如 claudeSdk）据此发起本轮对话。
+        """
         raise NotImplementedError
 
     async def cancel_turn(self) -> None:

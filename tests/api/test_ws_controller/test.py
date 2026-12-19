@@ -152,10 +152,10 @@ class TestWsController(_ApiServiceCase):
                 rooms = (await resp.json())["rooms"]
             room_id = next(r["gt_room"]["id"] for r in rooms if r["gt_room"]["name"] == "general")
 
-            # 预置若干次 finish，确保调度链路能快速闭环，稳定产出 status 事件。
-            finish_response = {"tool_calls": [{"name": "finish_action", "arguments": {"confirm_no_need_talk": True}}]}
-            for _ in range(4):
-                self.set_mock_response(finish_response)
+            # 不预置响应：T4 起默认响应本身就是队列驱动的闭环（claim_job → send_chat_msg
+            # → confirm_job），而本用例要的 `agent_status` 帧在消费协程启动转 ACTIVE 时就推了。
+            # （旧写法预置 `finish_action` —— 它已是过渡壳，在没有 RUNNING job 时恒失败，
+            # 重试耗尽会把 Agent 打成 FAILED 并殃及后面的用例。）
 
             async with session.ws_connect(ws_url) as ws:
                 async with session.post(
@@ -224,10 +224,11 @@ class TestWsController(_ApiServiceCase):
                 room_id = next(r["gt_room"]["id"] for r in (await resp.json())["rooms"]
                                if r["gt_room"]["name"] == room_name)
 
-            # 预置只投本房间队列：给定 room 同时声明隔离（认不出房间名的请求一律 500）
-            finish_response = {"tool_calls": [{"name": "finish_action", "arguments": {"confirm_no_need_talk": True}}]}
-            for _ in range(4):
-                self.set_mock_response(finish_response, room=room_name)
+            # 预置只投本房间队列：给定 room 同时声明隔离（认不出房间名的请求一律 500）。
+            # 只投第一条 `claim_job`（b1 靠它证「本房间消费了自己的预置」）——之后队列耗尽，
+            # mock 回落到默认响应：队列驱动的 claim_job → send_chat_msg → confirm_job 自行把
+            # 回合走完（旧写法的 `finish_action` 预置在新上下文里恒失败）。
+            self.set_mock_response({"tool_calls": [{"name": "claim_job", "arguments": {}}]}, room=room_name)
             assert room_name in self.get_mock_room_queues(), "房间队列未登记 ⇒ 隔离没生效"
 
             async with session.ws_connect(ws_url) as ws:

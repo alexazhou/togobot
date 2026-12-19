@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from constants import AgentHistoryStatus, AgentHistoryTag, ScheduleJobType, DriverType, OpenaiApiRole, RoomState, SpecialAgent, TaskStatus, ToolVisibility, TurnStepResult
+from constants import AgentHistoryStatus, AgentHistoryTag, ScheduleJobStatus, ScheduleJobType, DriverType, OpenaiApiRole, RoomState, SpecialAgent, TaskStatus, ToolVisibility, TurnStepResult
 from exception import ForwardToolCall
 from model.dbModel.agentMessage import AgentMessage
 from model.dbModel.gtAgentHistory import GtAgentHistory
@@ -14,12 +14,34 @@ from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtAgentTask import GtAgentTask
 from model.dbModel.gtScheduleJob import GtScheduleJob
 from model.dbModel.gtRoomMessage import GtRoomMessage
+from dal.db.gtScheduleJobManager import UNFINISHED_JOB_STATUSES
 from service.agentService.agentTurnRunner import AgentTurnRunner
 from service.agentService.toolRegistry import AgentToolRegistry, RegisteredTool, ToolExecutionResult
 from service.agentService.driver.base import AgentDriverConfig
 from service.roomService import ChatRoom
 import service.roomService as roomService
 from util import llmApiUtil
+
+
+def _schedule_job(
+    job_id: int,
+    *,
+    room_id: int | None = None,
+    agent_task_id: int | None = None,
+    status: ScheduleJobStatus = ScheduleJobStatus.PENDING,
+) -> MagicMock:
+    """构造一条最小 schedule job（只带队列逻辑用到的字段）。"""
+    job = MagicMock(spec=GtScheduleJob)
+    job.id = job_id
+    job.status = status
+    task_data: dict = {}
+    if room_id is not None:
+        task_data["room_id"] = room_id
+    if agent_task_id is not None:
+        task_data["agent_task_id"] = agent_task_id
+    job.job_type = ScheduleJobType.ROOM_MESSAGE if room_id is not None or agent_task_id is None else ScheduleJobType.TODO_TASK
+    job.task_data = task_data
+    return job
 
 
 def _make_turn_runner() -> AgentTurnRunner:
@@ -52,30 +74,25 @@ def mock_get_control_room(monkeypatch):
     monkeypatch.setattr(roomService, "get_control_room_for_agent", AsyncMock(return_value=None))
 
 
+@pytest.fixture(autouse=True)
+def mock_job_manager(monkeypatch):
+    """单元测试不初始化 DB：把 runner 用到的 schedule_job DAL 全部打桩（默认空队列）。
+
+    返回这个 MagicMock，需要非空队列的用例在自身内部覆盖 `get_jobs_by_status` /
+    `has_unfinished_job` / `get_running_jobs` 的返回值。
+    """
+    manager = MagicMock()
+    manager.get_jobs_by_status = AsyncMock(return_value=[])
+    manager.get_running_jobs = AsyncMock(return_value=[])
+    manager.has_unfinished_job = AsyncMock(return_value=False)
+    manager.transition_status_bulk = AsyncMock(return_value=0)
+    manager.transition_job_status = AsyncMock(return_value=None)
+    manager.update_job_status = AsyncMock()
+    monkeypatch.setattr("service.agentService.agentTurnRunner.gtScheduleJobManager", manager)
+    return manager
+
+
 from util.assertUtil import MakeSureException
-
-
-@pytest.mark.asyncio
-async def test_run_task_turn_raises_when_room_id_missing(turn_runner):
-    task = MagicMock(spec=GtScheduleJob)
-    task.id = 100
-    task.task_data = {}  # 无 room_id
-
-    with pytest.raises(MakeSureException, match="缺少 room_id"):
-        await turn_runner.run_task_turn(task)
-
-
-@pytest.mark.asyncio
-async def test_run_task_turn_raises_when_room_not_found(turn_runner):
-    task = MagicMock(spec=GtScheduleJob)
-    task.id = 100
-    task.task_data = {"room_id": 999}
-
-    with patch("service.agentService.agentTurnRunner.roomService") as mock_room_service:
-        mock_room_service.get_room = MagicMock(return_value=None)
-
-        with pytest.raises(MakeSureException, match="不存在"):
-            await turn_runner.run_task_turn(task)
 
 
 @pytest.mark.asyncio
@@ -258,7 +275,7 @@ async def test_safe_boundary_scans_all_private_rooms(turn_runner):
 
     with patch.object(roomService, "get_private_rooms_for_agent",
                       MagicMock(return_value=[ctrl_room, private_room])):
-        await turn_runner._run_turn_loop(MagicMock(spec=ChatRoom))
+        await turn_runner._run_turn_loop()
 
     turn_runner._inject_immediate_messages.assert_awaited_once_with(private_room)
 
@@ -305,7 +322,7 @@ async def test_run_turn_loop_does_not_stop_on_long_tool_chain(turn_runner):
         TurnStepResult.TURN_DONE,
     ])
 
-    await turn_runner._run_turn_loop(room)
+    await turn_runner._run_turn_loop()
 
     assert turn_runner._advance_step.await_count == 7
 
@@ -323,7 +340,7 @@ async def test_run_turn_loop_retries_failed_action_by_max_retries(turn_runner):
     turn_runner._history.get_last_assistant_message = MagicMock(return_value=llmApiUtil.OpenAIMessage.text(llmApiUtil.OpenaiApiRole.ASSISTANT, "plain text"))
 
     with pytest.raises(RuntimeError, match="达到失败行动重试上限仍未完成行动"):
-        await turn_runner._run_turn_loop(room)
+        await turn_runner._run_turn_loop()
 
     assert turn_runner._history.append_history_message.await_count == 2
 
@@ -345,7 +362,7 @@ async def test_advance_step_continues_to_infer_when_tool_failed(turn_runner):
     turn_runner._history.find_tool_call_by_id = MagicMock()
     turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
 
-    result = await turn_runner._advance_step(room, [])
+    result = await turn_runner._advance_step([])
 
     assert result == TurnStepResult.LLM_OUTPUT_NO_ACTION
     # 没有剩余 tool_call 时，FAILED tool 会被当作普通上下文继续交给模型处理。
@@ -374,7 +391,7 @@ async def test_advance_step_continues_to_pending_tool_when_previous_tool_failed(
     turn_runner._history.find_tool_call_by_id = MagicMock()
     turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=pending_tool_call)
 
-    result = await turn_runner._advance_step(room, [])
+    result = await turn_runner._advance_step([])
 
     assert result == TurnStepResult.TOOL_EXECUTE_SUCCESS
     # 这里的关键断言是：要为剩余 tool_call 追加 TOOL placeholder，
@@ -440,7 +457,7 @@ async def test_run_turn_loop_retries_on_error_action_with_error_hint(turn_runner
         TurnStepResult.TURN_DONE,
     ])
 
-    await turn_runner._run_turn_loop(room)
+    await turn_runner._run_turn_loop()
 
     assert turn_runner._history.append_history_message.await_count == 2
 
@@ -473,7 +490,7 @@ async def test_run_tool_to_item_persists_tool_result_into_activity_metadata(turn
         "service.agentService.agentTurnRunner.agentActivityService.update_activity_progress",
         new=AsyncMock(),
     ) as mock_update_activity:
-        result = await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        result = await turn_runner._run_tool_to_item(tool_call, output_item)
 
     assert result == TurnStepResult.TOOL_EXECUTE_SUCCESS
     mock_add_activity.assert_awaited_once()
@@ -498,7 +515,7 @@ async def test_run_turn_loop_raises_on_error_action_after_max_retries(turn_runne
     ])
 
     with pytest.raises(RuntimeError, match="达到 ERROR_ACTION 重试上限"):
-        await turn_runner._run_turn_loop(room)
+        await turn_runner._run_turn_loop()
 
     assert turn_runner._history.append_history_message.await_count == 2
 
@@ -580,392 +597,64 @@ async def test_resolve_model_uses_default_when_empty(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_handle_cancel_turn_calls_driver_then_history(turn_runner):
-    """handle_cancel_turn 应依次调用 driver.cancel_turn、history.finalize_cancel_turn，再批量失败化 STARTED activity。"""
+async def test_handle_cancel_turn_calls_driver_then_history(turn_runner, mock_job_manager):
+    """handle_cancel_turn 应依次调用 driver.cancel_turn → 未完成房间收尾 → history → 活动收尾。"""
     turn_runner.driver = MagicMock()
     turn_runner.driver.cancel_turn = AsyncMock()
     turn_runner._history.finalize_cancel_turn = AsyncMock()
-    turn_runner._current_room = MagicMock(spec=ChatRoom)
+    room = MagicMock(spec=ChatRoom)
+    mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[_schedule_job(1, room_id=11)])
 
     call_order = []
     turn_runner.driver.cancel_turn.side_effect = lambda: call_order.append("driver")
-    turn_runner._current_room.cancel_current_turn.side_effect = lambda: call_order.append("room")
+    room.cancel_current_turn.side_effect = lambda: call_order.append("room")
     turn_runner._history.finalize_cancel_turn.side_effect = lambda: call_order.append("history")
 
-    with patch("service.agentService.agentTurnRunner.agentActivityService.fail_started_activities", new=AsyncMock(side_effect=lambda *args, **kwargs: call_order.append("activity"))) as mock_fail:
+    with patch("service.agentService.agentTurnRunner.roomService.get_room", return_value=room), \
+         patch("service.agentService.agentTurnRunner.agentActivityService.fail_started_activities", new=AsyncMock(side_effect=lambda *args, **kwargs: call_order.append("activity"))) as mock_fail:
         await turn_runner.handle_cancel_turn()
 
     turn_runner.driver.cancel_turn.assert_awaited_once()
-    turn_runner._current_room.cancel_current_turn.assert_called_once_with()
+    room.cancel_current_turn.assert_called_once_with()
     turn_runner._history.finalize_cancel_turn.assert_awaited_once()
     mock_fail.assert_awaited_once_with(turn_runner.gt_agent.id, error_message="cancelled by user")
     assert call_order == ["driver", "room", "history", "activity"]
 
 
-# ─── 任务驱动型唤醒（TODO_TASK）相关测试 ──────────────────────────────
-
-
 @pytest.mark.asyncio
-async def test_run_task_turn_room_message_still_checks_room_id(turn_runner):
-    """ROOM_MESSAGE 类型仍走原有路径，缺少 room_id 时报错。"""
-    from constants import ScheduleJobType
-    task = MagicMock(spec=GtScheduleJob)
-    task.id = 100
-    task.job_type = ScheduleJobType.ROOM_MESSAGE
-    task.task_data = {}
+async def test_handle_cancel_turn_cancels_each_unfinished_room_once(turn_runner, mock_job_manager):
+    """人工停止遍历全部未完成 job 涉及的房间：去重、跳过无房间 job 与已消失的房间。
 
-    from util.assertUtil import MakeSureException
-    with pytest.raises(MakeSureException, match="缺少 room_id"):
-        await turn_runner.run_task_turn(task)
-
-
-
-@pytest.mark.asyncio
-async def test_run_task_turn_todo_task_raises_when_agent_task_id_missing(turn_runner):
-    """TODO_TASK 模式缺少 agent_task_id 时应报错。"""
-    from constants import ScheduleJobType
-    task = MagicMock(spec=GtScheduleJob)
-    task.id = 200
-    task.job_type = ScheduleJobType.TODO_TASK
-    task.task_data = {}  # 无 agent_task_id
-
-    from util.assertUtil import MakeSureException
-    with pytest.raises(MakeSureException, match="缺少 agent_task_id"):
-        await turn_runner.run_task_turn(task)
-
-
-@pytest.mark.asyncio
-async def test_run_task_turn_todo_task_raises_when_agent_task_not_found(turn_runner):
-    """TODO_TASK 模式 agent_task_id 对应记录不存在时应报错。"""
-    from constants import ScheduleJobType
-    task = MagicMock(spec=GtScheduleJob)
-    task.id = 200
-    task.job_type = ScheduleJobType.TODO_TASK
-    task.task_data = {"agent_task_id": 999}
-
-    from util.assertUtil import MakeSureException
-    with patch("dal.db.gtAgentTaskManager.get_task", new=AsyncMock(return_value=None)):
-        with pytest.raises(MakeSureException, match="不存在"):
-            await turn_runner.run_task_turn(task)
-
-
-
-# ─── F8：TODO_TASK「空转回合」复核门 ──────────────────────────
-
-
-def _make_agent_task(
-    *,
-    assignee_id: int = 1,
-    reviewer_id: int | None = None,
-    status: TaskStatus,
-    current_owner_id: int | None = None,
-    current_stage: int = 0,
-    creator_id: int = 9,
-) -> GtAgentTask:
-    """构造任务行。
-
-    v3 门禁只看 `current_owner_id`，故默认把它设成 `assignee_id`（首棒即执行人，最贴近
-    真实数据）；要构造「棒已交出去」的场景就显式传别的值。`assignee_id` / `reviewer_id`
-    这两个兼容快照列照旧填，用来证伪「门禁还会读它们」。
+    停止可能发生在 `claim_job` 之前（场上还没有 RUNNING job），所以不能只看当前房间。
     """
-    return GtAgentTask(
-        id=210,
-        team_id=1,
-        title="协作任务",
-        description="任务描述",
-        creator_id=creator_id,
-        assignee_id=assignee_id,
-        reviewer_id=reviewer_id,
-        status=status,
-        current_owner_id=assignee_id if current_owner_id is None else current_owner_id,
-        current_stage=current_stage,
-    )
-
-
-def _stage(index: int, owner_id: int, name: str, node_type: str) -> SimpleNamespace:
-    """节点链元素（只用到通知需要的字段，故用 SimpleNamespace 而非真模型）。"""
-    return SimpleNamespace(stage_index=index, owner_id=owner_id, name=name, node_type=node_type)
-
-
-def _make_todo_schedule_job(agent_task_id: int = 210) -> MagicMock:
-    task = MagicMock(spec=GtScheduleJob)
-    task.id = 200
-    task.job_type = ScheduleJobType.TODO_TASK
-    task.task_data = {"agent_task_id": agent_task_id}
-    return task
-
-
-def _use_host_managed_driver(runner: AgentTurnRunner) -> MagicMock:
-    """切到 host-managed driver：通知注入与 turn loop 都在 runner 内，便于断言「是否跑过 turn」。"""
-    driver = MagicMock()
-    driver.host_managed_turn_loop = True
-    driver.started = True
-    runner.driver = driver
-    runner._run_turn_loop = AsyncMock()
-    return driver
-
-
-async def _run_todo_turn(
-    runner: AgentTurnRunner,
-    agent_task: GtAgentTask,
-    *,
-    events=None,
-    can_cancel: bool = False,
-    stages=None,
-    owners=None,
-) -> AsyncMock:
-    """跑一次 TODO_TASK turn，返回 `list_events` 的 mock（便于断言 runner 传了什么参数）。
-
-    - `events` 为 None 时按空列表返回（通知里「最近事件」段不出现）；
-    - `can_cancel` 注入 `taskService.can_cancel`（新契约为 **async**），默认 False；
-    - `stages` 为节点链返回值，也可传异常实例来演练「读节点链失败要降级」；
-    - `owners` 为节点负责人解析结果（`get_agents_by_ids` 的返回值）。
-    """
-    list_events_mock = AsyncMock(return_value=[] if events is None else events)
-    if isinstance(stages, BaseException):
-        stages_mock = AsyncMock(side_effect=stages)
-    else:
-        stages_mock = AsyncMock(return_value=[] if stages is None else stages)
-    with patch("dal.db.gtAgentTaskManager.get_task", new=AsyncMock(return_value=agent_task)), \
-         patch("dal.db.gtAgentTaskEventManager.list_events", new=list_events_mock), \
-         patch("dal.db.gtAgentTaskStageManager.get_stages_by_task", new=stages_mock), \
-         patch("dal.db.gtAgentManager.get_agents_by_ids", new=AsyncMock(return_value=owners or [])), \
-         patch("service.taskService.can_cancel", new=AsyncMock(return_value=can_cancel)), \
-         patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock()):
-        await runner.run_task_turn(_make_todo_schedule_job(agent_task.id))
-    return list_events_mock
-
-
-async def _notice_content(turn_runner: AgentTurnRunner) -> str:
-    return turn_runner._history.append_history_message.await_args.args[0].message.content
-
-
-# ─── 门禁：唯一真值 = `current_owner_id` ─────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_run_task_turn_todo_task_skips_when_task_already_done(turn_runner):
-    """棒在本人手上但任务已 DONE ⇒ 不注入通知、不跑 turn（无 LLM 调用）。"""
-    _use_host_managed_driver(turn_runner)
-    agent_task = _make_agent_task(assignee_id=1, reviewer_id=1, status=TaskStatus.DONE)
-
-    await _run_todo_turn(turn_runner, agent_task)
-
-    turn_runner._history.append_history_message.assert_not_awaited()
-    turn_runner._run_turn_loop.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_gate_skips_when_baton_not_on_agent_even_if_legacy_columns_point_to_agent(turn_runner):
-    """门禁只认 `current_owner_id`：`assignee_id` / `reviewer_id` 都是本人也不放行。
-
-    这是 v3 的门禁核心——多段执行链上「首棒负责人」与「持棒人」早已不是同一个人，
-    旧口径会把已交棒的 agent 反复唤醒并重复处理。
-    """
-    _use_host_managed_driver(turn_runner)
-    agent_task = _make_agent_task(
-        assignee_id=1, reviewer_id=1, status=TaskStatus.IN_PROGRESS, current_owner_id=2)
-
-    await _run_todo_turn(turn_runner, agent_task)
-
-    turn_runner._history.append_history_message.assert_not_awaited()
-    turn_runner._run_turn_loop.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_gate_attends_when_baton_on_agent_but_legacy_columns_point_elsewhere(turn_runner):
-    """反向：`assignee_id` / `reviewer_id` 都不是本人，但棒在本人手上 ⇒ 必须处理。
-
-    没有这条，上面那条「一律跳过」的空实现也能过，门禁就成了假护栏。
-    """
-    _use_host_managed_driver(turn_runner)
-    agent_task = _make_agent_task(
-        assignee_id=9, reviewer_id=9, status=TaskStatus.IN_PROGRESS, current_owner_id=1)
-
-    await _run_todo_turn(turn_runner, agent_task)
-
-    content = await _notice_content(turn_runner)
-    assert "你当前被唤醒以处理以下任务" in content
-    turn_runner._run_turn_loop.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("status", [TaskStatus.ON_HOLD, TaskStatus.CANCELLED, TaskStatus.PENDING])
-async def test_run_task_turn_todo_task_skips_for_inactive_statuses(turn_runner, status):
-    """持棒人但任务处于暂缓 / 取消 / 待依赖 ⇒ 跳过（不空转唤醒）。"""
-    _use_host_managed_driver(turn_runner)
-    agent_task = _make_agent_task(assignee_id=1, status=status)
-
-    await _run_todo_turn(turn_runner, agent_task)
-
-    turn_runner._history.append_history_message.assert_not_awaited()
-    turn_runner._run_turn_loop.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_run_task_turn_todo_task_injects_notice_for_holder(turn_runner):
-    """持棒人 + IN_PROGRESS ⇒ 注入通知并跑 turn。"""
-    _use_host_managed_driver(turn_runner)
-    agent_task = _make_agent_task(assignee_id=1, status=TaskStatus.IN_PROGRESS)
-
-    await _run_todo_turn(turn_runner, agent_task)
-
-    turn_runner._history.append_history_message.assert_awaited_once()
-    assert "你当前被唤醒以处理以下任务" in await _notice_content(turn_runner)
-    turn_runner._run_turn_loop.assert_awaited_once()
-
-
-# ─── 通知参数：can_cancel（async）+ 节点链注入 + 降级 ──────────────────
-
-
-@pytest.mark.asyncio
-async def test_exec_notice_without_cancel_permission_has_no_cancel_command(turn_runner):
-    """认领前（TODO）持棒但不是创建人 ⇒ 无权取消，通知不得给 cancel 指令。
-
-    v3 取消权：认领前归创建人、认领后归当前持棒人（`taskService.can_cancel`，async）。
-    给出必然被 `permission_denied` 拒绝的指令，会让 agent 重试到被打成 FAILED。
-    """
-    _use_host_managed_driver(turn_runner)
-    agent_task = _make_agent_task(assignee_id=1, status=TaskStatus.TODO, creator_id=9)
-
-    await _run_todo_turn(turn_runner, agent_task, can_cancel=False)
-
-    content = await _notice_content(turn_runner)
-    assert "你无权自行取消任务" in content
-    assert 'action="cancel"' not in content
-    turn_runner._run_turn_loop.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_exec_notice_for_self_created_task_has_cancel_command(turn_runner):
-    """本 agent 自建的任务（creator=1）⇒ 执行通知应给出取消指令。
-
-    反向检查：避免用「一律不给取消指令」的空实现糊过上面那条用例。
-    """
-    _use_host_managed_driver(turn_runner)
-    agent_task = _make_agent_task(assignee_id=1, status=TaskStatus.TODO, creator_id=1)
-
-    await _run_todo_turn(turn_runner, agent_task, can_cancel=True)
-
-    content = await _notice_content(turn_runner)
-    assert 'action="cancel"' in content
-    assert "你无权自行取消任务" not in content
-    turn_runner._run_turn_loop.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_notice_awaits_async_can_cancel_with_this_agent(turn_runner):
-    """`can_cancel` 必须 await（新契约是 async），且传的是**本人** id 与当前任务行。"""
-    _use_host_managed_driver(turn_runner)
-    agent_task = _make_agent_task(assignee_id=1, status=TaskStatus.IN_PROGRESS)
-    can_cancel_mock = AsyncMock(return_value=False)
-
-    with patch("dal.db.gtAgentTaskManager.get_task", new=AsyncMock(return_value=agent_task)), \
-         patch("dal.db.gtAgentTaskEventManager.list_events", new=AsyncMock(return_value=[])), \
-         patch("dal.db.gtAgentTaskStageManager.get_stages_by_task", new=AsyncMock(return_value=[])), \
-         patch("service.taskService.can_cancel", new=can_cancel_mock), \
-         patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock()):
-        await turn_runner.run_task_turn(_make_todo_schedule_job(agent_task.id))
-
-    can_cancel_mock.assert_awaited_once()
-    args = can_cancel_mock.await_args.args
-    assert args[0] is agent_task
-    assert args[1] == turn_runner.gt_agent.id
-    # 返回值必须被真正消费（False ⇒ 无权取消），否则「await 了但没用」也能过上面几行
-    assert "你无权自行取消任务" in await _notice_content(turn_runner)
-
-
-@pytest.mark.asyncio
-async def test_notice_injects_stage_progress_and_reject_guidance(turn_runner):
-    """第二棒（REVIEW）通知：棒次行 + 前序节点简表 + reject 的 target_stage 合法区间。"""
-    _use_host_managed_driver(turn_runner)
-    agent_task = _make_agent_task(
-        assignee_id=9, reviewer_id=1, status=TaskStatus.REVIEWING,
-        current_owner_id=1, current_stage=1)
-
-    await _run_todo_turn(
-        turn_runner, agent_task,
-        stages=[_stage(0, 9, "首棒", "EXECUTION"), _stage(1, 1, "复核", "REVIEW")],
-        owners=[SimpleNamespace(id=9, name="李哥")],
-    )
-
-    content = await _notice_content(turn_runner)
-    assert "- 当前节点: 第 2 / 2 棒 — 复核（审核）" in content
-    assert "前序节点: 0: 李哥（执行）" in content
-    assert "`target_stage` 取值 `0 .. 0`" in content
-    assert 'action="reject"' in content
-    assert "请直接开始审核" in content
-
-
-@pytest.mark.asyncio
-async def test_notice_survives_stage_chain_failure(turn_runner):
-    """读节点链失败必须降级：照发通知、照跑 turn，只少棒次行。
-
-    通知是唤醒的唯一凭据；为一行展示信息放弃整个回合是本末倒置。
-    """
-    _use_host_managed_driver(turn_runner)
-    agent_task = _make_agent_task(assignee_id=1, status=TaskStatus.IN_PROGRESS, current_stage=1)
-
-    await _run_todo_turn(turn_runner, agent_task, stages=RuntimeError("db down"))
-
-    content = await _notice_content(turn_runner)
-    assert "你当前被唤醒以处理以下任务" in content
-    assert "当前节点" not in content
-    assert "前序节点" not in content
-    assert 'action="advance"' in content
-    # 节点链未知 ⇒ 不能替模型断言「这是最后一棒」
-    assert "完成本棒即完成整单" not in content
-    turn_runner._run_turn_loop.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_exec_notice_injects_latest_human_event_not_claim(turn_runner):
-    """执行通知取「最近事件」时必须传 `exclude_claim=True`，跳过认领噪声。"""
-    _use_host_managed_driver(turn_runner)
-    agent_task = _make_agent_task(assignee_id=1, status=TaskStatus.IN_PROGRESS)
-    # actor=OPERATOR(-1) 走 `_resolve_event_actor_name` 的常量分支，不触库
-    human_event = SimpleNamespace(
-        actor_id=SpecialAgent.OPERATOR.value,
-        from_status=None,
-        to_status=None,
-        content="创建人补充：先做 #98",
-        created_at=None,
-    )
-
-    list_events = await _run_todo_turn(turn_runner, agent_task, events=[human_event])
-
-    assert list_events.await_args.kwargs["exclude_claim"] is True
-    assert list_events.await_args.kwargs["limit"] == 1
-    content = await _notice_content(turn_runner)
-    assert "最近事件" in content
-    assert "创建人补充：先做 #98" in content
-    assert "（Operator）" in content
-
-
-@pytest.mark.asyncio
-async def test_run_task_turn_todo_task_skips_before_native_driver_run(turn_runner):
-    """非 host-managed driver 路径同样受门禁保护（不调用 driver.run_task_turn）。"""
     turn_runner.driver = MagicMock()
-    turn_runner.driver.host_managed_turn_loop = False
-    turn_runner.driver.run_task_turn = AsyncMock()
-    agent_task = _make_agent_task(assignee_id=1, reviewer_id=1, status=TaskStatus.DONE)
+    turn_runner.driver.cancel_turn = AsyncMock()
+    turn_runner._history.finalize_cancel_turn = AsyncMock()
 
-    await _run_todo_turn(turn_runner, agent_task)
+    mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[
+        _schedule_job(1, room_id=11),
+        _schedule_job(2, room_id=11),   # 同一房间的重复未完成 job → 只收尾一次
+        _schedule_job(3, room_id=None), # TODO_TASK（无房间）→ 跳过
+        _schedule_job(4, room_id=22),
+        _schedule_job(5, room_id=33),   # 房间已不存在 → 跳过
+    ])
+    room_a, room_b = MagicMock(spec=ChatRoom), MagicMock(spec=ChatRoom)
+    room_a.persist_state = AsyncMock()
+    room_b.persist_state = AsyncMock()
 
-    turn_runner.driver.run_task_turn.assert_not_awaited()
+    def _get_room(rid):
+        return {11: room_a, 22: room_b}.get(rid)
 
+    with patch("service.agentService.agentTurnRunner.roomService.get_room", side_effect=_get_room), \
+         patch("service.agentService.agentTurnRunner.agentActivityService.fail_started_activities", new=AsyncMock()):
+        await turn_runner.handle_cancel_turn()
 
-@pytest.mark.asyncio
-async def test_run_turn_loop_skips_room_checks_when_no_room(turn_runner):
-    """room=None 时，_run_turn_loop 不应尝试检查即时消息（不 crash）。"""
-    turn_runner.driver = MagicMock()
-    turn_runner.driver.turn_setup = SimpleNamespace(max_retries=1, hint_prompt="hint")
-    turn_runner._advance_step = AsyncMock(return_value=TurnStepResult.TURN_DONE)
-
-    # 不传 room（None）→ 不应抛出任何异常
-    await turn_runner._run_turn_loop(room=None)
-
-    turn_runner._advance_step.assert_awaited_once()
+    room_a.cancel_current_turn.assert_called_once_with()
+    room_b.cancel_current_turn.assert_called_once_with()
+    room_a.persist_state.assert_awaited_once()
+    room_b.persist_state.assert_awaited_once()
+    # 三次未完成 job 的房间查询只按去重后的房间算
+    assert turn_runner._current_task_room_id is None
 
 
 # ─── finish 类工具失败防死循环测试 ──────────────────────────────
@@ -1003,7 +692,7 @@ async def test_run_tool_to_item_returns_turn_done_when_finish_tool_succeeds(turn
 
     with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock(return_value=MagicMock(id=1))), \
          patch("service.agentService.agentTurnRunner.agentActivityService.update_activity_progress", new=AsyncMock()):
-        result = await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        result = await turn_runner._run_tool_to_item(tool_call, output_item)
 
     assert result == TurnStepResult.TURN_DONE
 
@@ -1029,7 +718,7 @@ async def test_run_tool_to_item_returns_error_action_when_finish_tool_fails(turn
 
     with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock(return_value=MagicMock(id=2))), \
          patch("service.agentService.agentTurnRunner.agentActivityService.update_activity_progress", new=AsyncMock()):
-        result = await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        result = await turn_runner._run_tool_to_item(tool_call, output_item)
 
     assert result == TurnStepResult.TOOL_EXECUTE_FAILED_FINISH
 
@@ -1051,7 +740,7 @@ async def test_run_turn_loop_raises_after_repeated_finish_failures(turn_runner):
     ])
 
     with pytest.raises(RuntimeError, match="达到 finish 失败重试上限"):
-        await turn_runner._run_turn_loop(room)
+        await turn_runner._run_turn_loop()
 
     # finish 失败不注入 hint prompt，只通过 tool_result 提供反馈
     assert turn_runner._history.append_history_message.await_count == 0
@@ -1073,7 +762,7 @@ async def test_run_turn_loop_does_not_count_normal_tool_failures(turn_runner):
         TurnStepResult.TURN_DONE,  # finish 成功
     ])
 
-    await turn_runner._run_turn_loop(room)  # 不应抛异常
+    await turn_runner._run_turn_loop()  # 不应抛异常
 
     assert turn_runner._advance_step.await_count == 4
     turn_runner._history.append_history_message.assert_not_awaited()
@@ -1100,7 +789,7 @@ async def test_run_turn_loop_finish_failure_reset_by_tool_success(turn_runner):
     ])
 
     with pytest.raises(RuntimeError, match="达到 finish 失败重试上限"):
-        await turn_runner._run_turn_loop(room)
+        await turn_runner._run_turn_loop()
 
     # finish 失败不注入 hint prompt，计数器重置仍然正常工作
     assert turn_runner._history.append_history_message.await_count == 0
@@ -1125,7 +814,7 @@ async def test_run_turn_loop_llm_output_tool_calls_does_not_reset_counter(turn_r
     ])
 
     with pytest.raises(RuntimeError, match="达到 finish 失败重试上限"):
-        await turn_runner._run_turn_loop(room)
+        await turn_runner._run_turn_loop()
 
     # finish 失败不注入 hint prompt
     assert turn_runner._history.append_history_message.await_count == 0
@@ -1152,7 +841,7 @@ async def test_run_turn_loop_consecutive_finish_failures_with_max_retries_5(turn
     ])
 
     with pytest.raises(RuntimeError, match="达到 finish 失败重试上限"):
-        await turn_runner._run_turn_loop(room)
+        await turn_runner._run_turn_loop()
 
     # finish 失败不注入 hint prompt
     assert turn_runner._history.append_history_message.await_count == 0
@@ -1161,10 +850,8 @@ async def test_run_turn_loop_consecutive_finish_failures_with_max_retries_5(turn
 
 # ─── read_image 图片结果拆分 ─────────────────────────────
 
-def _make_run_tool_fixture(turn_runner, room, result, *, tool_name="read_image", success=True):
+def _make_run_tool_fixture(turn_runner, result, *, tool_name="read_image", success=True):
     """构造 _run_tool_to_item 的执行环境并返回 tool_call / output_item。"""
-    room.team_id = 1
-    room.state = RoomState.IDLE
     output_item = MagicMock(spec=GtAgentHistory)
     output_item.id = 99
     output_item.tool_call_id = "tool-call-img"
@@ -1199,13 +886,13 @@ async def test_run_tool_to_item_image_attached_to_tool_message(turn_runner):
         "size_bytes": 1234,
         "base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
     }
-    tool_call, output_item = _make_run_tool_fixture(turn_runner, room, result)
+    tool_call, output_item = _make_run_tool_fixture(turn_runner, result)
 
     with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock(return_value=MagicMock(id=7))), patch(
         "service.agentService.agentTurnRunner.agentActivityService.update_activity_progress",
         new=AsyncMock(),
     ):
-        ret = await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        ret = await turn_runner._run_tool_to_item(tool_call, output_item)
 
     assert ret == TurnStepResult.TOOL_EXECUTE_SUCCESS
     # 只写一条 TOOL 消息：剥离 base64，图片挂附件，不追加 USER 消息
@@ -1226,13 +913,13 @@ async def test_run_tool_to_item_keeps_text_result_unchanged(turn_runner):
     """普通工具结果（无 mime_type+base64）行为不变，只写 TOOL 消息。"""
     room = MagicMock(spec=ChatRoom)
     result = {"success": True, "content": "demo"}
-    tool_call, output_item = _make_run_tool_fixture(turn_runner, room, result, tool_name="read_file")
+    tool_call, output_item = _make_run_tool_fixture(turn_runner, result, tool_name="read_file")
 
     with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock(return_value=MagicMock(id=7))), patch(
         "service.agentService.agentTurnRunner.agentActivityService.update_activity_progress",
         new=AsyncMock(),
     ):
-        ret = await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        ret = await turn_runner._run_tool_to_item(tool_call, output_item)
 
     assert ret == TurnStepResult.TOOL_EXECUTE_SUCCESS
     finalize_call = turn_runner._history.finalize_history_item.await_args
@@ -1248,13 +935,13 @@ async def test_run_tool_to_item_ignores_failed_image_result(turn_runner):
     """read_image 失败时不拆分图片消息。"""
     room = MagicMock(spec=ChatRoom)
     result = {"success": False, "message": "unsupported image format: /tmp/x.gif"}
-    tool_call, output_item = _make_run_tool_fixture(turn_runner, room, result, success=False)
+    tool_call, output_item = _make_run_tool_fixture(turn_runner, result, success=False)
 
     with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock(return_value=MagicMock(id=7))), patch(
         "service.agentService.agentTurnRunner.agentActivityService.update_activity_progress",
         new=AsyncMock(),
     ):
-        ret = await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        ret = await turn_runner._run_tool_to_item(tool_call, output_item)
 
     assert ret == TurnStepResult.TOOL_EXECUTE_SUCCESS
     turn_runner._history.append_history_message.assert_not_called()
@@ -1539,7 +1226,7 @@ async def test_run_tool_to_item_marks_tag_when_predicate_matches(turn_runner):
     turn_runner._history.mark_self_interrupt_tag = AsyncMock()
 
     with _patched_activity():
-        await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        await turn_runner._run_tool_to_item(tool_call, output_item)
 
     turn_runner._history.mark_self_interrupt_tag.assert_awaited_once_with(31)
 
@@ -1572,7 +1259,7 @@ async def test_run_tool_to_item_skips_tag_when_predicate_says_no(turn_runner):
     turn_runner._history.mark_self_interrupt_tag = AsyncMock()
 
     with _patched_activity():
-        await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        await turn_runner._run_tool_to_item(tool_call, output_item)
 
     turn_runner._history.mark_self_interrupt_tag.assert_not_awaited()
 
@@ -1632,7 +1319,7 @@ async def test_reload_writes_tag_and_forwards_to_reload_team(turn_runner):
     )
 
     with _patched_activity():
-        await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        await turn_runner._run_tool_to_item(tool_call, output_item)
 
     turn_runner._history.mark_self_interrupt_tag.assert_awaited_once_with(41)
     assert reached == ["reload_team"], f"第 2 跳没到 reload_team，reached={reached}"
@@ -1660,7 +1347,7 @@ async def test_non_reload_commands_neither_mark_tag_nor_forward_to_reload(turn_r
     )
 
     with _patched_activity():
-        await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        await turn_runner._run_tool_to_item(tool_call, output_item)
 
     turn_runner._history.mark_self_interrupt_tag.assert_not_awaited()
     assert "reload_team" not in reached, f"非 reload 命令不得转发到 reload_team，reached={reached}"
@@ -1693,7 +1380,7 @@ async def test_malformed_reload_syntax_does_not_mark_tag(turn_runner):
     )
 
     with _patched_activity():
-        await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        await turn_runner._run_tool_to_item(tool_call, output_item)
 
     turn_runner._history.mark_self_interrupt_tag.assert_not_awaited(), (
         "解析失败的命令不得留下中断标记"
@@ -1727,7 +1414,7 @@ async def test_run_tool_to_item_auto_succeeds_on_restart_when_tag_present(turn_r
         "service.agentService.agentTurnRunner.agentActivityService.update_activity_progress",
         new=AsyncMock(),
     ):
-        result = await turn_runner._run_tool_to_item(tool_call, output_item, room)
+        result = await turn_runner._run_tool_to_item(tool_call, output_item)
 
     assert result == TurnStepResult.TOOL_EXECUTE_SUCCESS
     turn_runner.tool_registry.execute_tool_call.assert_not_awaited(), "已标记过的条目不得重复执行"
@@ -1869,9 +1556,9 @@ async def test_post_process_failure_does_not_replay_tool_call_on_resume():
     run_calls: list[str] = []
     _real_run = runner._run_tool_to_item
 
-    async def _spy_run(tc, item, room):
+    async def _spy_run(tc, item):
         run_calls.append(tc.id)
-        return await _real_run(tc, item, room)
+        return await _real_run(tc, item)
 
     runner._run_tool_to_item = _spy_run
 
@@ -1896,7 +1583,7 @@ async def test_post_process_failure_does_not_replay_tool_call_on_resume():
         await store.append_history_init_item(role=OpenaiApiRole.TOOL, tool_call_id="tc-p2")
         crash: BaseException | None = None
         try:
-            await runner._advance_step(None, [])
+            await runner._advance_step([])
         except BaseException as exc:  # noqa: BLE001 —— 这层在模拟 jobConsumer 的兜底
             crash = exc
         executed_before_resume = counter["delete_room"]
@@ -1907,7 +1594,7 @@ async def test_post_process_failure_does_not_replay_tool_call_on_resume():
         # ── 第 2 轮：续跑（job 被重新认领后再次推进）──
         calls_before_resume = len(run_calls)
         try:
-            await runner._advance_step(None, [])
+            await runner._advance_step([])
         except BaseException:  # noqa: BLE001 —— 修复前这里会再抛一次，同样不该中断用例
             pass
         replayed = len(run_calls) - calls_before_resume
@@ -1993,3 +1680,325 @@ async def test_infer_to_item_scene_b_no_mutation_skips_invalidate(turn_runner):
     recognize_mock.assert_not_called()
     update_history_mock.assert_not_called()
     invalidate_mock.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# T4：队列驱动（job_queue 注入 / 安全边界通知 / confirm_job 结束判定 / 续跑恢复）
+# ---------------------------------------------------------------------------
+
+
+def _host_managed_driver(runner: AgentTurnRunner) -> MagicMock:
+    """切到 host-managed driver：turn loop 在 runner 内跑（用 AsyncMock 顶掉，便于断言）。"""
+    driver = MagicMock()
+    driver.host_managed_turn_loop = True
+    driver.started = True
+    runner.driver = driver
+    runner._publish_context_usage = MagicMock()
+    runner._run_turn_loop = AsyncMock()
+    return driver
+
+
+def _job_row(job_id: int) -> dict:
+    return {
+        "id": job_id, "job_type": "ROOM_MESSAGE", "status": "PENDING",
+        "created_at": "2026-12-20 04:00:00", "source": "总部", "summary": "房间有消息等待你处理",
+    }
+
+
+@pytest.mark.asyncio
+async def test_run_queue_turn_injects_job_queue_with_turn_begin_and_notifies_pending(turn_runner, mock_job_manager):
+    """新行动：注入 job_queue.j2（带 ROOM_TURN_BEGIN），并把 PENDING 批量迁 NOTIFIED。"""
+    _host_managed_driver(turn_runner)
+    pending_job = _schedule_job(1, room_id=11, status=ScheduleJobStatus.PENDING)
+    notified_job = _schedule_job(2, agent_task_id=5, status=ScheduleJobStatus.NOTIFIED)
+    running_job = _schedule_job(1, room_id=11, status=ScheduleJobStatus.RUNNING)
+    mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[pending_job, notified_job])
+    mock_job_manager.get_running_jobs = AsyncMock(return_value=[running_job])
+
+    seen_room_ids: list[int | None] = []
+
+    async def _loop():
+        seen_room_ids.append(turn_runner._current_task_room_id)
+
+    turn_runner._run_turn_loop = _loop
+
+    with patch("service.agentService.agentTurnRunner.jobInbox.describe_job",
+               new=AsyncMock(side_effect=[_job_row(1), _job_row(2)])), \
+         patch("service.agentService.agentTurnRunner.promptBuilder.build_job_queue_prompt",
+               return_value="QUEUE_PROMPT") as mock_build:
+        await turn_runner.run_queue_turn()
+
+    mock_job_manager.get_jobs_by_status.assert_awaited_once_with(
+        turn_runner.gt_agent.id, UNFINISHED_JOB_STATUSES,
+    )
+    mock_build.assert_called_once_with([_job_row(1), _job_row(2)])
+    item = turn_runner._history.append_history_message.await_args.args[0]
+    assert item.content == "QUEUE_PROMPT"
+    assert AgentHistoryTag.ROOM_TURN_BEGIN in item.tags
+    # 只迁 PENDING（NOTIFIED 那条不重复处理）
+    mock_job_manager.transition_status_bulk.assert_awaited_once_with(
+        [1], ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
+    )
+    # 行动期内的 task_room_id 取自当前 RUNNING job 的房间
+    assert seen_room_ids == [11]
+    # turn 收尾清空缓存
+    assert turn_runner._current_task_room_id is None
+
+
+@pytest.mark.asyncio
+async def test_run_queue_turn_skips_when_queue_empty(turn_runner, mock_job_manager):
+    """队列为空（consume 判定与注入之间被取消）：不注入、不跑推理、不调 driver。"""
+    driver = _host_managed_driver(turn_runner)
+    driver.run_queue_turn = AsyncMock()
+    mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[])
+
+    await turn_runner.run_queue_turn()
+
+    turn_runner._history.append_history_message.assert_not_awaited()
+    turn_runner._run_turn_loop.assert_not_awaited()
+    driver.run_queue_turn.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_run_queue_turn_resume_restores_failed_jobs_without_reinject(turn_runner, mock_job_manager):
+    """续跑（has_active_turn）：不重复注入队列概览，先把 FAILED 恢复回 RUNNING。"""
+    _host_managed_driver(turn_runner)
+    turn_runner._history.has_active_turn = MagicMock(return_value=True)
+    failed_job = _schedule_job(7, room_id=11, status=ScheduleJobStatus.FAILED)
+
+    async def _jobs(agent_id, statuses, **kwargs):
+        return [failed_job] if tuple(statuses) == (ScheduleJobStatus.FAILED,) else []
+
+    mock_job_manager.get_jobs_by_status = AsyncMock(side_effect=_jobs)
+    mock_job_manager.transition_job_status = AsyncMock(return_value=failed_job)
+
+    await turn_runner.run_queue_turn()
+
+    turn_runner._history.append_history_message.assert_not_awaited()
+    mock_job_manager.transition_job_status.assert_awaited_once_with(
+        7, ScheduleJobStatus.FAILED, ScheduleJobStatus.RUNNING,
+    )
+    turn_runner._run_turn_loop.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_run_queue_turn_delegates_to_driver_when_not_host_managed(turn_runner, mock_job_manager):
+    """非 host-managed driver（claudeSdk）：把本轮队列概览 prompt 原样交给 run_queue_turn。"""
+    turn_runner.driver = MagicMock()
+    turn_runner.driver.host_managed_turn_loop = False
+    turn_runner.driver.run_queue_turn = AsyncMock()
+    mock_job_manager.get_jobs_by_status = AsyncMock(
+        return_value=[_schedule_job(1, room_id=11, status=ScheduleJobStatus.PENDING)]
+    )
+
+    with patch("service.agentService.agentTurnRunner.jobInbox.describe_job", new=AsyncMock(return_value=_job_row(1))), \
+         patch("service.agentService.agentTurnRunner.promptBuilder.build_job_queue_prompt", return_value="QUEUE_PROMPT"):
+        await turn_runner.run_queue_turn()
+
+    turn_runner.driver.run_queue_turn.assert_awaited_once_with("QUEUE_PROMPT")
+
+
+@pytest.mark.asyncio
+async def test_run_turn_loop_notifies_pending_jobs_at_safe_boundary(turn_runner, mock_job_manager):
+    """安全边界：运行中新增的 PENDING job 以 job_notification.j2 注入并迁 NOTIFIED。"""
+    turn_runner._history.is_safe_for_immediate_insert = MagicMock(return_value=True)
+    turn_runner.driver = MagicMock()
+    turn_runner.driver.turn_setup = SimpleNamespace(max_retries=1, hint_prompt="")
+    turn_runner._advance_step = AsyncMock(return_value=TurnStepResult.TURN_DONE)
+
+    pending_job = _schedule_job(9, room_id=11, status=ScheduleJobStatus.PENDING)
+
+    async def _jobs(agent_id, statuses, **kwargs):
+        return [pending_job] if tuple(statuses) == (ScheduleJobStatus.PENDING,) else []
+
+    mock_job_manager.get_jobs_by_status = AsyncMock(side_effect=_jobs)
+
+    with patch("service.agentService.agentTurnRunner.jobInbox.describe_job", new=AsyncMock(return_value=_job_row(9))), \
+         patch("service.agentService.agentTurnRunner.promptBuilder.build_job_notification_prompt",
+               return_value="NEW_JOB_PROMPT") as mock_build, \
+         patch.object(roomService, "get_private_rooms_for_agent", MagicMock(return_value=[])):
+        await turn_runner._run_turn_loop()
+
+    mock_build.assert_called_once_with([_job_row(9)])
+    item = turn_runner._history.append_history_message.await_args.args[0]
+    assert item.content == "NEW_JOB_PROMPT"
+    # 中途到达的新 job 提示不是又一次行动开始
+    assert AgentHistoryTag.ROOM_TURN_BEGIN not in item.tags
+    mock_job_manager.transition_status_bulk.assert_awaited_once_with(
+        [9], ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
+    )
+
+
+@pytest.mark.asyncio
+async def test_notify_pending_jobs_is_idempotent_after_notified(turn_runner, mock_job_manager):
+    """同一条 job 不重复通知：迁 NOTIFIED 后再查 PENDING 查不到它。"""
+    pending_job = _schedule_job(9, room_id=11, status=ScheduleJobStatus.PENDING)
+    mock_job_manager.get_jobs_by_status = AsyncMock(side_effect=[[pending_job], []])
+
+    with patch("service.agentService.agentTurnRunner.jobInbox.describe_job", new=AsyncMock(return_value=_job_row(9))), \
+         patch("service.agentService.agentTurnRunner.promptBuilder.build_job_notification_prompt", return_value="NEW_JOB_PROMPT"):
+        await turn_runner._notify_pending_jobs()
+        await turn_runner._notify_pending_jobs()
+
+    assert turn_runner._history.append_history_message.await_count == 1
+    assert mock_job_manager.transition_status_bulk.await_count == 1
+    for call in mock_job_manager.get_jobs_by_status.await_args_list:
+        assert tuple(call.args[1]) == (ScheduleJobStatus.PENDING,)
+
+
+@pytest.mark.asyncio
+async def test_confirm_job_success_ends_turn_when_queue_empty(turn_runner, mock_job_manager):
+    """成功 confirm_job + 整批 tool 已执行完 + 队列清空 → 写 ROOM_TURN_FINISH 并返回 TURN_DONE。"""
+    output_item = MagicMock(spec=GtAgentHistory)
+    output_item.id = 55
+    output_item.tags = []
+    tool_call = llmApiUtil.OpenAIToolCall(id="tc-confirm", function={"name": "confirm_job", "arguments": '{"job_id": 1}'})
+
+    turn_runner.tool_registry.execute_tool_call = AsyncMock(return_value=ToolExecutionResult(
+        tool_call_id="tc-confirm", result={"success": True, "message": "已确认"}, success=True,
+    ))
+    turn_runner.tool_registry.get_registered_tool = MagicMock(
+        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+    )
+    turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
+    turn_runner._history.add_history_tag = AsyncMock()
+    mock_job_manager.has_unfinished_job = AsyncMock(return_value=False)
+
+    with _patched_activity():
+        result = await turn_runner._run_tool_to_item(tool_call, output_item)
+
+    assert result == TurnStepResult.TURN_DONE
+    turn_runner._history.add_history_tag.assert_awaited_once_with(55, AgentHistoryTag.ROOM_TURN_FINISH)
+
+
+@pytest.mark.asyncio
+async def test_confirm_job_success_continues_when_queue_not_empty(turn_runner, mock_job_manager):
+    """队列未清空（还有别的 job）→ 继续推进，不写 ROOM_TURN_FINISH。"""
+    output_item = MagicMock(spec=GtAgentHistory)
+    output_item.id = 56
+    output_item.tags = []
+    tool_call = llmApiUtil.OpenAIToolCall(id="tc-confirm", function={"name": "confirm_job", "arguments": '{"job_id": 1}'})
+
+    turn_runner.tool_registry.execute_tool_call = AsyncMock(return_value=ToolExecutionResult(
+        tool_call_id="tc-confirm", result={"success": True}, success=True,
+    ))
+    turn_runner.tool_registry.get_registered_tool = MagicMock(
+        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+    )
+    turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
+    turn_runner._history.add_history_tag = AsyncMock()
+    mock_job_manager.has_unfinished_job = AsyncMock(return_value=True)
+
+    with _patched_activity():
+        result = await turn_runner._run_tool_to_item(tool_call, output_item)
+
+    assert result == TurnStepResult.TOOL_EXECUTE_SUCCESS
+    turn_runner._history.add_history_tag.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_confirm_job_batch_finish_waits_for_remaining_tool_calls(turn_runner, mock_job_manager):
+    """并行 tool_calls：本批还有未执行的 tool_call 时不得提前结束（否则悬空 tool_call_id）。"""
+    output_item = MagicMock(spec=GtAgentHistory)
+    output_item.id = 57
+    output_item.tags = []
+    tool_call = llmApiUtil.OpenAIToolCall(id="tc-confirm", function={"name": "confirm_job", "arguments": '{"job_id": 1}'})
+    remaining = llmApiUtil.OpenAIToolCall(id="tc-other", function={"name": "send_chat_msg", "arguments": "{}"})
+
+    turn_runner.tool_registry.execute_tool_call = AsyncMock(return_value=ToolExecutionResult(
+        tool_call_id="tc-confirm", result={"success": True}, success=True,
+    ))
+    turn_runner.tool_registry.get_registered_tool = MagicMock(
+        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+    )
+    turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=remaining)
+    turn_runner._history.add_history_tag = AsyncMock()
+    mock_job_manager.has_unfinished_job = AsyncMock(return_value=False)
+
+    with _patched_activity():
+        result = await turn_runner._run_tool_to_item(tool_call, output_item)
+
+    assert result == TurnStepResult.TOOL_EXECUTE_SUCCESS
+    turn_runner._history.add_history_tag.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_confirm_job_failure_returns_failed_finish(turn_runner, mock_job_manager):
+    """confirm_job 失败 → TOOL_EXECUTE_FAILED_FINISH（计入 failed_action_count 防死循环）。"""
+    output_item = MagicMock(spec=GtAgentHistory)
+    output_item.id = 58
+    output_item.tags = []
+    tool_call = llmApiUtil.OpenAIToolCall(id="tc-confirm", function={"name": "confirm_job", "arguments": '{"job_id": 1}'})
+
+    turn_runner.tool_registry.execute_tool_call = AsyncMock(return_value=ToolExecutionResult(
+        tool_call_id="tc-confirm",
+        result={"success": False, "message": "未在收到消息的房间发言"},
+        success=False,
+        error_message="未在收到消息的房间发言",
+    ))
+    turn_runner.tool_registry.get_registered_tool = MagicMock(
+        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+    )
+    turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
+    turn_runner._history.add_history_tag = AsyncMock()
+
+    with _patched_activity():
+        result = await turn_runner._run_tool_to_item(tool_call, output_item)
+
+    assert result == TurnStepResult.TOOL_EXECUTE_FAILED_FINISH
+    mock_job_manager.has_unfinished_job.assert_not_awaited()
+    turn_runner._history.add_history_tag.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["claim_job", "confirm_job", "finish_action"])
+async def test_tool_changing_running_job_refreshes_task_room_id(turn_runner, mock_job_manager, tool_name):
+    """认领 / 确认 / finish 会改变「当前 RUNNING job」→ 刷新活动 metadata 的 task_room_id。"""
+    output_item = MagicMock(spec=GtAgentHistory)
+    output_item.id = 59
+    output_item.tags = []
+    tool_call = llmApiUtil.OpenAIToolCall(id="tc-x", function={"name": tool_name, "arguments": "{}"})
+
+    turn_runner.tool_registry.execute_tool_call = AsyncMock(return_value=ToolExecutionResult(
+        tool_call_id="tc-x", result={"success": True}, success=True,
+    ))
+    turn_runner.tool_registry.get_registered_tool = MagicMock(
+        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+    )
+    turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
+    turn_runner._history.add_history_tag = AsyncMock()
+    mock_job_manager.has_unfinished_job = AsyncMock(return_value=True)  # 队列未清空，避免走 TURN_DONE 分支
+    mock_job_manager.get_running_jobs = AsyncMock(
+        return_value=[_schedule_job(1, room_id=22, status=ScheduleJobStatus.RUNNING)]
+    )
+    turn_runner._current_task_room_id = None
+
+    with _patched_activity():
+        await turn_runner._run_tool_to_item(tool_call, output_item)
+
+    mock_job_manager.get_running_jobs.assert_awaited()
+    assert turn_runner._current_task_room_id == 22
+
+
+@pytest.mark.asyncio
+async def test_all_jobs_confirmed_delegates_to_has_unfinished_job(turn_runner, mock_job_manager):
+    mock_job_manager.has_unfinished_job = AsyncMock(return_value=True)
+    assert await turn_runner.all_jobs_confirmed() is False
+    mock_job_manager.has_unfinished_job = AsyncMock(return_value=False)
+    assert await turn_runner.all_jobs_confirmed() is True
+    mock_job_manager.has_unfinished_job.assert_awaited_once_with(turn_runner.gt_agent.id)
+
+
+@pytest.mark.asyncio
+async def test_refresh_current_task_room_id_takes_first_running_room(turn_runner, mock_job_manager):
+    """task_room_id 现算：取当前 RUNNING job 的房间；无房间 / 无 RUNNING job → None。"""
+    mock_job_manager.get_running_jobs = AsyncMock(return_value=[_schedule_job(2, agent_task_id=8)])
+    await turn_runner._refresh_current_task_room_id()
+    assert turn_runner._current_task_room_id is None
+
+    mock_job_manager.get_running_jobs = AsyncMock(return_value=[
+        _schedule_job(2, agent_task_id=8), _schedule_job(3, room_id=31),
+    ])
+    await turn_runner._refresh_current_task_room_id()
+    assert turn_runner._current_task_room_id == 31
+    assert turn_runner._base_metadata().task_room_id == 31

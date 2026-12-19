@@ -288,12 +288,12 @@ async def test_tsp_driver_respects_local_tool_names(mock_tsp_host: MagicMock) ->
 
 
 @pytest.mark.asyncio
-async def test_tsp_driver_run_task_turn_is_disabled(mock_tsp_host: MagicMock) -> None:
+async def test_tsp_driver_run_queue_turn_is_disabled(mock_tsp_host: MagicMock) -> None:
+    """host 自己跑 turn loop：driver 侧的 run_queue_turn 入口必须显式拒绝（不静默空跑）。"""
     config = AgentDriverConfig(driver_type="tsp", options={})
     driver = TspAgentDriver(mock_tsp_host, config)
-    job = MagicMock(spec=GtScheduleJob)
-    with pytest.raises(RuntimeError, match="不再直接执行 run_task_turn"):
-        await driver.run_task_turn(job=job, synced_count=0)
+    with pytest.raises(RuntimeError, match="不再直接执行 run_queue_turn"):
+        await driver.run_queue_turn(turn_prompt="queue prompt")
 
 @pytest.mark.asyncio
 async def test_tsp_driver_execute_tsp_tool_error_handling(mock_tsp_host: MagicMock) -> None:

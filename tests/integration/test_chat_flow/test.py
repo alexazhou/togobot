@@ -14,12 +14,12 @@ import service.schedulerService as scheduler
 import service.ormService as ormService
 import service.persistenceService as persistenceService
 import service.presetService as presetService
+from dal.db import gtScheduleJobManager
 from model.dbModel.agentMessage import AgentMessage
 from model.dbModel.gtAgentHistory import GtAgentHistory
-from model.dbModel.gtScheduleJob import GtScheduleJob
 from util import configUtil
 from util.llmApiUtil import OpenAIMessage, OpenAIToolCall
-from constants import AgentActivityStatus, AgentHistoryTag, AgentHistoryStatus, AgentStatus, ScheduleJobType, OpenaiApiRole, RoomState, ScheduleState
+from constants import AgentActivityStatus, AgentHistoryTag, AgentHistoryStatus, AgentStatus, OpenaiApiRole, RoomState, ScheduleJobStatus, ScheduleJobType, ScheduleState
 from service import messageBus
 from ...base import ServiceTestCase
 
@@ -85,6 +85,26 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
     def _general_room_team_id() -> int:
         return roomService.get_room_by_key(f"general@{TEAM}").team_id
 
+    # ── T4 队列驱动（claim_job → 干活 → confirm_job）的脚本辅助 ──────────
+
+    async def _agent_by_name(self, name: str):
+        return agentService.get_agent(
+            agentService.get_agent_id_by_stable_name(self._general_room_team_id(), name)
+        )
+
+    async def _bind_running_job_id(self, name: str | None, res: dict) -> dict:
+        """按 Agent 名解析 `job_id=0` 占位（实现见 `ServiceTestCase.bind_running_job_id`）。"""
+        if name is None:
+            return res
+        agent = await self._agent_by_name(name)
+        return await self.bind_running_job_id(agent.gt_agent.id, res)
+
+    async def _auto_queue_step(self, name: str | None) -> dict:
+        """脚本用尽后的兜底步（实现见 `ServiceTestCase.auto_queue_step`）。"""
+        assert name is not None, "无法从 system_prompt 识别 Agent 名字"
+        agent = await self._agent_by_name(name)
+        return await self.auto_queue_step(agent.gt_agent.id)
+
     @classmethod
     async def async_setup_class(cls):
         # 按真实启动顺序拉起 service，并加载 integration 专用配置。
@@ -118,14 +138,22 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
         room_key = f"general@{TEAM}"
 
         call_seq = {
-            "alice": [{"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "你好，bob！"}}]}, {"tool_calls": [{"name": "finish_action", "arguments": {}}]}],
-            "bob":   [{"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "你好，alice！"}}]}, {"tool_calls": [{"name": "finish_action", "arguments": {}}]}],
+            "alice": [
+                {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+                {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "你好，bob！"}}]},
+                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            ],
+            "bob": [
+                {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+                {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "你好，alice！"}}]},
+                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            ],
         }
 
         async def fake_infer(model, ctx):
             name = next((n for n in call_seq if f"你当前的名字：{n}" in ctx.system_prompt), None)
-            res = call_seq[name].pop(0) if name and call_seq[name] else {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "..."}}]}
-            return self.normalize_to_mock(res)
+            res = call_seq[name].pop(0) if name and call_seq[name] else await self._auto_queue_step(name)
+            return self.normalize_to_mock(await self._bind_running_job_id(name, res))
 
         with self.patch_infer(handler=fake_infer):
             # 重新创建 max_rounds=1 的同名房间，快速触发"每人一轮"场景。
@@ -159,27 +187,23 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             await _seed_history(alice, reset_item)
             call_seq = {
                 "alice": [
+                    {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
                     {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "manual_turn", "msg": "hello"}}]},
-                    {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
+                    {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
                 ],
                 "bob": [],
             }
 
             async def fake_infer(model, ctx):
                 name = "alice" if "你当前的名字：alice" in ctx.system_prompt else "bob"
-                if call_seq[name]:
-                    return self.normalize_to_mock(call_seq[name].pop(0))
-                # 兜底返回 finish，避免并发调度时 side_effect 耗尽导致 StopIteration。
-                return self.normalize_to_mock({"tool_calls": [{"name": "finish_action", "arguments": {}}]})
+                res = call_seq[name].pop(0) if call_seq[name] else await self._auto_queue_step(name)
+                return self.normalize_to_mock(await self._bind_running_job_id(name, res))
 
-            task = GtScheduleJob(
-                id=1,
-                agent_id=alice.gt_agent.id,
-                job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": room.room_id},
+            job = await gtScheduleJobManager.create_job(
+                alice.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
             )
             with self.patch_infer(handler=fake_infer):
-                await alice.job_consumer._turn_runner.run_task_turn(task)
+                await alice.job_consumer._turn_runner.run_queue_turn()
 
             tool_results = [m for m in alice.job_consumer._turn_runner._history if m.role == OpenaiApiRole.TOOL]
             assert len(tool_results) >= 1
@@ -204,19 +228,17 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
                 AgentMessage.from_openai(OpenAIMessage.text(OpenaiApiRole.SYSTEM, "reset turn checker history")),
             )
             await _seed_history(alice, reset_item)
+            job = await gtScheduleJobManager.create_job(
+                alice.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
+            )
             resps = [
                 {"content": "我直接回复"},
+                {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "turn_checker_room", "msg": "最终消息"}}]},
-                {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
+                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": job.id}}]},
             ]
-            task = GtScheduleJob(
-                id=2,
-                agent_id=alice.gt_agent.id,
-                job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": room.room_id},
-            )
             with self.patch_infer(responses=resps):
-                await alice.job_consumer._turn_runner.run_task_turn(task)
+                await alice.job_consumer._turn_runner.run_queue_turn()
 
             assert any(m.content == "最终消息" for m in room.messages)
         finally:
@@ -234,31 +256,19 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
         for agent_name in ["alice", "bob"]:
             agent = agentService.get_agent(agentService.get_agent_id_by_stable_name(room.team_id, agent_name))
             assert agent.job_consumer.status == AgentStatus.IDLE, f"前序用例遗留了运行中的 consumer: {agent_name}"
-            agent.job_consumer.current_db_task = None
 
-        # 预定义每个 agent 的调用序列
-        call_seq = {
-            "alice": [
-                {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "a message"}}]},
-                {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-                {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "a message"}}]},
-                {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-            ],
-            "bob": [
-                {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "a message"}}]},
-                {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-                {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "a message"}}]},
-                {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-            ],
-        }
+        # 预定义每个 agent 的调用序列：每人每轮 claim_job → 发言 → confirm_job
+        turn = [
+            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+            {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "a message"}}]},
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+        ]
+        call_seq = {"alice": list(turn) * 2, "bob": list(turn) * 2}
 
         async def fake_infer(model, ctx):
             name = "alice" if "你当前的名字：alice" in ctx.system_prompt else "bob"
-            if call_seq[name]:
-                res = call_seq[name].pop(0)
-            else:
-                res = {"tool_calls": [{"name": "finish_action", "arguments": {}}]}
-            return self.normalize_to_mock(res)
+            res = call_seq[name].pop(0) if call_seq[name] else await self._auto_queue_step(name)
+            return self.normalize_to_mock(await self._bind_running_job_id(name, res))
 
         with self.patch_infer(handler=fake_infer):
             await self.create_room(TEAM, "general", ["alice", "bob"], max_rounds=2)
@@ -326,23 +336,21 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             assert pending is not None
             assert pending.id == "call_pending"
 
-            # 后续推理：返回 finish_action 结束 turn
-            task = GtScheduleJob(
-                id=3,
-                agent_id=alice.gt_agent.id,
-                job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": room.room_id},
+            # 续跑场景：被打断前已认领的 job 处于 RUNNING（T4 续跑分支不重复注入队列）
+            job = await gtScheduleJobManager.create_job(
+                alice.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
             )
+            await gtScheduleJobManager.transition_job_status(job.id, ScheduleJobStatus.PENDING, ScheduleJobStatus.RUNNING)
 
+            # 待执行的 call_2 会把 "pending msg" 发出去（本轮已发言 → confirm_job 可过发言门禁）
             responses = [
-                {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "cancelled_tool_room", "msg": "pending msg"}}]},
-                {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
+                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": job.id}}]},
             ]
 
             with self.patch_infer(responses=responses):
                 # 旧代码：CANCELLED 状态的 TOOL 会抛出 RuntimeError
                 # 新代码：CANCELLED 状态的 TOOL 会跳过并继续推进
-                await alice.job_consumer._turn_runner.run_task_turn(task)
+                await alice.job_consumer._turn_runner.run_queue_turn()
 
             # 验证：turn 正常完成，没有抛出异常
             assert any(AgentHistoryTag.ROOM_TURN_FINISH in msg.tags for msg in alice.job_consumer._turn_runner._history)
@@ -370,20 +378,17 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             )
             await _seed_history(alice, reset_item)
 
-            # LLM 先幻觉调用不存在的工具，再改用正确工具
+            job = await gtScheduleJobManager.create_job(
+                alice.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
+            )
+            # LLM 先幻觉调用不存在的工具，再改用正确工具（本轮无发言 → confirm_no_need_talk=True）
             responses = [
                 {"tool_calls": [{"name": "finish_chat_turn", "arguments": {}}]},                              # 幻觉工具
-                {"tool_calls": [{"name": "finish_action", "arguments": {"confirm_no_need_talk": True}}]},     # 正确工具（本轮无发言）
+                {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": job.id, "confirm_no_need_talk": True}}]},
             ]
-
-            task = GtScheduleJob(
-                id=10,
-                agent_id=alice.gt_agent.id,
-                job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": room.room_id},
-            )
             with self.patch_infer(responses=responses):
-                await alice.job_consumer._turn_runner.run_task_turn(task)
+                await alice.job_consumer._turn_runner.run_queue_turn()
 
             history = list(alice.job_consumer._turn_runner._history)
 

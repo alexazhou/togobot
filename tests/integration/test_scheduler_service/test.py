@@ -192,25 +192,22 @@ class TestSchedulerRun(ServiceTestCase):
         """验证 Agent.job_consumer.consume 内部错误后进入 FAILED 状态。"""
         real_agent = Agent(GtAgent(id=1, team_id=1, name="test", role_template_id=1, model="model"), "prompt")
 
+        running_job = GtScheduleJob(
+            id=1,
+            agent_id=1,
+            job_type=ScheduleJobType.ROOM_MESSAGE,
+            task_data={"room_id": 1},
+            status=ScheduleJobStatus.RUNNING,
+        )
+
         with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_task_manager, \
              patch("service.agentService.jobConsumer.agentActivityService") as mock_activity_svc:
             mock_activity_svc.add_activity = AsyncMock()
-            mock_task_manager.get_first_unfinished_job = AsyncMock(return_value=GtScheduleJob(
-                id=1,
-                agent_id=1,
-                job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": 1},
-            ))
-            mock_task_manager.transition_job_status = AsyncMock(return_value=GtScheduleJob(
-                id=1,
-                agent_id=1,
-                job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": 1},
-                status=ScheduleJobStatus.RUNNING,
-            ))
+            mock_task_manager.has_unfinished_job = AsyncMock(return_value=True)
+            mock_task_manager.get_running_jobs = AsyncMock(return_value=[running_job])
             mock_task_manager.update_job_status = AsyncMock()
 
-            with patch.object(real_agent.job_consumer._turn_runner, "run_task_turn", side_effect=RuntimeError("boom")):
+            with patch.object(real_agent.job_consumer._turn_runner, "run_queue_turn", side_effect=RuntimeError("boom")):
                 await real_agent.job_consumer.consume()
 
         assert real_agent.status == AgentStatus.FAILED
@@ -219,26 +216,22 @@ class TestSchedulerRun(ServiceTestCase):
         """任务失败后，即使仍有 pending task，也不应自动续起消费。"""
         real_agent = Agent(GtAgent(id=1, team_id=1, name="test", role_template_id=1, model="model"), "prompt")
 
+        running_job = GtScheduleJob(
+            id=1,
+            agent_id=1,
+            job_type=ScheduleJobType.ROOM_MESSAGE,
+            task_data={"room_id": 1},
+            status=ScheduleJobStatus.RUNNING,
+        )
+
         with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_task_manager, \
              patch("service.agentService.jobConsumer.agentActivityService") as mock_activity_svc:
             mock_activity_svc.add_activity = AsyncMock()
-            mock_task_manager.get_first_unfinished_job = AsyncMock(return_value=GtScheduleJob(
-                id=1,
-                agent_id=1,
-                job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": 1},
-            ))
-            mock_task_manager.transition_job_status = AsyncMock(return_value=GtScheduleJob(
-                id=1,
-                agent_id=1,
-                job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": 1},
-                status=ScheduleJobStatus.RUNNING,
-            ))
+            mock_task_manager.has_unfinished_job = AsyncMock(return_value=True)
+            mock_task_manager.get_running_jobs = AsyncMock(return_value=[running_job])
             mock_task_manager.update_job_status = AsyncMock()
-            mock_task_manager.has_consumable_job = AsyncMock(return_value=True)
 
-            with patch.object(real_agent.job_consumer._turn_runner, "run_task_turn", side_effect=RuntimeError("boom")):
+            with patch.object(real_agent.job_consumer._turn_runner, "run_queue_turn", side_effect=RuntimeError("boom")):
                 restart_spy = MagicMock()
                 real_agent.job_consumer.start = restart_spy
                 await real_agent.job_consumer.consume()

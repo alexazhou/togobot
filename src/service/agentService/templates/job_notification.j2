@@ -1,0 +1,7 @@
+有新的 job 到达（请在当前工作告一段落后处理）：
+
+```yaml
+{{ {"jobs": jobs} | to_yaml }}
+```
+
+请用 `list_jobs` 查看队列，`claim_job(job_id=...)` 认领，处理完后用 `confirm_job(job_id=...)` 确认。

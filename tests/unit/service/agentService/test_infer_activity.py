@@ -122,8 +122,6 @@ _ACTIVITY_PATCH = "service.agentService.agentTurnRunner.agentActivityService"
 async def test_infer_creates_reasoning_and_chat_reply_activities():
     """推理返回 reasoning_content 和 content 时，应触发 REASONING 和 CHAT_REPLY 活动记录。"""
     runner, history = _make_runner_and_history()
-    runner._current_room = MagicMock()
-    runner._current_room.room_id = 1
 
     # 构造包含 reasoning_content 和 content 的响应
     msg = OpenAIMessage(
@@ -176,8 +174,6 @@ async def test_infer_creates_reasoning_and_chat_reply_activities():
 async def test_infer_creates_chat_reply_even_with_tool_calls():
     """推理返回 content 且有 tool_calls 时，仍应触发 CHAT_REPLY 活动记录。"""
     runner, history = _make_runner_and_history()
-    runner._current_room = MagicMock()
-    runner._current_room.room_id = 1
 
     # 构造包含 content 和 tool_calls 的响应（无 reasoning_content）
     tool_call = OpenAIToolCall(
@@ -224,8 +220,6 @@ async def test_infer_creates_chat_reply_even_with_tool_calls():
 async def test_infer_skips_activities_for_empty_content():
     """推理返回空 reasoning_content 或空 content 时，不应触发对应活动记录。"""
     runner, history = _make_runner_and_history()
-    runner._current_room = MagicMock()
-    runner._current_room.room_id = 1
 
     # 构造空内容的响应
     msg = OpenAIMessage(
@@ -264,8 +258,6 @@ async def test_infer_skips_activities_for_empty_content():
 async def test_infer_updates_activity_with_retry_status_metadata():
     """推理发生重试时，应把重试状态写入同一条 LLM_INFER activity metadata。"""
     runner, history = _make_runner_and_history()
-    runner._current_room = MagicMock()
-    runner._current_room.room_id = 1
 
     resp = _make_mock_response(content="重试后成功")
     choice = MagicMock()
@@ -324,8 +316,6 @@ async def test_infer_stream_progress_broadcasts_without_persisting():
     节流规则是「每 10 个 chunk」或 200ms，所以连续 10 次进度才会产生一次更新。
     """
     runner, history = _make_runner_and_history()
-    runner._current_room = MagicMock()
-    runner._current_room.room_id = 1
 
     resp = _make_mock_response(content="输出完成", usage=_make_usage())
     resp.choices[0].finish_reason = "stop"

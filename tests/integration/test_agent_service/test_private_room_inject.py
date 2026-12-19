@@ -20,7 +20,6 @@ from model.dbModel.agentMessage import AgentMessage
 from model.dbModel.gtAgentHistory import GtAgentHistory
 from model.dbModel.gtRoom import GtRoom
 from service import agentService, ormService, persistenceService, presetService, roomService
-from service.roomService import ChatRoom
 from util import configUtil, llmApiUtil
 from tests.base import ServiceTestCase
 
@@ -98,9 +97,8 @@ class TestPrivateRoomInjectionDuringGroupTurn(ServiceTestCase):
         turn_runner.driver.turn_setup = SimpleNamespace(max_retries=1, hint_prompt="")
         turn_runner._advance_step = AsyncMock(return_value=TurnStepResult.TURN_DONE)
 
-        group_room = MagicMock(spec=ChatRoom)
         with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock()):
-            await turn_runner._run_turn_loop(group_room)
+            await turn_runner._run_turn_loop()
 
     async def test_private_immediate_collected_at_safe_boundary_in_order(self):
         """单聊里 A 发的 immediate 触发后，该房间全部未读（含前后普通消息）按序被收走。"""

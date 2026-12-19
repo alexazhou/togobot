@@ -106,6 +106,21 @@ def build_turn_update_prompt(
     return render_prompt("turn_update.j2", room_name=room_name, messages=filtered)
 
 
+def build_job_queue_prompt(jobs: list[dict]) -> str:
+    """构建新行动开始时的队列概览（`job_queue.j2`，注入时带 `ROOM_TURN_BEGIN` 标签）。
+
+    Args:
+        jobs: `jobInbox.describe_job` 产出的行（id / job_type / status / source / summary / created_at），
+            按 `id ASC`（到达先后）排列。
+    """
+    return render_prompt("job_queue.j2", jobs=jobs)
+
+
+def build_job_notification_prompt(jobs: list[dict]) -> str:
+    """构建运行中安全边界的新 job 提示（`job_notification.j2`，不带 turn 标签）。"""
+    return render_prompt("job_notification.j2", jobs=jobs)
+
+
 def build_compact_instruction(max_tokens: int) -> str:
     return render_prompt("compact.j2", max_tokens=max_tokens)
 
