@@ -91,6 +91,8 @@ NON_OPTIONAL_BUT_DEFAULTED: list[tuple[str, str]] = [
     ("download_resource", "overwrite"),
     ("list_resources", "limit"),
     ("list_resources", "offset"),
+    # #665 console `config ls`：`--json` 是 `bool = False`（注解不含 None，null ≡ 非法）。
+    ("config_ls", "json"),
 ]
 
 #: 任务单 §4.2 的 41 个 `Optional` 字段 + #196 新增的 21 个 = 62 个，#198 再 +1
@@ -273,6 +275,8 @@ OPTIONAL_WITH_DEFAULT: list[tuple[str, str]] = [
     ("create_task_folder", "parent_id"),
     ("modify_task_folder", "name"),
     ("modify_task_folder", "parent_id"),
+    # #665 console `config ls`：`--section` 是 `Optional[str] = None`（省略/null = 看全部分段）。
+    ("config_ls", "section"),
 ]
 
 
@@ -589,7 +593,8 @@ def test_field_lists_match_signatures() -> None:
     #       +1（`create_task.hold_on_create` 取代 `status="ON_HOLD"`）⇒ 22 → 21。
     # #434：+3（`download_resource.overwrite` / `list_resources.limit` / `.offset`）⇒ 24。
     # #557：+1（`update_task.clear_folder: bool = False`）⇒ 24 → 25。
-    assert len(NON_OPTIONAL_BUT_DEFAULTED) == 25
+    # #665：+1（`config_ls.json: bool = False`）⇒ 25 → 26。
+    assert len(NON_OPTIONAL_BUT_DEFAULTED) == 26
     # #314：88 - 3（`mcp_call` 的 args/extra/tool）+ 6（`openapi_call` / `graphql_call`
     # 各 3 个同名字段）= 91。
     # #315 P0（变化 a）：`save_*` 拆分后 Optional+默认参数 91 → 99。
@@ -601,7 +606,8 @@ def test_field_lists_match_signatures() -> None:
     # #464：+1（`get_room_info.tag`）⇒ 101 → 102。
     # #557：+2（`create_task.folder_id` / `update_task.folder_id`）⇒ 102 → 104。
     # #652：+3（`create_task_folder.parent_id` / `modify_task_folder.name` / `.parent_id`）⇒ 104 → 107。
-    assert len(OPTIONAL_WITH_DEFAULT) == 107
+    # #665：+1（`config_ls.section: Optional[str] = None`）⇒ 107 → 108。
+    assert len(OPTIONAL_WITH_DEFAULT) == 108
 
 
 def test_field_lists_cover_every_optional_param() -> None:
@@ -1053,7 +1059,19 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # 逐键比对 = 内容变更 3 项 `get_room_info.description` / `get_room_info.params.room_id` /
 # `get_room_info.params.tag` / 新增 `[]` / 删除 `[]`；结构化快照 diff 同样只有这三处
 # （`tests/fixtures/tool_schema_snapshot.json`）。
-BASELINE_TEXT_DIGEST = "22ebe41cc6f941dc7c2eed21227ec6e03d6b755e7d8b4102d8ed5149132da48a"
+# #665：digest 变更（`22ebe41c…` → `76961ea3…`）—— console `config` 四只读工具进模型可见面
+# （`config_ls` 2 参 / `config_get` 1 参 / `config_validate` 0 参 / `config_test` 1 参），
+# 并给 `console.params.command` 的描述追加 `config` 资源名与两条示例。**这是「模型接口确实该变」**。
+# **增量已实测为恰好 13 个键**：把 `3439ac52`（合并 origin/0.8_dev 后的基点）整树 `git archive` 到临时目录后跑
+# 同一套 `_text_digest` 口径得 `22ebe41c…`（与合入前的本文件常量**逐字相同** ⇒ 基点可复现、未夹带历史漂移），
+# 与本树 digest 逐键比对 = 新增 12 项
+# `['config_get.description', 'config_get.params.path', 'config_get.required',
+#   'config_ls.description', 'config_ls.params.json', 'config_ls.params.section',
+#   'config_ls.required', 'config_test.description', 'config_test.params.target',
+#   'config_test.required', 'config_validate.description', 'config_validate.required']`
+# / 删除 `[]` / 内容变更 1 项 `['console.params.command']`；工具数 57 → 61、参数数 182 → 186、
+# 其余 `required` 逐项不变。
+BASELINE_TEXT_DIGEST = "76961ea3d19f3eea2561290169c1b2b48eb52f779eda6fac105b4fbda1574053"
 
 
 def _text_digest() -> tuple[str, int, int]:
@@ -1083,7 +1101,7 @@ def _text_digest() -> tuple[str, int, int]:
 
 
 def test_descriptions_and_required_do_not_drift() -> None:
-    """108 个参数的说明与 required 与基线**逐字相同**（本单最高风险点）。
+    """186 个参数的说明与 required 与基线**逐字相同**（本单最高风险点）。
 
     #195 把生成器换成 pydantic `TypeAdapter` —— 它**不产出 docstring 描述**。如果
     `_parse_param_descriptions` 的合并被漏掉，模型会失去全部参数说明，而「全量测试
@@ -1109,13 +1127,16 @@ def test_descriptions_and_required_do_not_drift() -> None:
     # #557：54 → 55 工具（`list_task_folders`，模型可见参数 0 个）/ 173 → 176 参数
     # （`create_task.folder_id` + `update_task.folder_id` + `update_task.clear_folder`）。
     # #652：55 → 57 工具（`create_task_folder` 2 参 / `modify_task_folder` 4 参）/ 176 → 182 参数。
-    assert tools == 57, tools
+    # #665：57 → 61 工具（`config_ls` 2 参 / `config_get` 1 参 / `config_validate` 0 参 /
+    # `config_test` 1 参）/ 182 → 186 参数。
+    assert tools == 61, tools
     # #453：169 → 172（`room ls` 三个过滤参数；`match` 有枚举默认值，`required` 不在其中，
     # 所以本文件盯的 `BASELINE_TEXT_DIGEST` 不变 —— 变的是参数个数）。
     # #464：172 → 173（`get_room_info.tag`）。它带说明文案，故 digest 也变了（见下方常量）。
     # #557：173 → 176（上面三个新参数的说明文案；`list_task_folders` 无参数，只进工具数）。
     # #652：176 → 182（`create_task_folder` 2 个参数 + `modify_task_folder` 4 个参数的说明）。
-    assert params == 182, params
+    # #665：182 → 186（config 四工具的 4 个参数说明），工具数 57 → 61，digest 变（见上方常量）。
+    assert params == 186, params
     assert digest == BASELINE_TEXT_DIGEST, (
         "description 或 required 与基线不一致（摘要变化）。\n"
         "若确为有意变更，请先确认「模型看到的接口说明确实该变」，再更新本文件的 "

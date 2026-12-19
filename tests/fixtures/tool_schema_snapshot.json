@@ -1,9 +1,63 @@
 {
+  "config_get": {
+    "description": "按配置路径查询单个生效值（已脱敏）及其来源（custom / default）。",
+    "parameters": {
+      "path": {
+        "description": "配置路径，如 default_models.primary、language、llm_providers.default.api_key。",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "path"
+    ]
+  },
+  "config_ls": {
+    "description": "列出当前生效的系统配置（敏感项已脱敏，只读）。",
+    "parameters": {
+      "json": {
+        "description": "true 时返回结构化 JSON（`sections`，每项含 `name` / `kind` / `entries`，`entries` 每项含 `path` / `value` / `source`）；false（默认）返回分组文本。",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "section": {
+        "description": "只看指定分段：顶层分段名（llm_providers / default_models / context_config / availability_config / third_party_services / auth / demo_mode / dev）、general（顶层标量聚合视图）或具体顶层标量字段名（如 language）；省略表示全部分段。",
+        "schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "required": []
+  },
+  "config_test": {
+    "description": "测试指定模型或供应商的 LLM 连通性（与设置页「测试」按钮同一实现，只读）。",
+    "parameters": {
+      "target": {
+        "description": "测试目标：`<模型名>@<供应商名>` 或 `llm_providers.<供应商名>`。",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "target"
+    ]
+  },
+  "config_validate": {
+    "description": "检查当前已保存配置的合法性（与设置页同一套校验规则，只读）。",
+    "parameters": {},
+    "required": []
+  },
   "console": {
     "description": "团队/组织/成员/房间/角色模板的管理控制台，用命令行完成管理操作。",
     "parameters": {
       "command": {
-        "description": "要执行的命令。资源名：dept(部门) / agent(成员) / room(房间) / role(角色模板) / task(协作任务) / container(容器)。示例：'dept ls'、'agent create --from payload'、'dept get 7'、'task ls --status TODO'、'task update 187 --action advance --note \"已完成\"'、'container note a1b2c3d4e5f6 \"跑前端构建\"'。输入 'help' 查看全部命令；任意命令加 --help / -h 可看该命令的参数清单。",
+        "description": "要执行的命令。资源名：dept(部门) / agent(成员) / room(房间) / role(角色模板) / task(协作任务) / container(容器) / config(系统配置)。示例：'dept ls'、'agent create --from payload'、'dept get 7'、'task ls --status TODO'、'task update 187 --action advance --note \"已完成\"'、'container note a1b2c3d4e5f6 \"跑前端构建\"'、'config ls --section llm_providers'、'config get default_models.primary'。输入 'help' 查看全部命令；任意命令加 --help / -h 可看该命令的参数清单。",
         "schema": {
           "type": "string"
         }

@@ -364,24 +364,32 @@ async def test_forward_target_respects_enabled_flag() -> None:
 # #75：CATEGORY_CONFIG 分类归属的字面量契约
 # ---------------------------------------------------------------------------
 
-# 分类表（40 条 = tools.py 本地 26 + TSP 11 + MCP 注册表 3），**刻意写死字面量**：
-# 分类归属决定 `Category:*` 展开出哪些工具（见 `build_runtime_allow_specs`），
-# 把 `update_task` 挪出 BASIC 等于悄悄收走 Agent 的核心协作能力（`Category:Basic`
-# 下模型就看不到任务工具了），而 tool schema 快照对此完全沉默。故这里把归属
-# 变成显式契约，让「归错 / 漏登记 / 多残留」都以代码 diff 的形式出现在 review 里。
+# 分类表（#665 后 72 条；其中「tools.py 本地 + 容器 + TSP + MCP 注册表」全量登记），
+# **刻意写死字面量**：分类归属决定 `Category:*` 展开出哪些工具（见
+# `build_runtime_allow_specs`），把 `update_task` 挪出 BASIC 等于悄悄收走 Agent 的核心
+# 协作能力（`Category:Basic` 下模型就看不到任务工具了），而 tool schema 快照对此完全
+# 沉默。故这里把归属变成显式契约，让「归错 / 漏登记 / 多残留」都以代码 diff 的形式
+# 出现在 review 里。
 #
 # 分布（按 `ToolCategory.name` 统计，**不要按 `.value` 反推** ——
 # 枚举声明序是 ADMIN=1 / BASIC=2 / READ=3 / WRITE=4 / EXECUTE=5）：
-#   BASIC 17 / ADMIN 12 / READ 6 / EXECUTE 4 / WRITE 2
+#   BASIC 31 / ADMIN 15 / READ 7 / WRITE 8 / EXECUTE 11
 #   （#154 起 `console` 计入 BASIC：它只是入口；#160 起子命令权限由
 #    `execute_tool_call` 在转发后的第 2 跳按**目标工具自己的** category 判；
-#    #224 起 MCP 注册表三工具入表：list 归 BASIC、save/delete 归 ADMIN）
+#    #224 起 MCP 注册表三工具入表：list 归 BASIC、save/delete 归 ADMIN；
+#    #665 起 console `config` 四工具（`config_ls` / `config_get` / `config_validate` /
+#    `config_test`）入表，与 `console` 同归 BASIC）
 EXPECTED_TOOL_CATEGORIES = {
     # 管理控制台（#154）：注册为 BASIC 才不会让没有 Admin 的 Agent 连 `dept ls`
     # 都失去。**子命令级权限由 `execute_tool_call` 在转发后的第 2 跳按目标工具的
     # enabled 判**（#160：`consoleParsing._assert_permitted` 已删除，判定只有一份实现）
     # —— 这一行不代表「console 的子命令都是 BASIC」。
     "console": ToolCategory.BASIC,
+    # #665：console `config` 只读命令组的第 2 跳目标（CONSOLE_ONLY 工具）。
+    "config_ls": ToolCategory.BASIC,
+    "config_get": ToolCategory.BASIC,
+    "config_validate": ToolCategory.BASIC,
+    "config_test": ToolCategory.BASIC,
     "create_container": ToolCategory.EXECUTE,
     "create_task": ToolCategory.BASIC,
     "delete_container": ToolCategory.EXECUTE,
