@@ -1830,6 +1830,47 @@ async def test_run_turn_loop_notifies_pending_jobs_at_safe_boundary(turn_runner,
 
 
 @pytest.mark.asyncio
+async def test_run_turn_loop_skips_job_notification_when_history_not_safe(turn_runner, mock_job_manager):
+    """安全边界守卫的**负向**判据：history 不安全时，守卫内的注入一次都不能发生。
+
+    守的是 `_run_turn_loop` 里 `if self._history.is_safe_for_immediate_insert():` 这道**接线**
+    （谓词本身的真值表在 `test_agent_history.py::TestIsSafeForImmediateInsert`）：
+    条件为 False 时既不得调 `_notify_pending_jobs`（不注入 `job_notification.j2`、
+    不迁 `PENDING → NOTIFIED`），也不得走后面那条「单聊房间立即注入」分支。
+
+    与上一条正向用例成对：那条把谓词钉成 True（守卫内**会**注入），本条钉成 False（守卫外**不会**）。
+    守卫被摘掉时本用例立刻变红——mock 的队列里确实躺着一条 PENDING job，`_advance_step`
+    也只跑一轮 `TURN_DONE`，守卫一失效就会查到它、建提示、迁 NOTIFIED。
+    """
+    turn_runner._history.is_safe_for_immediate_insert = MagicMock(return_value=False)
+    turn_runner.driver = MagicMock()
+    turn_runner.driver.turn_setup = SimpleNamespace(max_retries=1, hint_prompt="")
+    turn_runner._advance_step = AsyncMock(return_value=TurnStepResult.TURN_DONE)
+
+    pending_job = _schedule_job(9, room_id=11, status=ScheduleJobStatus.PENDING)
+
+    async def _jobs(agent_id, statuses, **kwargs):
+        return [pending_job] if tuple(statuses) == (ScheduleJobStatus.PENDING,) else []
+
+    mock_job_manager.get_jobs_by_status = AsyncMock(side_effect=_jobs)
+
+    with patch("service.agentService.agentTurnRunner.jobInbox.describe_job", new=AsyncMock(return_value=_job_row(9))), \
+         patch("service.agentService.agentTurnRunner.promptBuilder.build_job_notification_prompt",
+               return_value="NEW_JOB_PROMPT") as mock_build, \
+         patch.object(roomService, "get_private_rooms_for_agent", MagicMock(return_value=[])) as mock_priv_rooms:
+        await turn_runner._run_turn_loop()
+
+    # 正向对照：循环确实跑了一轮（不是早退骗过的「计数=0」）
+    turn_runner._advance_step.assert_awaited_once()
+    # 守卫外一次都不调：不查 PENDING、不建通知、不写 history、不迁 NOTIFIED、不碰单聊房间
+    mock_job_manager.get_jobs_by_status.assert_not_awaited()
+    mock_build.assert_not_called()
+    turn_runner._history.append_history_message.assert_not_awaited()
+    mock_job_manager.transition_status_bulk.assert_not_awaited()
+    mock_priv_rooms.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_notify_pending_jobs_is_idempotent_after_notified(turn_runner, mock_job_manager):
     """同一条 job 不重复通知：迁 NOTIFIED 后再查 PENDING 查不到它。"""
     pending_job = _schedule_job(9, room_id=11, status=ScheduleJobStatus.PENDING)
