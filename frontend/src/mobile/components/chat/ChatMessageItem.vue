@@ -246,7 +246,7 @@ function handleOpenImages(index: number, images: Array<{ url: string; filename: 
   border: 1px solid color-mix(in srgb, var(--border-default) 18%, transparent);
   border-radius: 14px;
   background: var(--chat-bubble-left-bg);
-  color: var(--text-primary);
+  color: var(--chat-bubble-left-text);
   font-size: 0.9rem;
   line-height: 1.5;
   overflow-wrap: anywhere;

@@ -102,6 +102,7 @@
   --toolbar-switch-handle: #d7e0ea;
   --theme-switch-icon-active: #e3eef8;
   --chat-bubble-left-bg: #3d454d;
+  --chat-bubble-left-text: color-mix(in srgb, var(--text-primary) 30%, white 70%);
   --chat-bubble-left-code-bg: #262c31;
   --chat-floating-message-bg: #102031;
   --markdown-code-bg-default: #2f353b;
@@ -250,6 +251,7 @@
   --toolbar-switch-handle: #ffffff;
   --theme-switch-icon-active: #4b7fc0;
   --chat-bubble-left-bg: #f2f2f2;
+  --chat-bubble-left-text: var(--text-primary);
   --chat-bubble-left-code-bg: #fefefe;
   --chat-floating-message-bg: #f9f9f9;
   --markdown-code-bg-default: #f6f6f6;

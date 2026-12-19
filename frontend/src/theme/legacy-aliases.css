@@ -16,7 +16,7 @@
   --warn: var(--state-warning);
   --warn-track: var(--state-warning-track);
   --bubble-left: var(--chat-bubble-left-bg);
-  --bubble-left-text: color-mix(in srgb, var(--text-primary) 30%, white 70%);
+  --bubble-left-text: var(--chat-bubble-left-text);
   --bubble-right: var(--interactive-selected);
   --bubble-right-text: var(--text-on-accent);
   --bubble-shadow: none;
@@ -42,7 +42,7 @@
   --team-create-node-border: var(--border-default);
   --accent-soft: rgba(111, 130, 152, 0.12);
   --bubble-left: var(--chat-bubble-left-bg);
-  --bubble-left-text: var(--text-primary);
+  --bubble-left-text: var(--chat-bubble-left-text);
   --bubble-right: #4f86c6;
   --settings-table-surface: var(--panel-bg);
   --settings-table-head-bg: var(--surface-soft);
