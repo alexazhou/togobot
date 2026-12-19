@@ -45,6 +45,9 @@ export function useLlmConfigState(options?: {
       if (!next.context_config) {
         next.context_config = { ...(fc?.context_config_defaults ?? {}) };
       }
+      if (!next.availability_config) {
+        next.availability_config = { ...(fc?.availability_config_defaults ?? {}) };
+      }
       config.value = next;
       snapshot.value = JSON.stringify(next);
       return true;

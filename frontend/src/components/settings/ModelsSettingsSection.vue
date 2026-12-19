@@ -7,6 +7,7 @@ import ProviderEditorDialog from './ProviderEditorDialog.vue';
 import ModelEditorDialog from './ModelEditorDialog.vue';
 import ModelTestDialog from './ModelTestDialog.vue';
 import ContextConfigSection from './ContextConfigSection.vue';
+import AvailabilityConfigSection from './AvailabilityConfigSection.vue';
 import DefaultModelsSection from './DefaultModelsSection.vue';
 import SettingsBreadcrumb from './SettingsBreadcrumb.vue';
 import ConfirmDialog from '../ui/ConfirmDialog.vue';
@@ -213,6 +214,14 @@ onMounted(() => {
         :config="config.context_config"
         :defaults="frontendConfig.context_config_defaults"
         @save="config.context_config = $event"
+      />
+
+      <!-- Availability Config -->
+      <AvailabilityConfigSection
+        v-if="frontendConfig"
+        :config="config.availability_config"
+        :defaults="frontendConfig.availability_config_defaults"
+        @save="config.availability_config = $event"
       />
 
       <!-- Providers View -->

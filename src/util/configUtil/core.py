@@ -290,6 +290,7 @@ def _save_setting_to_file() -> None:
     ]
     raw["default_models"] = setting.default_models.model_dump(exclude_defaults=True, mode="json")
     raw["context_config"] = setting.context_config.model_dump(exclude_defaults=True, mode="json")
+    raw["availability_config"] = setting.availability_config.model_dump(exclude_defaults=True, mode="json")
 
     raw["language"] = setting.language
     raw["development_mode"] = setting.development_mode

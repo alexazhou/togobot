@@ -50,6 +50,7 @@ type View =
   | { kind: 'root' }
   | { kind: 'slotPicker'; slotKey: keyof DefaultModelSlots; label: string }
   | { kind: 'context' }
+  | { kind: 'availability' }
   | { kind: 'provider'; index: number }
   | { kind: 'providerTypePicker'; index: number }
   | { kind: 'providerTest'; index: number }
@@ -175,6 +176,32 @@ function resetContextToDefaults(): void {
     return;
   }
   config.value.context_config = { ...defaults };
+}
+
+// ── 可用性管理 ──
+function setAvailabilityRetryCount(raw: string): void {
+  if (!config.value) {
+    return;
+  }
+  const text = String(raw ?? '').trim();
+  if (!text) {
+    config.value.availability_config = { retry_count: null };
+    return;
+  }
+  const parsed = Number(text);
+  if (!Number.isFinite(parsed)) {
+    return;
+  }
+  const clamped = Math.max(0, Math.min(20, Math.trunc(parsed)));
+  config.value.availability_config = { retry_count: clamped };
+}
+
+function resetAvailabilityToDefaults(): void {
+  if (!config.value) {
+    return;
+  }
+  const defaults = frontendConfig.value?.availability_config_defaults;
+  config.value.availability_config = { ...(defaults ?? { retry_count: 7 }) };
 }
 
 // ── 视图流转 ──
@@ -333,6 +360,10 @@ function openContext(): void {
   view.value = { kind: 'context' };
 }
 
+function openAvailability(): void {
+  view.value = { kind: 'availability' };
+}
+
 function slotDisplayText(raw: string | null | undefined): string {
   const value = slotValue(raw ?? null);
   return value || t('common.notConfigured');
@@ -348,6 +379,9 @@ const currentSubpageTitle = computed(() => {
   }
   if (current.kind === 'context') {
     return t('settings.models.contextConfigTitle');
+  }
+  if (current.kind === 'availability') {
+    return t('settings.models.availabilityTitle');
   }
   if (current.kind === 'provider') {
     return providers.value[current.index]?.name ?? t('settings.models.detailFallback');
@@ -603,6 +637,32 @@ onMounted(() => {
               />
             </label>
             <button type="button" class="mx-cell-action" :disabled="!frontendConfig" @click="resetContextToDefaults()">
+              {{ t('settings.models.contextReset') }}
+            </button>
+          </div>
+        </SettingsSection>
+      </template>
+
+      <!-- ═══ 可用性管理二级页 ═══ -->
+      <template v-else-if="view.kind === 'availability'">
+        <SettingsSection :title="t('settings.models.availabilityTitle')" :footer="t('settings.models.retryCountDesc')">
+          <div class="mx-panel-block">
+            <label class="mx-kv-row">
+              <span class="mx-kv-row__label">{{ t('settings.models.retryCount') }}</span>
+              <input
+                class="mx-kv-row__input"
+                type="number"
+                inputmode="numeric"
+                min="0"
+                max="20"
+                step="1"
+                data-test="availability-retry-count"
+                :placeholder="String(frontendConfig?.availability_config_defaults?.retry_count ?? 7)"
+                :value="config.availability_config?.retry_count ?? ''"
+                @change="setAvailabilityRetryCount(($event.target as HTMLInputElement).value)"
+              />
+            </label>
+            <button type="button" class="mx-cell-action" :disabled="!frontendConfig" @click="resetAvailabilityToDefaults()">
               {{ t('settings.models.contextReset') }}
             </button>
           </div>
@@ -883,12 +943,30 @@ onMounted(() => {
           </div>
         </SettingsSection>
 
-        <!-- 上下文配置入口（收进二级菜单） -->
+        <!-- 上下文配置与可用性管理入口（收进二级菜单） -->
         <SettingsSection :title="t('settings.models.contextConfigTitle')">
           <div class="mx-panel-block">
             <button type="button" class="mx-menu-row" data-test="open-context" @click="openContext()">
               <span class="mx-menu-row__label">{{ t('settings.models.contextConfigTitle') }}</span>
               <span class="mx-menu-row__right">
+                <span class="mx-menu-row__chevron" aria-hidden="true">›</span>
+              </span>
+            </button>
+          </div>
+        </SettingsSection>
+
+        <SettingsSection :title="t('settings.models.availabilityTitle')">
+          <div class="mx-panel-block">
+            <button type="button" class="mx-menu-row" data-test="open-availability" @click="openAvailability()">
+              <span class="mx-menu-row__label">{{ t('settings.models.availabilityTitle') }}</span>
+              <span class="mx-menu-row__right">
+                <span class="mx-menu-row__value">
+                  {{
+                    config.availability_config?.retry_count != null
+                      ? t('settings.models.retryCountUnit', { count: config.availability_config.retry_count })
+                      : String(frontendConfig?.availability_config_defaults?.retry_count ?? 7)
+                  }}
+                </span>
                 <span class="mx-menu-row__chevron" aria-hidden="true">›</span>
               </span>
             </button>

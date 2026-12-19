@@ -507,6 +507,7 @@ export interface FrontendConfig {
   model_slots: ModelSlotOption[];
   available_models: AvailableModelOption[];
   context_config_defaults: LlmContextConfig;
+  availability_config_defaults?: LlmAvailabilityConfig;
 }
 
 export interface DirectoriesConfig {
@@ -618,6 +619,10 @@ export interface SkillInfo {
   files: string[];
 }
 
+export interface LlmAvailabilityConfig {
+  retry_count?: number | null;
+}
+
 export interface LlmContextConfig {
   compact_trigger_ratio?: number | null;
   reserve_output_tokens?: number | null;
@@ -664,6 +669,7 @@ export interface LlmConfigPayload {
   llm_providers: LlmProviderConfig[];
   default_models: DefaultModelSlots;
   context_config: LlmContextConfig;
+  availability_config?: LlmAvailabilityConfig;
 }
 
 export interface LlmTestResult {

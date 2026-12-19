@@ -10,7 +10,13 @@ from controller.baseController import BaseHandler
 from service import schedulerService
 from util import jsonUtil
 from util import assertUtil, configUtil, llmApiUtil
-from util.configUtil.configTypes import LlmProviderConfig, LlmModelConfig, LlmContextConfig, DefaultModelSlots
+from util.configUtil.configTypes import (
+    LlmProviderConfig,
+    LlmModelConfig,
+    LlmContextConfig,
+    LlmAvailabilityConfig,
+    DefaultModelSlots,
+)
 from service.llmService.core import get_provider_url
 import appPaths
 
@@ -62,6 +68,7 @@ class LlmConfigHandler(BaseHandler):
             "llm_providers": providers,
             "default_models": setting.default_models.model_dump(mode="json"),
             "context_config": setting.context_config.model_dump(exclude_defaults=True, mode="json"),
+            "availability_config": setting.availability_config.model_dump(exclude_defaults=True, mode="json"),
         })
         
     async def post(self) -> None:
@@ -70,6 +77,7 @@ class LlmConfigHandler(BaseHandler):
         providers_data = body.get("llm_providers", [])
         default_models_data = body.get("default_models", {})
         context_config_data = body.get("context_config", {})
+        availability_config_data = body.get("availability_config", {})
         
         try:
             # 过滤 provider/model 级别 context_config 中的 null 值
@@ -79,6 +87,10 @@ class LlmConfigHandler(BaseHandler):
             # 过滤 null 值，让 LlmContextConfig 使用默认值
             context_config_filtered = {k: v for k, v in context_config_data.items() if v is not None}
             context_config = LlmContextConfig(**context_config_filtered)
+            availability_config_filtered = {
+                k: v for k, v in (availability_config_data or {}).items() if v is not None
+            }
+            availability_config = LlmAvailabilityConfig(**availability_config_filtered)
         except ValidationError as e:
             self.return_with_error(
                 error_code="validation_error",
@@ -96,6 +108,7 @@ class LlmConfigHandler(BaseHandler):
             s.llm_providers = providers
             s.default_models = default_models
             s.context_config = context_config
+            s.availability_config = availability_config
 
         configUtil.update_setting(mutator)
 

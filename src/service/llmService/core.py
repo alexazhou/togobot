@@ -344,9 +344,12 @@ async def _send_with_retry(
     args: tuple,
     kwargs: dict,
     on_status_event: InferRequestStatusEventHandler | None = None,
+    retry_count: Optional[int] = None,
 ) -> llmApiUtil.OpenAIResponse:
     last_error: Exception | None = None
-    total_attempts = len(_INFER_RETRY_DELAYS_SECONDS) + 1
+    if retry_count is None:
+        retry_count = configUtil.get_app_config().setting.availability_config.retry_count
+    total_attempts = max(0, int(retry_count)) + 1
     request_id = kwargs.get("request_id", "")
     request_name = getattr(send_request, "__name__", repr(send_request))
 
@@ -364,7 +367,8 @@ async def _send_with_retry(
             if attempt >= total_attempts:
                 raise
 
-            delay = _INFER_RETRY_DELAYS_SECONDS[attempt - 1]
+            delay_idx = min(attempt - 1, len(_INFER_RETRY_DELAYS_SECONDS) - 1)
+            delay = _INFER_RETRY_DELAYS_SECONDS[delay_idx]
             await _safe_call_handler(
                 on_status_event,
                 InferRequestStatusEvent(

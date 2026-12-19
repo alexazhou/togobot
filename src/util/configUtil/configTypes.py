@@ -120,6 +120,13 @@ class RoleTemplatePreset(BaseModel):
     prompt_file: str = ""
 
 
+class LlmAvailabilityConfig(BaseModel):
+    """大模型服务可用性管理配置。"""
+    model_config = ConfigDict(extra="ignore")
+
+    retry_count: int = Field(default=7, ge=0, le=20)
+
+
 class LlmContextConfig(BaseModel):
     """上下文与压缩策略配置"""
     context_window_tokens: int = 262144
@@ -266,6 +273,7 @@ class SettingConfig(BaseModel):
     llm_providers: List[LlmProviderConfig] = Field(default_factory=list)
     default_models: DefaultModelSlots = Field(default_factory=DefaultModelSlots)
     context_config: LlmContextConfig = Field(default_factory=LlmContextConfig)
+    availability_config: LlmAvailabilityConfig = Field(default_factory=LlmAvailabilityConfig)
     default_room_max_rounds: int = 100
     db_path: str = Field(default_factory=_default_db_path)
     workspace_root: str | None = Field(default_factory=_default_workspace_root)

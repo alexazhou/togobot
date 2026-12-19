@@ -27,9 +27,10 @@ class ConfigHandler(BaseHandler):
             {"key": "vision", "value": dm.vision},
         ]
 
-        # 上下文配置默认值（未设置时使用的值）
-        from util.configUtil.configTypes import LlmContextConfig
+        # 上下文配置默认值与可用性配置默认值（未设置时使用的值）
+        from util.configUtil.configTypes import LlmAvailabilityConfig, LlmContextConfig
         context_config_defaults = LlmContextConfig().model_dump(mode="json")
+        availability_config_defaults = LlmAvailabilityConfig().model_dump(mode="json")
 
         # 可用模型清单（只读、**不含任何密钥**）：供前端「模型」下拉直接选供应商的具体模型。
         # 与 `llmService.resolve_model` 的 `模型名@供应商` 取值格式配套；只列**启用中**的 provider
@@ -52,6 +53,7 @@ class ConfigHandler(BaseHandler):
             "model_slots": model_slots,
             "available_models": available_models,
             "context_config_defaults": context_config_defaults,
+            "availability_config_defaults": availability_config_defaults,
             "demo_mode": setting.demo_mode,
         })
 
