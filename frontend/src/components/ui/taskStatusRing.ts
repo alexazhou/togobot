@@ -80,6 +80,13 @@ export interface TaskStatusRingModel {
   segmentDashOffset: number;
   todoDash: string | null;
   /**
+   * 未开始（tone=todo）里**已完成段**（`stage_done`，含创建节点）的 `stroke-dasharray`。
+   * - `null` ⇒ 0 段完成或无分段（不叠画）；
+   * - 1 ≤ `stageDone` < `stageTotal` ⇒ 前 `stageDone` 段实色绿（保留段间 `SEGMENT_GAP`）；
+   * - `stageDone` ≥ `stageTotal` ⇒ 等于 `todoDash`（全部段绿）。
+   */
+  todoDoneDash: string | null;
+  /**
    * 进行中（tone=running）的进度分段：
    * - `runningTrackDash`：全部步骤段（null 表示拿不到阶段数或超上限，回退旧 70% 弧）；
    * - `runningActiveDash`：前 `min(stageDone + 1, stageTotal)` 段（蓝色，第 `stageDone` 段露出来）；
@@ -129,6 +136,8 @@ export function taskStatusRingModel(
     ? 0
     : Math.min(Math.max(Math.floor(rawStageDone), 0), stageTotal);
 
+  const todoDash = todoRingDash(stageTotal);
+  const todoDoneDash = todoDoneRingDash(stageTotal, stageDone, todoDash);
   const runningTrackDash = continuousTrackDash(stageTotal);
   const runningDoneDash = leadingArcDash(stageTotal, stageDone);
   const runningActiveDash = runningTrackDash !== null && stageTotal !== null && stageDone < stageTotal
@@ -140,7 +149,8 @@ export function taskStatusRingModel(
     stageTotal,
     stageDone,
     segmentDashOffset: stageTotal !== null && stageTotal > 1 ? -(SEGMENT_GAP / 2) : 0,
-    todoDash: todoRingDash(stageTotal),
+    todoDash,
+    todoDoneDash,
     runningTrackDash,
     runningActiveDash,
     runningDoneDash,
@@ -162,6 +172,27 @@ function todoRingDash(stageTotal: number | null): string | null {
     return null;
   }
   return `${segment.toFixed(2)} ${SEGMENT_GAP}`;
+}
+
+function todoDoneRingDash(
+  stageTotal: number | null,
+  stageDone: number,
+  todoDash: string | null,
+): string | null {
+  if (todoDash === null || stageTotal === null || stageDone <= 0) {
+    return null;
+  }
+  if (stageDone >= stageTotal) {
+    return todoDash;
+  }
+  const segment = (RING_CIRCUMFERENCE - SEGMENT_GAP * stageTotal) / stageTotal;
+  const segStr = segment.toFixed(2);
+  const parts: string[] = [];
+  for (let i = 0; i < stageDone; i += 1) {
+    parts.push(segStr);
+    parts.push(i < stageDone - 1 ? String(SEGMENT_GAP) : RING_CIRCUMFERENCE.toFixed(2));
+  }
+  return parts.join(' ');
 }
 
 function continuousTrackDash(stageTotal: number | null): string | null {

@@ -87,7 +87,7 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
       />
     </svg>
 
-    <!-- 待开始 / 等待依赖：分段圆环（#581：段数 = 节点总数；#643 起含创建节点）；拿不到节点数时退回虚线圆 -->
+    <!-- 待开始 / 等待依赖：分段圆环（#581：段数 = 节点总数；#643 起含创建节点；已完成段深绿）；拿不到节点数时退回虚线圆 -->
     <svg v-else-if="model.tone === 'todo'" viewBox="0 0 24 24" aria-hidden="true">
       <circle
         cx="12"
@@ -98,6 +98,18 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
         stroke-width="2.8"
         :stroke-dasharray="model.todoDash ?? LEGACY_TODO_DASH"
         :stroke-dashoffset="model.todoDash ? model.segmentDashOffset : 0"
+        transform="rotate(-90 12 12)"
+      />
+      <circle
+        v-if="model.todoDoneDash"
+        cx="12"
+        cy="12"
+        :r="RING_RADIUS"
+        fill="none"
+        stroke="#16a34a"
+        stroke-width="2.8"
+        :stroke-dasharray="model.todoDoneDash"
+        :stroke-dashoffset="model.segmentDashOffset"
         transform="rotate(-90 12 12)"
       />
     </svg>

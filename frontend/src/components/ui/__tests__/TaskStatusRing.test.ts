@@ -135,6 +135,16 @@ describe('#624 TaskStatusRing · 进度（stage_total / stage_done）', () => {
     }
   });
 
+  it('未开始：stage_done > 0 时叠画绿色已完成段（#16a34a），对齐分段偏移', () => {
+    const wrapper = mountRing({ status: 'TODO', stageTotal: 3, stageDone: 1 });
+    const list = circles(wrapper);
+    expect(list).toHaveLength(2);
+    expect(list[0].attributes('stroke')).toBe('currentColor');
+    expect(list[1].attributes('stroke')).toBe('#16a34a');
+    expect(list[1].attributes('stroke-dashoffset')).toBe(list[0].attributes('stroke-dashoffset'));
+    expect(dashNumbers(list[1].attributes('stroke-dasharray'))).toHaveLength(2);
+  });
+
   it('未开始：拿不到节点数 / 段数超上限 ⇒ 回退旧虚线圆', () => {
     expect(circles(mountRing({ status: 'TODO' }))[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
     expect(circles(mountRing({ status: 'TODO', stageTotal: 0 }))[0].attributes('stroke-dasharray')).toBe('3.4 3.2');

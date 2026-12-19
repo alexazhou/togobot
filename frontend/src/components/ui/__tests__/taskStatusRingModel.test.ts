@@ -77,6 +77,27 @@ describe('#624 状态指示环模型 · 未开始：段数 = 节点数', () => {
     expect(taskStatusRingModel('TODO', MAX_SEGMENTS + 1, 0).todoDash).toBeNull();
     expect(taskStatusRingModel('TODO', 12, 0).todoDash).toBeNull();
   });
+
+  it('未开始已完成段（todoDoneDash）：stage_done=0 为 null，1..total-1 保留段间缝隙，>=total 等于 todoDash', () => {
+    expect(taskStatusRingModel('TODO', 3, 0).todoDoneDash).toBeNull();
+    expect(taskStatusRingModel('TODO', undefined, 1).todoDoneDash).toBeNull();
+
+    const oneOfThree = taskStatusRingModel('TODO', 3, 1);
+    const [seg] = dashNumbers(oneOfThree.todoDash);
+    const oneDash = dashNumbers(oneOfThree.todoDoneDash);
+    expect(oneDash).toEqual([seg, Number(RING_CIRCUMFERENCE.toFixed(2))]);
+
+    const twoOfThree = taskStatusRingModel('TODO', 3, 2);
+    expect(dashNumbers(twoOfThree.todoDoneDash)).toEqual([
+      seg,
+      SEGMENT_GAP,
+      seg,
+      Number(RING_CIRCUMFERENCE.toFixed(2)),
+    ]);
+
+    const allDone = taskStatusRingModel('PENDING', 3, 3);
+    expect(allDone.todoDoneDash).toBe(allDone.todoDash);
+  });
 });
 
 describe('状态指示环模型 · 进行中：分段进度（总段数=步骤数，已完成绿色，进行中蓝色）', () => {
