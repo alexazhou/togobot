@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMobileSheet } from '../composables/useMobileSheet';
+import { useKeyboardViewport } from '../composables/useKeyboardViewport';
 
 /**
  * 手机端通用底部弹层（iOS sheet 范式，#523）。
@@ -18,12 +19,23 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const sheetRef = ref<HTMLElement | null>(null);
 const panelRef = ref<HTMLElement | null>(null);
 const { dragOffset, dragging } = useMobileSheet(panelRef, { onClose: () => emit('close') });
+
+/**
+ * #638：弹层要感知软键盘。
+ *
+ * `.mx-sheet` 是 `fixed; inset: 0`（贴布局视口），而 iOS 弹键盘时布局视口不缩、只有
+ * `visualViewport` 缩 ⇒ `flex-end` 的面板整块落在键盘后面（新建聊天室只剩标题露头）。
+ * 与手机端各页面同一套 `useKeyboardViewport`：把可见高度写进 `--mx-vv-height`（本元素内联），
+ * 键盘收起即移除；顺带复位被 iOS 推偏的外层文档滚动。不依赖宿主页面是否也接了这套。
+ */
+useKeyboardViewport(sheetRef);
 </script>
 
 <template>
-  <div class="mx-sheet" role="dialog" aria-modal="true" :aria-label="title">
+  <div ref="sheetRef" class="mx-sheet" role="dialog" aria-modal="true" :aria-label="title">
     <button type="button" class="mx-sheet__scrim" :aria-label="t('common.close')" @click="emit('close')"></button>
 
     <div
@@ -56,6 +68,10 @@ const { dragOffset, dragging } = useMobileSheet(panelRef, { onClose: () => emit(
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
+  /* #638：软键盘弹起时 `useKeyboardViewport` 在本元素写 `--mx-vv-height`（可见区高度），
+     容器随之收紧到可见区（顶部固定、底边 = 键盘上沿），`flex-end` 的面板自然贴在键盘之上；
+     无键盘时回退 100%（等价于原来的 `inset: 0` 铺满）。 */
+  height: var(--mx-vv-height, 100%);
 }
 
 .mx-sheet__scrim {
@@ -71,8 +87,12 @@ const { dragOffset, dragging } = useMobileSheet(panelRef, { onClose: () => emit(
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: 82vh;
-  padding: 16px 16px calc(16px + var(--mx-safe-bottom));
+  /* #638：桌面无键盘时 82vh；键盘弹起时容器已收紧到可见区（--mx-vv-height），
+     面板不得超过容器（min 的第二项 100%），内容超出走面板自身滚动（overflow-y: auto）。 */
+  max-height: min(82vh, 100%);
+  /* #638：键盘展开时 home indicator 已被键盘盖住，`--mx-composer-inset-bottom: 0px`
+     （useKeyboardViewport 写、收起即移除）把多垫的 34pt 安全区压掉；无键盘回落 --mx-safe-bottom。 */
+  padding: 16px 16px calc(16px + var(--mx-composer-inset-bottom, var(--mx-safe-bottom)));
   /* 横屏左右安全区：加在**面板**上而不是 .mx-sheet 容器上——scrim 是 inset:0 的独立子元素，
      给容器加 padding 会让那层暗色蒙版也一起内缩，刘海侧就会露出页面底色。
      无刘海设备上两个变量为 0px，等于原来的 16px。 */
