@@ -6,6 +6,7 @@ import {
   useRoomHideActions,
 } from '../useRoomListFilter';
 import { clearRuntimeStore, getTeamRooms, seedTeamAgents, seedTeamRooms } from '../../realtime/runtimeStore';
+import { globalSuccessToasts } from '../../appUiState';
 import type { AgentInfo, RoomState } from '../../types';
 
 vi.mock('../../api/rooms', () => ({
@@ -134,6 +135,7 @@ describe('#634 useRoomHideActions：调接口 + 本地回写', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearRuntimeStore();
+    globalSuccessToasts.value = [];
   });
 
   function mountActions() {
@@ -156,9 +158,10 @@ describe('#634 useRoomHideActions：调接口 + 本地回写', () => {
     expect(stored.hidden).toBe(true);
     expect(stored.unread).toBe(3);
     expect(stored.pin_order).toBe(2);
+    expect(globalSuccessToasts.value.map((item) => item.message)).toContain('隐藏成功，可以通过搜索找到房间');
   });
 
-  it('解除隐藏成功：本地 hidden 置 false', async () => {
+  it('解除隐藏成功：本地 hidden 置 false，且不弹隐藏提示', async () => {
     seedTeamRooms(TEAM_ID, [createRoom({ room_id: 6, hidden: true })]);
     mockedHide.mockResolvedValue({ hidden: false, status: 'shown' });
 
@@ -167,6 +170,7 @@ describe('#634 useRoomHideActions：调接口 + 本地回写', () => {
 
     expect(ok).toBe(true);
     expect(getTeamRooms(TEAM_ID).find((room) => room.room_id === 6)!.hidden).toBe(false);
+    expect(globalSuccessToasts.value).toHaveLength(0);
   });
 
   it('以服务端回显为准（回显与请求不一致时不信请求）', async () => {

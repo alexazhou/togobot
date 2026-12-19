@@ -454,10 +454,12 @@
     "pinRoom": "置顶",
     "unpinRoom": "取消置顶",
     "pinned": "已置顶",
+    "pinAdjust": "置顶调整",
     "movePinUp": "上移",
     "movePinDown": "下移",
     "membersCount": "{count} 人",
     "hideChat": "不显示该聊天",
+    "hideSuccess": "隐藏成功，可以通过搜索找到房间",
     "showChat": "重新显示",
     "hiddenChat": "已隐藏"
   },

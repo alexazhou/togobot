@@ -1,5 +1,7 @@
 import { computed, ref, toValue, type MaybeRefOrGetter } from 'vue';
 import { moveTeamRoomPin, setTeamRoomHidden, setTeamRoomPinned } from '../api/rooms';
+import { showGlobalSuccessToast } from '../appUiState';
+import { t } from '../i18n';
 import { appendMemberPlaceholderRooms, isOnboardAgent } from '../realtime/memberPlaceholderRooms';
 import { applyHiddenChange, applyPinnedChange, sortRoomsForSidebar } from '../realtime/roomOrdering';
 import { seedTeamRooms } from '../realtime/runtimeStore';
@@ -98,6 +100,9 @@ export function useRoomHideActions(
     try {
       const result = await setTeamRoomHidden(currentTeamId, roomId, hidden);
       seedTeamRooms(currentTeamId, applyHiddenChange(toValue(rooms), roomId, result.hidden));
+      if (result.hidden) {
+        showGlobalSuccessToast(t('room.hideSuccess'), 3600);
+      }
       return true;
     } catch {
       // requestJson 统一弹出全局错误提示

@@ -134,6 +134,7 @@ function scheduleScrollbarHide(): void {
 function handleListScroll(): void {
   updateThumbMetrics();
   scheduleScrollbarHide();
+  closeContextMenu();
 }
 
 function startThumbDrag(event: PointerEvent): void {
@@ -185,6 +186,7 @@ onBeforeUnmount(() => {
     clearTimeout(scrollHideTimer);
     scrollHideTimer = null;
   }
+  detachContextMenuListeners();
 });
 
 const agentById = computed(() => {
@@ -295,6 +297,124 @@ function handleMovePin(room: RoomState, delta: number): void {
   }
   emit('movePin', room.room_id, target);
 }
+
+const contextMenuState = ref<{ roomId: number; x: number; y: number } | null>(null);
+const contextMenuEl = ref<HTMLElement | null>(null);
+const pinSubmenuOpen = ref(false);
+const pinSubmenuSide = ref<'right' | 'left'>('right');
+
+const contextMenuRoom = computed(() => {
+  const id = contextMenuState.value?.roomId;
+  if (id == null) {
+    return null;
+  }
+  return props.rooms.find((room) => room.room_id === id && !isPlaceholder(room)) ?? null;
+});
+
+function clampContextMenuPosition(): void {
+  const state = contextMenuState.value;
+  const el = contextMenuEl.value;
+  if (!state || !el) {
+    return;
+  }
+  const rect = el.getBoundingClientRect();
+  const margin = 8;
+  const maxLeft = Math.max(margin, window.innerWidth - rect.width - margin);
+  const maxTop = Math.max(margin, window.innerHeight - rect.height - margin);
+  const nextX = Math.min(Math.max(margin, state.x), maxLeft);
+  const nextY = Math.min(Math.max(margin, state.y), maxTop);
+  if (nextX !== state.x || nextY !== state.y) {
+    contextMenuState.value = { ...state, x: nextX, y: nextY };
+  }
+}
+
+function handleWindowPointerDown(event: PointerEvent): void {
+  const target = event.target as Node | null;
+  if (target && contextMenuEl.value?.contains(target)) {
+    return;
+  }
+  closeContextMenu();
+}
+
+function handleWindowKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    closeContextMenu();
+  }
+}
+
+function attachContextMenuListeners(): void {
+  window.addEventListener('pointerdown', handleWindowPointerDown, true);
+  window.addEventListener('keydown', handleWindowKeydown);
+  window.addEventListener('resize', closeContextMenu);
+  window.addEventListener('blur', closeContextMenu);
+}
+
+function detachContextMenuListeners(): void {
+  window.removeEventListener('pointerdown', handleWindowPointerDown, true);
+  window.removeEventListener('keydown', handleWindowKeydown);
+  window.removeEventListener('resize', closeContextMenu);
+  window.removeEventListener('blur', closeContextMenu);
+}
+
+function closeContextMenu(): void {
+  if (!contextMenuState.value) {
+    return;
+  }
+  contextMenuState.value = null;
+  pinSubmenuOpen.value = false;
+  detachContextMenuListeners();
+}
+
+function handleRoomContextMenu(event: MouseEvent, room: RoomState): void {
+  if (isPlaceholder(room)) {
+    return;
+  }
+  const wasOpen = contextMenuState.value !== null;
+  pinSubmenuOpen.value = false;
+  contextMenuState.value = {
+    roomId: room.room_id,
+    x: event.clientX,
+    y: event.clientY,
+  };
+  if (!wasOpen) {
+    attachContextMenuListeners();
+  }
+  nextTick(() => clampContextMenuPosition());
+}
+
+function openPinSubmenu(): void {
+  const rect = contextMenuEl.value?.getBoundingClientRect();
+  if (rect && rect.right + 156 > window.innerWidth - 8) {
+    pinSubmenuSide.value = 'left';
+  } else {
+    pinSubmenuSide.value = 'right';
+  }
+  pinSubmenuOpen.value = true;
+}
+
+function runContextPinToggle(): void {
+  const room = contextMenuRoom.value;
+  closeContextMenu();
+  if (room) {
+    handleTogglePin(room);
+  }
+}
+
+function runContextMovePin(delta: number): void {
+  const room = contextMenuRoom.value;
+  closeContextMenu();
+  if (room) {
+    handleMovePin(room, delta);
+  }
+}
+
+function runContextHideToggle(): void {
+  const room = contextMenuRoom.value;
+  closeContextMenu();
+  if (room) {
+    handleToggleHidden(room);
+  }
+}
 </script>
 
 <template>
@@ -334,6 +454,7 @@ function handleMovePin(room: RoomState, delta: number): void {
             :aria-busy="isPendingPlaceholder(room) ? 'true' : undefined"
             :data-testid="isPlaceholder(room) ? 'member-placeholder-row' : undefined"
             @click="handleCardClick(room)"
+            @contextmenu.prevent="handleRoomContextMenu($event, room)"
           >
             <div class="room-row">
               <div class="room-avatar-slot">
@@ -540,33 +661,6 @@ function handleMovePin(room: RoomState, delta: number): void {
                     >
                       <span class="room-tag-hidden__label">{{ t('room.hiddenChat') }}</span>
                     </span>
-                    <!-- #634：「不显示该聊天」入口。与置顶入口同一套 hover / 聚焦展开写法
-                         （卡片本体是 <button>，不能嵌套 button，故用 role="button" + tabindex）。
-                         占位条目（没有控制房的在职成员）没有真实房间，不出现该入口。 -->
-                    <span
-                      v-if="!isPlaceholder(room)"
-                      class="room-hide-toggle"
-                      role="button"
-                      tabindex="0"
-                      :title="hideActionLabel(room)"
-                      :aria-label="hideActionLabel(room)"
-                      :data-testid="room.hidden ? 'room-show-toggle' : 'room-hide-toggle'"
-                      @click.stop="handleToggleHidden(room)"
-                      @keydown.enter.stop.prevent="handleToggleHidden(room)"
-                      @keydown.space.stop.prevent="handleToggleHidden(room)"
-                    >
-                      <svg class="room-hide-glyph" viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          fill="currentColor"
-                          d="M12 5C7 5 3 8.5 2 12c1 3.5 5 7 10 7s9-3.5 10-7c-1-3.5-5-7-10-7Zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"
-                        />
-                        <path
-                          v-if="!room.hidden"
-                          fill="currentColor"
-                          d="M4.2 3 3 4.2l16.8 16.8 1.2-1.2L4.2 3Z"
-                        />
-                      </svg>
-                    </span>
                   </div>
                   <div v-if="formatRoomListTime(room.last_message_time) || room.unread > 0" class="room-head-right">
                     <span v-if="formatRoomListTime(room.last_message_time)" class="room-time">
@@ -606,6 +700,138 @@ function handleMovePin(room: RoomState, delta: number): void {
         ></div>
       </div>
     </div>
+
+    <Teleport to="body">
+      <div
+        v-if="contextMenuRoom && contextMenuState"
+        ref="contextMenuEl"
+        class="room-context-menu"
+        role="menu"
+        data-testid="room-context-menu"
+        :style="{ left: `${contextMenuState.x}px`, top: `${contextMenuState.y}px` }"
+        @contextmenu.prevent
+      >
+        <button
+          v-if="!isPinned(contextMenuRoom)"
+          type="button"
+          class="room-context-menu__item"
+          role="menuitem"
+          data-testid="room-context-pin"
+          @mouseenter="pinSubmenuOpen = false"
+          @click="runContextPinToggle"
+        >
+          <span
+            class="room-context-menu__icon room-pin-glyph"
+            aria-hidden="true"
+            v-html="pinIconSvg"
+          ></span>
+          <span>{{ t('room.pinRoom') }}</span>
+        </button>
+
+        <div
+          v-else
+          class="room-context-menu__submenu-wrap"
+          @mouseenter="openPinSubmenu"
+          @mouseleave="pinSubmenuOpen = false"
+        >
+          <button
+            type="button"
+            class="room-context-menu__item room-context-menu__item--has-sub"
+            role="menuitem"
+            aria-haspopup="menu"
+            :aria-expanded="pinSubmenuOpen ? 'true' : 'false'"
+            data-testid="room-context-pin-submenu-trigger"
+            @mouseenter="openPinSubmenu"
+            @click.stop="pinSubmenuOpen ? (pinSubmenuOpen = false) : openPinSubmenu()"
+          >
+            <span
+              class="room-context-menu__icon room-pin-glyph"
+              aria-hidden="true"
+              v-html="pinIconSvg"
+            ></span>
+            <span class="room-context-menu__label">{{ t('room.pinAdjust') }}</span>
+            <svg class="room-context-menu__chevron" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="currentColor" d="M9.3 6.3a1 1 0 0 1 1.4 0l5 5a1 1 0 0 1 0 1.4l-5 5a1 1 0 1 1-1.4-1.4L13.6 12 9.3 7.7a1 1 0 0 1 0-1.4Z" />
+            </svg>
+          </button>
+
+          <div
+            v-if="pinSubmenuOpen"
+            class="room-context-menu room-context-menu--sub"
+            :class="`is-${pinSubmenuSide}`"
+            role="menu"
+            data-testid="room-context-pin-submenu"
+          >
+            <button
+              type="button"
+              class="room-context-menu__item"
+              role="menuitem"
+              data-testid="room-context-pin"
+              @click="runContextPinToggle"
+            >
+              <span
+                class="room-context-menu__icon room-pin-glyph room-pin-glyph--stack"
+                aria-hidden="true"
+              >
+                <span class="room-pin-glyph__layer" v-html="pinIconSvg"></span>
+                <span class="room-pin-glyph__layer" v-html="pinSlashSvg"></span>
+              </span>
+              <span>{{ t('room.unpinRoom') }}</span>
+            </button>
+            <button
+              type="button"
+              class="room-context-menu__item"
+              role="menuitem"
+              :disabled="!canMoveUp(contextMenuRoom)"
+              data-testid="room-context-move-up"
+              @click="runContextMovePin(-1)"
+            >
+              <svg class="room-context-menu__icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="currentColor" d="M12 4l7 8.5h-4.4V20H9.4v-7.5H5L12 4Z" />
+              </svg>
+              <span>{{ t('room.movePinUp') }}</span>
+            </button>
+            <button
+              type="button"
+              class="room-context-menu__item"
+              role="menuitem"
+              :disabled="!canMoveDown(contextMenuRoom)"
+              data-testid="room-context-move-down"
+              @click="runContextMovePin(1)"
+            >
+              <svg class="room-context-menu__icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="currentColor" d="M12 20l-7-8.5h4.4V4h5.2v7.5H19L12 20Z" />
+              </svg>
+              <span>{{ t('room.movePinDown') }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="room-context-menu__divider" role="separator"></div>
+
+        <button
+          type="button"
+          class="room-context-menu__item"
+          role="menuitem"
+          data-testid="room-context-hide"
+          @mouseenter="pinSubmenuOpen = false"
+          @click="runContextHideToggle"
+        >
+          <svg class="room-context-menu__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 5C7 5 3 8.5 2 12c1 3.5 5 7 10 7s9-3.5 10-7c-1-3.5-5-7-10-7Zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-6a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z"
+            />
+            <path
+              v-if="!contextMenuRoom.hidden"
+              fill="currentColor"
+              d="M4.2 3 3 4.2l16.8 16.8 1.2-1.2L4.2 3Z"
+            />
+          </svg>
+          <span>{{ hideActionLabel(contextMenuRoom) }}</span>
+        </button>
+      </div>
+    </Teleport>
   </section>
 </template>
 
@@ -1062,58 +1288,6 @@ function handleMovePin(room: RoomState, delta: number): void {
   line-height: normal;
 }
 
-/* #634：「不显示该聊天」入口。与 `.room-pin-toggle` 同一套展开逻辑：
-   静止时 width / margin 为 0（不占位、不先露一截），行 hover 或自身聚焦时展开。
-   放在行尾（部门群标签之后），不与图钉 / 状态圆点抢同一段注意力。 */
-.room-hide-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 0;
-  height: 20px;
-  margin-left: 0;
-  overflow: hidden;
-  border-radius: 6px;
-  color: var(--text-secondary);
-  opacity: 0;
-  cursor: pointer;
-  transition: width 140ms ease, margin-left 140ms ease, opacity 120ms ease, color 120ms ease,
-    background 120ms ease;
-}
-
-.room-hide-glyph {
-  display: block;
-  flex: 0 0 auto;
-  width: 13px;
-  height: 13px;
-}
-
-.room-card:hover .room-hide-toggle,
-.room-card:focus-visible .room-hide-toggle,
-.room-hide-toggle:focus-visible {
-  width: 14px;
-  margin-left: 4px;
-  opacity: 1;
-}
-
-.room-hide-toggle:hover,
-.room-hide-toggle:focus-visible {
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent 92%);
-  color: var(--text-primary);
-}
-
-.room-hide-toggle:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--text-secondary) 70%, transparent 30%);
-  outline-offset: -1px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .room-hide-toggle {
-    transition: none;
-  }
-}
-
 /* #475 置顶标记：一枚**无边框、无底色**的图钉（原来带圆角方框 + 底色的那个已被 Operator 否掉）。
    颜色走中性灰（`--text-secondary`，与时间戳、未置顶时的置顶入口同一级），
    整条置顶区不出现任何彩色 —— 「已置顶」靠图钉本身表意，不靠颜色强调。
@@ -1398,5 +1572,109 @@ function handleMovePin(room: RoomState, delta: number): void {
   opacity: 0.56;
   cursor: not-allowed;
   transform: none;
+}
+
+.room-context-menu {
+  position: fixed;
+  z-index: 950;
+  min-width: 152px;
+  padding: 5px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background: var(--surface-popup);
+  box-shadow: var(--shadow-popup);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.room-context-menu__item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.room-context-menu__item:hover:not(:disabled),
+.room-context-menu__item:focus-visible:not(:disabled) {
+  background: color-mix(in srgb, var(--interactive-selected) 52%, transparent);
+  outline: none;
+}
+
+.room-context-menu__item:disabled {
+  color: var(--text-tertiary);
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.room-context-menu__icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
+.room-context-menu__divider {
+  margin: 2px 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.room-context-menu__submenu-wrap {
+  position: relative;
+}
+
+.room-context-menu__label {
+  flex: 1 1 auto;
+}
+
+.room-context-menu__chevron {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  color: var(--text-tertiary);
+}
+
+.room-context-menu--sub {
+  position: absolute;
+  top: -5px;
+  min-width: 140px;
+}
+
+.room-context-menu--sub.is-right {
+  left: calc(100% + 2px);
+}
+
+.room-context-menu--sub.is-left {
+  right: calc(100% + 2px);
+}
+
+/* 桥接主菜单与子菜单之间的 2px 缝隙，避免斜移鼠标时误触 mouseleave 关闭子菜单 */
+.room-context-menu--sub::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+}
+
+.room-context-menu--sub.is-right::before {
+  right: 100%;
+}
+
+.room-context-menu--sub.is-left::before {
+  left: 100%;
 }
 </style>

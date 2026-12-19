@@ -454,10 +454,12 @@
     "pinRoom": "Pin",
     "unpinRoom": "Unpin",
     "pinned": "Pinned",
+    "pinAdjust": "Pin options",
     "movePinUp": "Move up",
     "movePinDown": "Move down",
     "membersCount": "{count} members",
     "hideChat": "Hide this chat",
+    "hideSuccess": "Chat hidden. You can find it via search.",
     "showChat": "Show again",
     "hiddenChat": "Hidden"
   },

@@ -55,7 +55,7 @@ function room(overrides: Partial<RoomState> & { room_id: number }): RoomState {
 function mountPanel(props: { searchQuery?: string } = {}) {
   return mount(ConsoleRoomListPanel, {
     props: { teamId: TEAM_ID, loading: false, currentRoomId: null, ...props },
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n], stubs: { Teleport: true } },
   });
 }
 
@@ -89,26 +89,28 @@ describe('#634 PC 行入口：不显示该聊天', () => {
     ]);
   });
 
-  it('可见的真实房间行上有「不显示该聊天」入口（带无障碍文案），隐藏房平时不在列表里', () => {
+  it('卡片上不显示行内隐藏按钮，隐藏房平时不在列表里；右键菜单有「不显示该聊天」', async () => {
     const wrapper = mountPanel();
 
-    const toggle = cardByTitle(wrapper, '可见群聊').find('[data-testid="room-hide-toggle"]');
-    expect(toggle.exists()).toBe(true);
-    expect(toggle.attributes('aria-label')).toBe('不显示该聊天');
-    expect(toggle.attributes('title')).toBe('不显示该聊天');
-    expect(toggle.attributes('role')).toBe('button');
-    expect(toggle.attributes('tabindex')).toBe('0');
+    const card = cardByTitle(wrapper, '可见群聊');
+    expect(card.find('[data-testid="room-hide-toggle"]').exists()).toBe(false);
+
+    await card.trigger('contextmenu', { clientX: 20, clientY: 20 });
+    const hideItem = wrapper.find('[data-testid="room-context-hide"]');
+    expect(hideItem.exists()).toBe(true);
+    expect(hideItem.text()).toContain('不显示该聊天');
 
     // 藏起来的房不在列表里；鲍勃是「没有控制房的在职成员」的占位条目（本应照常出现）
     expect(cardTitles(wrapper)).toEqual(['爱丽丝', '可见群聊', '鲍勃']);
     expect(cardTitles(wrapper)).not.toContain('藏起来');
   });
 
-  it('点入口 → 调 hide 接口（hidden: true），成功后该行从列表消失', async () => {
+  it('点右键菜单「不显示该聊天」→ 调 hide 接口（hidden: true），成功后该行从列表消失', async () => {
     mockedHide.mockResolvedValue({ hidden: true, status: 'hidden' });
     const wrapper = mountPanel();
 
-    await cardByTitle(wrapper, '可见群聊').find('[data-testid="room-hide-toggle"]').trigger('click');
+    await cardByTitle(wrapper, '可见群聊').trigger('contextmenu', { clientX: 20, clientY: 20 });
+    await wrapper.find('[data-testid="room-context-hide"]').trigger('click');
     await flushPromises();
 
     expect(mockedHide).toHaveBeenCalledWith(TEAM_ID, 11, true);
@@ -118,21 +120,13 @@ describe('#634 PC 行入口：不显示该聊天', () => {
     expect(wrapper.emitted('selectRoom')).toBeUndefined();
   });
 
-  it('键盘：Enter / Space 同样触发（行本身是 button，不能嵌套 button，故用 role=button）', async () => {
-    mockedHide.mockResolvedValue({ hidden: true });
-    const wrapper = mountPanel();
-
-    await cardByTitle(wrapper, '可见群聊').find('[data-testid="room-hide-toggle"]').trigger('keydown.enter');
-    await flushPromises();
-    expect(mockedHide).toHaveBeenCalledWith(TEAM_ID, 11, true);
-  });
-
-  it('占位条目（没有控制房的在职成员）不出现该入口', () => {
+  it('占位条目（没有控制房的在职成员）右键不弹出菜单', async () => {
     const wrapper = mountPanel();
 
     const placeholderRow = wrapper.find('[data-testid="member-placeholder-row"]');
     expect(placeholderRow.exists()).toBe(true);
-    expect(placeholderRow.find('[data-testid="room-hide-toggle"]').exists()).toBe(false);
+    await placeholderRow.trigger('contextmenu', { clientX: 20, clientY: 20 });
+    expect(wrapper.find('[data-testid="room-context-menu"]').exists()).toBe(false);
     expect(placeholderRow.find('[data-testid="room-hidden-badge"]').exists()).toBe(false);
   });
 
@@ -153,14 +147,13 @@ describe('#634 PC 搜索找回：隐藏房可搜、点选自动解除', () => {
     ]);
   });
 
-  it('搜索态：隐藏房被搜出来，行上入口变成「重新显示」', () => {
+  it('搜索态：隐藏房被搜出来，右键菜单变成「重新显示」', async () => {
     const wrapper = mountPanel({ searchQuery: '目标' });
 
     const card = cardByTitle(wrapper, '目标房');
     expect(card.find('[data-testid="room-hidden-badge"]').exists()).toBe(true);
-    const showToggle = card.find('[data-testid="room-show-toggle"]');
-    expect(showToggle.exists()).toBe(true);
-    expect(showToggle.attributes('aria-label')).toBe('重新显示');
+    await card.trigger('contextmenu', { clientX: 20, clientY: 20 });
+    expect(wrapper.find('[data-testid="room-context-hide"]').text()).toContain('重新显示');
   });
 
   it('点选隐藏房 → 先 hide(false) 解除，再 selectRoom 进房', async () => {
@@ -196,11 +189,12 @@ describe('#634 PC 搜索找回：隐藏房可搜、点选自动解除', () => {
     expect(wrapper.emitted('selectRoom')).toEqual([[1]]);
   });
 
-  it('搜索态点「重新显示」→ 调 hide(false)，本地 hidden 变 false、标签消失', async () => {
+  it('搜索态点右键菜单「重新显示」→ 调 hide(false)，本地 hidden 变 false、标签消失', async () => {
     mockedHide.mockResolvedValue({ hidden: false, status: 'shown' });
     const wrapper = mountPanel({ searchQuery: '目标' });
 
-    await cardByTitle(wrapper, '目标房').find('[data-testid="room-show-toggle"]').trigger('click');
+    await cardByTitle(wrapper, '目标房').trigger('contextmenu', { clientX: 20, clientY: 20 });
+    await wrapper.find('[data-testid="room-context-hide"]').trigger('click');
     await flushPromises();
 
     expect(mockedHide).toHaveBeenCalledWith(TEAM_ID, 21, false);
