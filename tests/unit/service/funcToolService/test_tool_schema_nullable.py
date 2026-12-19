@@ -268,6 +268,11 @@ OPTIONAL_WITH_DEFAULT: list[tuple[str, str]] = [
     ("list_resources", "creator_id"),
     ("list_resources", "keyword"),
     ("download_resource", "dest_path"),
+    # #652：任务目录两工具（`create_task_folder` / `modify_task_folder`）的
+    # `Optional[...] = None` 参数 —— 省略 = 不改该字段 / 建在根级，`null` 同义。
+    ("create_task_folder", "parent_id"),
+    ("modify_task_folder", "name"),
+    ("modify_task_folder", "parent_id"),
 ]
 
 
@@ -595,7 +600,8 @@ def test_field_lists_match_signatures() -> None:
     # #453：+2（`get_room_info.member_names` / `.member_ids`）⇒ 99 → 101。
     # #464：+1（`get_room_info.tag`）⇒ 101 → 102。
     # #557：+2（`create_task.folder_id` / `update_task.folder_id`）⇒ 102 → 104。
-    assert len(OPTIONAL_WITH_DEFAULT) == 104
+    # #652：+3（`create_task_folder.parent_id` / `modify_task_folder.name` / `.parent_id`）⇒ 104 → 107。
+    assert len(OPTIONAL_WITH_DEFAULT) == 107
 
 
 def test_field_lists_cover_every_optional_param() -> None:
@@ -1025,7 +1031,19 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # （追加「JSON（含 +json）原样返回」，守住 200 字上限），零新增工具/参数（工具数 55、
 # 参数数 176、`required` 全部不变）。模型确实该看到：此前描述里没提 JSON，模型不知道
 # `application/json` 响应能读——这次就是把该类响应的失败去掉并写进说明。
-BASELINE_TEXT_DIGEST = "2fcd88cf2884033ace30ad5b3dedba85c82aa5379474dce5b5380959edfca1bf"
+# #652：digest 变更（`2fcd88cf…` → `c0179c0e…`）—— 新增 2 个模型可见工具
+# （`create_task_folder` 2 参 / `modify_task_folder` 4 参，提交 18e228c6 引入、当时只同步了
+# 可见性基线）。**这是「模型接口确实该变」**：任务目录的建/改两个命令原来没有模型可见工具面。
+# **增量已实测为恰好 10 个键**：把 `18e228c6^` 的整树 `git archive` 到临时目录后跑同一套
+# `_text_digest` 口径得 `2fcd88cf…`（与改前常量**逐字相同** ⇒ 基点可复现、未夹带历史漂移），
+# 与本树 digest 逐键比对 = 新增 10 项
+# `['create_task_folder.description', 'create_task_folder.params.name',
+#   'create_task_folder.params.parent_id', 'create_task_folder.required',
+#   'modify_task_folder.description', 'modify_task_folder.params.clear_parent',
+#   'modify_task_folder.params.folder_id', 'modify_task_folder.params.name',
+#   'modify_task_folder.params.parent_id', 'modify_task_folder.required']`
+# / 删除 `[]` / 内容变更 `[]`；工具数 55 → 57、参数数 176 → 182、其余 `required` 逐项不变。
+BASELINE_TEXT_DIGEST = "c0179c0e14b615895afbbdc28cd1dfaed5dfa4a0430bcabcd9767e333e179310"
 
 
 def _text_digest() -> tuple[str, int, int]:
@@ -1080,12 +1098,14 @@ def test_descriptions_and_required_do_not_drift() -> None:
     # #434：49 → 54 工具 / 155 → 169 参数（团队资源五工具，来历见 BASELINE_TEXT_DIGEST 上方）。
     # #557：54 → 55 工具（`list_task_folders`，模型可见参数 0 个）/ 173 → 176 参数
     # （`create_task.folder_id` + `update_task.folder_id` + `update_task.clear_folder`）。
-    assert tools == 55, tools
+    # #652：55 → 57 工具（`create_task_folder` 2 参 / `modify_task_folder` 4 参）/ 176 → 182 参数。
+    assert tools == 57, tools
     # #453：169 → 172（`room ls` 三个过滤参数；`match` 有枚举默认值，`required` 不在其中，
     # 所以本文件盯的 `BASELINE_TEXT_DIGEST` 不变 —— 变的是参数个数）。
     # #464：172 → 173（`get_room_info.tag`）。它带说明文案，故 digest 也变了（见下方常量）。
     # #557：173 → 176（上面三个新参数的说明文案；`list_task_folders` 无参数，只进工具数）。
-    assert params == 176, params
+    # #652：176 → 182（`create_task_folder` 2 个参数 + `modify_task_folder` 4 个参数的说明）。
+    assert params == 182, params
     assert digest == BASELINE_TEXT_DIGEST, (
         "description 或 required 与基线不一致（摘要变化）。\n"
         "若确为有意变更，请先确认「模型看到的接口说明确实该变」，再更新本文件的 "

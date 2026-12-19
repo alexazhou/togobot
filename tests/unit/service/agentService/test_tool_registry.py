@@ -411,6 +411,10 @@ EXPECTED_TOOL_CATEGORIES = {
     # #557：目录列表是只读查询，归 BASIC（与 `list_tasks` 同口径）；目录写操作
     # 由 HTTP 接口承担，没有对应的 Agent 工具。
     "list_task_folders": ToolCategory.BASIC,
+    # #652：任务目录的建 / 改两工具（提交 18e228c6 引入、登记为 BASIC）与 `list_task_folders`
+    # 同口径 —— category 只决定 console 入口是否可用，子命令权限仍按转发后第 2 跳的目标工具判。
+    "create_task_folder": ToolCategory.BASIC,
+    "modify_task_folder": ToolCategory.BASIC,
     "list_tasks": ToolCategory.BASIC,
     # #434 团队资源：查询归 BASIC，写入/删除归 WRITE（与 `list_*` 系工具同口径）。
     "list_resources": ToolCategory.BASIC,

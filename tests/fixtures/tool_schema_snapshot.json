@@ -354,6 +354,29 @@
       "stages"
     ]
   },
+  "create_task_folder": {
+    "description": "新建任务目录（仅控制台 `task folder-create` 可用）。",
+    "parameters": {
+      "name": {
+        "description": "目录名称（同父目录下不可重名）。",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "parent_id": {
+        "description": "父目录 ID（可选，省略则在根级创建；可用 `list_task_folders` 查已有目录 ID）。",
+        "schema": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "required": [
+      "name"
+    ]
+  },
   "delete_container": {
     "description": "删除一个你自己创建的容器。",
     "parameters": {
@@ -1207,6 +1230,44 @@
     },
     "required": [
       "memory_id"
+    ]
+  },
+  "modify_task_folder": {
+    "description": "修改任务目录的名称或父目录（仅控制台 `task folder-modify` 可用）。",
+    "parameters": {
+      "clear_parent": {
+        "description": "为 True 时移到根目录（与 `parent_id` 互斥）。",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "folder_id": {
+        "description": "目标目录 ID（可用 `list_task_folders` 查询）。",
+        "schema": {
+          "type": "integer"
+        }
+      },
+      "name": {
+        "description": "新的目录名称（可选，不传则不改名）。",
+        "schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "parent_id": {
+        "description": "移动到指定父目录 ID（可选，与 `clear_parent` 二选一）。",
+        "schema": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "required": [
+      "folder_id"
     ]
   },
   "openapi_call": {

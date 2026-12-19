@@ -111,6 +111,12 @@ _DECLARED_PARAMETER_ORDER: dict[str, list[str]] = {
     "list_task_events": ["task_id", "limit", "before_id"],
     # #557：`list_task_folders` 无模型可见参数（团队取自上下文）。
     "list_task_folders": [],
+    # #652：任务目录的建 / 改两工具（提交 18e228c6 引入，先按签名声明顺序登记）。
+    # `create_task_folder`：`name` 必填在最前（是谁）、`parent_id` 可选在后（放哪儿）。
+    # `modify_task_folder`：`folder_id` 必填在最前（改哪个）→ 三个可选改动项
+    # （改名 `name` / 搬家 `parent_id` / 挪到根 `clear_parent`，与 `parent_id` 互斥）。
+    "create_task_folder": ["name", "parent_id"],
+    "modify_task_folder": ["folder_id", "name", "parent_id", "clear_parent"],
     # #417：`view`（视角）+ `owner_id`（对象）取代 `assignee`/`reviewer`/`scope`/`mine`/
     # `include_upcoming`。顺序「先视角与对象，后过滤条件（status / title_keyword），
     # 最后开关（open_only）与截断（limit）」——模型先想「看谁的哪一类」，再想怎么筛。
