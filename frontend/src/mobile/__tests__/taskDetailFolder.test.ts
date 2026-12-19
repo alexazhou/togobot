@@ -86,9 +86,9 @@ describe('手机端任务详情 · 所属目录（#570）', () => {
     expect(wrapper.find('[data-testid="mx-task-folder-select"]').exists()).toBe(true);
   });
 
-  it('未归类（folder_id 为 null）时显示根标签「根级」，与桌面同一文案', async () => {
+  it('未归类（folder_id 为 null）时显示根标签「根目录」，与桌面同一文案', async () => {
     const wrapper = await mountPanel(makeTask({ folder_id: null }));
-    expect(wrapper.find('[data-testid="mx-task-folder-current"]').text()).toBe('根级');
+    expect(wrapper.find('[data-testid="mx-task-folder-current"]').text()).toBe('根目录');
   });
 
   it('该团队没有目录时不渲染目录行（不留空入口）', async () => {
@@ -96,14 +96,18 @@ describe('手机端任务详情 · 所属目录（#570）', () => {
     expect(wrapper.find('[data-testid="mx-task-folder-select"]').exists()).toBe(false);
   });
 
-  it('点编辑 → 选目录 → 确认：调 moveTaskToFolder 并 emit 新任务快照（当前目录跟着变）', async () => {
+  it('点所属目录行进入目录子页 → 点选目录弹出确认 → 确认后调 moveTaskToFolder 并 emit 新任务快照', async () => {
     const task = makeTask({ folder_id: 2 });
     moveTaskToFolderMock.mockResolvedValue({ ...task, folder_id: 3 });
 
     const wrapper = await mountPanel(task);
     await wrapper.find('[data-testid="mx-task-folder-select"]').trigger('click');
+    expect(wrapper.find('[data-testid="mx-task-folder-picker"]').exists()).toBe(true);
     await wrapper.find('[data-testid="move-target-3"]').trigger('click');
-    await wrapper.find('[data-testid="move-confirm"]').trigger('click');
+    expect(moveTaskToFolderMock).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-testid="mx-task-folder-confirm"]').exists()).toBe(true);
+
+    await wrapper.find('[data-testid="move-confirm-ok"]').trigger('click');
     await flushPromises();
 
     expect(moveTaskToFolderMock).toHaveBeenCalledWith(155, 3);
@@ -119,7 +123,7 @@ describe('手机端任务详情 · 所属目录（#570）', () => {
     const wrapper = await mountPanel(task);
     await wrapper.find('[data-testid="mx-task-folder-select"]').trigger('click');
     await wrapper.find('[data-testid="move-target-root"]').trigger('click');
-    await wrapper.find('[data-testid="move-confirm"]').trigger('click');
+    await wrapper.find('[data-testid="move-confirm-ok"]').trigger('click');
     await flushPromises();
 
     expect(moveTaskToFolderMock).toHaveBeenCalledWith(155, null);
@@ -132,7 +136,7 @@ describe('手机端任务详情 · 所属目录（#570）', () => {
     const wrapper = await mountPanel(makeTask({ folder_id: 2 }));
     await wrapper.find('[data-testid="mx-task-folder-select"]').trigger('click');
     await wrapper.find('[data-testid="move-target-3"]').trigger('click');
-    await wrapper.find('[data-testid="move-confirm"]').trigger('click');
+    await wrapper.find('[data-testid="move-confirm-ok"]').trigger('click');
     await flushPromises();
 
     const error = wrapper.find('[data-testid="mx-task-folder-error"]');

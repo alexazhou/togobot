@@ -1591,6 +1591,7 @@
     "deleteConfirmBody": "Deleting \"{name}\" will permanently delete {folders} subfolder(s) and {tasks} task(s). This cannot be undone.",
     "deleteConfirmBodyUnknown": "Deleting \"{name}\" will permanently delete all of its subfolders and tasks (exact counts unavailable). This cannot be undone.",
     "moveToRoot": "Root level",
+    "moveConfirmMsg": "Move task to \"{name}\"?",
     "countUnavailable": "Count unavailable",
     "countEstimated": "Estimated from loaded tasks (server total unavailable)",
     "errorNameEmpty": "Folder name cannot be empty",

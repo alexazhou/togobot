@@ -24,6 +24,7 @@ import { displayName, formatBackendDateTime } from '../../utils';
 import AgentTaskEventTimeline from './AgentTaskEventTimeline.vue';
 import AgentTaskWorkflowGraph from './AgentTaskWorkflowGraph.vue';
 import TaskFolderPickerModal from '../console/tasks/TaskFolderPickerModal.vue';
+import ConfirmDialog from '../ui/ConfirmDialog.vue';
 import MarkdownContent from '../ui/MarkdownContent.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 
@@ -153,7 +154,9 @@ function closeFolderPicker(): void {
  * 回写两处：本地 `detail`（当前正在看的详情）+ store 的任务缓存（列表/看板随之更新，
  * 也保证「详情回来前」的 snapshot 与新目录一致）。
  */
-async function handleFolderConfirm(folderId: number | null): Promise<void> {
+const pendingFolderMove = ref<{ id: number | null; label: string } | null>(null);
+
+function handleFolderConfirm(folderId: number | null): void {
   folderPickerOpen.value = false;
   const task = view.value;
   if (!task || folderSaving.value) {
@@ -163,6 +166,20 @@ async function handleFolderConfirm(folderId: number | null): Promise<void> {
   if (currentFolder === folderId) {
     return;
   }
+  const label = folderId === null
+    ? t('taskFolder.moveToRoot')
+    : (folders.value.find((f) => f.id === folderId)?.name ?? `#${folderId}`);
+  pendingFolderMove.value = { id: folderId, label };
+}
+
+async function confirmFolderMove(): Promise<void> {
+  const pending = pendingFolderMove.value;
+  pendingFolderMove.value = null;
+  const task = view.value;
+  if (!pending || !task || folderSaving.value) {
+    return;
+  }
+  const folderId = pending.id;
 
   folderSaving.value = true;
   folderError.value = '';
@@ -541,6 +558,14 @@ function requestClose(): void {
       :z-index="95"
       @confirm="handleFolderConfirm"
       @close="closeFolderPicker"
+    />
+
+    <ConfirmDialog
+      :open="pendingFolderMove !== null"
+      :title="t('taskBoard.detail.folderLabel')"
+      :message="pendingFolderMove ? t('taskFolder.moveConfirmMsg', { name: pendingFolderMove.label }) : ''"
+      @close="pendingFolderMove = null"
+      @confirm="confirmFolderMove"
     />
   </ModalDialog>
 </template>

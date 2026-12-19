@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import MarkdownContent from '../../../components/ui/MarkdownContent.vue';
 import AgentTaskWorkflowGraph from '../../../components/agent/AgentTaskWorkflowGraph.vue';
-import TaskFolderPickerModal from '../../../components/console/tasks/TaskFolderPickerModal.vue';
 import SettingsSection from '../settings/SettingsSection.vue';
 import MobileBackButton from '../MobileBackButton.vue';
 import { getTeamTaskFolders as fetchTeamTaskFolders, moveTaskToFolder } from '../../../api/taskFolders';
@@ -99,6 +98,37 @@ function dependencyLabel(dep: AgentTaskDependencySummary): string {
 const folderPickerOpen = ref(false);
 const folderSaving = ref(false);
 const folderError = ref('');
+const pendingFolderMove = ref<{ id: number | null; label: string } | null>(null);
+
+type FolderOption = { id: number; name: string; depth: number };
+
+const folderTreeOptions = computed<FolderOption[]>(() => {
+  const byParent = new Map<number | null, TaskFolder[]>();
+  for (const folder of folders.value) {
+    const pid = folder.parent_id ?? null;
+    const list = byParent.get(pid);
+    if (list) {
+      list.push(folder);
+    } else {
+      byParent.set(pid, [folder]);
+    }
+  }
+  const out: FolderOption[] = [];
+  const seen = new Set<number>();
+  function visit(parentId: number | null, depth: number): void {
+    const children = byParent.get(parentId) ?? [];
+    for (const child of children) {
+      if (seen.has(child.id)) {
+        continue;
+      }
+      seen.add(child.id);
+      out.push({ id: child.id, name: child.name, depth });
+      visit(child.id, depth + 1);
+    }
+  }
+  visit(null, 0);
+  return out;
+});
 
 const teamId = computed<number | null>(() => props.task?.team_id ?? null);
 const folders = computed<TaskFolder[]>(() => getTeamTaskFolders(teamId.value));
@@ -173,6 +203,27 @@ watch(
   },
   { immediate: true },
 );
+
+function requestFolderMove(folderId: number | null, label: string): void {
+  const task = props.task;
+  if (!task || folderSaving.value) {
+    return;
+  }
+  if ((task.folder_id ?? null) === folderId) {
+    folderPickerOpen.value = false;
+    return;
+  }
+  pendingFolderMove.value = { id: folderId, label };
+}
+
+async function confirmFolderMove(): Promise<void> {
+  const pending = pendingFolderMove.value;
+  pendingFolderMove.value = null;
+  if (!pending) {
+    return;
+  }
+  await handleFolderConfirm(pending.id);
+}
 
 async function handleFolderConfirm(folderId: number | null): Promise<void> {
   folderPickerOpen.value = false;
@@ -347,6 +398,8 @@ watch(
   taskId,
   (id) => {
     selectedEvent.value = null;
+    folderPickerOpen.value = false;
+    pendingFolderMove.value = null;
     if (id === null) {
       eventsRequestToken += 1;
       eventsError.value = '';
@@ -363,13 +416,21 @@ watch(
 <template>
   <section class="mx-page mx-page--detail">
     <header class="mx-page__header mx-page__header--detail">
-      <MobileBackButton @click="selectedEvent ? (selectedEvent = null) : emit('back')" />
+      <MobileBackButton
+        @click="folderPickerOpen ? (folderPickerOpen = false) : selectedEvent ? (selectedEvent = null) : emit('back')"
+      />
 
       <div class="mx-page__title-block">
         <h1 class="mx-page__title mx-page__title--detail">
-          {{ selectedEvent ? t('agent.taskEventDetail') : t('agent.taskDetail') }}
+          {{
+            folderPickerOpen
+              ? t('taskBoard.detail.folderLabel')
+              : selectedEvent
+                ? t('agent.taskEventDetail')
+                : t('agent.taskDetail')
+          }}
         </h1>
-        <p v-if="!selectedEvent" class="mx-page__subtitle">
+        <p v-if="!selectedEvent && !folderPickerOpen" class="mx-page__subtitle">
           <span v-if="task">#{{ task.id }}</span>
           <span v-if="task"> · {{ statusLabel }}</span>
         </p>
@@ -379,6 +440,44 @@ watch(
     <div class="mx-page__body mx-task-detail__body">
       <p v-if="loading && !task" class="mx-hint">{{ t('common.loading') }}</p>
       <p v-else-if="!task" class="mx-hint mx-hint--error">{{ errorText || t('agent.taskDetailLoadFailed') }}</p>
+
+      <template v-else-if="folderPickerOpen">
+        <div data-testid="mx-task-folder-picker">
+          <SettingsSection :title="t('taskBoard.detail.folderLabel')">
+            <div class="mx-panel-block">
+              <button
+                type="button"
+                class="mx-picker-row"
+                :class="{ 'is-selected': currentFolderId === null }"
+                data-testid="move-target-root"
+                :disabled="folderSaving"
+                @click="requestFolderMove(null, t('taskFolder.moveToRoot'))"
+              >
+                <span class="mx-picker-row__text">
+                  <span class="mx-picker-row__label">{{ t('taskFolder.moveToRoot') }}</span>
+                </span>
+                <span class="mx-picker-row__check" aria-hidden="true">{{ currentFolderId === null ? '✓' : '' }}</span>
+              </button>
+              <button
+                v-for="item in folderTreeOptions"
+                :key="item.id"
+                type="button"
+                class="mx-picker-row"
+                :class="{ 'is-selected': currentFolderId === item.id }"
+                :style="{ paddingLeft: `${14 + (item.depth + 1) * 18}px` }"
+                :data-testid="`move-target-${item.id}`"
+                :disabled="folderSaving"
+                @click="requestFolderMove(item.id, item.name)"
+              >
+                <span class="mx-picker-row__text">
+                  <span class="mx-picker-row__label">{{ item.name }}</span>
+                </span>
+                <span class="mx-picker-row__check" aria-hidden="true">{{ currentFolderId === item.id ? '✓' : '' }}</span>
+              </button>
+            </div>
+          </SettingsSection>
+        </div>
+      </template>
 
       <template v-else-if="selectedEvent">
         <div data-testid="mx-task-event-detail">
@@ -448,21 +547,22 @@ watch(
             <span class="mx-kv-row__label">{{ t('agent.taskRoomLabel') }}</span>
             <span class="mx-kv-row__value">#{{ task.room_id }}</span>
           </div>
-          <!-- #570：所属目录（与桌面看板详情同文案 key / 同「根级」标签），带可编辑入口 -->
-          <div v-if="folders.length > 0" class="mx-kv-row">
+          <!-- #570：所属目录（iOS 导航行，点入二级子页选择目录） -->
+          <button
+            v-if="folders.length > 0"
+            type="button"
+            class="mx-kv-row mx-kv-row--link"
+            :disabled="folderSaving"
+            :aria-label="t('taskBoard.detail.folderLabel')"
+            data-testid="mx-task-folder-select"
+            @click="folderPickerOpen = true"
+          >
             <span class="mx-kv-row__label">{{ t('taskBoard.detail.folderLabel') }}</span>
-            <span class="mx-kv-row__value mx-task-detail__folder">
-              <span data-testid="mx-task-folder-current">{{ currentFolderLabel }}</span>
-              <button
-                type="button"
-                class="mx-task-detail__folder-edit"
-                :disabled="folderSaving"
-                :aria-label="t('taskBoard.detail.folderLabel')"
-                data-testid="mx-task-folder-select"
-                @click="folderPickerOpen = true"
-              >{{ t('common.edit') }}</button>
+            <span class="mx-kv-row__right">
+              <span class="mx-kv-row__value" data-testid="mx-task-folder-current">{{ currentFolderLabel }}</span>
+              <span class="mx-kv-row__chevron" aria-hidden="true">›</span>
             </span>
-          </div>
+          </button>
         </SettingsSection>
 
         <p v-if="folderError" class="mx-task-detail__notice" data-testid="mx-task-folder-error">{{ folderError }}</p>
@@ -569,19 +669,40 @@ watch(
             </template>
           </div>
         </SettingsSection>
-
-        <!-- #570：与桌面详情复用同一个目录选择控件（根级 + 树形缩进 + 确认提交） -->
-        <TaskFolderPickerModal
-          :open="folderPickerOpen"
-          :title="t('taskBoard.detail.folderLabel')"
-          :folders="folders"
-          :root-label="t('taskFolder.moveToRoot')"
-          :initial-folder-id="currentFolderId"
-          :z-index="95"
-          @confirm="handleFolderConfirm"
-          @close="folderPickerOpen = false"
-        />
       </template>
+    </div>
+
+    <div
+      v-if="pendingFolderMove"
+      class="mx-alert-backdrop"
+      role="alertdialog"
+      aria-modal="true"
+      :aria-label="t('taskBoard.detail.folderLabel')"
+      data-testid="mx-task-folder-confirm"
+      @click.self="pendingFolderMove = null"
+    >
+      <div class="mx-alert-card">
+        <h3 class="mx-alert-title">{{ t('taskBoard.detail.folderLabel') }}</h3>
+        <p class="mx-alert-message">{{ t('taskFolder.moveConfirmMsg', { name: pendingFolderMove.label }) }}</p>
+        <div class="mx-alert-actions">
+          <button
+            type="button"
+            class="mx-alert-btn"
+            data-testid="move-confirm-cancel"
+            @click="pendingFolderMove = null"
+          >
+            {{ t('common.cancel') }}
+          </button>
+          <button
+            type="button"
+            class="mx-alert-btn mx-alert-btn--primary"
+            data-testid="move-confirm-ok"
+            @click="confirmFolderMove"
+          >
+            {{ t('common.confirm') }}
+          </button>
+        </div>
+      </div>
     </div>
   </section>
 </template>
@@ -812,5 +933,132 @@ watch(
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.mx-picker-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.94rem;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mx-picker-row:first-child {
+  border-top: 0;
+}
+
+.mx-picker-row:active {
+  background: var(--surface-panel-muted);
+}
+
+.mx-picker-row.is-selected {
+  background: color-mix(in srgb, var(--state-info) 6%, transparent);
+}
+
+.mx-picker-row__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mx-picker-row__label {
+  color: var(--text-primary);
+  font-size: 0.94rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mx-picker-row__check {
+  flex: 0 0 auto;
+  width: 20px;
+  text-align: center;
+  color: var(--state-info);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.mx-alert-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(6, 10, 16, 0.45);
+  backdrop-filter: blur(6px);
+}
+
+.mx-alert-card {
+  width: min(300px, 100%);
+  border-radius: 16px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+  text-align: center;
+}
+
+.mx-alert-title {
+  margin: 18px 16px 6px;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.mx-alert-message {
+  margin: 0 16px 18px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mx-alert-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mx-alert-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.96rem;
+  font-weight: 500;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mx-alert-btn + .mx-alert-btn {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.mx-alert-btn:active {
+  background: var(--surface-panel-muted);
+}
+
+.mx-alert-btn--primary {
+  color: var(--state-info);
+  font-weight: 600;
 }
 </style>
