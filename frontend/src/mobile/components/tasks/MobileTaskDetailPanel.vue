@@ -377,6 +377,7 @@ watch(
           <div class="mx-task-detail__graph-wrap">
             <AgentTaskWorkflowGraph
               :task="task"
+              :events="events"
               :creator-label="creatorLabel"
               :assignee-label="assigneeLabel"
               :reviewer-label="reviewerLabel"
