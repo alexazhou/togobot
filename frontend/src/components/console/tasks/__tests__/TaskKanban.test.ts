@@ -371,7 +371,7 @@ describe('#624 卡片状态环（取代文字标签）', () => {
     const half = mountCard(createTask({ id: 2, status: 'IN_PROGRESS', stage_total: 4, stage_done: 2 }));
     const circles = ringCircles(half);
     expect(circles).toHaveLength(3);
-    expect(circles[1].attributes('stroke')).toBe('#86efac');
+    expect(circles[1].attributes('stroke')).toBe('#4ade80');
     expect(circles[2].attributes('stroke')).toBe('#16a34a');
 
     const zero = mountCard(createTask({ id: 3, status: 'IN_PROGRESS', stage_total: 4, stage_done: 0 }));
@@ -396,7 +396,7 @@ describe('#624 卡片状态环（取代文字标签）', () => {
       const [seg, gap] = dashNumbers(circles[0].attributes('stroke-dasharray'));
       expect(gap, status).toBe(0);
       expect(seg, status).toBeCloseTo(CIRC, 2);
-      expect(circles[1].attributes('stroke'), status).toBe('#86efac');
+      expect(circles[1].attributes('stroke'), status).toBe('#4ade80');
       expect(circles[2].attributes('stroke'), status).toBe('#16a34a');
       expect(dashNumbers(circles[2].attributes('stroke-dasharray'))[0], status).toBeCloseTo(CIRC * (2 / 3), 2);
     }

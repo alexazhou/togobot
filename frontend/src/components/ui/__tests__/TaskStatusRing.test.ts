@@ -92,7 +92,7 @@ describe('#643 TaskStatusRing · 验收态（各段无缝连接）', () => {
     const list = circles(wrapper);
     expect(list).toHaveLength(3);
     expect(list[0].attributes('stroke')).toBe('var(--text-tertiary)');
-    expect(list[1].attributes('stroke')).toBe('#86efac');
+    expect(list[1].attributes('stroke')).toBe('#4ade80');
     expect(list[2].attributes('stroke')).toBe('#16a34a');
     const done = dashNumbers(list[2].attributes('stroke-dasharray'));
     expect(done).toHaveLength(2);
@@ -107,7 +107,7 @@ describe('#643 TaskStatusRing · 验收态（各段无缝连接）', () => {
     const list = circles(wrapper);
     expect(list).toHaveLength(2);
     expect(list[0].attributes('stroke-dasharray')).toBeTruthy();
-    expect(list[1].attributes('stroke')).toBe('#86efac');
+    expect(list[1].attributes('stroke')).toBe('#4ade80');
   });
 
   it('拿不到阶段数 / 段数超上限 ⇒ 回退橙色整环（2 circle、无 dasharray —— 与 #643 之前一致）', () => {
@@ -145,11 +145,11 @@ describe('#624 TaskStatusRing · 进度（stage_total / stage_done）', () => {
     const zeroDone = circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 0 }));
     expect(zeroDone).toHaveLength(2);
     expect(zeroDone[0].attributes('stroke')).toBe('var(--text-tertiary)');
-    expect(zeroDone[1].attributes('stroke')).toBe('#86efac');
+    expect(zeroDone[1].attributes('stroke')).toBe('#4ade80');
 
     const half = circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 2 }));
     expect(half).toHaveLength(3);
-    expect(half[1].attributes('stroke')).toBe('#86efac');
+    expect(half[1].attributes('stroke')).toBe('#4ade80');
     expect(half[2].attributes('stroke')).toBe('#16a34a');
     expect(dashNumbers(half[1].attributes('stroke-dasharray'))[0]).toBeCloseTo(CIRC * 0.75, 2);
     expect(dashNumbers(half[2].attributes('stroke-dasharray'))[0]).toBeCloseTo(CIRC * 0.5, 2);

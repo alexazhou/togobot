@@ -142,12 +142,12 @@ describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、�
     const zero = mountRow(task({ id: 1, status: 'IN_PROGRESS', stage_total: 4, stage_done: 0 }));
     const zeroCircles = indicatorCircles(zero);
     expect(zeroCircles).toHaveLength(2);
-    expect(zeroCircles[1].attributes('stroke')).toBe('#86efac');
+    expect(zeroCircles[1].attributes('stroke')).toBe('#4ade80');
 
     const half = mountRow(task({ id: 2, status: 'IN_PROGRESS', stage_total: 4, stage_done: 2 }));
     const halfCircles = indicatorCircles(half);
     expect(halfCircles).toHaveLength(3);
-    expect(halfCircles[1].attributes('stroke')).toBe('#86efac');
+    expect(halfCircles[1].attributes('stroke')).toBe('#4ade80');
     expect(halfCircles[2].attributes('stroke')).toBe('#16a34a');
 
     const full = mountRow(task({ id: 3, status: 'IN_PROGRESS', stage_total: 4, stage_done: 4 }));
@@ -188,7 +188,7 @@ describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、�
       const [seg, gap] = dashNumbers(circles[0].attributes('stroke-dasharray'));
       expect(gap, status).toBe(0);
       expect(seg, status).toBeCloseTo(CIRC, 2);
-      expect(circles[1].attributes('stroke'), status).toBe('#86efac');
+      expect(circles[1].attributes('stroke'), status).toBe('#4ade80');
       expect(circles[2].attributes('stroke'), status).toBe('#16a34a');
       const done = dashNumbers(circles[2].attributes('stroke-dasharray'));
       expect(done[0], status).toBeCloseTo(CIRC * (2 / 3), 2);
