@@ -1,17 +1,4 @@
-"""MCP 注册表 Web 管理后台（#277）。
-
-边界：Controller 只做**参数校验 + 调 `mcpRegistryService`**，不复制业务规则
-（name 格式 / kind / target / 凭证结构 / 全局唯一 / 启停语义都只在 service 一处，
-同语义两处实现必然漂移）。业务错误由 `mcpRegistryService` 抛 `TogoException`，
-`baseController.write_error` 统一转 400 + `error_code`/`error_desc`。
-
-权限：**不限制**（#277 需求：任何使用者都能填写、查看，含完整凭证值）；鉴权仍由
-`BaseHandler._check_auth` 统一处理（桌面 Token），本层不加额外门槛。
-
-脱敏口径（#277）：**REST 响应给完整值**（Web 配置页要能回显、可编辑）；
-明文不进日志的判据由 `mcpTool._mask_deep`（调用出口）与
-`mask_config_for_display`（模型/ls 展示面）分别承担，本层不重复实现。
-"""
+"""MCP 注册表 Web 管理接口（委托 `mcpRegistryService` 处理，REST 响应返回完整配置以支持编辑回显）。"""
 from __future__ import annotations
 
 from pydantic import BaseModel, ValidationError

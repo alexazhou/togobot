@@ -40,19 +40,19 @@ class UpdateAgentsRequest(BaseModel):
 
 
 class PinRoomRequest(BaseModel):
-    """置顶 / 取消置顶（#465）。`pinned=True` 置顶，`False` 取消。"""
+    """置顶 / 取消置顶请求体。`pinned=True` 置顶，`False` 取消。"""
 
     pinned: bool
 
 
 class MoveRoomPinRequest(BaseModel):
-    """调整置顶段内顺序（#472）：`to_index` 是**置顶段内**的 0-based 目标位置。"""
+    """调整置顶顺序请求体。`to_index` 为置顶段内的 0-based 目标位置。"""
 
     to_index: int
 
 
 class HideRoomRequest(BaseModel):
-    """房间「不显示」/ 恢复显示（#633）。`hidden=True` 隐藏，`False` 显式恢复。"""
+    """隐藏 / 恢复显示请求体。`hidden=True` 隐藏，`False` 恢复显示。"""
 
     hidden: bool
 
@@ -60,9 +60,7 @@ class HideRoomRequest(BaseModel):
 class SendMessageRequest(BaseModel):
     content: str | None = None
     insert_immediately: bool = False
-    #: 图片附件引用（#526）：提交**已上传**的团队资源 ID，服务端校验后落成消息的
-    #: `attachments`。与 `content` 至少其一非空即可发送（纯图片消息允许空正文）。
-    resource_ids: List[int] = Field(default_factory=list)
+    resource_ids: List[int] = Field(default_factory=list)  # 已上传的团队资源 ID；与 content 至少其一非空
 
 
 class RoomLastMessagesRequest(BaseModel):
@@ -70,12 +68,7 @@ class RoomLastMessagesRequest(BaseModel):
 
 
 class RoomReadRequest(BaseModel):
-    """标记房间已读（#516）。
-
-    `read_seq` = 前端已经看到的最大消息 seq；缺省（None）表示「按服务端当前最新消息推进」，
-    用于「刚进入房间、本地还没有消息列表」的场景。服务端一律转成「下一条待读的 seq」存储，
-    且**只增不减**。
-    """
+    """标记房间已读请求体。`read_seq` 为前端已见最大消息 seq；缺省按服务端最新消息推进。"""
 
     read_seq: int | None = None
 
@@ -89,10 +82,7 @@ class RoomApiResponse(BaseModel):
     current_turn_agent_id: int | None = None
     agents: List[int] = Field(default_factory=list)
     agent_read_index: dict[str, int] = Field(default_factory=dict)
-    # #516：Operator 的读游标（下一条待读的 seq）与据此算出的未读数。
-    # None / 0 表示「尚无游标」（房间从未被 Operator 打开过），此时不算未读 ——
-    # 与改动前「刷新后未读归零」的表现一致，不会把全部历史一次性点亮。
-    operator_read_index: int | None = None
+    operator_read_index: int | None = None  # Operator 读游标（下一条待读 seq）；None/0 表示尚无游标
     operator_unread: int = 0
 
     @classmethod
@@ -729,16 +719,7 @@ class TeamRoomModifyHandler(BaseHandler):
 
 
 class TeamRoomPinHandler(BaseHandler):
-    """POST /teams/{team_id}/rooms/{room_id}/pin.json - 置顶 / 取消置顶（#465）。
-
-    **为什么单独一个接口，而不是塞进 `modify.json`**：`TeamRoomModifyHandler` 末尾无条件调
-    `teamService.hot_reload_team()`。置顶是纯展示属性（不影响成员、轮次、调度），
-    走那条路径会为一个布尔状态触发整团队热重载。这里只写 `pin_order` 一列。
-
-    **为什么这是「只有 Operator 能置顶」的落点**：本接口只挂在 HTTP 路由上（Operator 通道，
-    与其余管理接口同一套 token 鉴权）；Agent 侧的工具面（console `room update` / funcTool）
-    **没有、也不会有**任何 pin 参数 —— 能力边界由「服务函数只被本 handler 调用」保证。
-    """
+    """POST /teams/{team_id}/rooms/{room_id}/pin.json - 置顶 / 取消置顶（不触发团队热重载）。"""
 
     async def post(self, team_id_str: str, room_id_str: str) -> None:
         request = self.parse_request(PinRoomRequest)
@@ -756,24 +737,13 @@ class TeamRoomPinHandler(BaseHandler):
 
         self.return_json({
             "status": "pinned" if request.pinned else "unpinned",
-            # 回显持久化后的真实值：前端据此更新本地 store，不必重拉整表。
-            # #472 起只有 `pin_order` 一列（NULL = 未置顶，非 NULL = 置顶段内位置）。
             "room_id": saved.id,
             "pin_order": saved.pin_order,
         })
 
 
 class TeamRoomMovePinHandler(BaseHandler):
-    """POST /teams/{team_id}/rooms/{room_id}/pin/move.json - 调整置顶段内顺序（#472）。
-
-    body: `{"to_index": <int>}`，0-based，指向**置顶段内**的目标位置；越界钳到首/尾。
-
-    为什么也单独一个接口：与 `pin.json` 同因——`TeamRoomModifyHandler` 末尾无条件调
-    `teamService.hot_reload_team()`，而调整顺序纯属展示属性，不该触发整团队热重载。
-
-    接口用 `to_index` 而不是「上移/下移」：目标位置语义与将来的拖拽（drag 到第 n 位）一致，
-    前端箭头只是 `to_index = 当前位置 ± 1` 的特例，不必为两种交互各留一个接口。
-    """
+    """POST /teams/{team_id}/rooms/{room_id}/pin/move.json - 调整置顶段内顺序（0-based）。"""
 
     async def post(self, team_id_str: str, room_id_str: str) -> None:
         request = self.parse_request(MoveRoomPinRequest)
@@ -797,22 +767,7 @@ class TeamRoomMovePinHandler(BaseHandler):
 
 
 class TeamRoomHideHandler(BaseHandler):
-    """POST /teams/{team_id}/rooms/{room_id}/hide.json - 隐藏 / 恢复显示（#633）。
-
-    body: `{"hidden": true|false}` → 响应 `{"hidden": <bool>}`（回显持久化后的真实值）。
-
-    **为什么单独一个接口、不塞进 `modify.json`**：与 `pin.json` 同因 ——
-    `TeamRoomModifyHandler` 末尾无条件调 `teamService.hot_reload_team()`，而隐藏是纯展示
-    属性（不动成员 / 轮次 / 调度），不值得为一个布尔值触发整团队热重载。
-
-    **为什么这是「只有 Operator 能隐藏」的落点**：与置顶同一套边界 —— 只挂 HTTP 路由
-    （Operator 通道，同一套 token 鉴权），Agent 工具面（console `room update` / funcTool）
-    没有、也不会有任何 hide 参数。
-
-    隐藏**不动未读、不动置顶**：`set_room_hidden` 只写 `rooms.hidden` 一列
-    （`agent_read_index` / `pin_order` 一个字节不改）。「收到新消息自动恢复显示」在
-    写消息的唯一入口 `chatRoom._append_message` 里做，不在本接口。
-    """
+    """POST /teams/{team_id}/rooms/{room_id}/hide.json - 隐藏 / 恢复显示（不触发团队热重载）。"""
 
     async def post(self, team_id_str: str, room_id_str: str) -> None:
         request = self.parse_request(HideRoomRequest)

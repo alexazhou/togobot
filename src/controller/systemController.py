@@ -118,34 +118,14 @@ class UpdateConfigHandler(BaseHandler):
 
 
 class AuthSettingRequest(BaseModel):
-    """`POST /system/auth.json` 请求体（#635）。
-
-    `enabled` 必填；`token` 可选 —— 省略或空白串 = 「不动已存口令」（见 `AuthSettingHandler`
-    的口径：禁用时**不偷偷清空**用户口令）。
-    """
+    """`POST /system/auth.json` 请求体。`token` 为空时保留已存口令。"""
 
     enabled: bool
     token: str | None = None
 
 
 class AuthSettingHandler(BaseHandler):
-    """GET/POST `/system/auth.json` — 读 / 写访问认证设置（#635）。
-
-    **为什么不豁免鉴权**：这正是「开关访问认证」本身的入口 —— 开启后改它同样要带
-    `Authorization: Bearer <token>`（`BaseHandler._check_auth` 的统一拦截；豁免清单仍只有
-    `/system/status.json`）。否则「拿到未鉴权接口就能把鉴权关掉」，认证等于不存在。
-
-    GET → `{"enabled": bool, "token": str}`（当前值；前端据此回显 / 复制口令）。
-    POST body `{"enabled": bool, "token": str}` → 校验 → `configUtil.update_setting`
-    （**内存 + setting.json 一起改**，下一次请求的 `_check_auth` 立即读到新值，不用重启）
-    → 回显保存后的 `{"enabled", "token"}`。
-
-    校验口径（#635）：
-    - `enabled=true`：请求里的 `token` 去空白后必须非空 ⇒ 否则 400 `auth_token_required`；
-    - `enabled=false`：`token` 允许留空（省略 / 空串 / 纯空白都行）—— **不动已存口令**
-      （用户口令不会被「关一下开关」顺手清掉）；要改口令就同时传新的非空值；
-    - 无论开/关：传了非空 `token` 就写入（去首尾空白后的值），下次 `_check_auth` 用它比对。
-    """
+    """GET/POST `/system/auth.json` — 读 / 写访问认证设置。"""
 
     async def get(self) -> None:
         auth = configUtil.get_app_config().setting.auth
@@ -179,14 +159,7 @@ class AuthSettingHandler(BaseHandler):
 
 
 class GenerateAuthTokenHandler(BaseHandler):
-    """POST `/system/auth/generate_token.json` — 生成随机访问口令（#635）。
-
-    **只返回、不落库**：要不要采用由前端点「保存」决定（走 `POST /system/auth.json`）。
-    本接口无参数、不读写配置，重复调用每次不同。
-
-    口令来源：`secrets.token_urlsafe(24)` —— 24 字节（192 bit）密码学随机源，输出 32 个
-    URL-safe 字符（`A-Za-z0-9_-`），前端复制进输入框 / `Authorization: Bearer` 都无需转义。
-    """
+    """POST `/system/auth/generate_token.json` — 生成随机访问口令（仅返回，不落库）。"""
 
     async def post(self) -> None:
         self.return_json({"token": secrets.token_urlsafe(24)})
