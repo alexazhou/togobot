@@ -102,7 +102,7 @@ function go(name: string): void {
      避免文本下方留出过宽白边；浏览器模式下 --mx-safe-bottom 为 0px，回落为 6px。 */
   padding: 6px 8px max(6px, calc(var(--mx-safe-bottom) - 12px));
   border-top: 1px solid var(--border-subtle);
-  background: var(--surface-panel);
+  background: var(--mx-page-bg);
   /* iOS 上 tab 栏不吞触摸滚动 */
   touch-action: manipulation;
 }
