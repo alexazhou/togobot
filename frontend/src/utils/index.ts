@@ -164,6 +164,33 @@ export function bubbleSide(senderId: number): BubbleSide {
   return 'left';
 }
 
+const SENDER_NAME_COLORS = [
+  '#56d4b0',
+  '#7eb8d4',
+  '#c4a55a',
+  '#d4847e',
+  '#b392d4',
+  '#8cc152',
+  '#4fc1e9',
+  '#ffce54',
+  '#fc6e51',
+  '#ac92ec',
+  '#e8a838',
+  '#a0d468',
+  '#5d9cec',
+  '#ed5565',
+  '#fb6e52',
+];
+
+/** Compute deterministic display color for a message sender name (shared by PC and mobile). */
+export function senderColor(sender: string): string {
+  if (sender.toUpperCase() === 'OPERATOR') {
+    return '#7f91a4';
+  }
+  const hash = Array.from(sender).reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  return SENDER_NAME_COLORS[hash % SENDER_NAME_COLORS.length];
+}
+
 export function formatConnectionState(state: ConnectionState): string {
   if (state === 'connected') {
     return t('connection.connected');

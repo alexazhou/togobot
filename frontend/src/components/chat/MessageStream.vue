@@ -3,7 +3,7 @@ import { getAgentAvatarUrl } from '../../avatar';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { MessageInfo, RoomMemberProfile } from '../../types';
-import { bubbleSide, displayName, formatTime } from '../../utils';
+import { bubbleSide, displayName, formatTime, senderColor } from '../../utils';
 import MarkdownContent from '../ui/MarkdownContent.vue';
 import ChatImageGrid from './ChatImageGrid.vue';
 import ChatWorkingIndicator from './ChatWorkingIndicator.vue';
@@ -87,32 +87,6 @@ const pendingDockObserver = createResizeObserver(() => {
 let pendingPrependAnchor: { scrollHeight: number; scrollTop: number } | null = null;
 
 const TOP_HISTORY_LOAD_THRESHOLD_PX = 24;
-
-const NAME_COLORS = [
-  '#56d4b0',
-  '#7eb8d4',
-  '#c4a55a',
-  '#d4847e',
-  '#b392d4',
-  '#8cc152',
-  '#4fc1e9',
-  '#ffce54',
-  '#fc6e51',
-  '#ac92ec',
-  '#e8a838',
-  '#a0d468',
-  '#5d9cec',
-  '#ed5565',
-  '#fb6e52',
-];
-
-function senderColor(sender: string): string {
-  if (sender.toUpperCase() === 'OPERATOR') {
-    return '#7f91a4';
-  }
-  const hash = Array.from(sender).reduce((sum, char) => sum + char.charCodeAt(0), 0);
-  return NAME_COLORS[hash % NAME_COLORS.length];
-}
 
 function resolveSenderProfile(senderId: number): RoomMemberProfile | null {
   return props.memberProfiles.find((member) => member.id === senderId) ?? null;

@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import MarkdownContent from '../../../components/ui/MarkdownContent.vue';
 import ChatImageGrid from '../../../components/chat/ChatImageGrid.vue';
 import { getAgentAvatarUrl } from '../../../avatar';
-import { bubbleSide, formatTime } from '../../../utils';
+import { bubbleSide, formatTime, senderColor } from '../../../utils';
 import { resolveSenderDisplayName } from './senderDisplayName';
 import type { MessageInfo } from '../../../types';
 
@@ -69,6 +69,16 @@ const senderName = computed(() => resolveSenderDisplayName(
 const timeText = computed(() => formatTime(props.message.time));
 /** #535：头像优先用「内部名」（与 PC 同口径），拿不到才退回展示名。 */
 const avatarUrl = computed(() => getAgentAvatarUrl(props.avatarName || senderName.value));
+/** 与 PC 端一致的发送者名字配色（按内部稳定名哈希；Operator 固定 #7f91a4）。 */
+const senderNameColor = computed(() => {
+  if (props.message.sender_id === -1) {
+    return senderColor('OPERATOR');
+  }
+  if (props.message.sender_id === -2) {
+    return senderColor('SYSTEM');
+  }
+  return senderColor(props.avatarName || senderName.value);
+});
 
 /**
  * 只有「Agent 发的、靠左的气泡」才有活动卡片可看（#514 入口）。
@@ -125,11 +135,12 @@ function handleOpenImages(index: number, images: Array<{ url: string; filename: 
         v-if="canOpenAgent"
         type="button"
         class="mx-msg__sender mx-msg__sender--link"
+        :style="{ color: senderNameColor }"
         @click="openAgent"
       >
         {{ senderName }}
       </button>
-      <span v-else class="mx-msg__sender">{{ senderName }}</span>
+      <span v-else class="mx-msg__sender" :style="{ color: senderNameColor }">{{ senderName }}</span>
       <time class="mx-msg__time" :datetime="message.time">{{ timeText }}</time>
     </div>
 
