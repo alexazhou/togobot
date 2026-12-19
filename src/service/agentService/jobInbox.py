@@ -9,10 +9,10 @@
 | `needs_task_attention`（接力棒是否在本人手上） | `confirm_job` 前置校验 | `AgentTurnRunner._needs_task_attention` |
 | `build_task_stage_context` / `build_latest_task_event_line` | `claim_job` 组装任务详情 | `AgentTurnRunner` 组装任务通知 |
 | `wake_next_turn_if_unread`（私聊未读尾唤醒） | `confirm_job` 推进房间轮次后 | `AgentTurnRunner` turn 结束 |
-| `room_talk_gate_message` / `task_still_holding_message` | `confirm_job` | `finish_action` 临时兼容壳 |
+| `room_talk_gate_message` / `task_still_holding_message` | `confirm_job` 前置校验（唯一调用方） | — |
 
 写成「与 Agent 实例无关」的纯函数后：`ToolCallContext` 不再需要 `chat_room` /
-`schedule_job` 才能校验（T4 会摘掉这两个字段），两处也只剩一份实现，不会各写一套漂移。
+`schedule_job` 才能校验（这两个过渡字段已随 T6 删除），两处也只剩一份实现，不会各写一套漂移。
 
 **不做的事**：不写 history（`claim_job` 把房间未读 / 任务详情当 `tool_result` 返回，
 不往 `_history` 中途追加 `USER` 消息，避免并行 `tool_calls` 出现 `TOOL → USER → TOOL`
@@ -239,14 +239,13 @@ async def wake_next_turn_if_unread(room: "ChatRoom" | None, agent_id: int) -> bo
 
 
 # ---------------------------------------------------------------------------
-# 拒绝文案（原 `finish_action` 的口径原样迁入；`legacy=True` 保持旧文案让既有用例全绿）
+# 拒绝文案（确认失败时给出可执行的下一步）
 # ---------------------------------------------------------------------------
 
 async def task_still_holding_message(
     agent_task: GtAgentTask,
     agent_id: int,
     *,
-    legacy: bool = False,
     job_id: int | None = None,
 ) -> str:
     """「接力棒当前仍在你手上」的拒绝文案：给出 advance / reject / hold / cancel 四条出路。"""
@@ -267,12 +266,8 @@ async def task_still_holding_message(
             f'action="reject", target_stage=0, note="打回原因")`'
             f"（target_stage 可选范围 0 .. {current_stage - 1}）。\n"
         )
-    if legacy:
-        header = "finish 失败，接力棒当前仍在你手上"
-        retry_call = "完成后再调用 finish_action。"
-    else:
-        header = "confirm_job 失败，接力棒当前仍在你手上"
-        retry_call = f"完成后再调用 confirm_job(job_id={job_id})。"
+    header = "confirm_job 失败，接力棒当前仍在你手上"
+    retry_call = f"完成后再调用 confirm_job(job_id={job_id})。"
     return f"""\
 {header}：任务【{agent_task.title}】状态为 {agent_task.status.value}，尚未处理完毕。
 
@@ -289,7 +284,6 @@ def room_talk_gate_message(
     has_spoken: bool,
     confirm_no_need_talk: bool,
     job_id: int | None = None,
-    legacy: bool = False,
 ) -> str | None:
     """房间消息 job 的发言校验文案（通过返回 None）。
 
@@ -297,18 +291,12 @@ def room_talk_gate_message(
     后者在「房间已不在该 agent 的 turn 上」（人工停止 / IDLE 唤醒 / 已推进到下一位）
     时会是假 False，于是消息明明已落库却报「未发言」——#307。
     """
-    if legacy:
-        tool_name = "finish_action"
-        prefix_fail = "finish 失败"
-        retry_plain = "请直接调用 finish_action（不带任何参数）结束行动。"
-        retry_no_need_talk = "请设置 confirm_no_need_talk=true 重新调用 finish_action。"
-    else:
-        tool_name = "confirm_job"
-        prefix_fail = "confirm_job 失败"
-        retry_plain = f"请直接调用 confirm_job(job_id={job_id})。"
-        retry_no_need_talk = (
-            f"请设置 confirm_no_need_talk=true 重新调用 confirm_job(job_id={job_id}, confirm_no_need_talk=True)。"
-        )
+    tool_name = "confirm_job"
+    prefix_fail = "confirm_job 失败"
+    retry_plain = f"请直接调用 confirm_job(job_id={job_id})。"
+    retry_no_need_talk = (
+        f"请设置 confirm_no_need_talk=true 重新调用 confirm_job(job_id={job_id}, confirm_no_need_talk=True)。"
+    )
 
     if confirm_no_need_talk and has_spoken:
         return (
@@ -661,8 +649,7 @@ async def confirm_job_for_agent(agent_id: int, job_id: int, confirm_no_need_talk
         "status": ScheduleJobStatus.COMPLETED.name,
     }
     if job.job_type == ScheduleJobType.ROOM_MESSAGE and room is not None:
-        # 推进房间轮次 + 私聊未读尾唤醒：原 finish_action 在 tools.py 与 agentTurnRunner 里做的事，
-        # finish_action 下线后必须由这里接管，否则房间会永久停在该 Agent 的 turn 上。
+        # 推进房间轮次 + 私聊未读尾唤醒：必须由这里接管，否则房间会永久停在该 Agent 的 turn 上。
         ok = await room.handle_finish_request(agent_id)
         if not ok:
             current_id = room.get_current_turn_agent_id()
@@ -683,61 +670,3 @@ async def confirm_job_for_agent(agent_id: int, job_id: int, confirm_no_need_talk
             "可调用 list_jobs 查看是否还有其他未完成 job。"
         )
     return result
-
-
-# ---------------------------------------------------------------------------
-# 临时兼容壳：`finish_action` 的旧语义（T3–T5 期间保留，T6 随壳一起删除）
-# ---------------------------------------------------------------------------
-
-async def legacy_finish_action(
-    agent_id: int,
-    *,
-    chat_room: Any = None,
-    schedule_job: Any = None,
-    confirm_no_need_talk: bool = False,
-) -> dict:
-    """`finish_action` 的原实现（按 `chat_room` / `schedule_job` 分支）。
-
-    只被 `tools.finish_action` 的兼容路径调用：当旧上下文（仍带 `chat_room` /
-    `schedule_job` 字段的过渡期调用方）传入时走这里，保持既有行为与既有用例全绿。
-    新语义全部在 `confirm_job_for_agent`。
-    """
-    job_type = schedule_job.job_type if schedule_job is not None else ScheduleJobType.ROOM_MESSAGE
-
-    if job_type == ScheduleJobType.TODO_TASK:
-        agent_task_id = schedule_job.task_data.get("agent_task_id")
-        agent_task = await gtAgentTaskManager.get_task(agent_task_id) if agent_task_id else None
-        if agent_task is not None and needs_task_attention(agent_task, agent_id):
-            logger.warning(
-                "finish_action 被拒绝，接力棒仍在本 Agent 手上: agent_id=%s, agent_task_id=%s, status=%s",
-                agent_id, agent_task_id, agent_task.status.value,
-            )
-            return toolResult.failure(
-                await task_still_holding_message(agent_task, agent_id, legacy=True),
-            )
-        logger.info("Agent 结束协作任务行动: agent_id=%s", agent_id)
-        return {"success": True, "message": "已结束了本轮行动."}
-
-    # ROOM_MESSAGE（默认分支）
-    if chat_room is None:
-        logger.warning("结束行动失败，聊天室上下文未设置")
-        return toolResult.failure("当前没有激活的房间上下文。", toolResult.MISSING_CONTEXT)
-
-    rejection = room_talk_gate_message(
-        chat_room.name,
-        has_spoken=chat_room.has_spoken_in_turn(agent_id),
-        confirm_no_need_talk=confirm_no_need_talk,
-        legacy=True,
-    )
-    if rejection is not None:
-        return toolResult.failure(rejection)
-
-    logger.info("Agent 结束行动: agent_id=%s", agent_id)
-    ok = await chat_room.handle_finish_request(agent_id)
-    if not ok:
-        current_id = chat_room.get_current_turn_agent_id()
-        logger.warning(
-            "finish_turn 被房间拒绝（发言位不匹配），但仍视为行动结束: agent_id=%s, current_turn_id=%s, room=%s",
-            agent_id, current_id, chat_room.key,
-        )
-    return {"success": True, "message": "已结束了本轮行动."}

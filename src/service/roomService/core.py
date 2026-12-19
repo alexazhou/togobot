@@ -13,7 +13,6 @@ from model.dbModel.base import atomic
 from model.dbModel.gtDept import DeptRoomSpec
 from model.dbModel.gtRoom import GtRoom
 from model.dbModel.gtRoomMessage import GtRoomMessage
-from model.dbModel.gtScheduleJob import GtScheduleJob
 from model.dbModel.gtTeam import GtTeam
 from model.dbModel.gtAgent import GtAgent
 from constants import MessageBusTopic, RoomState, RoomTag, RoomType, SpecialAgent, OPERATOR_READ_INDEX_KEY
@@ -31,18 +30,14 @@ def resolve_room_max_rounds(max_rounds: int | None) -> int:
 
 @dataclass
 class ToolCallContext:
-    """工具调用时注入的上下文，包含当前 Agent、工具名和聊天室信息。
+    """工具调用时注入的上下文：当前 Agent 与所在团队。
 
-    `chat_room` / `schedule_job` 是**过渡期字段**（T3 起）：新工具（`list_jobs` /
-    `claim_job` / `confirm_job`）一律按 `agent_id` 现查 DB 与 `roomService`，不读这两个
-    字段；它们只供 `finish_action` 的临时兼容壳（T6 删除）与过渡期的旧调用点使用，
-    随 `AgentTurnRunner._current_room` / `_current_job` 一并下线。
+    只放「调用方身份」这类稳定信息。房间 / job 由工具自己按 `agent_id` 现查 DB 与
+    `roomService`（见 `jobInbox`），不放进上下文——上下文里的快照会和 DB 漂移。
     """
     agent_id: int
     team_id: int
-    chat_room: ChatRoom | None = None
     tool_name: str = ""
-    schedule_job: GtScheduleJob | None = None
 
 _rooms: Dict[str, ChatRoom] = {}  # room_key -> ChatRoom
 _rooms_by_id: Dict[int, ChatRoom] = {}

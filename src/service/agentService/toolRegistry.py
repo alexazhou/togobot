@@ -47,8 +47,6 @@ CATEGORY_CONFIG: dict[str, ToolCategory] = {
     "list_jobs": ToolCategory.BASIC,
     "claim_job": ToolCategory.BASIC,
     "confirm_job": ToolCategory.BASIC,
-    # 过渡期兼容壳（T3 保留，T6 随壳一起删除；语义已收归 `confirm_job`）。
-    "finish_action": ToolCategory.BASIC,
     "create_task": ToolCategory.BASIC,
     "update_task": ToolCategory.BASIC,
     "get_task_detail": ToolCategory.BASIC,

@@ -1051,7 +1051,7 @@ class AgentTurnRunner:
         exec_result:ToolExecutionResult = await self.tool_registry.execute_tool_call(tool_call, context)
 
         # 认领 / 确认会改变「当前 RUNNING job」：刷新活动 metadata 用的 task_room_id 缓存。
-        if tool_name in ("claim_job", "confirm_job", "finish_action"):
+        if tool_name in ("claim_job", "confirm_job"):
             await self._refresh_current_task_room_id()
 
         # ── 工具结果写入历史（read_image 图片挂附件，拆分/排序由 llmService 发送时处理）──

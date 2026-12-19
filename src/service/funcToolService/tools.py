@@ -3042,9 +3042,6 @@ async def send_chat_msg(
         insert_immediately=effective_immediate,
     )
 
-    if _context.chat_room is not None and target_room.room_id == _context.chat_room.room_id:
-        return {"success": True, "message": f"消息已送达房间{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 confirm_job 确认你已认领的 job。"}
-
     return {"success": True, "message": f"消息已送达 {target_room.name}{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 confirm_job 确认你已认领的 job。"}
 
 
@@ -3092,39 +3089,6 @@ async def confirm_job(job_id: int, confirm_no_need_talk: bool = False, _context:
     if _context is None:
         return toolResult.failure("当前没有可用的上下文。", toolResult.MISSING_CONTEXT)
     return await jobInbox.confirm_job_for_agent(_context.agent_id, job_id, confirm_no_need_talk)
-
-
-@tool(visibility=ToolVisibility.TOOL_ONLY)
-async def finish_action(_context: ToolCallContext = None, confirm_no_need_talk: bool = False) -> dict:
-    """结束行动，把行动机会让给下一位成员；完成所有发言和工具调用后，或确认无需行动时调用。
-
-    Args:
-        confirm_no_need_talk: 本轮未在收到消息通知的房间发言、且确认无需发言时设 true；已在对应房间发言时不得设置（直接调用即可）。直接输出的文字不算房间发言（须用 send_chat_msg），用户看不到。
-    """
-    if _context is None:
-        logger.warning("结束行动失败，上下文未设置")
-        return toolResult.failure("当前没有激活的上下文。", toolResult.MISSING_CONTEXT)
-
-    # 过渡期兼容壳（T3–T5，T6 删除）：语义已全部收归 `confirm_job`。
-    # - 旧上下文（仍带 chat_room / schedule_job 的过渡期调用方）→ 走旧实现，行为与既有用例不变；
-    # - 新上下文（T4 起不再带这两个字段）→ 取本 Agent 当前 RUNNING job 转调 `confirm_job`。
-    if _context.chat_room is not None or _context.schedule_job is not None:
-        return await jobInbox.legacy_finish_action(
-            _context.agent_id,
-            chat_room=_context.chat_room,
-            schedule_job=_context.schedule_job,
-            confirm_no_need_talk=confirm_no_need_talk,
-        )
-
-    running = await gtScheduleJobManager.get_running_jobs(_context.agent_id)
-    if not running:
-        return toolResult.failure(
-            "finish_action 已收归 confirm_job：你当前没有处理中（RUNNING）的 job。"
-            "请先调用 list_jobs 查看队列并 claim_job 认领一条，处理完后调用 confirm_job(job_id=...)。",
-            toolResult.INVALID_STATE,
-        )
-    return await jobInbox.confirm_job_for_agent(_context.agent_id, running[0].id, confirm_no_need_talk)
-
 
 
 # ---------------------------------------------------------------------------
