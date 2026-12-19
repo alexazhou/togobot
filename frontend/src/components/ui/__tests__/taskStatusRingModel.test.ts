@@ -105,12 +105,59 @@ describe('#624 状态指示环模型 · 进行中：弧长 = 已完成阶段占�
     expect(negative.runningDash).toBeNull();
   });
 
-  it('其它状态的 tone 不落在 todo / running（分段与进度弧只属于这两档的语义）', () => {
+  it('验收 / 暂停 / 完成 / 取消的 tone 各自独立于 todo / running（图形分档不合并）', () => {
     for (const status of ['WAIT_REVIEW', 'REVIEWING', 'ON_HOLD', 'DONE', 'CANCELLED'] as const) {
       const model = taskStatusRingModel(status, 3, 1);
       expect(model.stageTotal, status).toBe(3);
       expect(model.tone, status).not.toBe('todo');
       expect(model.tone, status).not.toBe('running');
     }
+  });
+});
+
+describe('#643 验收（待验收 / 验收中）：也按段数画、已完成段按 stage_done 区分', () => {
+  it('段数 = 节点总数（stage_total 含创建节点）：2 / 3 / 4 段，且与 todo 同一份段几何', () => {
+    for (const total of [2, 3, 4]) {
+      const model = taskStatusRingModel('WAIT_REVIEW', total, 1);
+      const [seg, gap] = dashNumbers(model.reviewDash);
+      expect(gap, `节点数 ${total}`).toBeGreaterThan(0);
+      expect(Math.round(RING_CIRCUMFERENCE / (seg + gap)), `节点数 ${total}`).toBe(total);
+      expect(model.reviewDash, `节点数 ${total}`).toBe(taskStatusRingModel('TODO', total, 0).todoDash);
+    }
+  });
+
+  it('已完成段只画前 stage_done 段：k 段 dash + 尾部一个整周长空隙（后面的段不再画）', () => {
+    const model = taskStatusRingModel('WAIT_REVIEW', 3, 2);
+    const values = dashNumbers(model.reviewDoneDash);
+    expect(values).toHaveLength(4);
+    expect(values[0]).toBeCloseTo(values[2], 2);
+    expect(values[1]).toBe(3.4);
+    expect(values[3]).toBeCloseTo(RING_CIRCUMFERENCE, 2);
+
+    const one = dashNumbers(taskStatusRingModel('WAIT_REVIEW', 3, 1).reviewDoneDash);
+    expect(one).toHaveLength(2);
+    expect(one[1]).toBeCloseTo(RING_CIRCUMFERENCE, 2);
+  });
+
+  it('全部完成（stage_done == stage_total）⇒ 与 todo 段环同形（整圈都按段画）', () => {
+    const model = taskStatusRingModel('REVIEWING', 3, 3);
+    expect(model.reviewDoneDash).toBe(model.reviewDash);
+    expect(model.reviewDoneDash).toBe(taskStatusRingModel('TODO', 3, 0).todoDash);
+  });
+
+  it('0 段完成 ⇒ 不叠已完成层（reviewDoneDash 为 null），底环仍分段', () => {
+    const model = taskStatusRingModel('WAIT_REVIEW', 3, 0);
+    expect(model.reviewDoneDash).toBeNull();
+    expect(model.reviewDash).not.toBeNull();
+  });
+
+  it('拿不到节点数 / 段数超上限 ⇒ reviewDash 为 null（组件回退橙色整环，不画空环）', () => {
+    for (const total of [undefined, null, 0, -3, Number.NaN, '3']) {
+      const model = taskStatusRingModel('WAIT_REVIEW', total, 1);
+      expect(model.reviewDash, String(total)).toBeNull();
+      expect(model.reviewDoneDash, String(total)).toBeNull();
+    }
+    expect(taskStatusRingModel('REVIEWING', MAX_SEGMENTS, 1).reviewDash).not.toBeNull();
+    expect(taskStatusRingModel('REVIEWING', MAX_SEGMENTS + 1, 1).reviewDash).toBeNull();
   });
 });

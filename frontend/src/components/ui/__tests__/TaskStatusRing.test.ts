@@ -69,10 +69,52 @@ describe('#624 TaskStatusRing · 8 个状态', () => {
     expect(mountRing({ status: 'ON_HOLD' }).findAll('svg path')).toHaveLength(1);
     // running：底环 + 进度弧（2 circle）
     expect(circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 2 }) )).toHaveLength(2);
-    // review：整环（2 circle，但第二个不是 dash 弧 —— 不分段、不按进度）
+    // review（#643）：也是分段圆环 —— 淡色底环 + 已完成段实色，两个 circle 都带 dasharray
     const review = mountRing({ status: 'REVIEWING', stageTotal: 4, stageDone: 1 });
     expect(circles(review)).toHaveLength(2);
-    expect(circles(review).map((c) => c.attributes('stroke-dasharray')).filter(Boolean)).toEqual([]);
+    expect(circles(review).map((c) => c.attributes('stroke-dasharray')).filter(Boolean)).toHaveLength(2);
+  });
+});
+
+describe('#643 TaskStatusRing · 验收态也按段数画（段数 = 节点总数，含创建节点）', () => {
+  it('分段数 = stage_total：3 个节点 3 段（底部淡色环）', () => {
+    const wrapper = mountRing({ status: 'WAIT_REVIEW', stageTotal: 3, stageDone: 1 });
+    const list = circles(wrapper);
+    const [seg, gap] = dashNumbers(list[0].attributes('stroke-dasharray'));
+    expect(Math.round(CIRC / (seg + gap))).toBe(3);
+    expect(list[0].attributes('opacity')).toBe('0.32');
+  });
+
+  it('已完成段数 = stage_done：只叠画前 k 段（k 段 dash + 尾部整周长空隙）', () => {
+    const wrapper = mountRing({ status: 'REVIEWING', stageTotal: 3, stageDone: 2 });
+    const list = circles(wrapper);
+    expect(list).toHaveLength(2);
+    const done = dashNumbers(list[1].attributes('stroke-dasharray'));
+    expect(done).toHaveLength(4);
+    expect(done[1]).toBe(3.4);
+    expect(done[3]).toBeCloseTo(CIRC, 2);
+    // 已完成层不写 opacity（实色），与淡色底环区分
+    expect(list[1].attributes('opacity')).toBeUndefined();
+  });
+
+  it('0 段完成 ⇒ 只画淡色分段底环（1 个 circle，没有已完成层）', () => {
+    const wrapper = mountRing({ status: 'WAIT_REVIEW', stageTotal: 3, stageDone: 0 });
+    expect(circles(wrapper)).toHaveLength(1);
+    expect(circles(wrapper)[0].attributes('stroke-dasharray')).toBeTruthy();
+  });
+
+  it('拿不到阶段数 / 段数超上限 ⇒ 回退橙色整环（2 circle、无 dasharray —— 与 #643 之前一致）', () => {
+    for (const stageTotal of [undefined, 0, 12]) {
+      const list = circles(mountRing({ status: 'WAIT_REVIEW', stageTotal, stageDone: 1 }));
+      expect(list, String(stageTotal)).toHaveLength(2);
+      expect(list.map((c) => c.attributes('stroke-dasharray')).filter(Boolean), String(stageTotal)).toEqual([]);
+    }
+  });
+
+  it('两端同源：待验收 / 验收中用的段几何与 todo 完全一致（同一份模型）', () => {
+    const review = circles(mountRing({ status: 'REVIEWING', stageTotal: 3, stageDone: 3 }))[0];
+    const todo = circles(mountRing({ status: 'TODO', stageTotal: 3, stageDone: 0 }))[0];
+    expect(review.attributes('stroke-dasharray')).toBe(todo.attributes('stroke-dasharray'));
   });
 });
 

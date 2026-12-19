@@ -2417,20 +2417,22 @@ async def _resolve_stage_progress(tasks: list[GtAgentTask]) -> dict[int, tuple[i
     **一次** `get_stages_by_task_ids` 查完所有任务（批量接口），不逐条查——列表接口
     按任务查节点链是典型 N+1（#581 的圆环需要这两个数，但**不允许多发 N 次详情请求**）。
 
-    口径（#581）：
-    - `total` = `agent_task_stages` 的行数。**不含「创建」节点**——创建是
-      `AgentTaskWorkflowGraph` 里合成的 `kind: 'creator'` 节点，不在节点链表里，
-      Operator 也明说「创建节点不算」；
-    - `done` = `stage_status == APPROVED` 的行数。`APPROVED` 的既有语义就是
-      「本轮已交棒通过」（见 `StageStatus` 注释），所以它就是「已完成阶段数」。
+    口径（#643，取代 #581 的「创建不算」）：
+    - `total` = `agent_task_stages` 的行数 **+ 1**。多出来的 1 是「创建」节点：它在
+      `AgentTaskWorkflowGraph` 里是合成的 `kind: 'creator'` 节点，不在节点链表里；
+      Operator 2026-12-19 16:46 要求圆环段数不再排除创建 ⇒ 按「节点总数含创建」给；
+    - `done` = `stage_status == APPROVED` 的行数 **+ 1**（Operator 16:53 口径：创建节点
+      视为已完成，分子也含它）。`APPROVED` 的既有语义就是「本轮已交棒通过」（见
+      `StageStatus` 注释），所以它就是「已完成阶段数」。
 
-    缺链的任务（数据层查不到行）不出现在返回值里，调用方按 `(0, 0)` 兜底。
+    缺链的任务（数据层查不到行）不出现在返回值里，调用方按 `(0, 0)` 兜底 —— 不能把
+    「缺链」当成「1 个节点」（那是画出一个只有创建节点的环，比回退旧样式更误导）。
     """
     grouped = await gtAgentTaskStageManager.get_stages_by_task_ids([task.id for task in tasks])
     return {
         task_id: (
-            len(stages),
-            sum(1 for stage in stages if stage.stage_status == StageStatus.APPROVED),
+            len(stages) + 1,
+            sum(1 for stage in stages if stage.stage_status == StageStatus.APPROVED) + 1,
         )
         for task_id, stages in grouped.items()
     }
@@ -2634,8 +2636,8 @@ async def list_tasks(
     tasks = await gtAgentTaskManager.list_tasks(team_id, **filters, limit=limit, order=order)
     total = await gtAgentTaskManager.count_tasks(team_id, **filters)
     agent_names = await _resolve_task_agent_names(tasks)
-    # #581：列表补两个**只读派生**字段 `stage_total` / `stage_done`（节点总数 / 已 APPROVED 数），
-    # 供手机端任务列表的指示器圆环画「分段数 = 节点数」「百分比 = 已完成阶段占比」。
+    # #581/#643：列表补两个**只读派生**字段 `stage_total` / `stage_done`（节点总数 / 已完成数，
+    # 两者都**含「创建」节点**），供任务列表的指示器圆环画「分段数 = 节点总数」「百分比 = 已完成占比」。
     # 只追加字段，不动任何既有字段的语义，也不改状态机；一次批量查询，不是逐条详情。
     stage_progress = await _resolve_stage_progress(tasks)
     task_items: list[dict] = []

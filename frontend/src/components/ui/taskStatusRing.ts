@@ -42,9 +42,11 @@ export function taskStatusTone(status: AgentTaskStatus): TaskStatusTone {
 /* ------------------------------------------------------------------------- *
  * #581：指示器圆环的「分段数 = 节点数」「百分比 = 已完成阶段占比」
  *
- * 数据来自列表接口补的只读派生字段 `stage_total` / `stage_done`（节点链条数 /
- * 其中 `APPROVED` 的条数，**不含「创建」节点**——创建是工作流图里合成的节点，
- * 不在 `agent_task_stages` 里，Operator 也明说创建节点不算）。
+ * 数据来自列表接口补的只读派生字段 `stage_total` / `stage_done`。
+ * **#643 起口径含「创建」节点**（Operator 2026-12-19 16:46）：`stage_total` = 节点链条数 + 1，
+ * `stage_done` = 其中 `APPROVED` 的条数 + 1 —— 创建节点在 `AgentTaskWorkflowGraph` 里是合成的
+ * `kind: 'creator'` 节点，不在 `agent_task_stages` 里，但段数/分子都要把它算进去。
+ * 前端不再自己 +1：两个字段的口径由后端一处给，两端（手机 / PC）读同一个数。
  *
  * 拿不到（老后端 / 该任务缺链 ⇒ `stage_total` 缺省或 0）时**回退旧样式**：
  * 未开始仍是「3.4 3.2」的虚线圆、进行中仍是 70% 弧。不能把「不知道节点数」
@@ -82,6 +84,18 @@ export interface TaskStatusRingModel {
    * - 100% ⇒ 整环。
    */
   runningDash: string | null;
+  /**
+   * #643：验收（tone=review：待验收 / 验收中）的分段圆环 `stroke-dasharray`（全部段）。
+   * 段数口径与 `todoDash` 同一份几何（段数 = 节点总数，含创建节点）。
+   * - `null` ⇒ 拿不到节点数 / 段数超上限 / 段长不够画 ⇒ 回退原来的橙色整环；
+   * - 非 null ⇒ 画成「未完成段淡色」的底环，已完成段由 `reviewDoneDash` 叠在上面。
+   */
+  reviewDash: string | null;
+  /**
+   * #643：验收圆环里**已完成段**（`stage_done`，含创建节点）的 `stroke-dasharray`。
+   * 0 段完成 / 无分段时 `null`（不叠画）。
+   */
+  reviewDoneDash: string | null;
 }
 
 /**
@@ -115,6 +129,8 @@ export function taskStatusRingModel(
     stageDone,
     todoDash: todoRingDash(stageTotal),
     runningDash: runningArcDash(stageTotal, stageDone),
+    reviewDash: reviewRingDash(stageTotal),
+    reviewDoneDash: reviewDoneSegmentsDash(stageTotal, stageDone),
   };
 }
 
@@ -144,4 +160,40 @@ function runningArcDash(stageTotal: number | null, stageDone: number): string | 
     return `${RING_CIRCUMFERENCE.toFixed(2)} 0`;
   }
   return `${(RING_CIRCUMFERENCE * ratio).toFixed(2)} ${RING_CIRCUMFERENCE.toFixed(2)}`;
+}
+
+/**
+ * #643：验收（待验收 / 验收中）也按段数画 —— Operator 2026-12-19 16:55：这两个状态的圆环
+ * 原先是一整圈橙色，要像未开始那样按段数画，段数口径同上（含创建节点）。
+ *
+ * 几何直接复用 `todoRingDash`：同一个半径、同一种留缝，两端与两档之间「段长 = 圆周 / 段数」
+ * 只有一份算法。段数不可画（不知道节点数 / 超过 `MAX_SEGMENTS`）时返回 `null`，
+ * 组件据此回退「橙色整环」。
+ */
+function reviewRingDash(stageTotal: number | null): string | null {
+  return todoRingDash(stageTotal);
+}
+
+/**
+ * #643：验收圆环里**已完成段**（`stage_done`，含创建节点）的 `stroke-dasharray`。
+ *
+ * 前 `stageDone` 段画实色、其余段留在淡色底环上。写法：k 段的 dash 序列写完后再跟一个
+ * 整周长（`RING_CIRCUMFERENCE`）的空隙 —— 那段空隙把圆周剩余部分吃掉，后面的段不会再画
+ * （dasharray 的循环到这里已经走完一圈）。
+ */
+function reviewDoneSegmentsDash(stageTotal: number | null, stageDone: number): string | null {
+  const all = todoRingDash(stageTotal);
+  if (all === null || stageTotal === null || stageDone <= 0) {
+    return null;
+  }
+  if (stageDone >= stageTotal) {
+    return all;
+  }
+  const segment = (RING_CIRCUMFERENCE - SEGMENT_GAP * stageTotal) / stageTotal;
+  const values: string[] = [];
+  for (let index = 0; index < stageDone; index += 1) {
+    values.push(segment.toFixed(2));
+    values.push(index === stageDone - 1 ? RING_CIRCUMFERENCE.toFixed(2) : String(SEGMENT_GAP));
+  }
+  return values.join(' ');
 }
