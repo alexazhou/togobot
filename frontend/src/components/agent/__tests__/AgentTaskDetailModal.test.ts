@@ -588,7 +588,7 @@ describe('AgentTaskDetailModal 所属目录（#558 / #570）', () => {
 
     await trigger.trigger('click');
     const rootOption = wrapper.find('[data-testid="move-target-root"]');
-    expect(rootOption.text()).toBe('根级');
+    expect(rootOption.text()).toBe('根目录');
     expect(wrapper.find('[data-testid="move-target-1"]').attributes('style')).toContain('padding-left: 24px');
     expect(wrapper.find('[data-testid="move-target-2"]').attributes('style')).toContain('padding-left: 40px');
     expect(wrapper.find('[data-testid="move-target-2"]').classes()).toContain('is-selected');
@@ -606,6 +606,8 @@ describe('AgentTaskDetailModal 所属目录（#558 / #570）', () => {
     await wrapper.find('[data-testid="task-detail-folder-select"]').trigger('click');
     await wrapper.find('[data-testid="move-target-3"]').trigger('click');
     await wrapper.find('[data-testid="move-confirm"]').trigger('click');
+    expect(moveTaskToFolderMock).not.toHaveBeenCalled();
+    await wrapper.findComponent({ name: 'ConfirmDialog' }).vm.$emit('confirm');
     await flushPromises();
 
     expect(moveTaskToFolderMock).toHaveBeenCalledWith(155, 3);
@@ -624,10 +626,11 @@ describe('AgentTaskDetailModal 所属目录（#558 / #570）', () => {
     await wrapper.find('[data-testid="task-detail-folder-select"]').trigger('click');
     await wrapper.find('[data-testid="move-target-root"]').trigger('click');
     await wrapper.find('[data-testid="move-confirm"]').trigger('click');
+    await wrapper.findComponent({ name: 'ConfirmDialog' }).vm.$emit('confirm');
     await flushPromises();
 
     expect(moveTaskToFolderMock).toHaveBeenCalledWith(155, null);
-    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('根级');
+    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('根目录');
     expect(getTeamTasks(1)[0].folder_id).toBeNull();
   });
 
@@ -640,6 +643,7 @@ describe('AgentTaskDetailModal 所属目录（#558 / #570）', () => {
     await wrapper.find('[data-testid="task-detail-folder-select"]').trigger('click');
     await wrapper.find('[data-testid="move-target-3"]').trigger('click');
     await wrapper.find('[data-testid="move-confirm"]').trigger('click');
+    await wrapper.findComponent({ name: 'ConfirmDialog' }).vm.$emit('confirm');
     await flushPromises();
 
     const error = wrapper.find('[data-testid="task-detail-folder-error"]');
@@ -651,7 +655,7 @@ describe('AgentTaskDetailModal 所属目录（#558 / #570）', () => {
 
   it('任务在根目录（folder_id 为 null）时当前目录显示「根级」', async () => {
     const wrapper = await mountModal(baseTask({ folder_id: null }), [], folders);
-    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('根级');
+    expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('根目录');
     await wrapper.find('[data-testid="task-detail-folder-select"]').trigger('click');
     expect(wrapper.find('[data-testid="move-target-root"]').classes()).toContain('is-selected');
   });

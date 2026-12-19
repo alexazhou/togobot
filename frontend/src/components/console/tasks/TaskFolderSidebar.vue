@@ -92,7 +92,7 @@ const labels = computed(() => ({
   emptyFolders: label('taskFolder.emptyFolders', '还没有自定义目录，点右上角 ＋ 新建'),
   deleteConfirmTitle: label('taskFolder.deleteConfirmTitle', '删除目录'),
   deleteConfirmOk: label('taskFolder.deleteConfirmOk', '确认删除'),
-  moveToRoot: label('taskFolder.moveToRoot', '根级'),
+  moveToRoot: label('taskFolder.moveToRoot', '根目录'),
   countUnavailable: label('taskFolder.countUnavailable', '数字暂不可用'),
   countEstimated: label('taskFolder.countEstimated', '按已加载任务估算（服务端未提供总数）'),
 }));
