@@ -1049,11 +1049,21 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 #   'modify_task_folder.params.folder_id', 'modify_task_folder.params.name',
 #   'modify_task_folder.params.parent_id', 'modify_task_folder.required']`
 # / 删除 `[]` / 内容变更 `[]`；工具数 55 → 57、参数数 176 → 182、其余 `required` 逐项不变。
-# #665：digest 变更（`c0179c0e…` → `7eb75dff…`）—— console `config` 四只读工具进模型可见面
+# #668：digest 变更（`c0179c0e…` → `22ebe41c…`）—— **只改 `get_room_info` 三处模型可见文案**
+# （`description`：补「列表只返回你自己所在的房间；按 id / name 单查照旧返回」；`room_id`：
+# 省略定位参数时返回的是「自己所在房间的列表」；`tag`：只在「你自己所在的房间」范围内生效 ——
+# 旧文写「`tag="CONTROL"` 返回团队内所有带该标签的房间（所有人的控制房）」，与新实现相反）。
+# 零新增工具/参数（工具数 57 / 参数数 182 / `required` 逐项不变）——
+# **增量已实测为恰好 3 个键**：`261aa79f` 基线与交付树各跑同一套 `_text_digest` 口径
+# （先 `funcCore.load_func_tools()`；基线得 `c0179c0e…` 与本常量上一版逐字相同），flatten 后
+# 逐键比对 = 内容变更 3 项 `get_room_info.description` / `get_room_info.params.room_id` /
+# `get_room_info.params.tag` / 新增 `[]` / 删除 `[]`；结构化快照 diff 同样只有这三处
+# （`tests/fixtures/tool_schema_snapshot.json`）。
+# #665：digest 变更（`22ebe41c…` → `76961ea3…`）—— console `config` 四只读工具进模型可见面
 # （`config_ls` 2 参 / `config_get` 1 参 / `config_validate` 0 参 / `config_test` 1 参），
 # 并给 `console.params.command` 的描述追加 `config` 资源名与两条示例。**这是「模型接口确实该变」**。
-# **增量已实测为恰好 13 个键**：把 `650dcbed`（T3 分支起点）整树 `git archive` 到临时目录后跑
-# 同一套 `_text_digest` 口径得 `c0179c0e…`（与改前常量**逐字相同** ⇒ 基点可复现、未夹带历史漂移），
+# **增量已实测为恰好 13 个键**：把 `3439ac52`（合并 origin/0.8_dev 后的基点）整树 `git archive` 到临时目录后跑
+# 同一套 `_text_digest` 口径得 `22ebe41c…`（与合入前的本文件常量**逐字相同** ⇒ 基点可复现、未夹带历史漂移），
 # 与本树 digest 逐键比对 = 新增 12 项
 # `['config_get.description', 'config_get.params.path', 'config_get.required',
 #   'config_ls.description', 'config_ls.params.json', 'config_ls.params.section',
@@ -1061,7 +1071,7 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 #   'config_test.required', 'config_validate.description', 'config_validate.required']`
 # / 删除 `[]` / 内容变更 1 项 `['console.params.command']`；工具数 57 → 61、参数数 182 → 186、
 # 其余 `required` 逐项不变。
-BASELINE_TEXT_DIGEST = "7eb75dffa0f754e439ea1571c123a9dc846660d57d83d69a683ad59f9fb35dc0"
+BASELINE_TEXT_DIGEST = "76961ea3d19f3eea2561290169c1b2b48eb52f779eda6fac105b4fbda1574053"
 
 
 def _text_digest() -> tuple[str, int, int]:

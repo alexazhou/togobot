@@ -1113,25 +1113,25 @@ async def get_room_info(
     _context: ToolCallContext = None,
 ) -> dict:
     """查询房间，返回房间名、类型、状态、成员与标签；详情另含当前轮次与消息数。
-
-    不传任何过滤参数时列出团队全部房间；传入过滤参数后按「房间里包含的人 / 房间标签」
-    过滤列表（详见各参数）。**两条路径的返回结构完全一致**：`{success, rooms}`，条数即
-    `len(rooms)`（#467 删掉了 `count` 与 `applied_filters`）。
+    **列表只返回你自己所在的房间**（以房间成员关系为准，各类房间同此口径）：自己不在的
+    房间不出现在列表里；按 id / name 单查是精确查找，不受此限（照旧返回该房间）。
+    不传过滤参数时列出自己所在的全部房间；传入过滤参数后在该范围内再按「房间里包含的
+    人 / 房间标签」过滤列表（详见各参数——与「自己所在」是**同时满足**）。
+    **两条路径的返回结构完全一致**：`{success, rooms}`，条数即 `len(rooms)`
+    （#467 删掉了 `count` 与 `applied_filters`）。
 
     **空数组 ≠ 没给条件**：`member_ids=[]` / `member_names=[]` 是「要求匹配 0 个成员」的
     合法意图 ⇒ 成功返回空列表 `rooms: []`；只有 `None`（不传）才表示「没有这个条件」。
 
     Args:
-        room_id: 房间 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回团队全部房间的列表。
+        room_id: 房间 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回自己所在房间的列表。
         name: 房间名称；纯数字名称请用本参数显式指定，避免被当作 ID。
         member_names: 按成员过滤（仅列表生效）：成员名或显示名，多个取并集；重名请改用 member_ids。
         member_ids: 按成员 id 过滤（仅列表生效）：精确通道，绕过名称解析与歧义，多个取并集。
         match: 过滤组合方式：any（默认）= 含任一给定成员；all = 同时含全部给定成员。
-        tag: 按房间标签过滤（仅列表生效），取值见 `RoomTag`。**只做标签过滤，不隐含任何身份限定**
-            ——`tag="CONTROL"` 返回团队内所有带该标签的房间（所有人的控制房）。要一步定位
-            「我自己的控制房」，请**显式**同时给出自己的成员条件：
-            `tag="CONTROL", member_names=["<自己的名字>"]`。与 `member_names` / `member_ids`
-            同时给出时按「同时满足」处理。
+        tag: 按房间标签过滤（仅列表生效），取值见 `RoomTag`；只在「你自己所在的房间」范围内
+            生效（如 `tag="CONTROL"` 返回你自己所在的带该标签的房间）。与 `member_names` /
+            `member_ids` 同时给出时按「同时满足」处理。
     """
     ok, team_id = _require_team_context(_context)
     if not ok:
@@ -1142,6 +1142,14 @@ async def get_room_info(
     normalized_name = None if name is None else name.strip()
 
     if room_id is None and normalized_name is None:
+        # #668：列表按「调用者自己所在的房间」过滤 —— 必须有调用者身份（agent_id）。
+        # 单查分支不需要它（精确查找照旧返回，见下），所以校验只放在列表分支里。
+        caller_id = _context.agent_id if _context is not None else None
+        if caller_id is None or caller_id <= 0:
+            return toolResult.failure(
+                "当前没有可用的 Agent 身份上下文（get_room_info 列表只返回你自己所在的房间）。",
+                toolResult.MISSING_CONTEXT,
+            )
         if match not in _ROOM_MEMBER_MATCHES:
             return toolResult.failure(
                 f"match 只接受 {' / '.join(_ROOM_MEMBER_MATCHES)}；收到的值：{match!r}",
@@ -1171,6 +1179,10 @@ async def get_room_info(
         room_configs = await gtRoomManager.get_rooms_by_team(team_id)
         rooms: list[dict[str, Any]] = []
         for room_config in room_configs:
+            # #668：只返回调用者自己所在的房间（房间成员关系为唯一口径，各类房间同此；
+            # 与成员/标签过滤是「同时满足」）。
+            if caller_id not in _room_member_ids(room_config):
+                continue
             if filtering and not _room_matches_members(room_config, requested, match):
                 continue
             if normalized_tag is not None and normalized_tag not in (room_config.tags or []):
@@ -1186,7 +1198,7 @@ async def get_room_info(
         if room_config is not None and room_config.team_id != team_id:
             room_config = None
     elif normalized_name == "":
-        # 显式传空串不等于「省略」：省略是「返回全部房间」，空串是一个不存在的名字。
+        # 显式传空串不等于「省略」：省略是「返回自己所在房间的列表」，空串是一个不存在的名字。
         return toolResult.failure("未找到房间: name=", toolResult.NOT_FOUND)
     else:
         room_config = await gtRoomManager.get_room_by_team_and_name(team_id, normalized_name)
