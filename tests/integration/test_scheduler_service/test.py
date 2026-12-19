@@ -344,13 +344,20 @@ class TestSchedulerRun(ServiceTestCase):
             mock_task_manager.refresh_task_data.assert_not_called()
             alice.start_consumer_task.assert_not_called()
 
-    async def test_running_room_job_does_not_absorb_new_room_event(self, monkeypatch):
-        """已认领处理中（RUNNING）的房间 job 不算去重命中：新的房间轮次事件仍要落新 job。
+    async def test_running_room_job_absorbs_new_room_event(self, monkeypatch):
+        """已认领处理中（RUNNING）的房间 job 也是去重命中：同房间再来的事件不再另建 job。
 
-        依据：`RUNNING` 代表本轮 turn 已认领该房间、不会回头取新消息；此时再来的
-        `need_scheduling=True` 是一次新轮次，若并进 `RUNNING` job 只刷新 task_data，
-        这一轮就没人接（`tests/api/test_room_controller` 的私聊回复用例实测会丢轮次）。
-        去重只覆盖未认领口径（PENDING / NOTIFIED / FAILED）——启动补建才用含 RUNNING 的四态。
+        守的是 step2_technical.md §3.1 的「未完成 job」**唯一**口径——去重集合固定为
+        (PENDING, NOTIFIED, RUNNING, FAILED) 四态，房间事件不再被单独收窄成未认领三态
+        （曾经的 `_ROOM_EVENT_DEDUPE_STATUSES` 已注销，防第二套口径再漂移）。
+
+        含 `RUNNING` 不会吞掉新房间轮次：房间 job 的结束点只有 `confirm_job`，它先 CAS 迁
+        `COMPLETED` 再推进房间轮次 / 私聊未读尾唤醒，所以轮次推进发出的下一条
+        `need_scheduling=True` 一定落在 `COMPLETED` 之后 ⇒ 不命中未完成口径 ⇒ 自然落新 job
+        （回归证据见 `_on_room_status_changed` docstring）。
+
+        判据自足：`_jobs_by_status` 忠实按传入 statuses 过滤，若口径被改回三态，查不到这条
+        RUNNING job ⇒ 走到 `create_job` ⇒ 下面三条断言同时变红。
         """
         alice = _make_mock_agent("alice")
         room = _make_scheduling_room(room_id=13, agent_id=1)
@@ -384,16 +391,21 @@ class TestSchedulerRun(ServiceTestCase):
             )
             await scheduler._on_room_status_changed(msg)
 
+        # 去重查的就是四态（含 RUNNING）——钉住口径本身，不只钉结果
         mock_task_manager.get_jobs_by_status.assert_awaited_once_with(
             1,
-            (ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED, ScheduleJobStatus.FAILED),
+            (
+                ScheduleJobStatus.PENDING,
+                ScheduleJobStatus.NOTIFIED,
+                ScheduleJobStatus.RUNNING,
+                ScheduleJobStatus.FAILED,
+            ),
             job_type=ScheduleJobType.ROOM_MESSAGE,
         )
+        # 命中 RUNNING ⇒ 不新建、不刷新（房间来源没有 updated_at / latest_event）、不重复拉起
+        mock_task_manager.create_job.assert_not_called()
         mock_task_manager.refresh_task_data.assert_not_called()
-        mock_task_manager.create_job.assert_awaited_once_with(
-            1, ScheduleJobType.ROOM_MESSAGE, {"room_id": 13},
-        )
-        alice.start_consumer_task.assert_called_once_with()
+        alice.start_consumer_task.assert_not_called()
 
     async def test_different_rooms_not_deduplicated(self, monkeypatch):
         """不同房间的事件不应被去重，各自独立创建任务。"""
