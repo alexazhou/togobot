@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import i18n from '../../../../i18n';
 import { setTeamTaskFolders, setTeamTasks, getTeamTasks as getCachedTasks, getTeamTaskFolders as getCachedFolders } from '../../../../realtime/runtimeStore';
@@ -126,6 +126,7 @@ async function mountView(overrides: Partial<{ active: boolean; refreshToken: num
       stubs: { AgentTaskDetailModal: true, teleport: true },
     },
   });
+  mountedWrappers.push(wrapper);
   await flushPromises();
   await wrapper.vm.$nextTick();
   return wrapper;
@@ -140,7 +141,67 @@ function cardIds(wrapper: any): number[] {
   return wrapper.findAll('.task-kanban-card').map((card: any) => Number(card.attributes('data-task-id')));
 }
 
+/**
+ * #645：用例结束必须卸载组件，且不得留下挂起的 counts 去抖定时器。
+ *
+ * 组件挂载后 `watch(tasks)` / `watch(folders)` 会排一个 300ms 的 `countsTimer`（见
+ * `ConsoleTaskBoardView.vue` 的 `scheduleCountsRefresh`），它只在 `onBeforeUnmount` 里被清。
+ * 用例不 `unmount` 时这个真实定时器会活过用例：等它触发时 vitest 早已拆掉 happy-dom 环境
+ * （`window` 全局没了），`refreshCounts()` 改 ref → Vue 调度一次 re-render → 模板里的 `t()`
+ * → vue-i18n `resolveMessageFormat` 读 `window.performance.now()` →
+ * `ReferenceError: window is not defined`（CI Frontend 就是这么红的）。
+ * 所以：① `mountView` 记下每个 wrapper，`afterEach` 统一卸载；② 再断言一遍 300ms 去抖
+ * 定时器已清空 —— 少了卸载（或组件将来丢了 `onBeforeUnmount` 里的 `clearTimeout`）就红。
+ */
+const pendingDebounceTimers = new Set<ReturnType<typeof setTimeout>>();
+const mountedWrappers: { unmount: () => void }[] = [];
+let originalSetTimeout: typeof globalThis.setTimeout;
+let originalClearTimeout: typeof globalThis.clearTimeout;
+
+function trackDebounceTimers(): void {
+  originalSetTimeout = globalThis.setTimeout;
+  originalClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = ((
+    handler: TimerHandler,
+    timeout?: number,
+    ...args: unknown[]
+  ) => {
+    let timerId: ReturnType<typeof setTimeout>;
+    const wrapped = typeof handler === 'function'
+      ? (...callbackArgs: unknown[]) => {
+          pendingDebounceTimers.delete(timerId);
+          return (handler as (...cbArgs: unknown[]) => unknown)(...callbackArgs);
+        }
+      : handler;
+    timerId = originalSetTimeout(wrapped as TimerHandler, timeout, ...args);
+    // 按调用栈只认组件自己排的定时器（`scheduleCountsRefresh` 在 ConsoleTaskBoardView.vue 里）：
+    // Vue 内部也有别的定时器（如 devtools 的 3000ms），不能按「所有定时器」算；也不写死
+    // 300ms，组件以后改去抖时长时守卫不会退化成恒绿。
+    if (typeof handler === 'function' && (new Error().stack ?? '').includes('ConsoleTaskBoardView.vue')) {
+      pendingDebounceTimers.add(timerId);
+    }
+    return timerId;
+  }) as unknown as typeof globalThis.setTimeout;
+  globalThis.clearTimeout = ((timerId: ReturnType<typeof setTimeout>) => {
+    pendingDebounceTimers.delete(timerId);
+    return originalClearTimeout(timerId);
+  }) as unknown as typeof globalThis.clearTimeout;
+}
+
+afterEach(() => {
+  for (const wrapper of mountedWrappers.splice(0)) {
+    wrapper.unmount();
+  }
+  globalThis.setTimeout = originalSetTimeout;
+  globalThis.clearTimeout = originalClearTimeout;
+  // 卸载必须把 300ms 去抖定时器清干净：残留 ⇒ teardown 后触发渲染 → vue-i18n window is not defined
+  const leakedDebounceTimers = pendingDebounceTimers.size;
+  pendingDebounceTimers.clear();
+  expect(leakedDebounceTimers).toBe(0);
+});
+
 beforeEach(() => {
+  trackDebounceTimers();
   vi.clearAllMocks();
   setTeamTasks(TEAM_ID, []);
   setTeamTaskFolders(TEAM_ID, []);
