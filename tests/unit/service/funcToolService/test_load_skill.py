@@ -17,7 +17,7 @@ async def test_load_skill_no_context():
 @pytest.mark.asyncio
 async def test_load_skill_no_agent_id():
     """_context.agent_id 为空时返回错误。"""
-    ctx = ToolCallContext(agent_id=None, team_id=1, chat_room=MagicMock())
+    ctx = ToolCallContext(agent_id=None, team_id=1)
     result = await load_skill(skill_name="code_review", _context=ctx)
     assert result["success"] is False
     assert "无法获取当前 Agent 上下文" in result["message"]

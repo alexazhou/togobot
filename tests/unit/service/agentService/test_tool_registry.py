@@ -25,7 +25,7 @@ def _register_tools(registry: AgentToolRegistry, *names: str) -> AsyncMock:
                 parameters=llmApiUtil.OpenAIFunctionParameter(type="object", properties={}, required=[])
             )
         )
-        registry.register(tool, handler, marks_turn_finish=name == "finish_action")
+        registry.register(tool, handler)
     return handler
 
 def test_validate_tool_allow_specs() -> None:
@@ -148,7 +148,7 @@ async def test_execute_tool_call_success() -> None:
     registry.register(tool, mock_handler)
 
     mock_room = MagicMock()
-    ctx = ToolCallContext(agent_id=1, team_id=1, chat_room=mock_room)
+    ctx = ToolCallContext(agent_id=1, team_id=1)
 
     result = await registry.execute_tool_call(
         llmApiUtil.OpenAIToolCall(id="tc_1", function={"name": "list_dir", "arguments": "{}"}),
@@ -163,7 +163,7 @@ async def test_execute_tool_call_success() -> None:
 @pytest.mark.asyncio
 async def test_execute_tool_call_unknown_tool() -> None:
     registry = AgentToolRegistry()
-    ctx = ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock())
+    ctx = ToolCallContext(agent_id=1, team_id=1)
     result = await registry.execute_tool_call(
         llmApiUtil.OpenAIToolCall(id="tc_1", function={"name": "unknown", "arguments": "{}"}),
         context=ctx
@@ -177,7 +177,7 @@ async def test_execute_tool_call_disabled_tool() -> None:
     _register_tools(registry, "list_dir")
     registry.apply_tool_allow_specs([]) # 全部禁用
     
-    ctx = ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock())
+    ctx = ToolCallContext(agent_id=1, team_id=1)
     result = await registry.execute_tool_call(
         llmApiUtil.OpenAIToolCall(id="tc_1", function={"name": "list_dir", "arguments": "{}"}),
         context=ctx
@@ -191,7 +191,7 @@ async def test_execute_tool_call_exception() -> None:
     handler = _register_tools(registry, "list_dir")
     handler.side_effect = Exception("boom")
     
-    ctx = ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock())
+    ctx = ToolCallContext(agent_id=1, team_id=1)
     result = await registry.execute_tool_call(
         llmApiUtil.OpenAIToolCall(id="tc_1", function={"name": "list_dir", "arguments": "{}"}),
         context=ctx
@@ -231,7 +231,7 @@ def _register_tool(registry: AgentToolRegistry, name: str, handler) -> None:
 
 
 def _ctx() -> ToolCallContext:
-    return ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock())
+    return ToolCallContext(agent_id=1, team_id=1)
 
 
 def _call(name: str, args: dict | None = None) -> llmApiUtil.OpenAIToolCall:
@@ -401,10 +401,8 @@ EXPECTED_TOOL_CATEGORIES = {
     "enter_container": ToolCategory.EXECUTE,
     "execute_bash": ToolCategory.EXECUTE,
     "exit_to_host": ToolCategory.EXECUTE,
-    "finish_action": ToolCategory.BASIC,
     # Agent Job 收件箱（T3）：查看 / 认领 / 确认自己名下的 job，与 `send_chat_msg` /
     # `update_task` 同属 Agent 干活的基础能力，归 BASIC（`Category:Basic` 下必须可见）。
-    # `finish_action` 是 T3 保留的过渡期兼容壳（删壳归 T6）。
     "list_jobs": ToolCategory.BASIC,
     "claim_job": ToolCategory.BASIC,
     "confirm_job": ToolCategory.BASIC,

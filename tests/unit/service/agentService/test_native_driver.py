@@ -41,7 +41,7 @@ async def test_native_driver_setup_registers_tools(
     mock_host: MagicMock,
 ) -> None:
     send_tool = _make_tool("send_chat_msg")
-    finish_tool = _make_tool("finish_action")
+    finish_tool = _make_tool("confirm_job")
     wake_tool = _make_tool("wake_up_agent")
     read_tool = _make_tool("get_time")
 
@@ -54,12 +54,11 @@ async def test_native_driver_setup_registers_tools(
         context = ToolCallContext(
             agent_id=1,
             team_id=1,
-            chat_room=MagicMock(),
         )
         result = await mock_host.tool_registry.execute_tool_call(
             llmApiUtil.OpenAIToolCall(
                 id="tool_1",
-                function={"name": "finish_action", "arguments": "{}"},
+                function={"name": "confirm_job", "arguments": "{}"},
             ),
             context=context,
         )
@@ -73,7 +72,7 @@ async def test_native_driver_setup_registers_tools(
     assert "finish_action" not in setup.hint_prompt
 
     exported_names = [t.function.name for t in mock_host.tool_registry.export_openai_tools()]
-    assert exported_names == ["send_chat_msg", "finish_action", "wake_up_agent", "get_time"]
+    assert exported_names == ["send_chat_msg", "confirm_job", "wake_up_agent", "get_time"]
     get_tools.assert_called_once()
 
     run_tool_call.assert_called_once()
@@ -81,7 +80,7 @@ async def test_native_driver_setup_registers_tools(
     assert called_args == "{}"
     assert called_context.agent_id == 1
     assert called_context.team_id == 1
-    assert called_context.tool_name == "finish_action"
+    assert called_context.tool_name == "confirm_job"
     assert result.success is True
 
 
@@ -93,21 +92,21 @@ async def test_native_driver_marks_turn_finish_removed(
     """T5：Driver 不再静态标记「哪个工具结束 turn」（`marks_turn_finish` 特判已去掉）。
 
     结束由队列是否清空驱动：`agentTurnRunner` 在成功的 `confirm_job` 批次收尾时查
-    `all_jobs_confirmed()`。若还给 `finish_action` 打静态标记，旧壳一旦被调用就会
-    在没有清空队列的情况下提前结束行动。
+    `all_jobs_confirmed()`。若还给某个工具打静态标记，它在没有清空队列时就会
+    提前结束行动。
     """
-    finish_tool = _make_tool("finish_action")
+    list_tool = _make_tool("list_jobs")
     confirm_tool = _make_tool("confirm_job")
     claim_tool = _make_tool("claim_job")
     run_tool_call = AsyncMock(return_value={"success": True})
 
     with patch(
         "service.funcToolService.get_all_tools",
-        return_value=[finish_tool, confirm_tool, claim_tool],
+        return_value=[list_tool, confirm_tool, claim_tool],
     ), patch("service.funcToolService.run_tool_call", run_tool_call):
         await driver.startup()
 
-    for name in ("finish_action", "confirm_job", "claim_job"):
+    for name in ("list_jobs", "confirm_job", "claim_job"):
         registered = mock_host.tool_registry.get_registered_tool(name)
         assert registered is not None, f"工具未注册: {name}"
         assert registered.marks_turn_finish is False, (
@@ -125,7 +124,7 @@ async def test_native_driver_run_queue_turn_is_disabled(driver: NativeAgentDrive
 @pytest.mark.asyncio
 async def test_native_driver_ignores_local_tool_names_and_uses_basic_category(mock_host: MagicMock) -> None:
     send_tool = _make_tool("send_chat_msg")
-    finish_tool = _make_tool("finish_action")
+    finish_tool = _make_tool("confirm_job")
     wake_tool = _make_tool("wake_up_agent")
     read_tool = _make_tool("get_time")
     run_tool_call = AsyncMock(return_value={"success": True})
@@ -143,14 +142,14 @@ async def test_native_driver_ignores_local_tool_names_and_uses_basic_category(mo
 
     get_tools.assert_called_once()
     exported_names = [t.function.name for t in mock_host.tool_registry.export_openai_tools()]
-    assert exported_names == ["send_chat_msg", "finish_action", "wake_up_agent", "get_time"]
+    assert exported_names == ["send_chat_msg", "confirm_job", "wake_up_agent", "get_time"]
 
 
 @pytest.mark.asyncio
 async def test_native_driver_root_leader_gets_admin_tools(mock_host: MagicMock) -> None:
     """is_root_leader=True 的 native agent 应获得 ADMIN 类工具。"""
     send_tool = _make_tool("send_chat_msg")
-    finish_tool = _make_tool("finish_action")
+    finish_tool = _make_tool("confirm_job")
     admin_tool = _make_tool("create_agent")   # ADMIN 类
 
     driver = NativeAgentDriver(
@@ -170,7 +169,7 @@ async def test_native_driver_root_leader_gets_admin_tools(mock_host: MagicMock) 
 async def test_native_driver_non_root_leader_no_admin_tools(mock_host: MagicMock) -> None:
     """is_root_leader=False（默认）的 native agent 不应获得 ADMIN 类工具。"""
     send_tool = _make_tool("send_chat_msg")
-    finish_tool = _make_tool("finish_action")
+    finish_tool = _make_tool("confirm_job")
     admin_tool = _make_tool("create_agent")   # ADMIN 类
 
     driver = NativeAgentDriver(

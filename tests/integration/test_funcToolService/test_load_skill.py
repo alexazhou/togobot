@@ -87,14 +87,14 @@ class TestLoadSkillTool(ServiceTestCase):
 
     async def test_load_skill_no_agent_id(self):
         """_context.agent_id 为空时返回错误。"""
-        ctx = ToolCallContext(agent_id=None, team_id=self.team_id, chat_room=MagicMock())
+        ctx = ToolCallContext(agent_id=None, team_id=self.team_id)
         result = await load_skill(skill_name="code_review", _context=ctx)
         assert result["success"] is False
         assert "无法获取当前 Agent 上下文" in result["message"]
 
     async def test_load_skill_agent_not_found(self):
         """Agent 不存在时返回错误。"""
-        ctx = ToolCallContext(agent_id=99999, team_id=self.team_id, chat_room=MagicMock())
+        ctx = ToolCallContext(agent_id=99999, team_id=self.team_id)
         result = await load_skill(skill_name="code_review", _context=ctx)
         assert result["success"] is False
         assert "未找到 Agent" in result["message"]
@@ -102,14 +102,14 @@ class TestLoadSkillTool(ServiceTestCase):
     async def test_load_skill_unauthorized_none(self):
         """allow_skills 为 None 时允许所有技能（自动模式）。"""
         agent_id = self.agent_ids["noskill_agent"]
-        ctx = ToolCallContext(agent_id=agent_id, team_id=self.team_id, chat_room=MagicMock())
+        ctx = ToolCallContext(agent_id=agent_id, team_id=self.team_id)
         result = await load_skill(skill_name="frontend-design", _context=ctx)
         assert result["success"] is True
 
     async def test_load_skill_unauthorized_empty(self):
         """allow_skills 为空列表时返回权限错误。"""
         agent_id = self.agent_ids["empty_skill_agent"]
-        ctx = ToolCallContext(agent_id=agent_id, team_id=self.team_id, chat_room=MagicMock())
+        ctx = ToolCallContext(agent_id=agent_id, team_id=self.team_id)
         result = await load_skill(skill_name="code_review", _context=ctx)
         assert result["success"] is False
         assert "未对当前 Agent 开放" in result["message"]
@@ -117,7 +117,7 @@ class TestLoadSkillTool(ServiceTestCase):
     async def test_load_skill_skill_not_in_allow_list(self):
         """Skill 名称不在 allow_skills 列表中时返回权限错误。"""
         agent_id = self.agent_ids["skilled_agent"]
-        ctx = ToolCallContext(agent_id=agent_id, team_id=self.team_id, chat_room=MagicMock())
+        ctx = ToolCallContext(agent_id=agent_id, team_id=self.team_id)
         result = await load_skill(skill_name="unauthorized_skill", _context=ctx)
         assert result["success"] is False
         assert "未对当前 Agent 开放" in result["message"]
@@ -125,7 +125,7 @@ class TestLoadSkillTool(ServiceTestCase):
     async def test_load_skill_skill_not_in_registry(self):
         """Skill 名称在 allow_skills 中但注册表不存在时返回错误。"""
         agent_id = self.agent_ids["skilled_agent"]
-        ctx = ToolCallContext(agent_id=agent_id, team_id=self.team_id, chat_room=MagicMock())
+        ctx = ToolCallContext(agent_id=agent_id, team_id=self.team_id)
         # code_review 在 allow_skills 中，但 skillRegistry 中没有这个 Skill
         result = await load_skill(skill_name="code_review", _context=ctx)
         assert result["success"] is False

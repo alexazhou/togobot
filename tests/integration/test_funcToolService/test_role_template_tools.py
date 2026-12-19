@@ -38,7 +38,7 @@ from service.funcToolService.tools import (
     update_role_template,
     wake_up_agent,
     send_chat_msg,
-    finish_action,
+    confirm_job,
 )
 from service.roomService import ToolCallContext
 from ...base import ServiceTestCase
@@ -118,7 +118,8 @@ class TestRoleTemplateToolMetadata(ServiceTestCase):
         """基础行动工具应归类到 BASIC。"""
         assert CATEGORY_CONFIG["wake_up_agent"] == ToolCategory.BASIC
         assert CATEGORY_CONFIG["send_chat_msg"] == ToolCategory.BASIC
-        assert CATEGORY_CONFIG["finish_action"] == ToolCategory.BASIC
+        assert CATEGORY_CONFIG["confirm_job"] == ToolCategory.BASIC
+        assert "finish_action" not in CATEGORY_CONFIG
 
     async def test_tsp_tools_define_categories(self) -> None:
         """gtsp 导出的 TSP 工具也应补齐分类。"""
@@ -219,7 +220,7 @@ class TestRoleTemplateTools(ServiceTestCase):
         hot_reload_team = AsyncMock()
         monkeypatch.setattr("service.teamService.hot_reload_team", hot_reload_team)
 
-        ctx = ToolCallContext(agent_id=1, team_id=self.team_id, chat_room=None)
+        ctx = ToolCallContext(agent_id=1, team_id=self.team_id)
         task = asyncio.ensure_future(reload_team(_context=ctx))
         # hot_reload 通过 create_task 调度，调度前需等待 DB 查询（aiosqlite 线程池）完成。
         # 轮询直到 hot_reload_team 被同步调用（create_task 内部），最多等待 2 秒。
@@ -421,7 +422,7 @@ class TestRoleTemplateTools(ServiceTestCase):
                 type=RoleTemplateType.USER,
             )
         )
-        ctx = ToolCallContext(agent_id=1, team_id=self.team_id, chat_room=None)
+        ctx = ToolCallContext(agent_id=1, team_id=self.team_id)
 
         create_result = await create_agent(
             name="charlie",
@@ -465,7 +466,7 @@ class TestRoleTemplateTools(ServiceTestCase):
                 type=RoleTemplateType.USER,
             )
         )
-        ctx = ToolCallContext(agent_id=1, team_id=self.team_id, chat_room=None)
+        ctx = ToolCallContext(agent_id=1, team_id=self.team_id)
 
         first = await create_agent(
             name="delta",
@@ -492,7 +493,7 @@ class TestRoleTemplateTools(ServiceTestCase):
                 type=RoleTemplateType.USER,
             )
         )
-        ctx = ToolCallContext(agent_id=1, team_id=self.team_id, chat_room=None)
+        ctx = ToolCallContext(agent_id=1, team_id=self.team_id)
 
         missing_template = await create_agent(
             name="echo",

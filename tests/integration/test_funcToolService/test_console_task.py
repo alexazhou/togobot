@@ -75,7 +75,6 @@ def _build_registry() -> AgentToolRegistry:
         registry.register(
             func_tool.to_openai_tool(),
             funcToolService.run_tool_call,
-            marks_turn_finish=name == "finish_action",
             self_interrupt=name == "reload_team",
             self_interrupt_predicate=func_tool_core.get_self_interrupt_predicate(name),
         )
@@ -124,7 +123,7 @@ class _ConsoleTaskEntryBase(ServiceTestCase):
 
     def _ctx(self, name: str = "owner") -> ToolCallContext:
         return ToolCallContext(
-            agent_id=self.ids[name], team_id=self.team_id, chat_room=None
+            agent_id=self.ids[name], team_id=self.team_id
         )
 
     async def _call(self, command: str, payload: dict | None = None, *, who: str = "owner") -> dict:

@@ -23,8 +23,8 @@
    #652 再 +2 个 `CONSOLE_ONLY`（`create_task_folder` / `modify_task_folder`）⇒ 34 / 5 / 18 = 57；
    #665 再 +4 个 `CONSOLE_ONLY`（`config_ls` / `config_get` / `config_validate` / `config_test`）
    ⇒ 34 / 9 / 18 = 61；
-   T3 再 +3 个 `TOOL_ONLY`（`list_jobs` / `claim_job` / `confirm_job`）⇒ 34 / 9 / 21 = 64
-   （`finish_action` 是 T3 的过渡期兼容壳，仍在表里；删壳与清引用归 T6）。
+   T3 再 +3 个 `TOOL_ONLY`（`list_jobs` / `claim_job` / `confirm_job`）⇒ 34 / 9 / 21 = 64；
+   T6 删掉 `finish_action` 兼容壳（`TOOL_ONLY`）⇒ 34 / 9 / 20 = 63。
 
 若本文件与实现不一致，**先怀疑实现**（这正是不许派生的理由）；确认实现无误后再回来
 改字面表，并在报告里写明改动原因。
@@ -57,10 +57,7 @@ EXPECTED_DECLARED: dict[str, ToolVisibility] = {
     "graphql_call": _CONSOLE_ONLY,    # 同上
     # --- 消息与回合 -------------------------------------------------------
     "send_chat_msg": _TOOL_ONLY,
-    "finish_action": _TOOL_ONLY,
-    # 小马哥 2026-12-20 03:17 拍板（选 A · 过渡兼容壳）：T3 保留 `finish_action` 的注册、
-    # 快照与可见性基线（由壳转调 `confirm_job`），删壳与清引用归 T6；T3 只新增下面三个
-    # Job 收件箱工具（均为 TOOL_ONLY）。
+    # T3 新增三个 Job 收件箱工具（均为 TOOL_ONLY）；`finish_action` 兼容壳已于 T6 删除。
     "list_jobs": _TOOL_ONLY,
     "claim_job": _TOOL_ONLY,
     "confirm_job": _TOOL_ONLY,
@@ -194,8 +191,8 @@ def d2_on(monkeypatch: pytest.MonkeyPatch) -> None:
 # 清单本身
 # ---------------------------------------------------------------------------
 
-def test_inventory_is_exactly_64_tools():
-    """工具清单恰好是表里这 64 个：不多（漏报收敛面）不少（表过时）。"""
+def test_inventory_is_exactly_63_tools():
+    """工具清单恰好是表里这 63 个：不多（漏报收敛面）不少（表过时）。"""
 
     declared = {d.name for d in toolSpec.declared_tools()}
 
@@ -204,7 +201,8 @@ def test_inventory_is_exactly_64_tools():
     # 55 → 57：新增 `create_task_folder` / `modify_task_folder`（`CONSOLE_ONLY`）。
     # 57 → 61：#665 新增 `config_ls` / `config_get` / `config_validate` / `config_test`（`CONSOLE_ONLY`）。
     # 61 → 64：T3 新增 Job 收件箱三工具（`list_jobs` / `claim_job` / `confirm_job`，`TOOL_ONLY`）。
-    assert len(declared) == 64, f"声明工具数 = {len(declared)}，P0 49 + #434 5 + #557 1 + 2 + #665 4 + T3 3 = 64"
+    # 64 → 63：T6 删除 `finish_action` 兼容壳。
+    assert len(declared) == 63, f"声明工具数 = {len(declared)}，P0 49 + #434 5 + #557 1 + 2 + #665 4 + T3 3 − T6 1 = 63"
     assert declared == set(EXPECTED_DECLARED), (
         f"未登记的工具: {sorted(declared - set(EXPECTED_DECLARED))}；"
         f"表里已消失的工具: {sorted(set(EXPECTED_DECLARED) - declared)}"
@@ -212,7 +210,7 @@ def test_inventory_is_exactly_64_tools():
 
 
 def test_expected_table_distribution():
-    """34 BOTH + 9 CONSOLE_ONLY + 21 TOOL_ONLY = 64（字面表自洽）。"""
+    """34 BOTH + 9 CONSOLE_ONLY + 20 TOOL_ONLY = 63（字面表自洽）。"""
     counts = {v: 0 for v in ToolVisibility}
     for visibility in EXPECTED_DECLARED.values():
         counts[visibility] += 1
@@ -222,10 +220,11 @@ def test_expected_table_distribution():
     # 新增 `create_task_folder` / `modify_task_folder`（`CONSOLE_ONLY`）：3 → 5 ⇒ 55 → 57。
     # #665：新增 4 个 `config_*`（`CONSOLE_ONLY`）：5 → 9 ⇒ 57 → 61。
     # T3 新增 Job 收件箱三工具（`TOOL_ONLY`）：18 → 21 ⇒ 61 → 64。
+    # T6 删除 `finish_action`（`TOOL_ONLY`）：21 → 20 ⇒ 64 → 63。
     assert counts[_BOTH] == 34
     assert counts[_CONSOLE_ONLY] == 9
-    assert counts[_TOOL_ONLY] == 21
-    assert sum(counts.values()) == 64
+    assert counts[_TOOL_ONLY] == 20
+    assert sum(counts.values()) == 63
 
 
 def test_container_group_is_exactly_the_6_known_tools():

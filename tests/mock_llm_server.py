@@ -112,6 +112,9 @@ def _new_tool_call_id(prefix: str) -> str:
 
 
 _QUEUE_JOB_ID_RE = re.compile(r"^\s*-\s*id:\s*(\d+)\s*$", flags=re.M)
+#  `claim_job` 被拒时的 RUNNING 提示：`jobInbox.claim_job_for_agent` 的文案
+#  「你当前已有一条处理中（RUNNING）的 job #1（ROOM_MESSAGE）…」——取它转去 confirm_job。
+_RUNNING_JOB_ID_RE = re.compile(r"RUNNING）的 job #(\d+)")
 
 
 def _queue_job_state(
@@ -131,7 +134,11 @@ def _queue_job_state(
         （`with_send=False` 则直接确认）；之后已发过 ⇒ `confirm_job`；
       - 最近一条 `confirm_job` 成功 ⇒ 接着认领下一条（`claim_job {}`）；
       - 最近一条 `confirm_job` 失败 ⇒ 带 `confirm_no_need_talk=True` 再确认一次；
-      - 最近一条 `claim_job` 失败（队列里没有可认领的） ⇒ 回退旧式响应。
+      - 最近一条 `claim_job` 失败且文案里带「已有一条处理中（RUNNING）的 job #N」⇒ 直接
+        去确认它（`confirm_no_need_talk=True`：本轮还没发言）；其余失败仍按 `claim` 重试。
+
+    `finish_action` 兼容壳随 #661 T6 删除后，mock **不再产出**该工具调用（旧式回落分支
+    已删）；没有队列提示（`action is None`）时按 `claim` 处理。
     """
     msgs = messages or []
     if not any(
@@ -175,6 +182,11 @@ def _queue_job_state(
         if name == "claim_job":
             job_id = payload.get("job_id")
             if payload.get("success") is False or not isinstance(job_id, int):
+                # 已有一条 RUNNING 时 claim 必被拒：文案直接给出它的 job id ⇒ 转去确认它
+                # （本轮还没发言，故带 confirm_no_need_talk=True）。
+                running = _RUNNING_JOB_ID_RE.search(str(payload.get("message") or ""))
+                if running:
+                    return "confirm", int(running.group(1)), True
                 return None, None, False
             steps = sum(
                 len(later.get("tool_calls") or [])
@@ -196,73 +208,37 @@ def _queue_job_state(
 
 def _default_openai_response(
     room_name: str = "general",
-    with_send: bool = True,
     action: str | None = None,
     job_id: int | None = None,
     confirm_no_need_talk: bool = False,
 ) -> Dict[str, Any]:
-    """返回 OpenAI 格式的默认响应。
+    """返回 OpenAI 格式的默认响应（**只有队列驱动这一种形态**）。
 
-    队列驱动（`action` 非 None，取值见 `_queue_job_state`）：
+    `action` 由 `_queue_job_state` 从工具结果反推，取值：
       "claim"   → `claim_job {}`（认领最早一条未认领的 job）；
       "send"    → `send_chat_msg` 到 `room_name`；
       "confirm" → `confirm_job(job_id=..., confirm_no_need_talk=...)`。
-    旧式（`action is None`，无队列提示）：send_chat_msg + finish_action。
-    """
-    tool_calls: list[Dict[str, Any]] = []
-    if action in ("claim", "send", "confirm"):
-        if action == "claim":
-            args: Dict[str, Any] = {}
-            name = "claim_job"
-        elif action == "send":
-            args = {"room_name": room_name, "msg": f"Mock LLM 在 {room_name} 的回复"}
-            name = "send_chat_msg"
-        else:
-            args = {"job_id": job_id}
-            if confirm_no_need_talk:
-                args["confirm_no_need_talk"] = True
-            name = "confirm_job"
-        tool_calls.append({
-            "id": _new_tool_call_id("call_mock"),
-            "type": "function",
-            "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)},
-        })
-        return {
-            "id": "mock-response-id",
-            "object": "chat.completion",
-            "created": int(time.time()),
-            "model": "mock-model",
-            "choices": [
-                {
-                    "index": 0,
-                    "message": {"role": "assistant", "content": None, "tool_calls": tool_calls},
-                    "finish_reason": "tool_calls",
-                }
-            ],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
-        }
+    推不出来（`action is None`）一律按 `claim`：行动开头队列提示里就写着可认领的 job。
 
-    # 旧式（没有队列提示）
-    if with_send:
-        tool_calls.append({
-            "id": _new_tool_call_id("call_mock"),
-            "type": "function",
-            "function": {
-                "name": "send_chat_msg",
-                "arguments": json.dumps({
-                    "room_name": room_name,
-                    "msg": f"Mock LLM 在 {room_name} 的回复",
-                }, ensure_ascii=False),
-            },
-        })
-    tool_calls.append({
+    旧式的「`send_chat_msg` + `finish_action`」回落已随 #661 T6 删除——`finish_action`
+    兼容壳已不在工具表里，再产出它只会让模型调用一个不存在的工具。
+    """
+    if action in (None, "claim"):
+        name = "claim_job"
+        args: Dict[str, Any] = {}
+    elif action == "send":
+        name = "send_chat_msg"
+        args = {"room_name": room_name, "msg": f"Mock LLM 在 {room_name} 的回复"}
+    else:
+        name = "confirm_job"
+        args = {"job_id": job_id}
+        if confirm_no_need_talk:
+            args["confirm_no_need_talk"] = True
+    tool_calls: list[Dict[str, Any]] = [{
         "id": _new_tool_call_id("call_mock"),
         "type": "function",
-        "function": {
-            "name": "finish_action",
-            "arguments": json.dumps({"confirm_no_need_talk": not with_send}),
-        },
-    })
+        "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)},
+    }]
     return {
         "id": "mock-response-id",
         "object": "chat.completion",
@@ -271,19 +247,11 @@ def _default_openai_response(
         "choices": [
             {
                 "index": 0,
-                "message": {
-                    "role": "assistant",
-                    "content": None,
-                    "tool_calls": tool_calls,
-                },
+                "message": {"role": "assistant", "content": None, "tool_calls": tool_calls},
                 "finish_reason": "tool_calls",
             }
         ],
-        "usage": {
-            "prompt_tokens": 10,
-            "completion_tokens": 20,
-            "total_tokens": 30,
-        },
+        "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
     }
 
 
@@ -630,7 +598,7 @@ class ChatCompletionsHandler(tornado.web.RequestHandler):
             with_send = _has_operator_message(messages)
             action, job_id, no_need_talk = _queue_job_state(messages, with_send=with_send)
             response_data = _default_openai_response(
-                room_name, with_send=with_send, action=action, job_id=job_id,
+                room_name, action=action, job_id=job_id,
                 confirm_no_need_talk=no_need_talk,
             )
 

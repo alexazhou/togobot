@@ -33,7 +33,7 @@ from service.funcToolService.tools import (
     start_chat,
     wake_up_agent,
     send_chat_msg,
-    finish_action,
+    confirm_job,
     create_dept,
 )
 from constants import AgentStatus, ScheduleJobStatus, ScheduleJobType
@@ -251,7 +251,7 @@ class TestToolFunctions(ServiceTestCase):
             ),
         )
 
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=team.id, chat_room=None)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=team.id)
         result = await get_dept_info(_context=ctx)
 
         assert result["success"]
@@ -270,7 +270,7 @@ class TestToolFunctions(ServiceTestCase):
         await general.activate_scheduling()
         await general.add_message(self.agent_ids["alice"], "hello")
 
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=team.id, chat_room=general)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=team.id)
         list_result = await get_room_info(_context=ctx)
         detail_result = await get_room_info(name="general", _context=ctx)
 
@@ -326,7 +326,7 @@ class TestToolFunctions(ServiceTestCase):
             lambda team_id: [alice_runtime, bob_runtime, char_runtime],
         )
 
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=team.id, chat_room=None)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=team.id)
         list_result = await get_agent_info(_context=ctx)
         detail_result = await get_agent_info(name="bob", _context=ctx)
         wake_result = await wake_up_agent("bob", _context=ctx)
@@ -382,7 +382,7 @@ class TestToolFunctions(ServiceTestCase):
             lambda team_id: [alice_runtime, bob_runtime, char_runtime],
         )
 
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=team.id, chat_room=None)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=team.id)
         
         alice_detail = await get_agent_info(name="alice", _context=ctx)
         bob_detail = await get_agent_info(name="bob", _context=ctx)
@@ -420,7 +420,7 @@ class TestToolFunctions(ServiceTestCase):
             lambda team_id: [_FakeRuntimeAgent(alice, AgentStatus.IDLE)],
         )
 
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=team.id, chat_room=None)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=team.id)
         result = await wake_up_agent("alice", _context=ctx)
 
         assert not result["success"]
@@ -435,7 +435,7 @@ class TestToolFunctions(ServiceTestCase):
         await self.create_room(TEAM, "myroom", ["alice"])
         room = roomService.get_room_by_key(f"myroom@{TEAM}")
         await room.activate_scheduling()
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id, chat_room=room)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id)
         assert (await send_chat_msg("myroom", "hello", _context=ctx))["success"]
         assert len(room.messages) == 2  # 1 (init公告) + 1 (new)
         assert room.messages[1].content == "hello"
@@ -448,7 +448,7 @@ class TestToolFunctions(ServiceTestCase):
         await self.create_room(TEAM, "lobby", ["alice"])
         source_room = roomService.get_room_by_key(f"lobby@{TEAM}")
         await source_room.activate_scheduling()
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=source_room.team_id, chat_room=source_room)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=source_room.team_id)
 
         target_name = "dora_start_chat"
         target = await gtAgentManager.get_agent(self.team_id, target_name)
@@ -481,7 +481,7 @@ class TestToolFunctions(ServiceTestCase):
         """目标房间不存在时应返回明确错误，避免吞掉失败。"""
         await self.create_room(TEAM, "existing", ["alice"])
         room = roomService.get_room_by_key(f"existing@{TEAM}")
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id, chat_room=room)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id)
         result = await send_chat_msg("nonexistent", "hello", _context=ctx)
         assert not result["success"] and "nonexistent" in result["message"]
 
@@ -491,7 +491,7 @@ class TestToolFunctions(ServiceTestCase):
         await self.create_room(TEAM, "room_b", ["alice"])
         room_a = roomService.get_room_by_key(f"room_a@{TEAM}")
         room_b = roomService.get_room_by_key(f"room_b@{TEAM}")
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room_a.team_id, chat_room=room_a)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room_a.team_id)
         result = await send_chat_msg("room_b", "hello from a to b", _context=ctx)
         assert result["success"]
         assert any(m.content == "hello from a to b" for m in room_b.messages)
@@ -504,7 +504,7 @@ class TestToolFunctions(ServiceTestCase):
         src = roomService.get_room_by_key(f"src@{TEAM}")
         dst = roomService.get_room_by_key(f"dst@{TEAM}")
         before_count = len(src.messages)
-        ctx = ToolCallContext(agent_id=self.agent_ids["bob"], team_id=src.team_id, chat_room=src)
+        ctx = ToolCallContext(agent_id=self.agent_ids["bob"], team_id=src.team_id)
         await send_chat_msg("dst", "cross-room msg", _context=ctx)
         assert len(src.messages) == before_count
 
@@ -515,7 +515,7 @@ class TestToolFunctions(ServiceTestCase):
         src = roomService.get_room_by_key(f"src_non_member@{TEAM}")
         dst = roomService.get_room_by_key(f"dst_non_member@{TEAM}")
         before_count = len(dst.messages)
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=src.team_id, chat_room=src)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=src.team_id)
 
         result = await send_chat_msg("dst_non_member", "should fail", _context=ctx)
 
@@ -523,24 +523,37 @@ class TestToolFunctions(ServiceTestCase):
         assert "发送失败" in result["message"]
         assert len(dst.messages) == before_count
 
-    async def test_finish_action_rejects_non_current_agent(self):
-        """不是当前发言人时，finish_action 仍返回 success（agent 行动结束语义），但不推进轮次。"""
+    async def _running_room_job(self, agent_id: int, room) -> "GtScheduleJob":
+        """为该 agent + 房间造一条 RUNNING 的房间消息 job（confirm_job 的前置条件）。"""
+        job = await gtScheduleJobManager.create_job(
+            agent_id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
+        )
+        return await gtScheduleJobManager.transition_job_status(
+            job.id, ScheduleJobStatus.PENDING, ScheduleJobStatus.RUNNING,
+        )
+
+    async def test_confirm_job_rejects_non_current_agent(self):
+        """不是当前发言人时，confirm_job 仍返回 success（确认的是「我处理完了」），但不推进轮次。"""
         await self.create_room(TEAM, "turn_room", ["alice", "bob"], max_rounds=3)
         room = roomService.get_room_by_key(f"turn_room@{TEAM}")
-        ctx = ToolCallContext(agent_id=self.agent_ids["bob"], team_id=room.team_id, chat_room=room)
+        bob_id = self.agent_ids["bob"]
+        job = await self._running_room_job(bob_id, room)
+        ctx = ToolCallContext(agent_id=bob_id, team_id=room.team_id)
 
-        result = await finish_action(_context=ctx, confirm_no_need_talk=True)
+        result = await confirm_job(job_id=job.id, confirm_no_need_talk=True, _context=ctx)
 
         assert result["success"]
         assert gtAgentManager.get_agent_name(room.get_current_turn_agent_id()) == "alice"
 
-    async def test_finish_action_missing_room_message_includes_room_name(self):
-        """未在任务房间发言时，错误提示应带上当前任务房间名称。"""
+    async def test_confirm_job_missing_room_message_includes_room_name(self):
+        """未在本轮收到消息的房间发言时，错误提示应带上该房间名称。"""
         await self.create_room(TEAM, "turn_room", ["alice", "bob"], max_rounds=3)
         room = roomService.get_room_by_key(f"turn_room@{TEAM}")
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id, chat_room=room)
+        alice_id = self.agent_ids["alice"]
+        job = await self._running_room_job(alice_id, room)
+        ctx = ToolCallContext(agent_id=alice_id, team_id=room.team_id)
 
-        result = await finish_action(_context=ctx)
+        result = await confirm_job(job_id=job.id, _context=ctx)
 
         assert not result["success"]
         assert "收到消息的房间【turn_room】" in result["message"]
@@ -588,7 +601,7 @@ class TestCreateDeptParentName(ServiceTestCase):
         )
         await gtTeamManager.set_team_enabled(team.id, True)
 
-        cls.ctx = ToolCallContext(agent_id=alice.id, team_id=team.id, chat_room=None)
+        cls.ctx = ToolCallContext(agent_id=alice.id, team_id=team.id)
 
     @classmethod
     async def async_teardown_class(cls):

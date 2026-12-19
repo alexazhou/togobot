@@ -96,7 +96,7 @@ async def mcp_db(tmp_path: Path):
 
 @pytest.fixture
 def leader_ctx():
-    return toolRegistry.ToolCallContext(agent_id=1, team_id=1, chat_room=None)
+    return toolRegistry.ToolCallContext(agent_id=1, team_id=1)
 
 
 @pytest.fixture
@@ -510,7 +510,7 @@ async def test_call_without_bound_db_skips_resolution(loaded_tools, stub_mcp2cli
 
     assert database_bound() is False, "前置被遮：本用例依赖「未绑库」状态"
 
-    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1, chat_room=None)
+    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1)
     body = await list_mcp_servers(name_or_target="ctx7", _context=ctx)
     assert body["resolved_from_registry"] is False
     assert "name" not in body
@@ -543,7 +543,7 @@ async def test_basic_agent_console_add_succeeds(
     registry.apply_tool_allow_specs(
         ["Category:Basic", "Category:Read", "Category:Write", "Category:Execute"]
     )
-    ctx = toolRegistry.ToolCallContext(agent_id=2, team_id=1, chat_room=None)
+    ctx = toolRegistry.ToolCallContext(agent_id=2, team_id=1)
     call = llmApiUtil.OpenAIToolCall(
         id="tc_basic_add",
         function={
@@ -570,7 +570,7 @@ async def test_without_write_category_mcp_writes_are_denied(mcp_db, loaded_tools
     """
     registry = _build_registry()
     registry.apply_tool_allow_specs(["Category:Basic", "Category:Read", "Category:Execute"])
-    ctx = toolRegistry.ToolCallContext(agent_id=3, team_id=1, chat_room=None)
+    ctx = toolRegistry.ToolCallContext(agent_id=3, team_id=1)
 
     def _call(name: str, command: str) -> llmApiUtil.OpenAIToolCall:
         return llmApiUtil.OpenAIToolCall(
@@ -607,7 +607,7 @@ async def test_basic_agent_direct_write_succeeds_without_admin(mcp_db, loaded_to
     registry.apply_tool_allow_specs(
         ["Category:Basic", "Category:Read", "Category:Write", "Category:Execute"]
     )
-    ctx = toolRegistry.ToolCallContext(agent_id=2, team_id=1, chat_room=None)
+    ctx = toolRegistry.ToolCallContext(agent_id=2, team_id=1)
     call = llmApiUtil.OpenAIToolCall(
         id="tc_basic_direct_save",
         function={
@@ -637,7 +637,7 @@ async def test_basic_member_can_rm_and_enable(mcp_db, loaded_tools):
     registry.apply_tool_allow_specs(
         ["Category:Basic", "Category:Read", "Category:Write", "Category:Execute"]
     )
-    ctx = toolRegistry.ToolCallContext(agent_id=2, team_id=1, chat_room=None)
+    ctx = toolRegistry.ToolCallContext(agent_id=2, team_id=1)
 
     def _call(name: str, command: str) -> llmApiUtil.OpenAIToolCall:
         return llmApiUtil.OpenAIToolCall(
@@ -670,7 +670,7 @@ async def test_basic_agent_can_list_registry(mcp_db, loaded_tools):
     registry.apply_tool_allow_specs(
         ["Category:Basic", "Category:Read", "Category:Write", "Category:Execute"]
     )
-    ctx = toolRegistry.ToolCallContext(agent_id=2, team_id=1, chat_room=None)
+    ctx = toolRegistry.ToolCallContext(agent_id=2, team_id=1)
     call = llmApiUtil.OpenAIToolCall(
         id="tc_basic_ls",
         function={"name": "console", "arguments": json.dumps({"command": "mcp list --output json"})},

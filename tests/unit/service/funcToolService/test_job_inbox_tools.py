@@ -1,11 +1,10 @@
-"""T3 收件箱工具（`list_jobs` / `claim_job` / `confirm_job`）与过渡期兼容壳的单测。
+"""T3 收件箱工具（`list_jobs` / `claim_job` / `confirm_job`）的单测。
 
 覆盖 `step3_tasks.md` §4.1 第二条：list_jobs 排序/过滤/摘要、claim_job 默认与指定、
 已有 RUNNING 拒绝、归属/状态拒绝原因、ROOM_MESSAGE 无未读提示、TODO_TASK 棒已不在本人
 与仍在本人、CAS 失败；confirm_job 仅本人 RUNNING、任务仍持棒拒绝并给出四条出路、
 房间发言门禁（confirm_no_need_talk 双向）、通过后 COMPLETED + 推进房间轮次 + 私聊尾唤醒、
-房间已不存在跳过校验、CAS 失败；以及 `finish_action` 兼容壳的转调路径、`wake_up_agent`
-的队列门禁。
+房间已不存在跳过校验、CAS 失败；以及 `wake_up_agent` 的队列门禁。
 
 **这组用例只测「判定与文案」**：`jobInbox` 里的 manager / `roomService.get_room` /
 `taskService.can_cancel` 全部打桩（无 DB、无房间运行时）。SQL 真值（`id ASC` 排序、
@@ -34,7 +33,7 @@ from constants import (
 import toolResult
 from service.agentService import jobInbox
 from service.funcToolService import tools
-from service.funcToolService.tools import claim_job, confirm_job, finish_action, list_jobs
+from service.funcToolService.tools import claim_job, confirm_job, list_jobs
 from service.roomService.core import ToolCallContext
 
 AGENT_ID = 7
@@ -93,7 +92,7 @@ def inbox(monkeypatch):
 
     monkeypatch.setattr(taskService, "can_cancel", m.can_cancel)
     monkeypatch.setattr(taskService, "claim_task", m.claim_task)
-    # use ToolCallContext 的 `finish_action` 兼容壳与 `wake_up_agent` 门禁读 tools 模块里的 manager
+    # `wake_up_agent` 的队列门禁读 tools 模块里的 manager
     monkeypatch.setattr(tools, "gtScheduleJobManager", m.jobs)
     return m
 
@@ -189,6 +188,8 @@ def _task(
         # 棒不在本人手上（按 current_owner_id，不按 assignee / reviewer）
         (TaskStatus.TODO, OTHER_AGENT_ID, False),
         (TaskStatus.IN_PROGRESS, OTHER_AGENT_ID, False),
+        # 我提交后 task 停在 REVIEWING 但棒已交给 reviewer ⇒ 我这边不该再被判为「仍持棒」
+        (TaskStatus.REVIEWING, OTHER_AGENT_ID, False),
         # 本人但状态不需要处理（终态 / 搁置 / 未放行）
         (TaskStatus.ON_HOLD, AGENT_ID, False),
         (TaskStatus.DONE, AGENT_ID, False),
@@ -615,6 +616,36 @@ async def test_confirm_job_todo_task_succeeds_once_task_handled(inbox):
     inbox.can_cancel.assert_not_awaited()  # 没进拒绝分支
 
 
+async def test_confirm_job_todo_task_reviewing_owned_by_reviewer_completes(inbox):
+    """我提交后 task 停在 REVIEWING、棒在 reviewer 手上 ⇒ 确认成功（不必等验收回来）。
+
+    迁移自已删除的 `test_finish_action.py::test_finish_collaboration_task_assignee_reviewing_passes`。
+    """
+    inbox.jobs.get_job = AsyncMock(
+        return_value=_job(
+            115, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
+            task_data={"agent_task_id": 42},
+        )
+    )
+    inbox.tasks.get_task = AsyncMock(
+        return_value=_task(42, status=TaskStatus.REVIEWING, owner_id=OTHER_AGENT_ID)
+    )
+    inbox.jobs.transition_job_status = AsyncMock(
+        return_value=_job(
+            115, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.COMPLETED,
+            task_data={"agent_task_id": 42},
+        )
+    )
+
+    result = await confirm_job(job_id=115, _context=_ctx())
+
+    inbox.jobs.transition_job_status.assert_awaited_once_with(
+        115, ScheduleJobStatus.RUNNING, ScheduleJobStatus.COMPLETED,
+    )
+    assert result["success"] is True and result["status"] == "COMPLETED"
+    inbox.can_cancel.assert_not_awaited()
+
+
 async def test_confirm_job_todo_task_gone_completes(inbox):
     inbox.jobs.get_job = AsyncMock(
         return_value=_job(
@@ -804,94 +835,6 @@ async def test_confirm_job_cas_lost_reports_current_status(inbox):
 async def test_inbox_tools_require_context(invoke):
     result = await invoke()
     assert result["success"] is False and result["error_code"] == toolResult.MISSING_CONTEXT
-
-
-# ---------------------------------------------------------------------------
-# finish_action 兼容壳（T3–T5，T6 删除）
-# ---------------------------------------------------------------------------
-
-async def test_finish_action_shell_without_legacy_fields_forwards_to_confirm_job(inbox):
-    inbox.jobs.get_running_jobs = AsyncMock(return_value=[
-        _job(161, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11}),
-    ])
-    inbox.jobs.get_job = AsyncMock(
-        return_value=_job(161, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11})
-    )
-    inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(161, status=ScheduleJobStatus.COMPLETED, task_data={"room_id": 11})
-    )
-    room = _room(11, name="总部", spoken=True)
-    inbox.room_map[11] = room
-
-    result = await finish_action(_context=_ctx())
-
-    inbox.jobs.get_running_jobs.assert_awaited_once_with(AGENT_ID)
-    inbox.jobs.transition_job_status.assert_awaited_once_with(
-        161, ScheduleJobStatus.RUNNING, ScheduleJobStatus.COMPLETED,
-    )
-    room.handle_finish_request.assert_awaited_once_with(AGENT_ID)
-    assert result["success"] is True and result["status"] == "COMPLETED"
-
-
-async def test_finish_action_shell_without_running_job_points_to_confirm_job(inbox):
-    inbox.jobs.get_running_jobs = AsyncMock(return_value=[])
-
-    result = await finish_action(_context=_ctx())
-
-    assert result["success"] is False and result["error_code"] == toolResult.INVALID_STATE
-    assert "confirm_job" in result["message"]
-    assert "list_jobs" in result["message"] and "claim_job" in result["message"]
-    inbox.jobs.transition_job_status.assert_not_awaited()
-
-
-async def test_finish_action_shell_without_context_reports_missing_context():
-    result = await finish_action()
-    assert result["success"] is False and result["error_code"] == toolResult.MISSING_CONTEXT
-
-
-async def test_finish_action_legacy_chat_room_keeps_old_behaviour(inbox):
-    """旧上下文（仍带 chat_room）走旧语义且**不**读新 job 队列。"""
-    inbox.jobs.get_running_jobs = AsyncMock(return_value=[])
-    room = _room(11, name="总部", spoken=True)
-
-    result = await finish_action(_context=ToolCallContext(agent_id=AGENT_ID, team_id=2, chat_room=room))
-
-    assert result == {"success": True, "message": "已结束了本轮行动."}
-    room.handle_finish_request.assert_awaited_once_with(AGENT_ID)
-    inbox.jobs.get_running_jobs.assert_not_awaited()
-
-
-async def test_finish_action_legacy_schedule_job_todo_task_keeps_legacy_text(inbox):
-    inbox.jobs.get_running_jobs = AsyncMock(return_value=[])
-    job = _job(
-        171, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
-        task_data={"agent_task_id": 42},
-    )
-    inbox.tasks.get_task = AsyncMock(return_value=_task(42, status=TaskStatus.IN_PROGRESS, owner_id=AGENT_ID))
-
-    result = await finish_action(
-        _context=ToolCallContext(agent_id=AGENT_ID, team_id=2, schedule_job=job),
-    )
-
-    assert result["success"] is False
-    assert "finish 失败" in result["message"]
-    assert "完成后再调用 finish_action。" in result["message"]
-    inbox.jobs.get_running_jobs.assert_not_awaited()
-
-
-async def test_finish_action_legacy_schedule_job_todo_task_passed_succeeds(inbox):
-    job = _job(
-        172, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
-        task_data={"agent_task_id": 42},
-    )
-    inbox.tasks.get_task = AsyncMock(return_value=_task(42, status=TaskStatus.DONE, owner_id=OTHER_AGENT_ID))
-
-    result = await finish_action(
-        _context=ToolCallContext(agent_id=AGENT_ID, team_id=2, schedule_job=job),
-    )
-
-    assert result == {"success": True, "message": "已结束了本轮行动."}
-    inbox.jobs.transition_job_status.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

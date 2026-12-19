@@ -90,7 +90,7 @@ async def test_tsp_driver_e2e_initialize_tool_shutdown() -> None:
         assert driver._tsp_tools
 
         # 1) 创建 /tmp 下测试目录
-        mkdir_ctx = ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock(), tool_name="execute_bash")
+        mkdir_ctx = ToolCallContext(agent_id=1, team_id=1, tool_name="execute_bash")
         mkdir_result = await driver._execute_tsp_tool(
             json.dumps({"command": f"mkdir -p {tmp_dir}"}, ensure_ascii=False),
             mkdir_ctx,
@@ -99,7 +99,7 @@ async def test_tsp_driver_e2e_initialize_tool_shutdown() -> None:
         assert mkdir_result.get("exit_code") == 0
 
         # 2) 写文件
-        write_ctx = ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock(), tool_name="write_file")
+        write_ctx = ToolCallContext(agent_id=1, team_id=1, tool_name="write_file")
         write_result = await driver._execute_tsp_tool(
             json.dumps({"file_path": file_path, "content": expected_content}, ensure_ascii=False),
             write_ctx,
@@ -108,7 +108,7 @@ async def test_tsp_driver_e2e_initialize_tool_shutdown() -> None:
         assert write_result.get("file_path") == file_path
 
         # 3) list 目录并确认文件存在
-        list_ctx = ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock(), tool_name="list_dir")
+        list_ctx = ToolCallContext(agent_id=1, team_id=1, tool_name="list_dir")
         list_result = await driver._execute_tsp_tool(
             json.dumps({"dir_path": tmp_dir, "recursive": False}, ensure_ascii=False),
             list_ctx,
@@ -119,7 +119,7 @@ async def test_tsp_driver_e2e_initialize_tool_shutdown() -> None:
         assert "hello.txt" in paths
 
         # 4) read 文件并校验内容一致
-        read_ctx = ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock(), tool_name="read_file")
+        read_ctx = ToolCallContext(agent_id=1, team_id=1, tool_name="read_file")
         read_result = await driver._execute_tsp_tool(
             json.dumps({"file_path": file_path}, ensure_ascii=False),
             read_ctx,
@@ -184,7 +184,7 @@ async def test_tsp_driver_setup_registers_local_and_tsp_tools(mock_tsp_host: Mag
             parameters=llmApiUtil.OpenAIFunctionParameter(type="object", properties={}, required=[])
         )),
         llmApiUtil.OpenAITool(function=llmApiUtil.OpenAIFunction(
-            name="finish_action",
+            name="confirm_job",
             description="",
             parameters=llmApiUtil.OpenAIFunctionParameter(type="object", properties={}, required=[])
         ))
@@ -206,10 +206,9 @@ async def test_tsp_driver_setup_registers_local_and_tsp_tools(mock_tsp_host: Mag
             context = ToolCallContext(
                 agent_id=1,
                 team_id=1,
-                chat_room=MagicMock(),
             )
             finish_result = await mock_tsp_host.tool_registry.execute_tool_call(
-                llmApiUtil.OpenAIToolCall(id="c1", function={"name": "finish_action", "arguments": "{}"}),
+                llmApiUtil.OpenAIToolCall(id="c1", function={"name": "confirm_job", "arguments": "{}"}),
                 context=context,
             )
 
@@ -224,7 +223,7 @@ async def test_tsp_driver_setup_registers_local_and_tsp_tools(mock_tsp_host: Mag
             "get_agent_info",
             "wake_up_agent",
             "send_chat_msg",
-            "finish_action",
+            "confirm_job",
             "list_dir",
         ]
         get_tools.assert_called_once()
@@ -234,7 +233,7 @@ async def test_tsp_driver_setup_registers_local_and_tsp_tools(mock_tsp_host: Mag
         assert called_args == "{}"
         assert called_context.agent_id == 1
         assert called_context.team_id == 1
-        assert called_context.tool_name == "finish_action"
+        assert called_context.tool_name == "confirm_job"
         assert finish_result.success is True
 
         tsp_result = await mock_tsp_host.tool_registry.execute_tool_call(
@@ -256,7 +255,7 @@ async def test_tsp_driver_setup_registers_local_and_tsp_tools(mock_tsp_host: Mag
 
 @pytest.mark.asyncio
 async def test_tsp_driver_respects_local_tool_names(mock_tsp_host: MagicMock) -> None:
-    config = AgentDriverConfig(driver_type="tsp", options={"local_tool_names": ["send_chat_msg", "finish_action"]})
+    config = AgentDriverConfig(driver_type="tsp", options={"local_tool_names": ["send_chat_msg", "confirm_job"]})
 
     with patch("service.funcToolService.get_all_tools", return_value=[
         llmApiUtil.OpenAITool(function=llmApiUtil.OpenAIFunction(
@@ -270,7 +269,7 @@ async def test_tsp_driver_respects_local_tool_names(mock_tsp_host: MagicMock) ->
             parameters=llmApiUtil.OpenAIFunctionParameter(type="object", properties={}, required=[])
         )),
         llmApiUtil.OpenAITool(function=llmApiUtil.OpenAIFunction(
-            name="finish_action",
+            name="confirm_job",
             description="",
             parameters=llmApiUtil.OpenAIFunctionParameter(type="object", properties={}, required=[])
         )),
@@ -278,13 +277,13 @@ async def test_tsp_driver_respects_local_tool_names(mock_tsp_host: MagicMock) ->
         driver = TspAgentDriver(mock_tsp_host, config)
 
     get_tools.assert_called_once()
-    assert [t.function.name for t in driver._local_tools] == ["get_time", "send_chat_msg", "finish_action"]
+    assert [t.function.name for t in driver._local_tools] == ["get_time", "send_chat_msg", "confirm_job"]
 
     driver._client = MagicMock()
     driver._tsp_tools = {}
     driver._register_host_tools()
     exported_names = [tool.function.name for tool in mock_tsp_host.tool_registry.export_openai_tools()]
-    assert exported_names == ["send_chat_msg", "finish_action"]
+    assert exported_names == ["send_chat_msg", "confirm_job"]
 
 
 @pytest.mark.asyncio
@@ -300,7 +299,7 @@ async def test_tsp_driver_turn_setup_uses_job_queue_wording(mock_tsp_host: Magic
     """T5：tsp driver 的提示词改为 job 队列口径（list_jobs / claim_job / confirm_job），
     且不再用 `marks_turn_finish` 静态标记 turn 结束（结束由队列是否清空驱动）。"""
     config = AgentDriverConfig(driver_type="tsp", options={})
-    tool_names = ("finish_action", "claim_job", "confirm_job")
+    tool_names = ("list_jobs", "claim_job", "confirm_job")
     tools = [
         llmApiUtil.OpenAITool(function=llmApiUtil.OpenAIFunction(
             name=name,
@@ -342,7 +341,7 @@ async def test_tsp_driver_execute_tsp_tool_error_handling(mock_tsp_host: MagicMo
     driver._client.call_tool = AsyncMock()
 
     # Case 1: JSON Decode Error
-    ctx = ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock(), tool_name="tool")
+    ctx = ToolCallContext(agent_id=1, team_id=1, tool_name="tool")
     res = await driver._execute_tsp_tool("invalid json", ctx)
     assert "JSON 解析失败" in res["message"]
 
@@ -383,7 +382,7 @@ async def test_tsp_exception_payload_passes_through_verbatim(
     driver._client.call_tool = AsyncMock()
     driver._client.call_tool.side_effect = TSPException("server/internal_error", _MISSING_BASH_RAW)
 
-    ctx = ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock(), tool_name="execute_bash")
+    ctx = ToolCallContext(agent_id=1, team_id=1, tool_name="execute_bash")
     res = await driver._execute_tsp_tool('{"command": "echo hi"}', ctx)
 
     assert res == {
@@ -427,7 +426,7 @@ async def test_bash_command_not_found_result_branch_keeps_gtsp_payload_verbatim(
         return_value=ToolResult(call_id="call-1", name="execute_bash", output=gtsp_output)
     )
 
-    ctx = ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock(), tool_name="execute_bash")
+    ctx = ToolCallContext(agent_id=1, team_id=1, tool_name="execute_bash")
     res = await driver._execute_tsp_tool(
         '{"command": "this_command_does_not_exist_xyz"}', ctx
     )

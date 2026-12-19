@@ -154,8 +154,7 @@ class TestWsController(_ApiServiceCase):
 
             # 不预置响应：T4 起默认响应本身就是队列驱动的闭环（claim_job → send_chat_msg
             # → confirm_job），而本用例要的 `agent_status` 帧在消费协程启动转 ACTIVE 时就推了。
-            # （旧写法预置 `finish_action` —— 它已是过渡壳，在没有 RUNNING job 时恒失败，
-            # 重试耗尽会把 Agent 打成 FAILED 并殃及后面的用例。）
+            # （旧写法预置的是 `finish_action` —— 该兼容壳已随 #661 T6 删除。）
 
             async with session.ws_connect(ws_url) as ws:
                 async with session.post(
@@ -227,7 +226,7 @@ class TestWsController(_ApiServiceCase):
             # 预置只投本房间队列：给定 room 同时声明隔离（认不出房间名的请求一律 500）。
             # 只投第一条 `claim_job`（b1 靠它证「本房间消费了自己的预置」）——之后队列耗尽，
             # mock 回落到默认响应：队列驱动的 claim_job → send_chat_msg → confirm_job 自行把
-            # 回合走完（旧写法的 `finish_action` 预置在新上下文里恒失败）。
+            # 回合走完。
             self.set_mock_response({"tool_calls": [{"name": "claim_job", "arguments": {}}]}, room=room_name)
             assert room_name in self.get_mock_room_queues(), "房间队列未登记 ⇒ 隔离没生效"
 

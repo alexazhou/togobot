@@ -49,7 +49,8 @@ WARNING_KEYWORD = "已跳过校验"
 # #665：console `config` 四工具（`config_ls` 2 参 / `config_get` 1 参 /
 #   `config_validate` 0 参 / `config_test` 1 参）进默认组 ⇒ 55 / 55+6=61。
 # #658：`list_jobs` / `claim_job` / `confirm_job` 进默认组（0 / 1 / 2 个参数）⇒ 58 / 58+6=64。
-DEFAULT_TOOL_COUNT = 58
+# #661（T6）：`finish_action` 兼容壳删除 ⇒ 57 / 57+6=63。
+DEFAULT_TOOL_COUNT = 57
 CONTAINER_TOOL_COUNT = 6
 
 
@@ -1029,7 +1030,9 @@ async def test_null_injection_exhaustive_table() -> None:
     #   `config_test.target` 应拦 +3）。
     # #658：186 → 189（`claim_job.job_id` 进应放行侧；`confirm_job.job_id` 必填 +
     #   `confirm_job.confirm_no_need_talk: bool = False` 进应拦侧 ⇒ 应拦 +2、应放行 +1）。
-    assert p1_required + p1_optional == 189, (p1_required, p1_optional)
+    # #661（T6）：189 → 188（`finish_action.confirm_no_need_talk: bool = False` 随壳删除
+    #   ⇒ 应拦 −1）。
+    assert p1_required + p1_optional == 188, (p1_required, p1_optional)
     # #315 P0：create_* 的必填项进签名（10 项）+ update_* 的 `*_id` 定位参数（4 项）
     #          − 删掉的 overwrite（各自有默认值，不计入 required）⇒ 55 → 64。
     # #417：64 → 63（−2 `list_tasks.mine` / `include_upcoming` 删除，+1
@@ -1045,7 +1048,8 @@ async def test_null_injection_exhaustive_table() -> None:
     # #665：75 → 78（`config_ls.json: bool = False` + `config_get.path` / `config_test.target`
     #   两个真必填）。
     # #658：78 → 80（`confirm_job.job_id` 真必填 + `confirm_job.confirm_no_need_talk: bool = False`）。
-    assert p1_required == 80, p1_required
+    # #661（T6）：80 → 79（`finish_action.confirm_no_need_talk: bool = False` 随壳删除）。
+    assert p1_required == 79, p1_required
     # #417：99 → 92（−2 create_task.status/reviewer_id、−3 list_tasks.assignee/reviewer/scope、
     #   +2 list_tasks.view/owner_id、−4 update_task 四个 v2 参数、+1 update_task.action、
     #   −1 `create_task.stages` 转必填）
@@ -1094,7 +1098,9 @@ async def test_null_injection_exhaustive_table() -> None:
     #   p1_required +3 / p1_optional +1 见上面三条；新参数都是标量，P2 不变）。
     # #658 重定基线：64 + 80 + 109 + 21 + 0 = **274**（p0 +3 新工具 `list_jobs` / `claim_job` /
     #   `confirm_job`；p1_required +2 / p1_optional +1 见上面三条；新参数都是标量，P2 不变）。
-    assert total == 274, total
+    # #661（T6）重定基线：63 + 79 + 109 + 21 + 0 = **272**（`finish_action` 兼容壳删除：
+    #   p0 −1、p1_required −1）。
+    assert total == 272, total
     assert not mismatched, f"{len(mismatched)} 处不符预期：\n" + "\n".join(mismatched)
 
 

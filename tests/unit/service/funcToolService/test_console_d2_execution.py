@@ -101,7 +101,7 @@ async def _forward_via_registry(
     registry: toolRegistry.AgentToolRegistry, target: str, args: dict | None = None
 ) -> toolRegistry.ToolExecutionResult:
     _register_console_stub(registry, target, args)
-    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock())
+    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1)
     tool_call = llmApiUtil.OpenAIToolCall(
         id="tc_d2_hop", function={"name": "console", "arguments": "{}"}
     )
@@ -235,7 +235,7 @@ def test_default_mode_both_tools_stay_both(target, monkeypatch):
 async def test_hidden_mode_direct_call_to_console_only_tool_is_rejected(hidden_mode):
     """隐藏模式下模型直接调用 `update_dept`（hop 0）→ 可见性拒绝，提示走 console。"""
     registry = _build_registry()
-    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock())
+    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1)
     tool_call = llmApiUtil.OpenAIToolCall(
         id="tc_direct", function={"name": "update_dept", "arguments": "{}"}
     )

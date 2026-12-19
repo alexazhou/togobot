@@ -83,7 +83,6 @@ class TestRunToolCall(ServiceTestCase):
             context = ToolCallContext(
                 agent_id=1,
                 team_id=1,
-                chat_room=MagicMock(),
                 tool_name=name,
             )
         else:
@@ -109,7 +108,7 @@ class TestRunToolCall(ServiceTestCase):
         """上下文注入场景：send_chat_msg 能在上下文房间成功落消息。"""
         await self.create_room(TEAM, "ctx_room", ["alice"])
         room = roomService.get_room_by_key(f"ctx_room@{TEAM}")
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id, chat_room=room)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id)
         result = await self._run("send_chat_msg", '{"room_name": "ctx_room", "msg": "test"}', context=ctx)
         assert result["success"] and "消息已送达" in result["message"]
 
@@ -117,7 +116,7 @@ class TestRunToolCall(ServiceTestCase):
         """目标房间不存在时，应返回错误信息。"""
         await self.create_room(TEAM, "ctx_room_missing", ["alice"])
         room = roomService.get_room_by_key(f"ctx_room_missing@{TEAM}")
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id, chat_room=room)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id)
         result = await self._run("send_chat_msg", '{"room_name": "missing_room", "msg": "test"}', context=ctx)
         assert not result["success"]
         assert not any(message.content == "test" for message in room.messages)
@@ -129,7 +128,7 @@ class TestRunToolCall(ServiceTestCase):
         room = roomService.get_room_by_key(f"ctx_src@{TEAM}")
         target = roomService.get_room_by_key(f"ctx_dst@{TEAM}")
         before_count = len(target.messages)
-        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id, chat_room=room)
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id)
 
         result = await self._run("send_chat_msg", '{"room_name": "ctx_dst", "msg": "test"}', context=ctx)
 

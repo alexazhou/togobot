@@ -160,7 +160,7 @@ class TestRoomConvergence504(ServiceTestCase):
         elapsed = time.monotonic() - started
         assert data["status"] == "idle", (
             "投一条消息后 20s 内没有回到 idle ⇒ mock 的 tool_call.id 很可能又被写成跨轮相同，"
-            f"finish_action 被判已执行、回合永不结束（#498/#504）：{data}"
+            f"confirm_job 被判已执行、回合永不结束（#498/#504）：{data}"
         )
         assert data["current_turn_agent_id"] is None, data
         assert data["has_unfinished_job"] is False, data

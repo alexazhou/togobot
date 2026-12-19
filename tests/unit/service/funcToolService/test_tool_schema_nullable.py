@@ -61,7 +61,6 @@ from service.roomService import ToolCallContext
 #: nullable ⇒ null ≡ 未传，符合 #195「合法性由 schema 表达」的哲学，不是绕它。
 NON_OPTIONAL_BUT_DEFAULTED: list[tuple[str, str]] = [
     ("send_chat_msg", "insert_immediately"),
-    ("finish_action", "confirm_no_need_talk"),
     ("delete_dept", "recursive"),
     ("delete_dept", "dry_run"),
     ("delete_room", "dry_run"),
@@ -602,7 +601,8 @@ def test_field_lists_match_signatures() -> None:
     # #557：+1（`update_task.clear_folder: bool = False`）⇒ 24 → 25。
     # #665：+1（`config_ls.json: bool = False`）⇒ 25 → 26。
     # #658：+1（`confirm_job.confirm_no_need_talk`）⇒ 26 → 27。
-    assert len(NON_OPTIONAL_BUT_DEFAULTED) == 27
+    # #661（T6）：−1（`finish_action.confirm_no_need_talk` 随壳删除）⇒ 27 → 26。
+    assert len(NON_OPTIONAL_BUT_DEFAULTED) == 26
     # #314：88 - 3（`mcp_call` 的 args/extra/tool）+ 6（`openapi_call` / `graphql_call`
     # 各 3 个同名字段）= 91。
     # #315 P0（变化 a）：`save_*` 拆分后 Optional+默认参数 91 → 99。
@@ -1090,7 +1090,7 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # `confirm_job.description/required/params.job_id/params.confirm_no_need_talk`、
 # `list_jobs.description/required`，`list_jobs` 无参数）/ 删除 `[]` / 内容变更 `[]`；
 # 工具数 61 → 64、参数数 186 → 189，其余 `required` 逐项不变。
-BASELINE_TEXT_DIGEST = "10771265b14d43fccfba8e8088f0d43c8d8b1cb6914b130b9ee04f9d6c81a15f"
+BASELINE_TEXT_DIGEST = "ebd8c48b38d870455afef14ed47a631aef59508cbd035c21a95827895fb0936e"
 
 
 def _text_digest() -> tuple[str, int, int]:
@@ -1149,7 +1149,9 @@ def test_descriptions_and_required_do_not_drift() -> None:
     # #665：57 → 61 工具（`config_ls` 2 参 / `config_get` 1 参 / `config_validate` 0 参 /
     # `config_test` 1 参）/ 182 → 186 参数。
     # #658：61 → 64 工具（`list_jobs` 0 参 / `claim_job` 1 参 / `confirm_job` 2 参）/ 186 → 189 参数。
-    assert tools == 64, tools
+    # #661（T6）：64 → 63 工具 / 189 → 188 参数（`finish_action` 兼容壳删除，含它唯一的
+    #   `confirm_no_need_talk`）。
+    assert tools == 63, tools
     # #453：169 → 172（`room ls` 三个过滤参数；`match` 有枚举默认值，`required` 不在其中，
     # 所以本文件盯的 `BASELINE_TEXT_DIGEST` 不变 —— 变的是参数个数）。
     # #464：172 → 173（`get_room_info.tag`）。它带说明文案，故 digest 也变了（见下方常量）。
@@ -1157,7 +1159,8 @@ def test_descriptions_and_required_do_not_drift() -> None:
     # #652：176 → 182（`create_task_folder` 2 个参数 + `modify_task_folder` 4 个参数的说明）。
     # #665：182 → 186（config 四工具的 4 个参数说明），工具数 57 → 61，digest 变（见上方常量）。
     # #658：186 → 189（`claim_job.job_id` + `confirm_job.job_id` + `confirm_job.confirm_no_need_talk`）。
-    assert params == 189, params
+    # #661（T6）：189 → 188（`finish_action.confirm_no_need_talk` 随壳删除）。
+    assert params == 188, params
     assert digest == BASELINE_TEXT_DIGEST, (
         "description 或 required 与基线不一致（摘要变化）。\n"
         "若确为有意变更，请先确认「模型看到的接口说明确实该变」，再更新本文件的 "

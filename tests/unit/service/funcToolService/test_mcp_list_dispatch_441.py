@@ -54,7 +54,7 @@ async def mcp_db(tmp_path: Path):
 
 @pytest.fixture
 def leader_ctx():
-    return toolRegistry.ToolCallContext(agent_id=1, team_id=1, chat_room=None)
+    return toolRegistry.ToolCallContext(agent_id=1, team_id=1)
 
 
 @pytest.fixture

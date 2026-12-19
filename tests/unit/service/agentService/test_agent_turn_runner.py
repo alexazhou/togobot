@@ -680,7 +680,7 @@ async def test_run_tool_to_item_returns_turn_done_when_finish_tool_succeeds(turn
     output_item.id = 10
     output_item.tags = []
     tool_call = llmApiUtil.OpenAIToolCall(
-        id="tc-finish", function={"name": "finish_action", "arguments": "{}"}
+        id="tc-finish", function={"name": "confirm_job", "arguments": "{}"}
     )
 
     turn_runner.tool_registry.execute_tool_call = AsyncMock(
@@ -706,7 +706,7 @@ async def test_run_tool_to_item_returns_error_action_when_finish_tool_fails(turn
     output_item.id = 11
     output_item.tags = []
     tool_call = llmApiUtil.OpenAIToolCall(
-        id="tc-finish", function={"name": "finish_action", "arguments": "{}"}
+        id="tc-finish", function={"name": "confirm_job", "arguments": "{}"}
     )
 
     turn_runner.tool_registry.execute_tool_call = AsyncMock(
@@ -730,9 +730,9 @@ async def test_run_turn_loop_raises_after_repeated_finish_failures(turn_runner):
     room = MagicMock(spec=ChatRoom)
     turn_runner.driver = MagicMock()
     turn_runner.driver.turn_setup = SimpleNamespace(
-        max_retries=2, hint_prompt="hint", hint_prompt_error_action="请正确调用 finish_action"
+        max_retries=2, hint_prompt="hint", hint_prompt_error_action="请正确调用 confirm_job"
     )
-    # 模拟 LLM 一直调用 finish_action 但一直失败
+    # 模拟 LLM 一直调用 confirm_job 但一直失败
     turn_runner._advance_step = AsyncMock(side_effect=[
         TurnStepResult.TOOL_EXECUTE_FAILED_FINISH,  # finish 失败 1
         TurnStepResult.TOOL_EXECUTE_FAILED_FINISH,  # finish 失败 2
@@ -771,13 +771,13 @@ async def test_run_turn_loop_does_not_count_normal_tool_failures(turn_runner):
 @pytest.mark.asyncio
 async def test_run_turn_loop_finish_failure_reset_by_tool_success(turn_runner):
     """finish 失败后被 TOOL_EXECUTE_SUCCESS（如 LLM 调用了 send_chat_msg）清零计数器，不会误触发 RuntimeError。
-    模拟真实场景：LLM 在 finish_action 失败后做了一次正常发言，然后再次 finish_action 失败。
+    模拟真实场景：LLM 在 confirm_job 失败后做了一次正常发言，然后再次 confirm_job 失败。
     TOOL_EXECUTE_FAILED_FINISH 不注入 hint prompt（tool_result 已含具体错误）。
     """
     room = MagicMock(spec=ChatRoom)
     turn_runner.driver = MagicMock()
     turn_runner.driver.turn_setup = SimpleNamespace(
-        max_retries=2, hint_prompt="hint", hint_prompt_error_action="请正确调用 finish_action"
+        max_retries=2, hint_prompt="hint", hint_prompt_error_action="请正确调用 confirm_job"
     )
     # finish失败 → 发消息成功(清零) → finish失败 → finish失败 → finish失败(超限)
     turn_runner._advance_step = AsyncMock(side_effect=[
@@ -804,7 +804,7 @@ async def test_run_turn_loop_llm_output_tool_calls_does_not_reset_counter(turn_r
     room = MagicMock(spec=ChatRoom)
     turn_runner.driver = MagicMock()
     turn_runner.driver.turn_setup = SimpleNamespace(
-        max_retries=2, hint_prompt="hint", hint_prompt_error_action="请正确调用 finish_action"
+        max_retries=2, hint_prompt="hint", hint_prompt_error_action="请正确调用 confirm_job"
     )
     turn_runner._advance_step = AsyncMock(side_effect=[
         TurnStepResult.TOOL_EXECUTE_FAILED_FINISH,   # count=1
@@ -828,7 +828,7 @@ async def test_run_turn_loop_consecutive_finish_failures_with_max_retries_5(turn
     room = MagicMock(spec=ChatRoom)
     turn_runner.driver = MagicMock()
     turn_runner.driver.turn_setup = SimpleNamespace(
-        max_retries=5, hint_prompt="hint", hint_prompt_error_action="请重试 finish_action"
+        max_retries=5, hint_prompt="hint", hint_prompt_error_action="请重试 confirm_job"
     )
     # 连续 6 次 finish 失败（第 6 次超出 max_retries=5）
     turn_runner._advance_step = AsyncMock(side_effect=[
@@ -1951,9 +1951,12 @@ async def test_confirm_job_failure_returns_failed_finish(turn_runner, mock_job_m
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool_name", ["claim_job", "confirm_job", "finish_action"])
+@pytest.mark.parametrize("tool_name", ["claim_job", "confirm_job"])
 async def test_tool_changing_running_job_refreshes_task_room_id(turn_runner, mock_job_manager, tool_name):
-    """认领 / 确认 / finish 会改变「当前 RUNNING job」→ 刷新活动 metadata 的 task_room_id。"""
+    """认领 / 确认会改变「当前 RUNNING job」→ 刷新活动 metadata 的 task_room_id。
+
+    （`confirm_job` 兼容壳已随 #661 T6 删除，只剩这两个工具在改 RUNNING job。）
+    """
     output_item = MagicMock(spec=GtAgentHistory)
     output_item.id = 59
     output_item.tags = []

@@ -360,7 +360,7 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
     async def test_unregistered_tool_fails_gracefully_and_recovers(self):
         """LLM 幻觉出不存在的工具名时，应优雅失败并允许重试恢复。
 
-        场景：LLM 调用了不存在的工具 finish_chat_turn（应为 finish_action）。
+        场景：LLM 调用了不存在的工具 finish_chat_turn（应为 confirm_job）。
         预期：
         1. turn 不会陷入无限循环；
         2. 对应历史 TOOL 条目状态为 FAILED（不是 INIT，避免重启后重放循环）；
