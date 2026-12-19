@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, wa
 import { useI18n } from 'vue-i18n';
 import { useConsoleMessageScroll } from '../../composables/useConsoleMessageScroll';
 import { useRoomChatController } from '../../composables/useRoomChatController';
-import { displayName, findDepartmentPath, findDepartmentPathByDept } from '../../utils';
+import { displayName, findDepartmentPath, findDepartmentPathByDept, isDepartmentLeader, isTeamMainBot } from '../../utils';
 import { OPERATOR_MEMBER_ID, canOperatorComposeInRoom, resolveComposerNotice } from '../../utils/composerAccess';
 import ChatPanel from '../chat/ChatPanel.vue';
 import { resolveMessageTailKey } from '../chat/messageTail';
@@ -181,12 +181,18 @@ const controlAgentMeta = computed(() => {
   const target = aiMembers[0];
   const departmentPath = findDepartmentPath(props.deptTree, target.id)?.join(' / ') ?? null;
   const roleName = target.role_template_name ?? null;
-  if (!departmentPath && !roleName) {
+  const roleBadge = isTeamMainBot(props.deptTree, target.id)
+    ? { kind: 'main-bot' as const, label: t('agent.mainBot') }
+    : isDepartmentLeader(props.deptTree, target.id)
+      ? { kind: 'leader' as const, label: t('agent.deptMainBot') }
+      : null;
+  if (!departmentPath && !roleName && !roleBadge) {
     return null;
   }
   return {
     departmentPath,
     roleName,
+    roleBadge,
   };
 });
 

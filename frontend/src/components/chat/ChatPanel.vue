@@ -29,6 +29,7 @@ const props = defineProps<{
   controlAgentMeta?: {
     departmentPath?: string | null;
     roleName?: string | null;
+    roleBadge?: { kind: 'main-bot' | 'leader'; label: string } | null;
   } | null;
   messages: MessageInfo[];
   hasMoreHistory: boolean;
@@ -118,6 +119,13 @@ const workingAgent = computed<RoomMemberProfile | null>(() => {
 });
 
 const isDeptRoom = computed(() => props.currentRoom?.tags?.includes('DEPT') ?? false);
+const isControlRoom = computed(() => props.currentRoom?.tags?.includes('CONTROL') ?? false);
+const controlAgentId = computed(() => {
+  if (!isControlRoom.value || !props.currentRoom) {
+    return null;
+  }
+  return props.currentRoom.agents.find((id) => id > 0) ?? null;
+});
 
 const isPrivateRoom = computed(() => props.currentRoom?.room_type === 'private');
 
@@ -188,44 +196,67 @@ function handleResizeStart(event: PointerEvent): void {
       <div class="chat-head-title">
         <h2>{{ currentRoom ? roomDisplayName(currentRoom, agents) : t('chat.noRoom') }}</h2>
         <div
-          v-if="controlAgentMeta && (controlAgentMeta.roleName || controlAgentMeta.departmentPath)"
+          v-if="controlAgentMeta && (controlAgentMeta.roleName || controlAgentMeta.departmentPath || controlAgentMeta.roleBadge)"
           class="chat-head-agent-meta"
         >
           <span v-if="controlAgentMeta.roleName" class="chat-head-meta-tag chat-head-meta-role">
             {{ controlAgentMeta.roleName }}
           </span>
-          <span v-if="controlAgentMeta.departmentPath" class="chat-head-meta-tag">
-            {{ controlAgentMeta.departmentPath }}
+          <span v-if="controlAgentMeta.departmentPath || controlAgentMeta.roleBadge" class="chat-head-dept-row">
+            <span v-if="controlAgentMeta.departmentPath" class="chat-head-meta-tag">
+              {{ controlAgentMeta.departmentPath }}
+            </span>
+            <span
+              v-if="controlAgentMeta.roleBadge"
+              class="chat-head-role-badge"
+              :class="`chat-head-role-badge--${controlAgentMeta.roleBadge.kind}`"
+              data-test="control-room-role-badge"
+            >
+              {{ controlAgentMeta.roleBadge.label }}
+            </span>
           </span>
         </div>
       </div>
       <div class="chat-side-info">
-        <template v-if="currentRoom">
-          <span
-            class="chat-head-pill"
-            :class="isScheduling ? 'chat-head-pill-scheduling' : 'chat-head-pill-idle'"
-            :data-tooltip="isScheduling && currentSpeaker ? t('chat.waitingSpeaker', { name: currentSpeaker }) : ''"
+        <template v-if="isControlRoom">
+          <button
+            type="button"
+            class="chat-members-button"
+            data-test="control-room-properties"
+            :disabled="controlAgentId === null"
+            @click="controlAgentId !== null && emit('clickAgent', controlAgentId)"
           >
-            {{ isScheduling ? t('chat.active') : t('chat.idle') }}
-          </span>
+            {{ t('agent.properties') }}
+          </button>
         </template>
-        <button
-          type="button"
-          class="chat-members-button"
-          :disabled="!currentRoom"
-          @click="toggleMembers"
-        >
-          {{ t('chat.membersLabel', { count: currentMembers.length }) }}
-        </button>
-        <button
-          type="button"
-          class="chat-members-button chat-settings-button"
-          :disabled="!currentRoom || isDeptRoom"
-          @click="openRoomSettings"
-        >
-          <i class="fa-solid fa-gear" aria-hidden="true"></i>
-          <span>{{ t('roomSettings.openButton') }}</span>
-        </button>
+        <template v-else>
+          <template v-if="currentRoom">
+            <span
+              class="chat-head-pill"
+              :class="isScheduling ? 'chat-head-pill-scheduling' : 'chat-head-pill-idle'"
+              :data-tooltip="isScheduling && currentSpeaker ? t('chat.waitingSpeaker', { name: currentSpeaker }) : ''"
+            >
+              {{ isScheduling ? t('chat.active') : t('chat.idle') }}
+            </span>
+          </template>
+          <button
+            type="button"
+            class="chat-members-button"
+            :disabled="!currentRoom"
+            @click="toggleMembers"
+          >
+            {{ t('chat.membersLabel', { count: currentMembers.length }) }}
+          </button>
+          <button
+            type="button"
+            class="chat-members-button chat-settings-button"
+            :disabled="!currentRoom || isDeptRoom"
+            @click="openRoomSettings"
+          >
+            <i class="fa-solid fa-gear" aria-hidden="true"></i>
+            <span>{{ t('roomSettings.openButton') }}</span>
+          </button>
+        </template>
       </div>
     </div>
 
@@ -342,6 +373,39 @@ function handleResizeStart(event: PointerEvent): void {
   font-weight: 500;
 }
 
+.chat-head-dept-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.chat-head-role-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 0.64rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.chat-head-role-badge--main-bot {
+  color: #b45309;
+  background: color-mix(in srgb, #f59e0b 14%, var(--surface-panel) 86%);
+  border: 1px solid color-mix(in srgb, #f59e0b 36%, transparent);
+}
+
+.chat-head-role-badge--leader {
+  color: var(--state-info);
+  background: color-mix(in srgb, var(--state-info) 12%, var(--surface-panel) 88%);
+  border: 1px solid color-mix(in srgb, var(--state-info) 30%, transparent);
+}
+
 .chat-side-info {
   display: flex;
   gap: 6px;
@@ -419,9 +483,13 @@ function handleResizeStart(event: PointerEvent): void {
 }
 
 .chat-members-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 28px;
-  padding: 4px 10px 2px;
+  padding: 0 10px;
   border-radius: 8px;
+  line-height: 1;
   cursor: pointer;
   transition:
     border-color 140ms ease,
