@@ -51,6 +51,13 @@ describe('mobile 任务行 · 编号与标签（#508）', () => {
     expect(mountRow(task({ id: 1, status: 'TODO', priority: 'LOW' })).find('.mx-task-row__tag').text()).toBe('低优先级');
     expect(mountRow(task({ id: 2, status: 'TODO', priority: 'NORMAL' })).find('.mx-task-row__tag').text()).toBe('普通');
   });
+
+  it('#671 tag 上带 data-priority，值就是任务自己的 priority（配色按它分档）', () => {
+    for (const priority of ['HIGH', 'NORMAL', 'LOW'] as const) {
+      const tag = mountRow(task({ id: 1, status: 'TODO', priority })).find('.mx-task-row__tag');
+      expect(tag.attributes('data-priority'), priority).toBe(priority);
+    }
+  });
 });
 
 describe('mobile 任务行 · 执行人头像（#508）', () => {
