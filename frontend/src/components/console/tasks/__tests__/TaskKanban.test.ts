@@ -198,6 +198,29 @@ describe('TaskKanbanColumn（#558 T7 列）', () => {
     expect(wrapper.find('[data-testid="column-load-more"]').exists()).toBe(false);
   });
 
+  it('终态列滚动接近底部时自动加载更多', async () => {
+    const tasks = Array.from({ length: 55 }, (_, index) => createTask({ id: index + 1, status: 'DONE' }));
+    const wrapper = mountColumn(tasks, 'done');
+    expect(wrapper.findAll('[data-task-id]')).toHaveLength(30);
+
+    const body = wrapper.get('.task-kanban-column__body');
+    const el = body.element as HTMLElement;
+    let scrollTop = 100;
+    Object.defineProperty(el, 'scrollHeight', { value: 1000, configurable: true });
+    Object.defineProperty(el, 'clientHeight', { value: 600, configurable: true });
+    Object.defineProperty(el, 'scrollTop', { get: () => scrollTop, configurable: true });
+
+    // 未接近底部（100 + 600 < 1000 - 120）：不加载
+    await body.trigger('scroll');
+    expect(wrapper.findAll('[data-task-id]')).toHaveLength(30);
+
+    // 接近底部（320 + 600 >= 1000 - 120）：自动加载下一批
+    scrollTop = 320;
+    await body.trigger('scroll');
+    expect(wrapper.findAll('[data-task-id]')).toHaveLength(55);
+    expect(wrapper.find('[data-testid="column-load-more"]').exists()).toBe(false);
+  });
+
   it('非终态列不做分批，也没有加载更多按钮', () => {
     const tasks = Array.from({ length: 35 }, (_, index) => createTask({ id: index + 1, status: 'TODO' }));
     const wrapper = mountColumn(tasks, 'todo');

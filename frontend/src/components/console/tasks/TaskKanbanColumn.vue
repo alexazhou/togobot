@@ -39,6 +39,9 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
+const SCROLL_LOAD_THRESHOLD = 120;
+
+const bodyRef = ref<HTMLElement | null>(null);
 const visibleCount = ref(props.batchSize);
 
 /** 非终态列全量渲染；终态列只渲染已加载批次。 */
@@ -68,6 +71,19 @@ watch(
 function loadMore(): void {
   visibleCount.value += props.batchSize;
 }
+
+function handleBodyScroll(): void {
+  if (!hasMore.value) {
+    return;
+  }
+  const el = bodyRef.value;
+  if (!el) {
+    return;
+  }
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - SCROLL_LOAD_THRESHOLD) {
+    loadMore();
+  }
+}
 </script>
 
 <template>
@@ -77,7 +93,7 @@ function loadMore(): void {
       <span class="task-kanban-column__count" data-testid="column-count">{{ totalCount ?? tasks.length }}</span>
     </header>
 
-    <div class="task-kanban-column__body">
+    <div ref="bodyRef" class="task-kanban-column__body" @scroll.passive="handleBodyScroll">
       <p v-if="visibleTasks.length === 0" class="task-kanban-column__empty">
         {{ t(`taskBoard.emptyColumn.${column.key}`) }}
       </p>
