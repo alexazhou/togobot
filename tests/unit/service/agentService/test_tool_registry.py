@@ -394,6 +394,12 @@ EXPECTED_TOOL_CATEGORIES = {
     "execute_bash": ToolCategory.EXECUTE,
     "exit_to_host": ToolCategory.EXECUTE,
     "finish_action": ToolCategory.BASIC,
+    # Agent Job 收件箱（T3）：查看 / 认领 / 确认自己名下的 job，与 `send_chat_msg` /
+    # `update_task` 同属 Agent 干活的基础能力，归 BASIC（`Category:Basic` 下必须可见）。
+    # `finish_action` 是 T3 保留的过渡期兼容壳（删壳归 T6）。
+    "list_jobs": ToolCategory.BASIC,
+    "claim_job": ToolCategory.BASIC,
+    "confirm_job": ToolCategory.BASIC,
     "get_agent_info": ToolCategory.BASIC,
     "get_dept_info": ToolCategory.BASIC,
     "get_role_template": ToolCategory.ADMIN,

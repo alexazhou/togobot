@@ -12,7 +12,7 @@ from constants import (
     DriverType,
 )
 from controller.baseController import BaseHandler
-from dal.db import gtTeamManager, gtAgentManager, gtRoleTemplateManager, gtAgentTaskManager
+from dal.db import gtTeamManager, gtAgentManager, gtRoleTemplateManager, gtAgentTaskManager, gtScheduleJobManager
 from service.agentService.toolRegistry import validate_tool_allow_specs
 from model.coreModel import AgentRuntimeInfo
 from model.dbModel.gtAgent import GtAgent
@@ -315,6 +315,12 @@ class AgentResumeHandler(BaseHandler):
         agent = agentService.get_agent_or_none(agent_id)
         assertUtil.assertNotNull(agent, None, f"运行时 Agent ID '{agent_id}' 不存在", "agent_not_found")
         assertUtil.assertTrue(agent.status == AgentStatus.FAILED, None, f"Agent ID={agent.gt_agent.id} 当前状态不是 FAILED（当前: {agent.status.name}）", "agent_not_failed")
+
+        # 拉起前提统一（step2_technical.md §3.5）：队列为空不拉起消费协程。
+        # 没有未完成 job 时「续跑」无从谈起，直接告知调用方，不空转一轮。
+        if not await gtScheduleJobManager.has_unfinished_job(agent.gt_agent.id):
+            self.return_json({"status": "no_job", "agent_id": agent.gt_agent.id})
+            return
 
         agent.start_consumer_task()
 

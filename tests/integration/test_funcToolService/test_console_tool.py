@@ -25,9 +25,9 @@ import service.deptService as deptService
 import service.ormService as ormService
 import service.persistenceService as persistenceService
 import service.roomService as roomService
-from constants import AgentStatus, EmployStatus, RoleTemplateType
+from constants import AgentStatus, EmployStatus, RoleTemplateType, ScheduleJobStatus, ScheduleJobType
 from exception import ForwardToolCall
-from dal.db import gtAgentManager, gtDeptManager, gtRoleTemplateManager, gtRoomManager, gtTeamManager
+from dal.db import gtAgentManager, gtDeptManager, gtRoleTemplateManager, gtRoomManager, gtScheduleJobManager, gtTeamManager
 from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtDept import GtDept
 from model.dbModel.gtRoleTemplate import GtRoleTemplate
@@ -457,9 +457,17 @@ class TestConsoleTool(_ConsoleViaRegistry, ServiceTestCase):
         assert via["message"] == direct["message"]
 
     async def test_cc1_wake_up_agent_success_path(self, monkeypatch):
-        """wake_up_agent 成功分支 ↔ `agent wake`：两侧都返回 success 且消息一致。"""
+        """wake_up_agent 成功分支 ↔ `agent wake`：两侧都返回 success 且消息一致。
+
+        T3 起 `wake_up_agent` 拉起前有 `has_unfinished_job` 判定（队列空不拉起，
+        step2 §3.5）：这里先给 bob 造一条 FAILED 的未完成 job，否则两侧都会走「队列空」拒绝分支。
+        """
         bob = await gtAgentManager.get_agent(self.team_id, "bob")
         assert bob is not None
+        job = await gtScheduleJobManager.create_job(
+            bob.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": 0},
+        )
+        await gtScheduleJobManager.update_job_status(job.id, ScheduleJobStatus.FAILED)
         fake = _FakeRuntimeAgent(bob, AgentStatus.FAILED)
         monkeypatch.setattr(agentService, "get_team_agents", lambda team_id: [fake])
         direct = await wake_up_agent("bob", _context=self._ctx())

@@ -31,7 +31,13 @@ def resolve_room_max_rounds(max_rounds: int | None) -> int:
 
 @dataclass
 class ToolCallContext:
-    """工具调用时注入的上下文，包含当前 Agent、工具名和聊天室信息。"""
+    """工具调用时注入的上下文，包含当前 Agent、工具名和聊天室信息。
+
+    `chat_room` / `schedule_job` 是**过渡期字段**（T3 起）：新工具（`list_jobs` /
+    `claim_job` / `confirm_job`）一律按 `agent_id` 现查 DB 与 `roomService`，不读这两个
+    字段；它们只供 `finish_action` 的临时兼容壳（T6 删除）与过渡期的旧调用点使用，
+    随 `AgentTurnRunner._current_room` / `_current_job` 一并下线。
+    """
     agent_id: int
     team_id: int
     chat_room: ChatRoom | None = None

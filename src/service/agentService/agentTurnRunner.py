@@ -14,8 +14,8 @@ from typing import Awaitable, Callable, List
 from constants import (
     AgentActivityStatus, AgentActivityType,
     AgentHistoryStatus, AgentHistoryTag,
-    ScheduleJobType, DriverType, ModelInput, OpenaiApiRole, RoomState, RoomType, SpecialAgent,
-    TaskStatus, TurnStepResult,
+    ScheduleJobType, DriverType, ModelInput, OpenaiApiRole, RoomState, RoomType,
+    TurnStepResult,
 )
 from model.coreModel.agentModel import AgentContextUsage
 from model.coreModel.gtCoreChatModel import GtCoreAgentDialogContext
@@ -29,7 +29,7 @@ from model.dbModel.historyUsage import CompactStage, HistoryUsage
 from service import agentActivityService, llmService, roomService, taskService
 from service.agentActivityService import AgentActivityMeta
 from service.agentService.agentHistoryStore import AgentHistoryStore, HistoryTokenSnapshot
-from service.agentService import compact, contextUsage, promptBuilder, visionFallback
+from service.agentService import compact, contextUsage, jobInbox, promptBuilder, visionFallback
 from service.llmService.core import resolve_model
 from service.agentService.driver import AgentDriverConfig, AgentTurnSetup
 from service.agentService.driver.factory import build_agent_driver
@@ -37,15 +37,9 @@ from service.agentService.toolRegistry import AgentToolRegistry, RegisteredTool,
 from service.roomService import ChatRoom, ToolCallContext
 from util import configUtil, llmApiUtil, sessionUtil
 from util.assertUtil import assertNotNull
-from dal.db import gtAgentHistoryManager, gtAgentManager, gtAgentTaskEventManager, gtAgentTaskManager, gtAgentTaskStageManager
+from dal.db import gtAgentHistoryManager, gtAgentTaskManager
 
 logger = logging.getLogger(__name__)
-
-
-def _stage_node_type_value(node_type: object) -> str:
-    """把节点类型统一成 `"EXECUTION"` / `"REVIEW"` 字符串（枚举 / 裸值都吃）。"""
-    value = getattr(node_type, "value", node_type)
-    return str(value)
 
 # 流式 token 进度的写库节流：每 200ms 或每 10 个 chunk 更新一次活动记录。
 # 推理与上下文压缩共用同一套节流参数。
@@ -299,103 +293,24 @@ class AgentTurnRunner:
         await agentActivityService.fail_started_activities(self.gt_agent.id, error_message="cancelled by user")
 
     async def _resolve_event_actor_name(self, actor_id: int) -> str:
-        """事件 actor 的展示名：系统 / Operator / agent 的 display_name。"""
-        if actor_id == SpecialAgent.SYSTEM.value:
-            return "系统"
-        if actor_id == SpecialAgent.OPERATOR.value:
-            return "Operator"
-        agent = await gtAgentManager.get_agent_by_id(actor_id)
-        return agent.display_name if agent is not None else f"Agent#{actor_id}"
+        """事件 actor 的展示名：系统 / Operator / agent 的 display_name（实现见 `jobInbox`）。"""
+        return await jobInbox.resolve_event_actor_name(actor_id)
 
     async def _build_latest_task_event_line(self, agent_task_id: int) -> str | None:
-        """取该任务最后一条**非认领**事件，渲染为通知里「最近事件」的单行文本（无则返回 None）。
-
-        只读：仅查事件与 actor 展示名，不改状态、不触发唤醒/通知。
-        """
-        # exclude_claim：跳过「执行人认领」这条系统噪声。认领由 consumer 在 turn 开始前
-        # 写入（`taskService.claim_task`），必然是本任务最新一条，会把创建人刚写的
-        # 说明挤出通知——#64 / #83 / #86 都实际发生过这种遮盖。
-        events = await gtAgentTaskEventManager.list_events(agent_task_id, limit=1, exclude_claim=True)
-        if not events:
-            return None
-        event = events[0]
-        return promptBuilder.build_task_event_line(
-            actor_name=await self._resolve_event_actor_name(event.actor_id),
-            from_status=event.from_status,
-            to_status=event.to_status,
-            content=event.content,
-            created_at=event.created_at,
-        )
+        """取该任务最后一条**非认领**事件，渲染为通知里「最近事件」的单行文本（实现见 `jobInbox`）。"""
+        return await jobInbox.build_latest_task_event_line(agent_task_id)
 
     def _needs_task_attention(self, agent_task: GtAgentTask) -> bool:
-        """门禁：接力棒此刻是否停在本人手上、且任务未进入终态/未搁置。
+        """门禁：接力棒此刻是否停在本人手上、且任务未进入终态/未搁置（实现见 `jobInbox`）。
 
         唯一真值 = `current_owner_id == 本人` **且** 状态在 `TODO / IN_PROGRESS / WAIT_REVIEW / REVIEWING`。
-        - `assignee_id`（首棒负责人）与 `reviewer_id`（兼容快照列）**都不再参与判断**：
-          多段执行/多级审核链上它们只代表首棒与某个审核节点，用它们放行会让
-          「棒已交出去的人」被唤醒并重复处理，也可能漏掉中间棒次。
-        - 其余状态（`DONE` / `CANCELLED` / `ON_HOLD` / `PENDING`）→ 不需要，跳过本回合，
-          避免空转唤醒。
+        与 `confirm_job` 的确认前置校验共用同一份实现（`jobInbox.needs_task_attention`）。
         """
-        return (
-            agent_task.current_owner_id == self.gt_agent.id
-            and agent_task.status in (
-                TaskStatus.TODO, TaskStatus.IN_PROGRESS,
-                TaskStatus.WAIT_REVIEW, TaskStatus.REVIEWING,
-            )
-        )
+        return jobInbox.needs_task_attention(agent_task, self.gt_agent.id)
 
     async def _build_task_stage_context(self, agent_task: GtAgentTask) -> dict:
-        """读取节点链，组装通知里要用的棒次信息；**任何异常都降级为不渲染**，绝不阻断回合。
-
-        降级只会让通知少一行「当前节点 / 前序节点」，动作指引（advance / hold / cancel）
-        仍然完整——通知是唤醒的唯一凭据，为它读库失败而放弃整个回合是本末倒置。
-
-        Returns:
-            `current_stage` / `total_stages` / `stage_label` / `node_type` / `prev_stages`
-            （`prev_stages` 为 `[{"index", "owner_name", "node_label"}]`）。
-        """
-        cursor = max(0, int(agent_task.current_stage or 0))
-        context: dict = {
-            "current_stage": cursor,
-            # 0 = 未知：节点链没读到时不能替模型判断「这是不是最后一棒」，交给模板走中性文案。
-            "total_stages": 0,
-            "stage_label": "",
-            "node_type": None,
-            "prev_stages": [],
-        }
-        try:
-            stages = await gtAgentTaskStageManager.get_stages_by_task(agent_task.id)
-            if not stages:
-                return context
-            context["total_stages"] = len(stages)
-            if cursor >= len(stages):
-                # 脏数据（游标越界）：只报总数，不渲染具体节点，避免把别人的名字挂到本棒上。
-                return context
-            current = stages[cursor]
-            context["stage_label"] = current.name or ""
-            context["node_type"] = _stage_node_type_value(current.node_type)
-            prev = stages[:cursor]
-            if not prev:
-                return context
-            prev_owners = await gtAgentManager.get_agents_by_ids([stage.owner_id for stage in prev])
-            owner_names = {agent.id: agent.name for agent in prev_owners}
-            context["prev_stages"] = [
-                {
-                    "index": stage.stage_index,
-                    "owner_name": owner_names.get(stage.owner_id, f"agent#{stage.owner_id}"),
-                    "node_label": "审核" if _stage_node_type_value(stage.node_type) == "REVIEW" else "执行",
-                }
-                for stage in prev
-            ]
-            return context
-        except Exception:  # noqa: BLE001 —— 节点链只影响文案，任何异常都必须降级而非中断回合
-            logger.warning(
-                f"读取任务节点链失败，通知里将不渲染棒次信息: agent_task_id={agent_task.id}, "
-                f"agent_id={self.gt_agent.id}",
-                exc_info=True,
-            )
-            return context
+        """读取节点链，组装通知里要用的棒次信息；任何异常都降级为不渲染（实现见 `jobInbox`）。"""
+        return await jobInbox.build_task_stage_context(agent_task)
 
     async def run_task_turn(self, job: GtScheduleJob) -> None:
         """执行一个完整 chat turn：同步消息 → 推理 → 工具调用循环。
@@ -543,34 +458,13 @@ class AgentTurnRunner:
         return 1
 
     async def _wake_next_turn_if_unread(self, room: ChatRoom | None) -> None:
-        """Turn 结束后，若私聊控制房间仍有未读消息，唤醒下一轮（替代旧 flush_queued_messages）。
+        """Turn 结束后，若私聊控制房间仍有未读消息，唤醒下一轮（实现见 `jobInbox`）。
 
-        三个限定条件，每个都有对应的事故背景：
-
-        - `RoomType.PRIVATE`：群聊一轮结束后会推进到下一位 AI，state 仍是 SCHEDULING、
-          current_turn_agent_id 是下一位 AI。此时调 handle_finish_request(OPERATOR)
-          必然触发 `caller != current_id` 告警，纯噪声。
-        - `state == RoomState.IDLE`：只有私聊单 AI 说完切回 IDLE 时，由 OPERATOR
-          唤醒才正好进入下一轮调度；房间还在 SCHEDULING 说明后继有人接手，不该插队。
-        - `has_unread_messages`：只对「还有正经消息没读」唤醒。若只按
-          `insert_immediately` 唤醒，Agent 发完言后自己那条消息会把自己再叫醒一次（空转）。
-
-        唤醒触发者传「房间内除自己外的另一成员」而非恒传 OPERATOR：
-        双 AI 单聊 `[A, B]` 里 `handle_finish_request` 会把触发者记为 `_last_speaker_id` 并跳过，
-        传 OPERATOR 会跳过 OPERATOR（不在房间里），于是从 index=0 开始 → 误唤醒发送方 A。
-        传另一成员后，跳过它正好落到自己，`current_turn_agent_id` 为接收方 B。
+        三个限定条件（`RoomType.PRIVATE` / `state == IDLE` / 仍有他人未读）与
+        「传房间内另一成员而非 OPERATOR」的理由都写在 `jobInbox.wake_next_turn_if_unread`；
+        `confirm_job` 推进房间轮次后也调用同一份实现（T3 起两处共用）。
         """
-        if (
-            room is not None
-            and room.room_type == RoomType.PRIVATE
-            and room.state == RoomState.IDLE
-            and await room.has_unread_messages(self.gt_agent.id)
-        ):
-            other_id = next(
-                (aid for aid in room.get_agent_ids() if aid != self.gt_agent.id),
-                room.OPERATOR_MEMBER_ID,
-            )
-            await room.handle_finish_request(other_id)
+        await jobInbox.wake_next_turn_if_unread(room, self.gt_agent.id)
 
     async def _inject_immediate_messages(self, room: ChatRoom) -> None:
         """安全边界插话：把该房间当前所有未读消息 **按 seq 顺序一次性**交给 Agent。

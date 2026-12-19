@@ -19,7 +19,10 @@
    除这两条，其余工具的两侧可见性必须与基线逐项全等。
 3. **数量自检**：28 `BOTH` + 3 `CONSOLE_ONLY` + 18 `TOOL_ONLY` = 49；
    #434 起再 +5 个 `BOTH`（团队资源）⇒ 33 / 3 / 18 = 54；
-   #557 再 +1 个 `BOTH`（`list_task_folders`）⇒ 34 / 3 / 18 = 55。
+   #557 再 +1 个 `BOTH`（`list_task_folders`）⇒ 34 / 3 / 18 = 55；
+   #652 再 +2 个 `CONSOLE_ONLY`（任务目录建/改）⇒ 34 / 5 / 18 = 57；
+   T3 再 +3 个 `TOOL_ONLY`（`list_jobs` / `claim_job` / `confirm_job`）⇒ 34 / 5 / 21 = 60
+   （`finish_action` 是 T3 的过渡期兼容壳，仍在表里；删壳与清引用归 T6）。
 
 若本文件与实现不一致，**先怀疑实现**（这正是不许派生的理由）；确认实现无误后再回来
 改字面表，并在报告里写明改动原因。
@@ -53,6 +56,12 @@ EXPECTED_DECLARED: dict[str, ToolVisibility] = {
     # --- 消息与回合 -------------------------------------------------------
     "send_chat_msg": _TOOL_ONLY,
     "finish_action": _TOOL_ONLY,
+    # 小马哥 2026-12-20 03:17 拍板（选 A · 过渡兼容壳）：T3 保留 `finish_action` 的注册、
+    # 快照与可见性基线（由壳转调 `confirm_job`），删壳与清引用归 T6；T3 只新增下面三个
+    # Job 收件箱工具（均为 TOOL_ONLY）。
+    "list_jobs": _TOOL_ONLY,
+    "claim_job": _TOOL_ONLY,
+    "confirm_job": _TOOL_ONLY,
     "start_chat": _BOTH,
     "wake_up_agent": _BOTH,
     "reload_team": _BOTH,
@@ -179,13 +188,14 @@ def d2_on(monkeypatch: pytest.MonkeyPatch) -> None:
 # ---------------------------------------------------------------------------
 
 def test_inventory_is_exactly_57_tools():
-    """工具清单恰好是表里这 57 个：不多（漏报收敛面）不少（表过时）。"""
+    """工具清单恰好是表里这 60 个：不多（漏报收敛面）不少（表过时）。"""
     declared = {d.name for d in toolSpec.declared_tools()}
 
     # 49 → 54：#434 新增团队资源五工具（设计 step2 §4.1）。
     # 54 → 55：#557 新增 `list_task_folders`（目录列表给 Agent 用）。
     # 55 → 57：新增 `create_task_folder` / `modify_task_folder`（`CONSOLE_ONLY`）。
-    assert len(declared) == 57, f"声明工具数 = {len(declared)}，P0 49 + #434 5 + #557 1 + 2 = 57"
+    # 57 → 60：T3 新增 Job 收件箱三工具（`list_jobs` / `claim_job` / `confirm_job`，`TOOL_ONLY`）。
+    assert len(declared) == 60, f"声明工具数 = {len(declared)}，P0 49 + #434 5 + #557 1 + 2 + T3 3 = 60"
     assert declared == set(EXPECTED_DECLARED), (
         f"未登记的工具: {sorted(declared - set(EXPECTED_DECLARED))}；"
         f"表里已消失的工具: {sorted(set(EXPECTED_DECLARED) - declared)}"
@@ -193,7 +203,7 @@ def test_inventory_is_exactly_57_tools():
 
 
 def test_expected_table_distribution():
-    """34 BOTH + 5 CONSOLE_ONLY + 18 TOOL_ONLY = 57（字面表自洽）。"""
+    """34 BOTH + 5 CONSOLE_ONLY + 21 TOOL_ONLY = 60（字面表自洽）。"""
     counts = {v: 0 for v in ToolVisibility}
     for visibility in EXPECTED_DECLARED.values():
         counts[visibility] += 1
@@ -201,10 +211,11 @@ def test_expected_table_distribution():
     # #434：BOTH 28 → 33（团队资源五工具），其余两组不变 ⇒ 49 → 54。
     # #557：BOTH 33 → 34（`list_task_folders`），其余两组不变 ⇒ 54 → 55。
     # 新增 `create_task_folder` / `modify_task_folder`（`CONSOLE_ONLY`）：3 → 5 ⇒ 55 → 57。
+    # T3 新增 Job 收件箱三工具（`TOOL_ONLY`）：18 → 21 ⇒ 57 → 60。
     assert counts[_BOTH] == 34
     assert counts[_CONSOLE_ONLY] == 5
-    assert counts[_TOOL_ONLY] == 18
-    assert sum(counts.values()) == 57
+    assert counts[_TOOL_ONLY] == 21
+    assert sum(counts.values()) == 60
 
 
 def test_container_group_is_exactly_the_6_known_tools():
@@ -312,9 +323,9 @@ def test_former_187_exemption_is_abolished(d2_off: None):
 
 @pytest.mark.asyncio
 async def test_d2_off_smoke_model_panel_and_console_surface(d2_off: None):
-    """D2 关闭时的两个面：`get_tools()` 不含 55 个非 TOOL_ONLY 的工具，console 仍可达。
+    """D2 关闭时的两个面：`get_tools()` 不含 39 个非 TOOL_ONLY 的工具，console 仍可达。
 
-    模型暴露面 = 18 个 `TOOL_ONLY`（含容器组 6 项，只有 `include_container_tools=True`
+    模型暴露面 = 21 个 `TOOL_ONLY`（含容器组 6 项，只有 `include_container_tools=True`
     才出现在 `get_tools()` 里）；34 个 `BOTH` 全部隐去，但它们的 console 命令仍在
     `consoleRegistry` 的命令表里、且解析后 `console_visible=True`。
     """

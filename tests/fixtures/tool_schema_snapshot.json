@@ -1,4 +1,39 @@
 {
+  "claim_job": {
+    "description": "认领一条未完成的 job 开始处理（同一时刻只处理一条），并把该 job 的内容直接返回给你。",
+    "parameters": {
+      "job_id": {
+        "description": "要认领的 job id（见 list_jobs）；不传则认领最早一条尚未认领的 job（PENDING / NOTIFIED / FAILED）。",
+        "schema": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "required": []
+  },
+  "confirm_job": {
+    "description": "确认一条你已认领（处理中）的 job 已处理完毕，使它进入完成态。",
+    "parameters": {
+      "confirm_no_need_talk": {
+        "description": "本轮未在收到消息的房间发言、且确认无需发言时设 true；已在对应房间发言时不得设置（直接调用即可）。直接输出的文字不算房间发言（须用 send_chat_msg），用户看不到。",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "job_id": {
+        "description": "要确认的 job id，必须是你自己认领的、状态为处理中（RUNNING）的 job。",
+        "schema": {
+          "type": "integer"
+        }
+      }
+    },
+    "required": [
+      "job_id"
+    ]
+  },
   "console": {
     "description": "团队/组织/成员/房间/角色模板的管理控制台，用命令行完成管理操作。",
     "parameters": {
@@ -818,6 +853,11 @@
   },
   "list_containers": {
     "description": "查看你自己创建的容器列表、它们的实时状态，以及当前所处的执行环境。",
+    "parameters": {},
+    "required": []
+  },
+  "list_jobs": {
+    "description": "查看你名下全部未完成的 job（房间消息 / 协作任务），按到达先后（先到在前）排列。",
     "parameters": {},
     "required": []
   },
