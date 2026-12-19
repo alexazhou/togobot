@@ -54,6 +54,30 @@ def test_derived_dirs_follow_storage_root() -> None:
     assert _is_under(gtsp_log_dir, tempfile.gettempdir())
 
 
+def test_default_workspace_root_follows_storage_root_not_repo_shared_dir() -> None:
+    """测试环境的**默认** workspace 根必须跟着 `STORAGE_ROOT`，不能指回仓库共享目录（#654）。
+
+    为什么：`appPaths.WORKSPACE_ROOT` 跟着 `STORAGE_ROOT` 走，而 `STORAGE_ROOT` 已按测试类
+    隔离（#438）。但配置默认值曾把测试环境特判成 `repo/test_data/workspace` —— 全仓同一目录，
+    于是 xdist 多 worker 的后端共用一份 workspace：`agents/save.json` 让 bob 离职会
+    `rmtree(workspace/e2e/agent/bob)`，正好撞上另一个 worker 在起 agent 时，gtsp 的
+    `--workdir` chdir 失败直接退出 ⇒ 后端 `TSP 首次连接失败: agent_id=2` ⇒ 整类 setup ERROR。
+    """
+    from util.configUtil.configTypes import _default_workspace_root
+
+    root = _default_workspace_root()
+    repo_shared = os.path.abspath(os.path.join(appPaths._ROOT, "test_data", "workspace"))
+
+    assert root == appPaths.WORKSPACE_ROOT, (
+        f"测试环境默认 workspace 根没跟着 STORAGE_ROOT 走：{root} != {appPaths.WORKSPACE_ROOT}"
+    )
+    assert os.path.realpath(root) != os.path.realpath(repo_shared), (
+        "默认 workspace 根又指回仓库共享目录 test_data/workspace："
+        "xdist 多 worker 的后端会共用它，一个 worker 删成员私有目录会打到另一个 worker"
+    )
+    assert _is_under(root, tempfile.gettempdir()), f"workspace 根不在临时目录下: {root}"
+
+
 def test_each_test_class_gets_its_own_backend_storage_root(monkeypatch):
     """两个不同测试类的**后端子进程** `STORAGE_ROOT` 必须不同，且都不是 pytest 会话根（`#438` base 层判据）。
 
