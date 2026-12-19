@@ -379,7 +379,9 @@ def test_commands_with_option_section_still_print_placeholder() -> None:
     # #652：20 → 22 —— `task folder-create` / `task folder-modify` 两条命令各带选项段
     # （前者 `--name` / `--parent-id`，后者 `--name` / `--parent-id` / `--clear-parent`；
     # `folder_id` 是位置槽不算选项）。
-    assert len(with_section) == 22, f"样本数变了（{len(with_section)}，预期 22）：{sorted(with_section)}"
+    # 22 → 23：#665 的 `config ls` 带选项段（`--section` / `--json`；`config get` /
+    #   `config test` 只有位置槽、`config validate` 无参数，都不算）。
+    assert len(with_section) == 23, f"样本数变了（{len(with_section)}，预期 23）：{sorted(with_section)}"
 
 
 def test_positional_param_kebab_never_appears_in_option_section() -> None:

@@ -24,6 +24,15 @@ import service.roomService as roomService
 import service.skillService as skillService
 import service.thirdPartyService as thirdPartyService
 from service.funcToolService import mcpTool, webFetchTool
+# #665 T3：`config` 只读命令（config ls/get/validate/test）。导入函数名同时触发
+# `configTool` 的 `@tool` 注册，并让 `consoleSchema._tool_metadata` / 快照脚本按
+# `getattr(tools, name)` 解析到它们（否则 help 用途行会退化成占位、快照静默漏项）。
+from service.funcToolService.configTool import (  # noqa: F401
+    config_get,
+    config_ls,
+    config_test,
+    config_validate,
+)
 from .toolSpec import Arg, ConsoleCommand, Target, tool
 from service.agentService.toolRegistry import validate_tool_allow_specs
 from service.agentService.prompts import (

@@ -21,7 +21,7 @@ from .toolSpec import Arg, ConsoleCommand, ToolSpec, declared_tools, resolve_eff
 #: 资源词的**展示顺序**（help 摘要与 `by_resource` 只影响可读性，不影响路由）。
 #: 放在这里而不是由 `tools.py` 的声明顺序决定：声明顺序会随代码整理抖动，help 每抖一次
 #: 都像「命令变了」，而模型看到的摘要会跟着变。
-RESOURCE_ORDER: tuple[str, ...] = ("dept", "agent", "room", "role", "task", "resource", "container", "time", "reload")
+RESOURCE_ORDER: tuple[str, ...] = ("dept", "agent", "room", "role", "task", "resource", "container", "time", "config", "reload")
 
 #: 动作词的**展示顺序**（`ls / get / create / update / rm / 其余`）。
 ACTION_ORDER: tuple[str, ...] = ("ls", "get", "create", "update", "rm")
