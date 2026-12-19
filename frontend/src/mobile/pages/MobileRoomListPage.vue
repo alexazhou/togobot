@@ -6,6 +6,7 @@ import MobileBottomSheet from '../components/MobileBottomSheet.vue';
 import MobileNewRoomSheet from '../components/MobileNewRoomSheet.vue';
 import MobilePullRefresh from '../components/MobilePullRefresh.vue';
 import MobileRoomRow from '../components/MobileRoomRow.vue';
+import MobileInlineConfirm from '../components/settings/MobileInlineConfirm.vue';
 import MobileTopBar from '../components/MobileTopBar.vue';
 import { useKeyboardViewport } from '../composables/useKeyboardViewport';
 import { useLastOpenedRoom } from '../composables/useLastOpenedRoom';
@@ -15,17 +16,20 @@ import { filterCreateRoomCandidates } from '../../composables/useCreateRoomForm'
 import {
   filterAndSortRooms,
   filterOnboardAgents,
+  isHumanParticipatingRoom,
+  useRoomDeleteActions,
   useRoomHideActions,
+  useRoomPinActions,
   useShowAgentChatsPreference,
 } from '../../composables/useRoomListFilter';
 import { getAgentControlRoom } from '../../api/agents';
-import { placeholderAgentIdOf } from '../../realtime/roomOrdering';
+import { isPinnedRoom, placeholderAgentIdOf } from '../../realtime/roomOrdering';
 import { useTeamAgentsWithDepartmentPath, useTeamRooms } from '../../realtime/selectors';
 import { loadDeptTree, loadTeamRooms } from '../../realtime/runtimeActions';
 import { displayName } from '../../utils';
 import { roomDisplayName } from '../../utils/roomDisplay';
 import { teams } from '../../teamStore';
-import type { RoomState } from '../../types';
+import { ROOM_TAG, type RoomState } from '../../types';
 
 /**
  * 手机端会话列表（#492）。
@@ -96,14 +100,65 @@ const { lastOpenedRoomId, markRoomOpened, clearLastOpenedRoom } = useLastOpenedR
 const sheetOpen = ref(false);
 
 /**
- * #634：「不显示该聊天」。
+ * #634 / #642：房间行长按菜单（对齐 PC `RoomListSection` 的右键菜单）。
  *
- * - 行长按（`MobileRoomRow` 的 `longpress`）→ 底部弹层里给一项「不显示该聊天」；
+ * - 行长按（`MobileRoomRow` 的 `longpress`）→ 底部弹层给出与 PC 右键一致的动作：
+ *   **置顶 / 置顶调整（取消置顶 + 上移 / 下移）/ 不显示该聊天（重新显示）/ 删除房间**；
  * - 占位条目（没有控制房的在职成员）没有真实房间，**不弹菜单**；
  * - 点选已隐藏的房间（只在搜索态可见）→ 先解除隐藏再进房，与 PC `ConsoleRoomListPanel` 同一条路。
+ *
+ * 接口与状态回写全部复用 PC 同一套 composable（`useRoomPinActions` / `useRoomHideActions` /
+ * `useRoomDeleteActions`，都走 `applyPinnedChange` 的整段重编号），本页不另算排序。
  */
 const { handleSetHidden } = useRoomHideActions(teamId, rooms);
+const { handleTogglePin, handleMovePin } = useRoomPinActions(teamId, rooms);
+const { handleDeleteRoom } = useRoomDeleteActions(teamId, rooms);
 const menuRoom = ref<RoomState | null>(null);
+/** #642：点「删除房间」后弹层内切到内联二次确认（与手机端设置面板同一形态，不用模态）。 */
+const deleteConfirming = ref(false);
+
+/** 与 PC `RoomListSection` 同口径：置顶段内一共几间（决定下移的禁用边界）。 */
+const menuRoomPinnedCount = computed(() =>
+  visibleRooms.value.filter(isPinnedRoom).length,
+);
+const menuRoomPinned = computed(() => (menuRoom.value ? isPinnedRoom(menuRoom.value) : false));
+const menuRoomCanMoveUp = computed(() => {
+  const room = menuRoom.value;
+  return room !== null && isPinnedRoom(room) && (room.pin_order ?? 0) > 0;
+});
+const menuRoomCanMoveDown = computed(() => {
+  const room = menuRoom.value;
+  return room !== null
+    && isPinnedRoom(room)
+    && (room.pin_order ?? 0) < menuRoomPinnedCount.value - 1;
+});
+
+/** 部门房：`tags` 含 `DEPT`（与 PC `RoomListSection.isDeptRoom` 同口径）。 */
+function isDeptRoom(room: RoomState): boolean {
+  return Array.isArray(room.tags) && room.tags.includes(ROOM_TAG.DEPT);
+}
+
+/** 控制房：私聊房且成员含 Operator（与 PC `RoomListSection.isControlRoom` 同口径）。 */
+function isControlRoom(room: RoomState): boolean {
+  return room.room_type === 'private' && isHumanParticipatingRoom(room);
+}
+
+/** 不可删的禁用说明（部门房 / 控制房）；可删时为空串。 */
+function deleteDisabledReasonFor(room: RoomState): string {
+  if (isDeptRoom(room)) {
+    return t('room.deleteDisabledDept');
+  }
+  if (isControlRoom(room)) {
+    return t('room.deleteDisabledPrivate');
+  }
+  return '';
+}
+
+const menuRoomCanDelete = computed(() => {
+  const room = menuRoom.value;
+  return room !== null && placeholderAgentIdOf(room) === null && deleteDisabledReasonFor(room) === '';
+});
+const menuRoomDeleteReason = computed(() => (menuRoom.value ? deleteDisabledReasonFor(menuRoom.value) : ''));
 
 /**
  * 长按松手后，引擎可能为同一次触摸补发一套兼容鼠标事件；此刻弹层已挂上、全屏蒙版盖着落点，
@@ -134,6 +189,7 @@ function openRoomMenu(room: RoomState): void {
     return;
   }
   menuRoom.value = room;
+  deleteConfirming.value = false;
   armRoomMenuGhostGuard();
 }
 
@@ -142,6 +198,7 @@ function closeRoomMenu(): void {
     return;
   }
   menuRoom.value = null;
+  deleteConfirming.value = false;
 }
 
 async function toggleMenuRoomHidden(): Promise<void> {
@@ -150,7 +207,61 @@ async function toggleMenuRoomHidden(): Promise<void> {
     return;
   }
   menuRoom.value = null;
+  deleteConfirming.value = false;
   await handleSetHidden(target.room_id, target.hidden !== true);
+}
+
+/**
+ * #642：置顶 / 取消置顶（与 PC 右键「置顶」/「置顶调整 → 取消置顶」同一条路：
+ * `useRoomPinActions` → `applyPinnedChange` 整段重编号，成功/失败提示由 requestJson 统一弹）。
+ */
+async function toggleMenuRoomPin(): Promise<void> {
+  const target = menuRoom.value;
+  if (!target) {
+    return;
+  }
+  menuRoom.value = null;
+  deleteConfirming.value = false;
+  await handleTogglePin(target.room_id, !isPinnedRoom(target));
+}
+
+/**
+ * #642：置顶段内上移 / 下移一格（`pin_order ± 1`）。边界在按钮上已禁用，这里再守一道：
+ * 越界直接不调接口（不报错、不静默移动错位）。
+ */
+async function moveMenuRoomPin(delta: number): Promise<void> {
+  const target = menuRoom.value;
+  if (!target || !isPinnedRoom(target)) {
+    return;
+  }
+  const toIndex = (target.pin_order ?? 0) + delta;
+  if (toIndex < 0 || toIndex > menuRoomPinnedCount.value - 1) {
+    return;
+  }
+  menuRoom.value = null;
+  deleteConfirming.value = false;
+  await handleMovePin(target.room_id, toIndex);
+}
+
+/** #642：删除房间 —— 可删时先进内联二次确认（不可删时按钮已禁用并显示原因）。 */
+function startMenuRoomDelete(): void {
+  if (!menuRoom.value || !menuRoomCanDelete.value) {
+    return;
+  }
+  deleteConfirming.value = true;
+}
+
+async function confirmMenuRoomDelete(): Promise<void> {
+  const target = menuRoom.value;
+  menuRoom.value = null;
+  deleteConfirming.value = false;
+  if (target) {
+    await handleDeleteRoom(target.room_id);
+  }
+}
+
+function cancelMenuRoomDelete(): void {
+  deleteConfirming.value = false;
 }
 
 onBeforeUnmount(() => {
@@ -296,12 +407,70 @@ function rowActive(room: RoomState): boolean {
       :title="roomDisplayName(menuRoom, teamAgents)"
       @close="closeRoomMenu"
     >
-      <button
-        type="button"
-        class="mx-room-menu__action"
-        data-testid="mx-room-hide-action"
-        @click="toggleMenuRoomHidden"
-      >{{ menuRoom.hidden ? t('room.showChat') : t('room.hideChat') }}</button>
+      <!-- #642：删除二次确认（内联，不弹模态；「取消」回到菜单） -->
+      <MobileInlineConfirm
+        v-if="deleteConfirming"
+        tone="danger"
+        data-test="mx-room-menu-delete-confirm"
+        :message="t('room.deleteRoomConfirm', { name: roomDisplayName(menuRoom, teamAgents) })"
+        :confirm-label="t('room.deleteRoom')"
+        @confirm="confirmMenuRoomDelete"
+        @cancel="cancelMenuRoomDelete"
+      />
+      <div v-else class="mx-room-menu">
+        <!-- 置顶 / 置顶调整（取消置顶 + 上移 / 下移）：与 PC 右键同一套 i18n 文案与边界语义 -->
+        <button
+          v-if="!menuRoomPinned"
+          type="button"
+          class="mx-room-menu__action"
+          data-testid="mx-room-pin-action"
+          @click="toggleMenuRoomPin"
+        >{{ t('room.pinRoom') }}</button>
+        <template v-else>
+          <p class="mx-room-menu__label">{{ t('room.pinAdjust') }}</p>
+          <button
+            type="button"
+            class="mx-room-menu__action"
+            data-testid="mx-room-unpin-action"
+            @click="toggleMenuRoomPin"
+          >{{ t('room.unpinRoom') }}</button>
+          <div class="mx-room-menu__pair">
+            <button
+              type="button"
+              class="mx-room-menu__action"
+              data-testid="mx-room-move-up"
+              :disabled="!menuRoomCanMoveUp"
+              @click="moveMenuRoomPin(-1)"
+            >{{ t('room.movePinUp') }}</button>
+            <button
+              type="button"
+              class="mx-room-menu__action"
+              data-testid="mx-room-move-down"
+              :disabled="!menuRoomCanMoveDown"
+              @click="moveMenuRoomPin(1)"
+            >{{ t('room.movePinDown') }}</button>
+          </div>
+        </template>
+        <button
+          type="button"
+          class="mx-room-menu__action"
+          data-testid="mx-room-hide-action"
+          @click="toggleMenuRoomHidden"
+        >{{ menuRoom.hidden ? t('room.showChat') : t('room.hideChat') }}</button>
+        <button
+          type="button"
+          class="mx-room-menu__action mx-room-menu__action--danger"
+          data-testid="mx-room-delete-action"
+          :disabled="!menuRoomCanDelete"
+          :aria-description="menuRoomDeleteReason || undefined"
+          @click="startMenuRoomDelete"
+        >{{ t('room.deleteRoom') }}</button>
+        <p
+          v-if="!menuRoomCanDelete"
+          class="mx-room-menu__hint"
+          data-testid="mx-room-delete-disabled-reason"
+        >{{ menuRoomDeleteReason }}</p>
+      </div>
     </MobileBottomSheet>
 
     <MobileNewRoomSheet
@@ -355,6 +524,34 @@ function rowActive(room: RoomState): boolean {
   display: none;
 }
 
+/* #642：长按弹层的动作列表（置顶 / 置顶调整 / 隐藏 / 删除 一列平铺）。 */
+.mx-room-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 分组标题（「置顶调整」）：小字说明，不是可点项。 */
+.mx-room-menu__label {
+  margin: 4px 0 -2px;
+  padding: 0 2px;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+/* 置顶调整：上移 / 下移并排两个等宽按钮（一行放下，触屏好按）。 */
+.mx-room-menu__pair {
+  display: flex;
+  gap: 8px;
+}
+
+.mx-room-menu__pair > .mx-room-menu__action {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
 /* #634：行长按弹层里的动作按钮 —— 通栏一行、按 HIG 的最小命中高度 44px 起（这里是 48px），
    文案居中、无底色，与底部弹层其余条目（新建房间弹层的成员行）同一套观感。 */
 .mx-room-menu__action {
@@ -374,8 +571,37 @@ function rowActive(room: RoomState): boolean {
   -webkit-tap-highlight-color: transparent;
 }
 
-.mx-room-menu__action:active {
+.mx-room-menu__action:active:not(:disabled) {
   background: var(--surface-chip);
+}
+
+/* #642：边界禁用（上移 / 下移到头）与不可删（部门房 / 控制房）——禁用而不是点了报错。 */
+.mx-room-menu__action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mx-room-menu__action--danger {
+  color: var(--state-danger);
+}
+
+/* 不可删的原因（部门房不能删 / 单聊房间不能删）：直接写出来，触屏没有 hover 提示。 */
+.mx-room-menu__hint {
+  margin: -2px 0 0;
+  padding: 0 2px;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+/* #642：删除二次确认（`MobileInlineConfirm` 根节点）——与手机端设置面板同一套内联确认观感。 */
+.mx-confirm {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-panel-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 /* 选中行是卡片（内缩 + 圆角），它自己就是分隔符，不画细线。 */
