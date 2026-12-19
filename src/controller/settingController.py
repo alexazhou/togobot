@@ -1,15 +1,13 @@
 import json
 import logging
 import os
-import time
 
 from pydantic import BaseModel, ValidationError
 
-from constants import LlmProtocol
 from controller.baseController import BaseHandler
-from service import schedulerService
+from service import configService, schedulerService
 from util import jsonUtil
-from util import assertUtil, configUtil, llmApiUtil
+from util import configUtil
 from util.configUtil.configTypes import (
     LlmProviderConfig,
     LlmModelConfig,
@@ -17,12 +15,9 @@ from util.configUtil.configTypes import (
     LlmAvailabilityConfig,
     DefaultModelSlots,
 )
-from service.llmService.core import get_provider_url
 import appPaths
 
 logger = logging.getLogger(__name__)
-
-SLOT_LABELS = {"primary": "主模型", "lite": "轻量模型", "advanced": "高级模型", "vision": "视觉模型"}
 
 
 def validate_model_slot_refs(
@@ -31,21 +26,10 @@ def validate_model_slot_refs(
 ) -> dict | None:
     """校验 default_models 各槽位引用的模型是否存在于 providers 中。
 
-    返回 None 表示校验通过，否则返回 return_with_error 的参数字典。
+    实现已下沉至 `configService.validate_model_slot_refs`（#664 T2）；保留同名薄委托，
+    兼容既有导入路径。
     """
-    valid_refs: set[str] = set()
-    for p in providers:
-        for m in p.models:
-            valid_refs.add(f"{m.name}@{p.name}")
-
-    for slot_key, slot_label in SLOT_LABELS.items():
-        ref = getattr(default_models, slot_key, "")
-        if ref and ref not in valid_refs:
-            return {
-                "error_code": "invalid_model_ref",
-                "error_desc": f"{slot_label}引用的模型「{ref}」不存在，请检查服务商和模型配置",
-            }
-    return None
+    return configService.validate_model_slot_refs(providers, default_models)
 
 
 class LlmConfigHandler(BaseHandler):
@@ -98,8 +82,8 @@ class LlmConfigHandler(BaseHandler):
             )
             return
 
-        # 校验 default_models 槽位引用的模型是否存在
-        error = validate_model_slot_refs(providers, default_models)
+        # 校验 default_models 槽位引用的模型是否存在（逻辑在 configService）
+        error = configService.validate_model_slot_refs(providers, default_models)
         if error:
             self.return_with_error(**error)
             return
@@ -152,7 +136,7 @@ class LlmTestHandler(BaseHandler):
         protocol = req.protocol or model_config.protocol.value
             
         try:
-            result = await _test_llm_service(provider_config, model_config, protocol)
+            result = await configService.test_llm_service(provider_config, model_config, protocol)
             self.return_json({
                 "status": "ok",
                 "message": "连接成功",
@@ -170,58 +154,14 @@ class LlmTestHandler(BaseHandler):
             })
 
 
-async def _test_llm_service(provider: LlmProviderConfig, model: LlmModelConfig, protocol: str) -> dict:
-    url = get_provider_url(provider, LlmProtocol(protocol))
-    request = llmApiUtil.build_agent_probe_request(
-        model=model.name,
-        extra_params=model.extra_params,
-    )
-
-    start_time = time.monotonic()
-    response = await llmApiUtil.send_request_stream(
-        request,
-        url,
-        provider.api_key,
-        custom_llm_provider=protocol,
-        extra_headers=model.extra_headers,
-    )
-    duration_ms = int((time.monotonic() - start_time) * 1000)
-
-    message = response.choices[0].message if response.choices else None
-    response_text = ""
-    if message:
-        response_text = message.text_content() or ""
-        # 有些模型把内容放在 reasoning_content 里
-        if not response_text and message.reasoning_content:
-            response_text = message.reasoning_content
-        # 如果 content 为空但有 tool_calls，显示 tool_calls 信息
-        if not response_text and message.tool_calls:
-            tool_names = [tc.function_name for tc in message.tool_calls]
-            response_text = f"[tool_calls] {', '.join(tool_names)}"
-
-    return {
-        "model": model.name,
-        "response_text": response_text,
-        "duration_ms": duration_ms,
-        "usage": response.usage.model_dump() if response.usage else None,
-        "test_mode": "agent_probe_stream_with_tools",
-    }
-
-
-_SUPPORTED_LANGUAGES = {"zh-CN", "en"}
-
-
 class LanguageHandler(BaseHandler):
     """POST /config/language.json — 设置界面语言偏好。"""
 
     async def post(self) -> None:
         body = json.loads(self.request.body)
         lang = body.get("language", "")
-        assertUtil.assertTrue(
-            lang in _SUPPORTED_LANGUAGES,
-            error_message=f"不支持的语言：{lang!r}，可选值：{sorted(_SUPPORTED_LANGUAGES)}",
-            error_code="unsupported_language",
-        )
+        # 语言枚举校验在 configService（#664 T2）
+        configService.validate_language(lang)
         configUtil.set_language(lang)
         self.return_json({"status": "ok", "language": lang})
 
