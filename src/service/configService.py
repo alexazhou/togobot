@@ -19,20 +19,38 @@
 5. Phase 2 扩展预留：`READONLY_CONFIG_PATHS`（只读护栏清单）、`FIELD_METADATA` /
    `effective_timing_for`（字段生效时机元数据）、所有入口统一接受 `setting` 入参（草稿层抽象）。
 
-**严格只读**：本模块不写盘、不触发配置重载、不改内存里的 `setting`，只读它的属性。
+**T2 增补（#664）**：
+6. 校验逻辑收拢（step2 §5.1）：细粒度校验函数 `validate_model_slot_refs` / `validate_language` /
+   `validate_third_party_services` / `validate_network_bind` / `validate_auth_config`（由三个
+   controller 委托调用，`error_code` / `error_desc` 原样保留），以及一次收全问题的
+   `validate_setting(setting)`（`ConfigValidationIssue(path, code, message)`）；
+7. LLM 连通性测试（step2 §5.2）：`test_llm_service`（自 `settingController._test_llm_service`
+   下沉）与目标解析 `test_llm_target(setting, target)`（`模型@供应商` / `llm_providers.<名>`）。
+
+**不写盘**：本模块不写盘、不触发配置重载、不改内存里的 `setting`，只读它的属性；
+唯一的对外副作用是 `test_llm_service` 主动发起一次 LLM 探针请求。
 """
 
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Iterator, List, Sequence, get_args, get_origin
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
-from util import configUtil
-from util.configUtil.configTypes import SettingConfig
+from constants import LlmProtocol
+from service.llmService.core import get_provider_url
+from util import assertUtil, configUtil, llmApiUtil
+from util.configUtil.configTypes import (
+    DefaultModelSlots,
+    LlmModelConfig,
+    LlmProviderConfig,
+    SettingConfig,
+    ThirdPartyServicesConfig,
+)
 
 # ---------------------------------------------------------------------------
 # 常量
@@ -862,3 +880,471 @@ def is_readonly_config_path(path: str) -> bool:
         if keys[: len(pattern_keys)] == pattern_keys:
             return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# 校验（#664 T2：step2 §5.1）
+# ---------------------------------------------------------------------------
+
+#: `default_models` 各槽位的中文标签。**顺序即报错优先级**（primary → lite → advanced → vision），
+#: 与设置页 `settingController` 历史行为一致。
+SLOT_LABELS: dict[str, str] = {
+    "primary": "主模型",
+    "lite": "轻量模型",
+    "advanced": "高级模型",
+    "vision": "视觉模型",
+}
+
+#: 界面语言合法值（自 `settingController._SUPPORTED_LANGUAGES` 下沉）。
+SUPPORTED_LANGUAGES: frozenset[str] = frozenset({"zh-CN", "en"})
+
+#: 三方搜索服务校验清单：`(配置字段名, 展示名)`，顺序与设置页「先 DeepSeek 后 Xiaomi MiMo」一致。
+_THIRD_PARTY_KEY_CHECKS: tuple[tuple[str, str], ...] = (
+    ("deepseek", "DeepSeek"),
+    ("xiaomi_mimo", "Xiaomi MiMo"),
+)
+
+
+@dataclass(frozen=True)
+class ConfigValidationIssue:
+    """`validate_setting` 单条校验问题。
+
+    - `path`：出问题的配置路径（点号写法，含特殊字符的段用 `"..."` 下标）；
+    - `code`：问题分类码（同一校验项恒定，供程序化判断）；
+    - `message`：面向人的可读描述（controller 的同名错误文案原样保留）。
+    """
+
+    path: str
+    code: str
+    message: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {"path": self.path, "code": self.code, "message": self.message}
+
+
+def _strip_text(value: Any) -> str:
+    """只对字符串取 strip()（非字符串按空串处理，避免校验阶段因脏值抛 TypeError）。"""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _model_slot_issues(
+    providers: Sequence[LlmProviderConfig],
+    default_models: DefaultModelSlots,
+) -> list[ConfigValidationIssue]:
+    """逐个槽位检查 `default_models` 引用是否匹配 `模型名@供应商名`（全部槽位，不只报第一个）。"""
+    valid_refs: set[str] = set()
+    for provider in providers:
+        for model in provider.models:
+            valid_refs.add(f"{model.name}@{provider.name}")
+
+    issues: list[ConfigValidationIssue] = []
+    for slot_key, slot_label in SLOT_LABELS.items():
+        ref = getattr(default_models, slot_key, "")
+        if ref and ref not in valid_refs:
+            issues.append(ConfigValidationIssue(
+                path=f"default_models.{slot_key}",
+                code="invalid_model_ref",
+                message=f"{slot_label}引用的模型「{ref}」不存在，请检查服务商和模型配置",
+            ))
+    return issues
+
+
+def validate_model_slot_refs(
+    providers: Sequence[LlmProviderConfig],
+    default_models: DefaultModelSlots,
+) -> dict | None:
+    """校验 `default_models` 各槽位引用的模型是否存在于 `providers` 中。
+
+    返回 None 表示校验通过，否则返回 `return_with_error` 的参数字典（`error_code` +
+    `error_desc`）。自 `settingController.validate_model_slot_refs` 下沉，文案与槽位顺序原样保留。
+    """
+    issues = _model_slot_issues(providers, default_models)
+    if not issues:
+        return None
+    return {"error_code": "invalid_model_ref", "error_desc": issues[0].message}
+
+
+def validate_language(language: str) -> None:
+    """界面语言必须属于 `SUPPORTED_LANGUAGES`，否则抛 `MakeSureException(error_code="unsupported_language")`。
+
+    下沉自 `settingController.LanguageHandler`（文案与错误码原样保留）。
+    """
+    assertUtil.assertTrue(
+        language in SUPPORTED_LANGUAGES,
+        error_message=f"不支持的语言：{language!r}，可选值：{sorted(SUPPORTED_LANGUAGES)}",
+        error_code="unsupported_language",
+    )
+
+
+def _third_party_key_issues(services: ThirdPartyServicesConfig) -> list[ConfigValidationIssue]:
+    issues: list[ConfigValidationIssue] = []
+    for field_name, service_name in _THIRD_PARTY_KEY_CHECKS:
+        node = getattr(services, field_name)
+        if node.enabled and not _strip_text(node.api_key):
+            issues.append(ConfigValidationIssue(
+                path=f"third_party_services.{field_name}.api_key",
+                code="missing_api_key",
+                message=f"启用 {service_name} 搜索服务时必须配置 API Key",
+            ))
+    return issues
+
+
+def validate_third_party_services(services: ThirdPartyServicesConfig) -> dict | None:
+    """启用中的三方搜索服务必须配置非空 `api_key`（顺序 DeepSeek → Xiaomi MiMo）。
+
+    返回 None 表示通过，否则返回 `return_with_error` 参数字典（统一 `error_code="validation_error"`）。
+    """
+    issues = _third_party_key_issues(services)
+    if not issues:
+        return None
+    return {"error_code": "validation_error", "error_desc": issues[0].message}
+
+
+def _network_bind_issues(bind_host: Any, bind_port: Any) -> list[ConfigValidationIssue]:
+    issues: list[ConfigValidationIssue] = []
+    if bind_host is not None:
+        if not isinstance(bind_host, str) or not bind_host.strip():
+            issues.append(ConfigValidationIssue(
+                path="bind_host",
+                code="invalid_bind_host",
+                message="监听地址不能为空",
+            ))
+    if bind_port is not None:
+        if isinstance(bind_port, bool) or not isinstance(bind_port, int) or not (1 <= bind_port <= 65535):
+            issues.append(ConfigValidationIssue(
+                path="bind_port",
+                code="invalid_bind_port",
+                message="监听端口必须是 1-65535 的整数",
+            ))
+    return issues
+
+
+def validate_network_bind(bind_host: Any = None, bind_port: Any = None) -> dict | None:
+    """校验 HTTP 监听地址 / 端口（None 表示本次不改该项，跳过）。
+
+    返回 None 表示通过，否则返回 `return_with_error` 参数字典（统一 `error_code="validation_error"`，
+    先地址后端口，与设置页历史行为一致）。自 `systemController.UpdateConfigHandler` 下沉。
+    """
+    issues = _network_bind_issues(bind_host, bind_port)
+    if not issues:
+        return None
+    return {"error_code": "validation_error", "error_desc": issues[0].message}
+
+
+def _auth_issues(enabled: bool, token: Any) -> list[ConfigValidationIssue]:
+    if enabled and not _strip_text(token):
+        return [ConfigValidationIssue(
+            path="auth.token",
+            code="auth_token_required",
+            message="启用访问认证时必须设置非空的口令（token）",
+        )]
+    return []
+
+
+def validate_auth_config(enabled: bool, token: str | None = None) -> dict | None:
+    """启用访问认证时 `token` 必须非空。
+
+    返回 None 表示通过，否则返回 `return_with_error` 参数字典（`error_code="auth_token_required"`）。
+    自 `systemController.AuthSettingHandler` 下沉。
+    """
+    issues = _auth_issues(enabled, token)
+    if not issues:
+        return None
+    return {"error_code": "auth_token_required", "error_desc": issues[0].message}
+
+
+def _duplicate_name_issues(providers: Sequence[LlmProviderConfig]) -> list[ConfigValidationIssue]:
+    """重名检查：`llm_providers` 的 name 不重复；同一供应商下 models 的 name 不重复（同名只报一次）。
+
+    两趟走：先供应商重名、再各供应商内的模型重名（顺序固定，便于对账）。
+    """
+    issues: list[ConfigValidationIssue] = []
+    reported_providers: set[str] = set()
+    seen_providers: set[str] = set()
+    for provider in providers:
+        if provider.name in seen_providers and provider.name not in reported_providers:
+            reported_providers.add(provider.name)
+            issues.append(ConfigValidationIssue(
+                path="llm_providers",
+                code="duplicate_provider_name",
+                message=f"供应商名称重复：{provider.name}",
+            ))
+        seen_providers.add(provider.name)
+
+    for provider in providers:
+        reported_models: set[str] = set()
+        seen_models: set[str] = set()
+        for model in provider.models:
+            if model.name in seen_models and model.name not in reported_models:
+                reported_models.add(model.name)
+                issues.append(ConfigValidationIssue(
+                    path=format_config_path([
+                        PathSegment("llm_providers"),
+                        PathSegment(provider.name),
+                        PathSegment("models"),
+                    ]),
+                    code="duplicate_model_name",
+                    message=f"供应商「{provider.name}」下模型名称重复：{model.name}",
+                ))
+            seen_models.add(model.name)
+    return issues
+
+
+def _schema_issues(setting: SettingConfig) -> list[ConfigValidationIssue]:
+    """用 `SettingConfig.model_validate` 重跑基础 schema（字段类型 / 数值范围 / 保留字 / workspace_root）。"""
+    try:
+        SettingConfig.model_validate(setting.model_dump(mode="json"))
+    except ValidationError as exc:
+        issues: list[ConfigValidationIssue] = []
+        for error in exc.errors():
+            loc = ".".join(str(part) for part in error.get("loc", ()))
+            issues.append(ConfigValidationIssue(
+                path=loc or "setting",
+                code="schema_error",
+                message=error.get("msg", "配置项不合法"),
+            ))
+        return issues
+    return []
+
+
+def _max_resource_size_issues(setting: SettingConfig) -> list[ConfigValidationIssue]:
+    value = setting.max_resource_size_mb
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        # 类型不对的情况已由 schema 校验报出，这里不重复报
+        return []
+    if value <= 0:
+        return [ConfigValidationIssue(
+            path="max_resource_size_mb",
+            code="invalid_max_resource_size_mb",
+            message=f"max_resource_size_mb 必须大于 0，当前为 {value}",
+        )]
+    return []
+
+
+def validate_setting(setting: SettingConfig | None = None) -> list[ConfigValidationIssue]:
+    """全量校验配置（step2 §5.1）：一次收集**全部**问题，不遇错即停。
+
+    校验项与顺序：
+      1. 基础 schema（`SettingConfig.model_validate`：字段类型、数值范围、`extra_params` 保留字、
+         `workspace_root` 非 null）；
+      2. 供应商与模型重名（`llm_providers` 下 name 不重复；同一供应商下 models 的 name 不重复）；
+      3. 默认模型槽位引用（primary / lite / advanced / vision 必须匹配 `模型名@供应商名`）；
+      4. 语言枚举（`SUPPORTED_LANGUAGES`）；
+      5. 三方搜索服务密钥（启用中的服务必须配置 `api_key`）；
+      6. 监听地址与端口（`bind_host` 非空、`bind_port` 为 1..65535 的整数）；
+      7. 访问认证口令（`auth.enabled` 时 `auth.token` 非空）；
+      8. `max_resource_size_mb > 0`。
+
+    返回空列表表示配置合法；`setting` 缺省取当前已加载的已保存配置。**只读**：不改 `setting`。
+    """
+    resolved = _resolve_setting(setting)
+    issues: list[ConfigValidationIssue] = []
+    issues.extend(_schema_issues(resolved))
+    issues.extend(_duplicate_name_issues(resolved.llm_providers))
+    issues.extend(_model_slot_issues(resolved.llm_providers, resolved.default_models))
+    if not isinstance(resolved.language, str) or resolved.language not in SUPPORTED_LANGUAGES:
+        issues.append(ConfigValidationIssue(
+            path="language",
+            code="unsupported_language",
+            message=f"不支持的语言：{resolved.language!r}，可选值：{sorted(SUPPORTED_LANGUAGES)}",
+        ))
+    issues.extend(_third_party_key_issues(resolved.third_party_services))
+    issues.extend(_network_bind_issues(resolved.bind_host, resolved.bind_port))
+    issues.extend(_auth_issues(resolved.auth.enabled, resolved.auth.token))
+    issues.extend(_max_resource_size_issues(resolved))
+    return issues
+
+
+# ---------------------------------------------------------------------------
+# LLM 连通性测试（#664 T2：step2 §5.2）
+# ---------------------------------------------------------------------------
+
+#: `config test` 响应预览的最大字符数（超出截断并追加省略号）。
+LLM_TEST_PREVIEW_MAX_LEN = 200
+
+#: `config test` 目标格式非法时的提示（两种合法写法，step2 §5.2）。
+INVALID_TEST_TARGET_HINT = (
+    "支持两种写法：<模型名>@<供应商名>（如 glm-5.4@default）"
+    "或 llm_providers.<供应商名>（如 llm_providers.default）"
+)
+
+
+async def test_llm_service(provider: LlmProviderConfig, model: LlmModelConfig, protocol: str) -> dict:
+    """LLM 连通性测试（自 `settingController._test_llm_service` 原样下沉）。
+
+    走 `agent_probe_stream_with_tools` 探针：构造带工具声明的请求并流式聚合，返回模型名、
+    响应文本、耗时与用量。异常原样抛出，由调用方决定如何包装（设置页 / console）。
+    """
+    url = get_provider_url(provider, LlmProtocol(protocol))
+    request = llmApiUtil.build_agent_probe_request(
+        model=model.name,
+        extra_params=model.extra_params,
+    )
+
+    start_time = time.monotonic()
+    response = await llmApiUtil.send_request_stream(
+        request,
+        url,
+        provider.api_key,
+        custom_llm_provider=protocol,
+        extra_headers=model.extra_headers,
+    )
+    duration_ms = int((time.monotonic() - start_time) * 1000)
+
+    message = response.choices[0].message if response.choices else None
+    response_text = ""
+    if message:
+        response_text = message.text_content() or ""
+        # 有些模型把内容放在 reasoning_content 里
+        if not response_text and message.reasoning_content:
+            response_text = message.reasoning_content
+        # 如果 content 为空但有 tool_calls，显示 tool_calls 信息
+        if not response_text and message.tool_calls:
+            tool_names = [tc.function_name for tc in message.tool_calls]
+            response_text = f"[tool_calls] {', '.join(tool_names)}"
+
+    return {
+        "model": model.name,
+        "response_text": response_text,
+        "duration_ms": duration_ms,
+        "usage": response.usage.model_dump() if response.usage else None,
+        "test_mode": "agent_probe_stream_with_tools",
+    }
+
+
+def _invalid_test_target(target: str) -> ConfigServiceError:
+    return ConfigServiceError(
+        "invalid_test_target",
+        f"测试目标写法不合法：{target!r}；{INVALID_TEST_TARGET_HINT}",
+        target=target,
+    )
+
+
+def _resolve_test_target(
+    setting: SettingConfig,
+    target: str,
+) -> tuple[LlmProviderConfig, LlmModelConfig, str | None]:
+    """把 `config test <target>` 的目标解析成 `(provider, model, auto_selected_model)`。
+
+    - 形态 B `llm_providers.<供应商名>` / `llm_providers["<供应商名>"]`：经路径解析器定位供应商，
+      取该供应商下**第一个 `enabled == True`** 的模型（`auto_selected_model` 记其名称）；
+    - 形态 A `<模型名>@<供应商名>`：按**最后一个 `@`** 切分（兼容模型名含 `@`），
+      再查 `setting.find_provider` / `provider.find_model`；
+    - 其他：`invalid_test_target`。
+
+    目标解析错误抛 `ConfigServiceError`（`invalid_test_target` / `provider_not_found` /
+    `model_not_found` / `no_enabled_model`）。
+    """
+    text = (target or "").strip()
+    if not text:
+        raise _invalid_test_target(target)
+
+    looks_like_provider_path = (
+        text == "llm_providers"
+        or text.startswith("llm_providers.")
+        or text.startswith("llm_providers[")
+    )
+    if looks_like_provider_path:
+        try:
+            segments = parse_config_path(text)
+        except ConfigPathError as exc:
+            raise _invalid_test_target(target) from exc
+        if len(segments) != 2 or segments[0].key != "llm_providers":
+            raise _invalid_test_target(target)
+        provider_name = segments[1].key
+        try:
+            node = resolve_config_path(setting, segments)
+        except ConfigPathError as exc:
+            raise ConfigServiceError(
+                "provider_not_found",
+                f"未找到 LLM 供应商：{provider_name!r}",
+                provider=provider_name,
+            ) from exc
+        if not isinstance(node, LlmProviderConfig):
+            raise _invalid_test_target(target)
+        enabled_models = [model for model in node.models if model.enabled]
+        if not enabled_models:
+            raise ConfigServiceError(
+                "no_enabled_model",
+                "该供应商下没有启用的模型，请改用 `config test <模型名>@<供应商名>` 指定模型",
+                provider=node.name,
+            )
+        selected = enabled_models[0]
+        return node, selected, selected.name
+
+    if "@" in text:
+        model_name, _, provider_name = text.rpartition("@")
+        model_name = model_name.strip()
+        provider_name = provider_name.strip()
+        if not model_name or not provider_name:
+            raise _invalid_test_target(target)
+        provider = setting.find_provider(provider_name)
+        if provider is None:
+            raise ConfigServiceError(
+                "provider_not_found",
+                f"未找到 LLM 供应商：{provider_name!r}",
+                provider=provider_name,
+            )
+        model = provider.find_model(model_name)
+        if model is None:
+            raise ConfigServiceError(
+                "model_not_found",
+                f"供应商「{provider_name}」下未找到模型：{model_name!r}",
+                provider=provider_name,
+                model=model_name,
+            )
+        return provider, model, None
+
+    raise _invalid_test_target(target)
+
+
+def _llm_response_preview(text: str, setting: SettingConfig) -> str:
+    """响应预览：先做敏感值兜底脱敏，再按 `LLM_TEST_PREVIEW_MAX_LEN` 截断。"""
+    sanitized = sanitize_error_message(text or "", setting)
+    if len(sanitized) <= LLM_TEST_PREVIEW_MAX_LEN:
+        return sanitized
+    return sanitized[:LLM_TEST_PREVIEW_MAX_LEN] + "…"
+
+
+async def test_llm_target(setting: SettingConfig | None, target: str) -> dict:
+    """`config test <target>` 的业务层实现（step2 §5.2）。
+
+    目标形态见 `_resolve_test_target`；目标解析错误抛 `ConfigServiceError`
+    （`invalid_test_target` / `provider_not_found` / `model_not_found` / `no_enabled_model`）。
+
+    返回：
+      - 成功：`{"success": True, "provider", "model", "protocol", "duration_ms",
+        "response_preview", "usage", "auto_selected_model"}`——`response_preview` 已脱敏并截断，
+        `auto_selected_model` 在形态 B 为自动选用的模型名、形态 A 为 None；
+      - LLM 请求本身失败：`{"success": False, "error_code": "llm_test_failed", "message": ...}`，
+        `message` 经敏感值兜底脱敏，文本口径与设置页 `LlmTestHandler` 的 `str(e)` 一致。
+
+    `setting` 缺省（None）取当前已加载配置。
+    """
+    resolved = _resolve_setting(setting)
+    provider, model, auto_selected_model = _resolve_test_target(resolved, target)
+    protocol = model.protocol.value
+
+    try:
+        result = await test_llm_service(provider, model, protocol)
+    except Exception as exc:
+        return {
+            "success": False,
+            "error_code": "llm_test_failed",
+            "message": sanitize_error_message(str(exc), resolved),
+            "provider": provider.name,
+            "model": model.name,
+            "protocol": protocol,
+            "auto_selected_model": auto_selected_model,
+        }
+
+    return {
+        "success": True,
+        "provider": provider.name,
+        "model": model.name,
+        "protocol": protocol,
+        "duration_ms": result.get("duration_ms"),
+        "response_preview": _llm_response_preview(result.get("response_text", ""), resolved),
+        "usage": result.get("usage"),
+        "auto_selected_model": auto_selected_model,
+    }
