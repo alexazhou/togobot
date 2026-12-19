@@ -9,7 +9,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # 两腿（3.10 / 3.11）实跑 3.5–4.6 分钟，原 5 分钟上限连续把单腿掐在 5m0x–5m1x（4 次 cancelled）。
+    # 10 分钟给约 2 倍余量（#644）。
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
