@@ -7,7 +7,7 @@ from pydantic import BaseModel, ValidationError
 
 from controller.baseController import BaseHandler
 from constants import ScheduleState
-from service import ormService, schedulerService, updateService
+from service import configService, ormService, schedulerService, updateService
 from util import configUtil, frontendLog
 from version import __version__
 
@@ -103,25 +103,14 @@ class UpdateConfigHandler(BaseHandler):
         bind_host = body.get("bind_host")
         bind_port = body.get("bind_port")
 
-        normalized_host: str | None = None
-        if bind_host is not None:
-            if not isinstance(bind_host, str) or not bind_host.strip():
-                self.return_with_error(
-                    error_code="validation_error",
-                    error_desc="监听地址不能为空",
-                )
-                return
-            normalized_host = bind_host.strip()
+        # 监听地址 / 端口校验在 configService（#664 T2）
+        error = configService.validate_network_bind(bind_host, bind_port)
+        if error:
+            self.return_with_error(**error)
+            return
 
-        normalized_port: int | None = None
-        if bind_port is not None:
-            if isinstance(bind_port, bool) or not isinstance(bind_port, int) or not (1 <= bind_port <= 65535):
-                self.return_with_error(
-                    error_code="validation_error",
-                    error_desc="监听端口必须是 1-65535 的整数",
-                )
-                return
-            normalized_port = bind_port
+        normalized_host: str | None = bind_host.strip() if bind_host is not None else None
+        normalized_port: int | None = bind_port if bind_port is not None else None
 
         def _apply(s) -> None:
             if auto_check is not None:
@@ -176,11 +165,10 @@ class AuthSettingHandler(BaseHandler):
 
         enabled = bool(request.enabled)
         provided_token = (request.token or "").strip()
-        if enabled and not provided_token:
-            self.return_with_error(
-                error_code="auth_token_required",
-                error_desc="启用访问认证时必须设置非空的口令（token）",
-            )
+        # 口令校验在 configService（#664 T2）
+        error = configService.validate_auth_config(enabled, provided_token)
+        if error:
+            self.return_with_error(**error)
             return
 
         def _apply(setting) -> None:
