@@ -1,4 +1,12 @@
-import type { AgentTask, AgentTaskStatus } from '../../../types';
+import type { AgentTask } from '../../../types';
+import {
+  TASK_BOARD_COLUMNS,
+  TASK_BOARD_CANCELLED_COLUMN,
+  groupTasksByColumn,
+  sortColumnTasks,
+  type TaskBoardColumn,
+  type TaskBoardColumnKey,
+} from '../../../utils/taskBoard';
 
 /**
  * 手机端任务页的纯数据派生（#502）。
@@ -11,76 +19,56 @@ import type { AgentTask, AgentTaskStatus } from '../../../types';
 export const PAGE_STEP = 30;
 
 /**
- * 列表筛选档（#508 定三档，#515 把第二档从「进行中」改成「在办」）。
+ * 顶部分组 chips 的档位（与 PC 任务看板同一套列）：
  *
- * - `all`：全部（含已结束）
- * - `open`：**未结束**（`!isClosedStatus`，即除 `DONE`/`CANCELLED` 外的全部状态，含 `ON_HOLD`/`TODO`/`PENDING`）
- * - `review`：`WAIT_REVIEW` / `REVIEWING`（#466 拆出来的两个验收态，用户视角是同一件事）
+ * - `all`：全部任务；
+ * - 其余五项 = PC 看板列 `todo` / `inProgress` / `review` / `done` / `cancelled`
+ *   （待开始 / 进行中 / 验收中 / 已完成 / 已取消）。
  *
- * 为什么第二档是「在办」而不是「进行中」（#515 修的真实缺陷）：分组标题用的是
- * `isClosedStatus`（在办 = 未结束），而旧 chips 用的是 `status === 'IN_PROGRESS'`——
- * 于是一条 `ON_HOLD` 任务会让 chips 显示「进行中 (0) / 验收 (0)」、分组却写「在办 1 个」。
- * 两个数各自都真，但用户看到的是矛盾。修法是让 chips **复用分组同一处判定**，
- * 而不是再加一档（加档＝改需求）。
- *
- * 其余状态（`TODO` / `PENDING` / `ON_HOLD` / `DONE` / `CANCELLED`）不单独设档，只在 `all` / `open` 里出现——
- * 参考图只有三档，我不自己加档（加档＝改需求，要 PM 定）。
+ * 分组只放**上面**（chips），下面就是平铺列表，不再按组分段。
  */
-export type TaskFilter = 'all' | 'open' | 'review';
+export type TaskScopeFilter = 'all' | TaskBoardColumnKey;
 
-export const TASK_FILTERS: TaskFilter[] = ['all', 'open', 'review'];
+export const TASK_SCOPE_FILTERS: TaskScopeFilter[] = ['all', 'todo', 'inProgress', 'review', 'done', 'cancelled'];
 
-/**
- * 路由 query 的 `filter` 可能被手改成任意串，统一收敛到三档之一（兜底 `all`）。
- *
- * `in_progress` 是 #508 的旧值（当时第二档叫「进行中」），**保留为别名**映射到 `open`：
- * 老书签/老链接进来仍然可用，不会因为改名而掉回「全部任务」。
- */
-export function normalizeTaskFilter(raw: unknown): TaskFilter {
+const SCOPE_COLUMNS: TaskBoardColumn[] = [...TASK_BOARD_COLUMNS, TASK_BOARD_CANCELLED_COLUMN];
+
+function columnOfScope(filter: Exclude<TaskScopeFilter, 'all'>): TaskBoardColumn | undefined {
+  return SCOPE_COLUMNS.find((column) => column.key === filter);
+}
+
+/** 路由 query 的 `filter` 可能是任何串（含已废的 `open` / `in_progress`），一律收敛到六档之一（兜底 `all`）。 */
+export function normalizeTaskScopeFilter(raw: unknown): TaskScopeFilter {
   const value = Array.isArray(raw) ? raw[0] : raw;
-  if (value === 'open' || value === 'in_progress') {
-    return 'open';
-  }
-  if (value === 'review') {
-    return 'review';
-  }
-  return 'all';
+  return TASK_SCOPE_FILTERS.includes(value as TaskScopeFilter) ? (value as TaskScopeFilter) : 'all';
 }
 
-/** 某档是否命中该状态。三档共用这一处判定，避免「chip 数字」与「列表过滤」各写一套。 */
-export function matchesTaskFilter(status: AgentTaskStatus, filter: TaskFilter): boolean {
-  if (filter === 'open') {
-    // 与分组标题同一个判定（`isClosedStatus`）：chip 的「在办 N」必须等于该组真实行数。
-    return !isClosedStatus(status);
+/** 按分组过滤；`all` 返回浅拷贝，调用方不会顺手改到入参数组。 */
+export function filterTasksByScope(tasks: AgentTask[], filter: TaskScopeFilter): AgentTask[] {
+  if (filter === 'all') {
+    return tasks.slice();
   }
-  if (filter === 'review') {
-    return status === 'WAIT_REVIEW' || status === 'REVIEWING';
-  }
-  return true;
-}
-
-/** 按档过滤；`all` 返回浅拷贝，调用方不会顺手改到入参数组。 */
-export function filterTasks(tasks: AgentTask[], filter: TaskFilter): AgentTask[] {
-  return filter === 'all'
-    ? tasks.slice()
-    : tasks.filter((task) => matchesTaskFilter(task.status, filter));
+  const statuses = columnOfScope(filter)?.statuses ?? [];
+  return tasks.filter((task) => statuses.includes(task.status));
 }
 
 /**
- * 三档计数（#508 交付标准 1 的「真实条数」）。
- *
- * `all` 直接取长度，另两档复用 `matchesTaskFilter`——**同一份数据、同一处判定**，
- * 所以 chip 上的数字与切档后列表的条数天然一致（单测对这条做等值断言）。
+ * 排序：列分组内用 PC 的 `sortColumnTasks`（待开始按优先级 + 创建时间，其余按更新时间倒序）；
+ * 「全部任务」按 PC 列序（待开始 → 进行中 → 验收中 → 已完成 → 已取消）拼接。
  */
-export function taskFilterCounts(tasks: AgentTask[]): Record<TaskFilter, number> {
-  const counts: Record<TaskFilter, number> = { all: tasks.length, open: 0, review: 0 };
-  for (const task of tasks) {
-    if (matchesTaskFilter(task.status, 'open')) {
-      counts.open += 1;
-    }
-    if (matchesTaskFilter(task.status, 'review')) {
-      counts.review += 1;
-    }
+export function sortTasksByScope(tasks: AgentTask[], filter: TaskScopeFilter): AgentTask[] {
+  if (filter === 'all') {
+    return groupTasksByColumn(tasks, true).flatMap((group) => group.tasks);
+  }
+  const column = columnOfScope(filter);
+  return column ? sortColumnTasks(column, tasks) : tasks.slice();
+}
+
+/** 各档计数：与过滤同一处判定，chip 上的数字等于点开后列表的条数。 */
+export function taskScopeCounts(tasks: AgentTask[]): Record<TaskScopeFilter, number> {
+  const counts = {} as Record<TaskScopeFilter, number>;
+  for (const filter of TASK_SCOPE_FILTERS) {
+    counts[filter] = filterTasksByScope(tasks, filter).length;
   }
   return counts;
 }
@@ -97,26 +85,6 @@ export type { TaskStatusTone } from '../../../components/ui/taskStatusRing';
 
 /** 一次拉取的条数上限（后端 `limit` 夹在 [1, 1000]）。 */
 export const FETCH_LIMIT = 1000;
-
-/** `DONE` / `CANCELLED` 视为已结束；其余（含 `ON_HOLD`）都是在办。 */
-export function isClosedStatus(status: AgentTaskStatus): boolean {
-  return status === 'DONE' || status === 'CANCELLED';
-}
-
-/**
- * 拆成「进行中 / 已结束」两组。
- *
- * 保持入参顺序（后端已按更新时间倒序返回），不在这里重排——排序口径由后端一份，
- * 前端再排一次就会出现「列表顺序和 PC 不一致」这类难查的分歧。
- */
-export function groupTasks(tasks: AgentTask[]): { open: AgentTask[]; closed: AgentTask[] } {
-  const open: AgentTask[] = [];
-  const closed: AgentTask[] = [];
-  for (const task of tasks) {
-    (isClosedStatus(task.status) ? closed : open).push(task);
-  }
-  return { open, closed };
-}
 
 /** 分批渲染：只取前 `count` 条，其余靠「显示更多」追加。 */
 export function visibleSlice(list: AgentTask[], count: number): AgentTask[] {

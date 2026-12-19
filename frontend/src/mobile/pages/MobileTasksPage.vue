@@ -18,17 +18,17 @@ import MobileTaskRow from '../components/tasks/MobileTaskRow.vue';
 import {
   FETCH_LIMIT,
   PAGE_STEP,
-  TASK_FILTERS,
-  filterTasks,
-  groupTasks,
+  TASK_SCOPE_FILTERS,
+  filterTasksByScope,
   maybeTruncated,
   nextVisibleCount,
-  normalizeTaskFilter,
+  normalizeTaskScopeFilter,
   remainingCount,
-  taskFilterCounts,
+  sortTasksByScope,
   taskOwnerName,
+  taskScopeCounts,
   visibleSlice,
-  type TaskFilter,
+  type TaskScopeFilter,
 } from '../components/tasks/taskView';
 
 /**
@@ -53,9 +53,11 @@ const tasks = ref<AgentTask[]>([]);
 const loading = ref(false);
 const failed = ref(false);
 
-/** 每个分组当前显示多少条，用于「显示更多」分批渲染（不丢项、不重复）。 */
-const openVisible = ref(PAGE_STEP);
-const closedVisible = ref(PAGE_STEP);
+/**
+ * 当前列表显示多少条，用于「显示更多」分批渲染（不丢项、不重复）。
+ * 换分组（chip）时归零。
+ */
+const visibleCount = ref(PAGE_STEP);
 
 const agentNameById = computed(() => {
   const map = new Map<number, string>();
@@ -79,22 +81,24 @@ const agentKeyById = computed(() => {
 });
 
 /**
- * 当前筛选档（#508）。**放在路由 query 里**，不放组件内部 state：
+ * 当前分组档（= PC 任务看板的分组列）。**放在路由 query 里**，不放组件内部 state：
  * 详情是另一条路由记录（`/tasks/:taskId`），组件实例会被重建；只有 query 才能
- * 「进详情 → 返回」后原样恢复筛选。query 不改变 `router.ts` 的任何路由条目。
+ * 「进详情 → 返回」后原样恢复分组。query 不改变 `router.ts` 的任何路由条目。
  */
-const activeFilter = computed<TaskFilter>(() => normalizeTaskFilter(route.query.filter));
-const filterCounts = computed(() => taskFilterCounts(tasks.value));
+const activeFilter = computed<TaskScopeFilter>(() => normalizeTaskScopeFilter(route.query.filter));
+const filterCounts = computed(() => taskScopeCounts(tasks.value));
 
-const filteredTasks = computed(() => filterTasks(tasks.value, activeFilter.value));
-const grouped = computed(() => groupTasks(filteredTasks.value));
-const openTasks = computed(() => grouped.value.open);
-const closedTasks = computed(() => grouped.value.closed);
-
-const visibleOpen = computed(() => visibleSlice(openTasks.value, openVisible.value));
-const visibleClosed = computed(() => visibleSlice(closedTasks.value, closedVisible.value));
-const openRemaining = computed(() => remainingCount(openTasks.value, openVisible.value));
-const closedRemaining = computed(() => remainingCount(closedTasks.value, closedVisible.value));
+/**
+ * 列表 = 当前分组过滤 + 分组内排序。
+ *
+ * 分组与排序都复用 `utils/taskBoard`（PC 看板同一份实现）：列归属 8 个状态 → 5 列，
+ * 列内排序 `sortColumnTasks`（待开始按优先级 + 创建时间，其余按更新时间倒序）；
+ * 「全部任务」按 PC 列序拼接。手机端不另算一套，否则「同一任务 PC 在这列、手机在另一列」查不出来。
+ */
+const filteredTasks = computed(() => filterTasksByScope(tasks.value, activeFilter.value));
+const sortedTasks = computed(() => sortTasksByScope(filteredTasks.value, activeFilter.value));
+const visibleTasks = computed(() => visibleSlice(sortedTasks.value, visibleCount.value));
+const remainingTasks = computed(() => remainingCount(sortedTasks.value, visibleCount.value));
 
 /** 是否疑似被后端 limit 截断（拿满即视为「可能还有更早的任务」）。 */
 const truncated = computed(() => maybeTruncated(tasks.value.length, FETCH_LIMIT));
@@ -125,8 +129,11 @@ const listSnapshot = computed<AgentTask | null>(() => {
 const viewTask = computed<AgentTask | null>(() => detail.value ?? listSnapshot.value);
 
 function resetPaging(): void {
-  openVisible.value = PAGE_STEP;
-  closedVisible.value = PAGE_STEP;
+  visibleCount.value = PAGE_STEP;
+}
+
+function showMore(): void {
+  visibleCount.value = nextVisibleCount(visibleCount.value, sortedTasks.value.length);
 }
 
 async function load(): Promise<void> {
@@ -220,14 +227,6 @@ function openTask(task: AgentTask): void {
   void router.push({ name: 'mobile-task-detail', params: { taskId: String(task.id) } });
 }
 
-function showMoreOpen(): void {
-  openVisible.value = nextVisibleCount(openVisible.value, openTasks.value.length);
-}
-
-function showMoreClosed(): void {
-  closedVisible.value = nextVisibleCount(closedVisible.value, closedTasks.value.length);
-}
-
 function ownerLabel(task: AgentTask): string {
   return taskOwnerName(task, agentNameById.value);
 }
@@ -242,24 +241,19 @@ function avatarOf(task: AgentTask): string {
   return name ? getAgentAvatarUrl(name) : '';
 }
 
-/** chip 文案：`all` 复用既有 `agent.taskFilterAll`，另两档不新造状态名。 */
-function filterLabel(filter: TaskFilter): string {
-  if (filter === 'open') {
-    // 「在办」与分组标题同一口径（未结束）；#515 之前这里用 `agent.taskStatus.IN_PROGRESS`
-    // （进行中），与分组「在办 N 个」不是同一集合，会自相矛盾。
-    return t('agent.taskFilterOpen');
+/** chip 文案：`all` 复用 `agent.taskFilterAll`；其余分组直接用 PC 看板列名 `taskBoard.column.<key>`。 */
+function filterLabel(filter: TaskScopeFilter): string {
+  if (filter === 'all') {
+    return t('agent.taskFilterAll');
   }
-  if (filter === 'review') {
-    return t('agent.taskChipReview');
-  }
-  return t('agent.taskFilterAll');
+  return t(`taskBoard.column.${filter}`);
 }
 
 /**
  * 切档写进 query：`all` 不留参数（地址干净），其余写 `?filter=`。
- * 用 `replace` 而不是 `push`——用户点筛选不该在返回栈里堆一层，「返回」仍是一次回上一页。
+ * 用 `replace` 而不是 `push`——用户点分组不该在返回栈里堆一层，「返回」仍是一次回上一页。
  */
-function selectFilter(filter: TaskFilter): void {
+function selectFilter(filter: TaskScopeFilter): void {
   if (filter === activeFilter.value) {
     return;
   }
@@ -297,8 +291,8 @@ function selectFilter(filter: TaskFilter): void {
         <MobileThemeButton />
       </div>
 
-      <!-- 筛选 chips（#508）：三档 + **真实条数**，数字与切档后列表条数同源（见 taskFilterCounts）。
-           加载中/失败时不渲染，避免显示一排 0 让人以为「真的没有任务」。 -->
+      <!-- 分组 chips = PC 任务看板的列分组（全部任务 + 待开始 / 进行中 / 验收中 / 已完成 / 已取消），
+           带真实条数（与切档后列表同源）。分组只在这一排，下面就是平铺列表。 -->
       <div
         v-if="!loading && !failed && tasks.length > 0"
         class="mx-filters"
@@ -306,7 +300,7 @@ function selectFilter(filter: TaskFilter): void {
         :aria-label="t('console.taskListTitle')"
       >
         <button
-          v-for="filter in TASK_FILTERS"
+          v-for="filter in TASK_SCOPE_FILTERS"
           :key="filter"
           type="button"
           class="mx-filters__chip"
@@ -335,66 +329,30 @@ function selectFilter(filter: TaskFilter): void {
         <button type="button" class="mx-tasks__retry" @click="load">{{ t('agent.taskEventsRetry') }}</button>
       </template>
       <p v-else-if="tasks.length === 0" class="mx-hint">{{ t('console.noTasks') }}</p>
-      <!-- 有数据但当前档为空：必须与「真的没有任务」分开说，否则用户会以为任务被删了 -->
+      <!-- 有数据但当前分组为空：必须与「真的没有任务」分开说，否则用户会以为任务被删了 -->
       <p v-else-if="filteredTasks.length === 0" class="mx-hint">{{ t('agent.taskFilterEmpty') }}</p>
 
       <template v-else>
-        <!-- 两个分组都渲染：某组为空时在**该组内**说「暂无」，不在两组之间说一句会与另一组行数矛盾的话 -->
-        <section class="mx-tasks__group">
-          <h2 class="mx-tasks__group-title">{{ t('agent.taskListOpenCount', { count: openTasks.length }) }}</h2>
-          <p v-if="openTasks.length === 0" class="mx-tasks__group-empty">
-            {{ t('agent.taskListActiveEmpty') }}
-          </p>
-          <template v-else>
-            <ul class="mx-tasks">
-              <li v-for="task in visibleOpen" :key="task.id">
-                <MobileTaskRow
-                  :task="task"
-                  :owner="ownerLabel(task)"
-                  :avatar-url="avatarOf(task)"
-                  @open="openTask(task)"
-                />
-              </li>
-            </ul>
-            <button
-              v-if="openRemaining > 0"
-              type="button"
-              class="mx-tasks__more"
-              @click="showMoreOpen"
-            >
-              {{ t('agent.taskListShowMore', { count: openRemaining }) }}
-            </button>
-          </template>
-        </section>
-
-        <section class="mx-tasks__group">
-          <h2 class="mx-tasks__group-title">
-            {{ t('agent.taskListClosedCount', { count: closedTasks.length }) }}
-          </h2>
-          <p v-if="closedTasks.length === 0" class="mx-tasks__group-empty">
-            {{ t('agent.taskListClosedEmpty') }}
-          </p>
-          <template v-else>
-            <ul class="mx-tasks">
-              <li v-for="task in visibleClosed" :key="task.id">
-                <MobileTaskRow
-                  :task="task"
-                  :owner="ownerLabel(task)"
-                  :avatar-url="avatarOf(task)"
-                  @open="openTask(task)"
-                />
-              </li>
-            </ul>
-            <button
-              v-if="closedRemaining > 0"
-              type="button"
-              class="mx-tasks__more"
-              @click="showMoreClosed"
-            >
-              {{ t('agent.taskListShowMore', { count: closedRemaining }) }}
-            </button>
-          </template>
-        </section>
+        <div class="mx-tasks__list">
+          <ul class="mx-tasks">
+            <li v-for="task in visibleTasks" :key="task.id">
+              <MobileTaskRow
+                :task="task"
+                :owner="ownerLabel(task)"
+                :avatar-url="avatarOf(task)"
+                @open="openTask(task)"
+              />
+            </li>
+          </ul>
+          <button
+            v-if="remainingTasks > 0"
+            type="button"
+            class="mx-tasks__more"
+            @click="showMore"
+          >
+            {{ t('agent.taskListShowMore', { count: remainingTasks }) }}
+          </button>
+        </div>
 
         <p v-if="truncated" class="mx-tasks__truncated">
           {{ t('agent.taskListTruncated', { limit: FETCH_LIMIT }) }}
@@ -471,17 +429,9 @@ function selectFilter(filter: TaskFilter): void {
   font-variant-numeric: tabular-nums;
 }
 
-.mx-tasks__group {
+/* 分组由上面那排 chips 表达，下面只有一张平铺列表 */
+.mx-tasks__list {
   margin: 14px 14px 0;
-}
-
-.mx-tasks__group-title {
-  margin: 0 0 6px;
-  padding: 0 4px;
-  color: var(--text-tertiary);
-  font-size: 0.76rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
 }
 
 /* iOS Inset Grouped 列表卡片 */
@@ -512,14 +462,6 @@ function selectFilter(filter: TaskFilter): void {
 .mx-tasks__more:active,
 .mx-tasks__retry:active {
   background: var(--surface-panel-muted);
-}
-
-/* 组内空态：只在该组自己的标题下面说「暂无」，与另一组的行数不冲突 */
-.mx-tasks__group-empty {
-  margin: 0;
-  padding: 10px 16px 14px;
-  color: var(--text-tertiary);
-  font-size: 0.84rem;
 }
 
 .mx-tasks__truncated {

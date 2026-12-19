@@ -3,19 +3,18 @@ import type { AgentTask, AgentTaskStatus } from '../../types';
 import {
   FETCH_LIMIT,
   PAGE_STEP,
-  TASK_FILTERS,
-  filterTasks,
-  groupTasks,
-  isClosedStatus,
+  TASK_SCOPE_FILTERS,
+  filterTasksByScope,
   maybeTruncated,
   nextVisibleCount,
-  normalizeTaskFilter,
+  normalizeTaskScopeFilter,
   remainingCount,
   resolveAgentName,
+  sortTasksByScope,
   stripMarkdownSymbols,
-  taskFilterCounts,
   taskOwnerName,
   taskReviewerName,
+  taskScopeCounts,
   taskStatusTone,
   visibleSlice,
 } from '../components/tasks/taskView';
@@ -43,23 +42,52 @@ function task(overrides: Partial<AgentTask> & Pick<AgentTask, 'id' | 'status'>):
 }
 
 describe('mobile 任务页 · 分组与分批', () => {
-  it('只有 DONE / CANCELLED 算已结束，ON_HOLD 仍在办', () => {
-    const closed: AgentTaskStatus[] = ['DONE', 'CANCELLED'];
-    const open: AgentTaskStatus[] = ['TODO', 'PENDING', 'IN_PROGRESS', 'WAIT_REVIEW', 'REVIEWING', 'ON_HOLD'];
-    for (const status of closed) expect(isClosedStatus(status)).toBe(true);
-    for (const status of open) expect(isClosedStatus(status)).toBe(false);
+  it('分组与 PC 看板同一套列：8 个状态各自落进 todo / inProgress / review / done / cancelled', () => {
+    const list = [
+      task({ id: 1, status: 'TODO' }),
+      task({ id: 2, status: 'PENDING' }),
+      task({ id: 3, status: 'IN_PROGRESS' }),
+      task({ id: 4, status: 'ON_HOLD' }),
+      task({ id: 5, status: 'WAIT_REVIEW' }),
+      task({ id: 6, status: 'REVIEWING' }),
+      task({ id: 7, status: 'DONE' }),
+      task({ id: 8, status: 'CANCELLED' }),
+    ];
+    expect(filterTasksByScope(list, 'todo').map((item) => item.id)).toEqual([1, 2]);
+    expect(filterTasksByScope(list, 'inProgress').map((item) => item.id)).toEqual([3, 4]);
+    expect(filterTasksByScope(list, 'review').map((item) => item.id)).toEqual([5, 6]);
+    expect(filterTasksByScope(list, 'done').map((item) => item.id)).toEqual([7]);
+    expect(filterTasksByScope(list, 'cancelled').map((item) => item.id)).toEqual([8]);
+    // 五列 + 全部 恰好覆盖全部任务，不重不漏
+    const covered = TASK_SCOPE_FILTERS
+      .filter((filter) => filter !== 'all')
+      .flatMap((filter) => filterTasksByScope(list, filter))
+      .map((item) => item.id)
+      .sort((left, right) => left - right);
+    expect(covered).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(filterTasksByScope(list, 'all')).toHaveLength(8);
   });
 
-  it('分组保持入参顺序（排序口径由后端一份），不在这里重排', () => {
+  it('「全部任务」按 PC 列序拼接（待开始 → 进行中 → 验收中 → 已完成 → 已取消）', () => {
     const list = [
-      task({ id: 1, status: 'IN_PROGRESS' }),
-      task({ id: 2, status: 'DONE' }),
+      task({ id: 1, status: 'DONE' }),
+      task({ id: 2, status: 'TODO' }),
       task({ id: 3, status: 'WAIT_REVIEW' }),
       task({ id: 4, status: 'CANCELLED' }),
+      task({ id: 5, status: 'IN_PROGRESS' }),
     ];
-    const { open, closed } = groupTasks(list);
-    expect(open.map((item) => item.id)).toEqual([1, 3]);
-    expect(closed.map((item) => item.id)).toEqual([2, 4]);
+    expect(sortTasksByScope(list, 'all').map((item) => item.id)).toEqual([2, 5, 3, 1, 4]);
+  });
+
+  it('列内排序用 PC 的 sortColumnTasks：待开始先按优先级，其余按更新时间倒序', () => {
+    const list = [
+      task({ id: 1, status: 'TODO', priority: 'LOW', created_at: '2026-12-06T12:00:00' }),
+      task({ id: 2, status: 'TODO', priority: 'HIGH', created_at: '2026-12-06T09:00:00' }),
+      task({ id: 3, status: 'DONE', updated_at: '2026-12-06T09:00:00' }),
+      task({ id: 4, status: 'DONE', updated_at: '2026-12-06T11:00:00' }),
+    ];
+    expect(sortTasksByScope(filterTasksByScope(list, 'todo'), 'todo').map((item) => item.id)).toEqual([2, 1]);
+    expect(sortTasksByScope(filterTasksByScope(list, 'done'), 'done').map((item) => item.id)).toEqual([4, 3]);
   });
 
   it('分批渲染不丢不重：逐批点到底，拼起来的 id 序列恰好等于全量', () => {
@@ -148,7 +176,7 @@ describe('mobile 任务页 · 任务说明的符号清洗', () => {
   });
 });
 
-describe('mobile 任务页 · 筛选档（#508 定三档，#515 第二档改为「在办」）', () => {
+describe('mobile 任务页 · 分组档（与 PC 看板列同一套）', () => {
   const sample: AgentTask[] = [
     task({ id: 1, status: 'IN_PROGRESS' }),
     task({ id: 2, status: 'IN_PROGRESS' }),
@@ -161,63 +189,50 @@ describe('mobile 任务页 · 筛选档（#508 定三档，#515 第二档改为�
     task({ id: 9, status: 'CANCELLED' }),
   ];
 
-  it('三档固定、无第四档（加档＝改需求，不在本单自增）', () => {
-    expect(TASK_FILTERS).toEqual(['all', 'open', 'review']);
+  it('六档固定：全部任务 + PC 看板五列（todo / inProgress / review / done / cancelled）', () => {
+    expect(TASK_SCOPE_FILTERS).toEqual(['all', 'todo', 'inProgress', 'review', 'done', 'cancelled']);
   });
 
-  /**
-   * #515 的核心判据：第二档必须与**分组标题**同一口径（未结束）。
-   *
-   * 修前这里是 `status === 'IN_PROGRESS'`，于是只有 `ON_HOLD`/`TODO`/`PENDING` 任务时，
-   * chips 显示 0、分组却写「在办 1 个」——两个数各自真、合起来是矛盾（参考图就是这个形态）。
-   */
-  it('open = 未结束（含 ON_HOLD/TODO/PENDING）；review = 验收两态；已结束只在 all 里出现', () => {
-    expect(filterTasks(sample, 'open').map((item) => item.id)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    expect(filterTasks(sample, 'review').map((item) => item.id)).toEqual([3, 4]);
-    expect(filterTasks(sample, 'all')).toHaveLength(sample.length);
-    const ids = new Set(filterTasks(sample, 'open').map((i) => i.id));
-    expect(ids.has(8) || ids.has(9)).toBe(false);
+  it('各档命中自己的状态：todo=TODO/PENDING、inProgress=IN_PROGRESS/ON_HOLD、review=验收两态、done / cancelled 各一态', () => {
+    expect(filterTasksByScope(sample, 'todo').map((item) => item.id)).toEqual([5, 6]);
+    expect(filterTasksByScope(sample, 'inProgress').map((item) => item.id)).toEqual([1, 2, 7]);
+    expect(filterTasksByScope(sample, 'review').map((item) => item.id)).toEqual([3, 4]);
+    expect(filterTasksByScope(sample, 'done').map((item) => item.id)).toEqual([8]);
+    expect(filterTasksByScope(sample, 'cancelled').map((item) => item.id)).toEqual([9]);
+    expect(filterTasksByScope(sample, 'all')).toHaveLength(sample.length);
   });
 
-  it('「在办」档的条数与 groupTasks().open 完全一致（chips 与分组标题不会各算一套）', () => {
-    expect(filterTasks(sample, 'open').length).toBe(groupTasks(sample).open.length);
-    // 单条 ON_HOLD（参考图 #446 的形态）：旧口径 0 条，新口径 1 条
-    const onlyHold = [task({ id: 446, status: 'ON_HOLD' })];
-    expect(filterTasks(onlyHold, 'open').map((i) => i.id)).toEqual([446]);
-    expect(groupTasks(onlyHold).open).toHaveLength(1);
-  });
-
-  it('chip 上的数字与切档后列表条数一致（同一处判定，不会各算一套）', () => {
-    const counts = taskFilterCounts(sample);
-    for (const filter of TASK_FILTERS) {
-      expect(counts[filter], filter).toBe(filterTasks(sample, filter).length);
+  it('chip 上的数字与点开后的列表条数一致（同一处判定，不会各算一套）', () => {
+    const counts = taskScopeCounts(sample);
+    for (const filter of TASK_SCOPE_FILTERS) {
+      expect(counts[filter], filter).toBe(filterTasksByScope(sample, filter).length);
     }
-    expect(counts).toEqual({ all: 9, open: 7, review: 2 });
+    expect(counts).toEqual({ all: 9, todo: 2, inProgress: 3, review: 2, done: 1, cancelled: 1 });
   });
 
   it('all 返回浅拷贝：过滤结果被就地排序/裁剪也不会改到入参顺序', () => {
     const original = sample.map((item) => item.id);
-    const copy = filterTasks(sample, 'all');
+    const copy = filterTasksByScope(sample, 'all');
     copy.reverse();
     expect(sample.map((item) => item.id)).toEqual(original);
   });
 
-  it('空列表时三档都是 0，不出现负值或 NaN', () => {
-    expect(taskFilterCounts([])).toEqual({ all: 0, open: 0, review: 0 });
-    for (const filter of TASK_FILTERS) {
-      expect(filterTasks([], filter)).toEqual([]);
+  it('空列表时六档都是 0，不出现负值或 NaN', () => {
+    expect(taskScopeCounts([])).toEqual({ all: 0, todo: 0, inProgress: 0, review: 0, done: 0, cancelled: 0 });
+    for (const filter of TASK_SCOPE_FILTERS) {
+      expect(filterTasksByScope([], filter)).toEqual([]);
+      expect(sortTasksByScope([], filter)).toEqual([]);
     }
   });
 
-  it('query 里的脏值一律收敛到 all；`in_progress` 作为 #508 旧值保留为 open 的别名', () => {
-    expect(normalizeTaskFilter(undefined)).toBe('all');
-    expect(normalizeTaskFilter('')).toBe('all');
-    expect(normalizeTaskFilter('done')).toBe('all');
-    expect(normalizeTaskFilter(['review', 'all'])).toBe('review');
-    expect(normalizeTaskFilter('open')).toBe('open');
-    // 老链接/老书签写的是 in_progress，改名后不能掉回「全部任务」
-    expect(normalizeTaskFilter('in_progress')).toBe('open');
-    expect(normalizeTaskFilter('review')).toBe('review');
+  it('query 里的脏值收敛到 all；已废的旧档名（open / in_progress）也回落 all', () => {
+    expect(normalizeTaskScopeFilter(undefined)).toBe('all');
+    expect(normalizeTaskScopeFilter('')).toBe('all');
+    expect(normalizeTaskScopeFilter('done')).toBe('done');
+    expect(normalizeTaskScopeFilter('cancelled')).toBe('cancelled');
+    expect(normalizeTaskScopeFilter(['review', 'all'])).toBe('review');
+    expect(normalizeTaskScopeFilter('open')).toBe('all');
+    expect(normalizeTaskScopeFilter('in_progress')).toBe('all');
   });
 
   it('状态 → 视觉档：8 个状态都有档，且颜色语义不共用错档（验收两态同档但文案不同）', () => {
