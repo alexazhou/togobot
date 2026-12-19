@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import MobileBottomSheet from '../components/MobileBottomSheet.vue';
-import MobileNewRoomSheet from '../components/MobileNewRoomSheet.vue';
+import MobileNewRoomPage from '../components/MobileNewRoomPage.vue';
 import MobilePullRefresh from '../components/MobilePullRefresh.vue';
 import MobileRoomRow from '../components/MobileRoomRow.vue';
 import MobileInlineConfirm from '../components/settings/MobileInlineConfirm.vue';
@@ -356,7 +356,14 @@ function rowActive(room: RoomState): boolean {
 </script>
 
 <template>
-  <section ref="pageRef" class="mx-page">
+  <MobileNewRoomPage
+    v-if="sheetOpen"
+    :team-id="teamId"
+    :agents="agents"
+    @close="sheetOpen = false"
+    @created="onRoomCreated"
+  />
+  <section v-else ref="pageRef" class="mx-page">
     <MobileTopBar
       v-model:query="query"
       :teams="teams"
@@ -472,14 +479,6 @@ function rowActive(room: RoomState): boolean {
         >{{ menuRoomDeleteReason }}</p>
       </div>
     </MobileBottomSheet>
-
-    <MobileNewRoomSheet
-      v-if="sheetOpen"
-      :team-id="teamId"
-      :agents="teamAgents"
-      @close="sheetOpen = false"
-      @created="onRoomCreated"
-    />
   </section>
 </template>
 
