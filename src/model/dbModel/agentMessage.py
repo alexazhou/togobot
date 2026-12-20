@@ -17,6 +17,18 @@ from constants import OpenaiApiRole
 from util import llmApiUtil
 
 
+# TSP 协议保留扩展字段（`spec/Protocol.md`：`result.__extend` 面向宿主/UI 渲染，
+# 面向 LLM 的客户端适配器 SHOULD 在转发给模型前剥离，避免占用模型上下文）。
+# 只在“转 LLM 消息”这一步剥顶层，浅拷贝不改原件——Activity metadata 仍拿完整 result 给 UI。
+_RESERVED_EXTEND_KEY = "__extend"
+
+
+def _strip_reserved_extend(result: dict) -> dict:
+    if _RESERVED_EXTEND_KEY in result:
+        return {k: v for k, v in result.items() if k != _RESERVED_EXTEND_KEY}
+    return result
+
+
 class MessageAttachment(BaseModel):
     """消息附件（如图片工具结果）。"""
 
@@ -79,7 +91,9 @@ class AgentMessage(BaseModel):
         """
         attachment = MessageAttachment.from_tool_result(result)
         if attachment is not None:
-            lean_result = {k: v for k, v in result.items() if k != "base64"}
+            lean_result = {
+                k: v for k, v in result.items() if k not in ("base64", _RESERVED_EXTEND_KEY)
+            }
             image_desc = result.get("file_path") or "工具执行结果图片"
             attachment.caption = f"以下是工具执行结果的图片（{image_desc}）："
             return cls(
@@ -88,7 +102,9 @@ class AgentMessage(BaseModel):
                 tool_call_id=tool_call_id,
                 attachments=[attachment],
             )
-        return cls.tool_result(tool_call_id, json.dumps(result, ensure_ascii=False))
+        return cls.tool_result(
+            tool_call_id, json.dumps(_strip_reserved_extend(result), ensure_ascii=False)
+        )
 
     @classmethod
     def from_openai(cls, msg: llmApiUtil.OpenAIMessage) -> "AgentMessage":

@@ -269,3 +269,47 @@ def test_from_tool_result_plain_result_single_message():
     assert tool_msg.tool_call_id == "tc-1"
     assert '"content": "demo"' in tool_msg.content
     assert tool_msg.attachments is None
+
+
+# ─── 保留扩展字段 __extend（TSP 协议，面向 LLM 的 TOOL content 剥离） ──
+
+def test_from_tool_result_strips_reserved_extend_for_llm():
+    """TOOL content 剥顶层 `__extend`（保留其余字段）；原 result 不被修改（供 UI 用）。"""
+    result = {
+        "success": True,
+        "path": "a.py",
+        "replacements": 1,
+        "__extend": {"diff": "@@ -1 +1 @@\n-x\n+y\n", "diff_truncated": False},
+    }
+    tool_msg = AgentMessage.from_tool_result("tc-e1", result)
+    assert tool_msg.role == OpenaiApiRole.TOOL
+    assert "__extend" not in tool_msg.content
+    assert "diff_truncated" not in tool_msg.content
+    assert '"success": true' in tool_msg.content
+    assert '"path": "a.py"' in tool_msg.content
+    # 原件保留给 Activity metadata / UI
+    assert result["__extend"]["diff"].startswith("@@ -1 +1 @@")
+
+
+def test_from_tool_result_keeps_extend_untouched_without_reserved_key():
+    """无 `__extend` 时行为不变（普通 dict 原样序列化）。"""
+    result = {"success": True, "content": "demo"}
+    tool_msg = AgentMessage.from_tool_result("tc-e2", result)
+    assert '"content": "demo"' in tool_msg.content
+
+
+def test_from_tool_result_image_result_also_strips_reserved_extend():
+    """图片结果分支：content 同时剥 base64 与 `__extend`，附件仍保留。"""
+    result = {
+        "mime_type": "image/png",
+        "base64": "QQ==",
+        "file_path": "/tmp/x.png",
+        "__extend": {"diff": "...", },
+    }
+    tool_msg = AgentMessage.from_tool_result("tc-e3", result)
+    assert tool_msg.attachments is not None
+    assert tool_msg.attachments[0].mime_type == "image/png"
+    assert "base64" not in tool_msg.content
+    assert "__extend" not in tool_msg.content
+    assert "diff" not in tool_msg.content
+    assert "/tmp/x.png" in tool_msg.content
