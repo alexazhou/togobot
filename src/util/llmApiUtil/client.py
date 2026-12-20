@@ -294,6 +294,10 @@ async def send_request_stream(
 
     try:
         extra_params = _build_litellm_extra_params(request)
+        # OpenAI 协议流式响应需要显式传入 stream_options={"include_usage": True}，
+        # 否则 litellm 会丢弃最后一个 choices=[] 的 usage chunk，导致退回本地 tiktoken 估算。
+        if custom_llm_provider == "openai":
+            extra_params.setdefault("stream_options", {"include_usage": True})
         stream_resp: ModelResponse | CustomStreamWrapper = await litellm.acompletion(
             model=model_name,
             custom_llm_provider=custom_llm_provider,
