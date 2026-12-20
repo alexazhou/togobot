@@ -13,7 +13,7 @@ class GtAgent(DbModelBase):
     role_template_id: int = peewee.IntegerField(null=False)
     employ_status: EmployStatus = EnumField(EmployStatus, default=EmployStatus.ON_BOARD)
     model: str = peewee.CharField(default="")
-    driver: DriverType = EnumField(DriverType, default=DriverType.NATIVE)
+    driver: DriverType = EnumField(DriverType, default=DriverType.TSP)
     employee_number: int = peewee.IntegerField(default=0)
     i18n: dict = JsonField(default=dict)  # 多语言数据，含 display_name
     allow_tools: list[str] | None = JsonField(null=True)

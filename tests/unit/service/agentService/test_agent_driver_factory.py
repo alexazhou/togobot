@@ -8,9 +8,9 @@ if os.name == "posix" and sys.platform == "darwin":
     os.environ.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
 
 
-def test_normalize_driver_config_defaults_to_native() -> None:
+def test_normalize_driver_config_defaults_to_tsp() -> None:
     cfg = normalize_driver_config({"name": "alice", "model": "test"})
-    assert cfg.driver_type == DriverType.NATIVE
+    assert cfg.driver_type == DriverType.TSP
     assert cfg.options == {}
 
 

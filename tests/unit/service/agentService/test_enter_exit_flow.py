@@ -32,6 +32,7 @@ from service.agentService.driver.base import (
     ERROR_DRIVER_NOT_SUPPORT_CONTAINER,
     AgentDriverConfig,
 )
+from service.agentService.driver.nativeDriver import NativeAgentDriver
 from service.agentService.driver.tspDriver import TspAgentDriver
 
 _MANAGED = ContainerTarget(container_id="c0ffee123456", is_managed=True, arch=ContainerArch.ARM64)
@@ -111,6 +112,12 @@ def patched(monkeypatch):
 
         def use_driver(self, driver):
             agent.job_consumer._turn_runner.driver = driver
+
+        def use_native_driver(self):
+            agent.job_consumer._turn_runner.driver = NativeAgentDriver(
+                agent.job_consumer._turn_runner,
+                AgentDriverConfig(driver_type=DriverType.NATIVE),
+            )
 
         def prepare_calls(self):
             return state["prepare_calls"]
@@ -272,6 +279,7 @@ async def test_enter_failure_does_not_mask_error_when_host_restore_also_fails(pa
 
 async def test_enter_rejects_driver_without_container_support(patched):
     """驱动不支持容器沙箱（Native / Claude SDK）⇒ 明确拒绝，不去碰容器。"""
+    patched.use_native_driver()
     with pytest.raises(TogoException) as excinfo:
         await core.enter_container(1, "c0ffee123456")
 
@@ -281,6 +289,7 @@ async def test_enter_rejects_driver_without_container_support(patched):
 
 async def test_exit_and_switch_are_noop_for_driver_without_containers(patched):
     """不支持容器的驱动本来就在宿主：退出 / 清理前切换都应直接成功。"""
+    patched.use_native_driver()
     assert await core.exit_to_host(1) is True
     assert await core.switch_agent_to_host(1) is True
 

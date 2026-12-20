@@ -14,6 +14,7 @@ export type MemberTemplateOption = {
 export type MemberDriverOption = {
   value: string;
   label: string;
+  description?: string;
 };
 
 type UseMemberEditorDialogOptions = {
@@ -24,6 +25,7 @@ type UseMemberEditorDialogOptions = {
   resolveName: (memberName: string) => string;
   resolveModel: (memberName: string) => string;
   resolveDriver: (memberName: string) => string;
+  resolveAvatar?: (memberName: string) => string | null;
   resolveTemplateId: (memberName: string) => number | null;
   canLoadMemberDetail?: (memberName: string) => boolean;
 };
@@ -37,6 +39,7 @@ export function useMemberEditorDialog(options: UseMemberEditorDialogOptions) {
   const memberEditorTemplateId = ref<number | null>(null);
   const memberEditorModel = ref('');
   const memberEditorDriver = ref('');
+  const memberEditorAvatar = ref<string | null>(null);
   const memberEditorMode = ref<MemberEditorMode>('view');
 
   const memberEditorEditable = computed(() => memberEditorMode.value === 'edit');
@@ -60,18 +63,21 @@ export function useMemberEditorDialog(options: UseMemberEditorDialogOptions) {
       `${item.displayName} ${item.name}`.toLowerCase().includes(keyword)
     ));
   });
-  const memberDriverOptions = computed(() => {
-    const optionsMap = new Map<string, string>();
+  const memberDriverOptions = computed<MemberDriverOption[]>(() => {
+    const optionsMap = new Map<string, MemberDriverOption>();
 
     options.driverCatalog.value.forEach((driver) => {
-      optionsMap.set(driver.value, driver.label);
+      optionsMap.set(driver.value, driver);
     });
 
     if (memberEditorDriver.value && !optionsMap.has(memberEditorDriver.value)) {
-      optionsMap.set(memberEditorDriver.value, memberEditorDriver.value);
+      optionsMap.set(memberEditorDriver.value, {
+        value: memberEditorDriver.value,
+        label: memberEditorDriver.value,
+      });
     }
 
-    return Array.from(optionsMap.entries()).map(([value, label]) => ({ value, label }));
+    return Array.from(optionsMap.values());
   });
 
   function resetDialogState(): void {
@@ -82,6 +88,7 @@ export function useMemberEditorDialog(options: UseMemberEditorDialogOptions) {
     memberEditorTemplateId.value = null;
     memberEditorModel.value = '';
     memberEditorDriver.value = '';
+    memberEditorAvatar.value = null;
     memberEditorMode.value = 'view';
   }
 
@@ -94,6 +101,7 @@ export function useMemberEditorDialog(options: UseMemberEditorDialogOptions) {
     memberEditorTemplateId.value = options.resolveTemplateId(agentName);
     memberEditorModel.value = options.resolveModel(agentName);
     memberEditorDriver.value = options.resolveDriver(agentName);
+    memberEditorAvatar.value = options.resolveAvatar?.(agentName) ?? null;
   }
 
   function openMemberViewer(agentName: string): void {
@@ -105,6 +113,7 @@ export function useMemberEditorDialog(options: UseMemberEditorDialogOptions) {
     memberEditorTemplateId.value = options.resolveTemplateId(agentName);
     memberEditorModel.value = options.resolveModel(agentName);
     memberEditorDriver.value = options.resolveDriver(agentName);
+    memberEditorAvatar.value = options.resolveAvatar?.(agentName) ?? null;
   }
 
   function openPendingMemberEditor(displayName?: string): void {
@@ -117,6 +126,7 @@ export function useMemberEditorDialog(options: UseMemberEditorDialogOptions) {
     memberEditorTemplateId.value = null;
     memberEditorModel.value = '';
     memberEditorDriver.value = '';
+    memberEditorAvatar.value = null;
   }
 
   function closeMemberEditor(): void {
@@ -136,6 +146,7 @@ export function useMemberEditorDialog(options: UseMemberEditorDialogOptions) {
     memberEditorTemplateId,
     memberEditorModel,
     memberEditorDriver,
+    memberEditorAvatar,
     memberEditorMode,
     memberEditorOpen,
     memberEditorEditable,

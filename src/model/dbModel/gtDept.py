@@ -42,12 +42,13 @@ class GtDept(DbModelBase):
             result["children"] = [child.to_json() for child in self.children]
         return result
 
-    def validate_tree(self) -> None:
-        if len(self.agent_ids) < 2:
-            raise ValueError(f"部门 '{self.name}' 成员不足 2 人，无法创建房间")
+    def validate_tree(self, *, is_root: bool = True) -> None:
+        min_members = 1 if is_root else 2
+        if len(self.agent_ids) < min_members:
+            raise ValueError(f"部门 '{self.name}' 成员不足 {min_members} 人，无法创建房间")
 
         for child in self.children:
-            child.validate_tree()
+            child.validate_tree(is_root=False)
 
     def collect_dept_and_agent_ids(self) -> tuple[set[int], set[int]]:
         agent_ids: set[int] = set(self.agent_ids)

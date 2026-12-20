@@ -87,8 +87,8 @@ class DirectoriesHandler(BaseHandler):
 
 def _get_driver_description(driver_type: DriverType) -> str:
     descriptions = {
-        DriverType.NATIVE: "原生 OpenAI API 驱动",
-        DriverType.CLAUDE_SDK: "Claude Agent SDK 驱动",
-        DriverType.TSP: "TSP 协议驱动",
+        DriverType.NATIVE: "只能调度，分配任务，无法访问本机",
+        DriverType.CLAUDE_SDK: "早期实验驱动，调用 claude code",
+        DriverType.TSP: "全能驱动，可访问文件系统，执行命令",
     }
     return descriptions.get(driver_type, "")

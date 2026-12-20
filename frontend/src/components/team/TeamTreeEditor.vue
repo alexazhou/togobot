@@ -57,6 +57,7 @@ const {
   memberEditorTemplateId,
   memberEditorModel,
   memberEditorDriver,
+  memberEditorAvatar,
   memberEditorOpen,
   memberEditorEditable,
   memberEditorAgentId,
@@ -105,6 +106,7 @@ const {
       :current-template-model="currentTemplateModelLabel"
       :current-template-soul="currentTemplateSoul"
       :driver="memberEditorDriver"
+      :avatar="memberEditorAvatar"
       :driver-options="memberDriverOptions"
       :template-options="filteredMemberTemplateOptions"
       @close="closeMemberEditor"
@@ -114,6 +116,7 @@ const {
       @update:keyword="memberEditorKeyword = $event"
       @update:selected-template="replaceSelectedTemplate($event)"
       @update:driver="memberEditorDriver = $event"
+      @update:avatar="memberEditorAvatar = $event"
     />
 
     <ConfirmDialog

@@ -21,6 +21,7 @@ export type DraftOrgNode = {
   roleTemplateId: number | null;
   model: string;
   driver: string;
+  avatar?: string | null;
   employeeNumber: string;
   deptName: string;
   deptResponsibility: string;
@@ -53,6 +54,7 @@ export function createPendingNode(hasAssignedDepartment = false): DraftOrgNode {
     roleTemplateId: null,
     model: '',
     driver: '',
+    avatar: null,
     employeeNumber: '',
     deptName: '',
     deptResponsibility: '',
@@ -112,13 +114,21 @@ export function buildDriverCatalog(
   config: FrontendConfig | null,
   autoLabel: string,
 ): MemberDriverOption[] {
-  return [
-    { value: '', label: autoLabel },
-    ...((config?.driver_types ?? []).map((item) => ({
+  const rank = (name: string): number => {
+    const upper = name.toUpperCase();
+    if (upper === 'TSP') return 0;
+    if (upper === 'NATIVE') return 1;
+    if (upper === 'CLAUDE_SDK') return 2;
+    return 1;
+  };
+  const items = (config?.driver_types ?? [])
+    .map((item) => ({
       value: item.name,
-      label: item.description ? `${item.name} · ${item.description}` : item.name,
-    }))),
-  ];
+      label: item.name,
+      ...(item.description ? { description: item.description } : {}),
+    }))
+    .sort((a, b) => rank(a.value) - rank(b.value));
+  return [{ value: '', label: autoLabel }, ...items];
 }
 
 export function createDraftNodeIdFromAgentId(agentId: number): string {
@@ -146,6 +156,7 @@ export function createMemberNode(
     roleTemplateId: agent?.role_template_id ?? null,
     model: agent?.model || '',
     driver: parseDriverTypeValue(agent?.driver || ''),
+    avatar: agent?.avatar ?? null,
     employeeNumber: typeof agent?.employee_number === 'number' ? String(agent.employee_number) : '',
     deptName: options?.deptName?.trim() || '',
     deptResponsibility: options?.deptResponsibility || '',
@@ -287,6 +298,7 @@ export function buildMembersSavePayload(root: DraftOrgNode | null): Array<{
   role_template_id: number;
   model: string;
   driver: string;
+  avatar: string | null;
 }> {
   return collectMemberNodes(root)
     .map((node) => ({
@@ -294,7 +306,8 @@ export function buildMembersSavePayload(root: DraftOrgNode | null): Array<{
       name: node.memberName,
       role_template_id: node.roleTemplateId ?? 0,
       model: node.model,
-      driver: node.driver || 'native',
+      driver: node.driver || 'tsp',
+      avatar: node.avatar ?? null,
     }))
     .sort((left, right) => {
       const leftKey = left.id ?? Number.MAX_SAFE_INTEGER;
@@ -385,6 +398,7 @@ export function buildCommittedMembersSaveBaseline(agents: AgentInfo[]): Array<{
   role_template_id: number;
   model: string;
   driver: string;
+  avatar: string | null;
 }> {
   return agents
     .map((agent) => ({
@@ -392,7 +406,8 @@ export function buildCommittedMembersSaveBaseline(agents: AgentInfo[]): Array<{
       name: agent.name,
       role_template_id: agent.role_template_id ?? 0,
       model: agent.model || '',
-      driver: parseDriverTypeValue(agent.driver || '') || 'native',
+      driver: parseDriverTypeValue(agent.driver || '') || 'tsp',
+      avatar: agent.avatar ?? null,
     }))
     .sort((left, right) => {
       const leftKey = left.id ?? Number.MAX_SAFE_INTEGER;

@@ -124,7 +124,7 @@ class AgentTurnRunner:
         self._prompt_refresh_fn: Callable[[], Awaitable[str]] | None = prompt_refresh_fn
         self._history: AgentHistoryStore = AgentHistoryStore(gt_agent.id or 0)
         self.tool_registry: AgentToolRegistry = AgentToolRegistry()
-        self.driver = build_agent_driver(self, driver_config or AgentDriverConfig(driver_type=DriverType.NATIVE))
+        self.driver = build_agent_driver(self, driver_config or AgentDriverConfig(driver_type=DriverType.TSP))
         # 活动记录 metadata 的 `task_room_id`：当前 RUNNING job 的房间（无则 None）。
         # 在可能改变「当前 RUNNING job」的位置经 `_refresh_current_task_room_id` 刷新，
         # `_base_metadata` 只读缓存值（同步方法，避免每个活动都查库）。

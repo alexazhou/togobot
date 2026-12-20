@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 # 内部包
 from constants import DriverType, RoomType, SpecialAgent
+from controller.agentController import _assert_valid_avatar_ref, _normalize_avatar_ref
 from controller.baseController import BaseHandler
 from dal.db import gtRoomManager, gtTeamManager, gtAgentManager, gtRoleTemplateManager, gtDeptManager
 from model.dbModel.gtAgent import GtAgent
@@ -85,6 +86,11 @@ def _to_gt_agent(agent: "TeamAgentUpdateItem") -> GtAgent:
         i18n=agent.i18n,
         allow_tools=agent.allow_tools,
         allow_skills=agent.allow_skills,
+        avatar=(
+            ""
+            if "avatar" in agent.model_fields_set and _normalize_avatar_ref(agent.avatar) is None
+            else _normalize_avatar_ref(agent.avatar)
+        ),
     )
 
 
@@ -108,10 +114,11 @@ class TeamAgentUpdateItem(BaseModel):
     name: str
     role_template_id: int
     model: str = ""
-    driver: DriverType = DriverType.NATIVE
+    driver: DriverType = DriverType.TSP
     allow_tools: list[str] | None = None
     allow_skills: list[str] | None = None
     i18n: dict | None = None
+    avatar: str | None = None
 
 
 class UpdateTeamRequest(BaseModel):
@@ -279,6 +286,8 @@ class TeamModifyHandler(BaseHandler):
             for item in request.agents:
                 error_msg = validate_tool_allow_specs(item.allow_tools or [])
                 assertUtil.assertEqual(error_msg, None, error_message=error_msg or "", error_code="invalid_tool_allow_specs")
+                if "avatar" in item.model_fields_set:
+                    _assert_valid_avatar_ref(item.avatar)
             await agentService.overwrite_team_agents(
                 team_id,
                 [_to_gt_agent(agent) for agent in request.agents],

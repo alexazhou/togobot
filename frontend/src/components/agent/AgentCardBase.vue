@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { getAgentAvatarUrl } from '../../avatar';
+import {
+  avatarIndexFromRef,
+  avatarUrlByIndex,
+  getAgentAvatarIndex,
+  getAgentAvatarUrl,
+  isValidAvatarIndex,
+} from '../../avatar';
 
 const props = withDefaults(defineProps<{
   title: string;
@@ -9,6 +15,7 @@ const props = withDefaults(defineProps<{
   employeeNumber?: string;
   avatarName?: string;
   avatarSeed?: string;
+  avatarRef?: string | null;
   selected?: boolean;
   empty?: boolean;
   readonly?: boolean;
@@ -29,6 +36,16 @@ defineEmits<{
 
 const avatarAlt = computed(() => `${props.avatarName || props.title} avatar`);
 const avatarLookupKey = computed(() => props.avatarSeed || props.avatarName || props.title);
+const avatarSrc = computed(() => {
+  if (props.avatarRef !== undefined) {
+    const index = avatarIndexFromRef(props.avatarRef);
+    if (index !== null && isValidAvatarIndex(index)) {
+      return avatarUrlByIndex(index);
+    }
+    return avatarUrlByIndex(getAgentAvatarIndex(avatarLookupKey.value));
+  }
+  return getAgentAvatarUrl(avatarLookupKey.value);
+});
 const normalizedEmployeeNumber = computed(() => (
   /^\d+$/.test(props.employeeNumber) ? props.employeeNumber : ''
 ));
@@ -60,7 +77,7 @@ const normalizedOverline = computed(() => props.overline?.trim() || '');
     <img
       v-if="avatarName && !empty"
       class="entity-card__avatar"
-      :src="getAgentAvatarUrl(avatarLookupKey)"
+      :src="avatarSrc"
       :alt="avatarAlt"
     />
     <strong class="entity-card__title" :title="title">{{ title }}</strong>

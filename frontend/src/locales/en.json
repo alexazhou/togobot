@@ -593,6 +593,7 @@
     "disableToEditMsg": "Team \"{name}\" is currently running. Editing the org structure requires disabling the team first. Disable now?",
     "disableToEditBtn": "Disable & Edit",
     "newDeptPrefix": "New Dept",
+    "defaultRootDeptName": "Head Office",
     "removeMemberTitle": "Remove Member",
     "removeMemberConfirm": "Confirm removing member \"{name}\"?",
     "emptyNameError": "Member name cannot be empty",
@@ -628,6 +629,9 @@
     "soul": "Soul",
     "noSoul": "No soul preview",
     "noAvailableTemplates": "No available templates",
+    "saveDisabledMissingBoth": "Enter member name and select a role",
+    "saveDisabledMissingName": "Enter member name",
+    "saveDisabledMissingRole": "Select a role",
     "newMember": "New Member",
     "clearData": "Clear History",
     "clearDataTitle": "Clear Member History",
@@ -1357,7 +1361,7 @@
       "createSuccess": "Team created successfully, please add members",
       "createFailed": "Failed to create team, please check if the name is duplicated.",
       "createConfirmTitle": "Confirm create team",
-      "createConfirmMsg": "Confirm to create this team?",
+      "createConfirmMsg": "Confirm creating team \"{name}\"?",
       "createConfirmBtn": "Confirm create"
     },
     "page": {
