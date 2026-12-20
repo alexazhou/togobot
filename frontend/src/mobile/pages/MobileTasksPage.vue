@@ -570,7 +570,7 @@ function selectFilter(filter: TaskScopeFilter): void {
   background: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: 0.86rem;
+  font-size: 1rem;
   outline: none;
 }
 
