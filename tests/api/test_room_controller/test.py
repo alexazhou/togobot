@@ -540,10 +540,11 @@ class TestRoomWaitIdle(_ApiServiceCase):
         assert equal["waited_ms"] < 2000, f"恰好相等时没有立即返回：{equal}"
 
     def _queue_stuck_replies(self, room_name: str, replies: int = 20) -> None:
-        """把房间造成「agent 握着 turn 不结束」：剧本只回 `send_chat_msg`、不回 `finish_action`。
+        """把房间造成「agent 握着 turn 不结束」：剧本只回 `send_chat_msg`、不回 `confirm_job`。
 
-        为什么必须显式造（#504）：mock 的默认响应现在**每轮都回** `send_chat_msg` +
-        `finish_action`，且 `tool_call.id` 每轮唯一 ⇒ 回合会正常结束、房间会收敛到 IDLE。
+        为什么必须显式造（#504）：mock 的默认响应现在按 job 队列推进（`claim_job` →
+        `send_chat_msg` → `confirm_job`），且 `tool_call.id` 每轮唯一 ⇒ 回合会正常结束、
+        房间会收敛到 IDLE。
         「卡住的房间」不再是默认行为，必须由剧本明确表达，否则本类的超时类判据会退化成
         「等一会儿房间就 idle 了」的假红。
 
@@ -571,7 +572,7 @@ class TestRoomWaitIdle(_ApiServiceCase):
         """投一条消息后，房间必须在限时内回到 IDLE（`current_turn` 释放、无未完成 job）。
 
         **这是 mock 桩 `tool_call.id` 唯一性的用户可见判据**（#504）：mock 若退回
-        「每轮同一个 `tool_call.id`」，产品的 `finish_action` 会被判「已执行」，
+        「每轮同一个 `tool_call.id`」，产品的 `confirm_job` 会被判「已执行」，
         回合永不结束——房间永远停在 SCHEDULING（#498 实测：12.8s 涨到 64 条、从未 IDLE）。
         唯一 id ⇒ 回合正常结束 ⇒ 私聊 `all_skipped` 成立 ⇒ IDLE。
 
@@ -593,7 +594,7 @@ class TestRoomWaitIdle(_ApiServiceCase):
         data = await self._wait_idle(team_id, room_id, "timeout_ms=20000")
         assert data["status"] == "idle", (
             "房间 20s 内没有回到 idle —— 若 mock 的 tool_call.id 又被写成跨轮相同，"
-            f"finish_action 会被判已执行、回合永不结束（#498/#504）：{data}"
+            f"confirm_job 会被判已执行、回合永不结束（#498/#504）：{data}"
         )
         assert data["current_turn_agent_id"] is None, data
         assert data["has_unfinished_job"] is False, data
@@ -604,7 +605,7 @@ class TestRoomWaitIdle(_ApiServiceCase):
         这是本接口最核心的一条判据：只看 `state == IDLE` 会在「消息入库、job 已派出但
         还没消费完」的空隙里误判（#446 那条 flaky 的同一赛跑）。
 
-        **卡住态由剧本造**（#504）：只排 `send_chat_msg`、不排 `finish_action` 的响应
+        **卡住态由剧本造**（#504）：只排 `send_chat_msg`、不排 `confirm_job` 的响应
         ⇒ agent 一直不结束行动 ⇒ 房间必然处于 SCHEDULING + 未完成 job。
         这样本条不依赖「mock 结束不了回合」这个已修掉的缺陷，也不依赖房间能收敛。
         """
@@ -657,7 +658,7 @@ class TestRoomWaitIdle(_ApiServiceCase):
         """房间卡住时（`SCHEDULING` / 有当前发言人 / 有未完成 job）必须**如实报 timeout**。
 
         这是「**不假 idle**」的正面证据。卡住态由剧本造成（只回 `send_chat_msg`、不回
-        `finish_action`，见 `_queue_stuck_replies`）：短超时窗口内不可能静止，接口必须返回
+        `confirm_job`，见 `_queue_stuck_replies`）：短超时窗口内不可能静止，接口必须返回
         `status=timeout`，并把 `state`、`current_turn_agent_id`、`message_count`、
         `has_unfinished_job` 原样回报、字段一个不少（不虚报 idle、不吞字段、也不提前返回）。
         """

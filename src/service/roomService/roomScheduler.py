@@ -45,7 +45,7 @@ class RoomScheduler:
         # #307：自上一次换人以来，在本房间**写过消息**的 agent。
         # 与 `current_turn_has_content` 的区别：后者是「调度器当前 turn 有没有内容」，
         # 房间一旦不在该 agent 的 turn 上（IDLE 唤醒 / 人工停止 / 已推进到下一位），
-        # 它会被清零，而 agent 的消息其实已经落库 ⇒ finish_action 误报「未发言」。
+        # 它会被清零，而 agent 的消息其实已经落库 ⇒ confirm_job 误报「未发言」。
         # 判定「本 agent 本轮有没有发言」必须用这个集合，而不是那个布尔。
         self._turn_speakers: set[int] = set()
 

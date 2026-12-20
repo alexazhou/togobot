@@ -1,4 +1,4 @@
-"""JobConsumer 单元测试：测试任务消费逻辑。"""
+"""JobConsumer 单元测试：队列驱动的消费循环（取 job / 认领 / 标完成都已归 Agent 工具）。"""
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -8,6 +8,7 @@ from constants import AgentActivityStatus, AgentActivityType, AgentStatus, Sched
 from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtScheduleJob import GtScheduleJob
 from service.agentService.jobConsumer import JobConsumer
+
 
 @pytest.fixture
 def mock_gt_agent():
@@ -19,7 +20,9 @@ def mock_gt_agent():
 @pytest.fixture
 def mock_turn_runner():
     turn_runner = MagicMock()
-    turn_runner.run_task_turn = AsyncMock()
+    turn_runner.is_compacting = False
+    turn_runner.run_queue_turn = AsyncMock()
+    turn_runner.handle_cancel_turn = AsyncMock()
     return turn_runner
 
 
@@ -33,79 +36,120 @@ def consumer(mock_gt_agent, mock_turn_runner):
             yield c
 
 
+def _job(job_id: int, status: ScheduleJobStatus = ScheduleJobStatus.RUNNING) -> MagicMock:
+    job = MagicMock(spec=GtScheduleJob)
+    job.id = job_id
+    job.status = status
+    job.task_data = {"room_id": 1}
+    return job
+
+
+# ─── 队列循环 ────────────────────────────────────────────────
+
+
 @pytest.mark.asyncio
-async def test_consume_no_task_returns_early(consumer, mock_gt_agent, mock_turn_runner):
+async def test_consume_exits_when_queue_empty(consumer, mock_gt_agent, mock_turn_runner):
+    """队列为空时不跑任何一轮行动，直接回 IDLE。"""
     with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
-        mock_manager.get_first_unfinished_job = AsyncMock(return_value=None)
-        mock_manager.has_consumable_job = AsyncMock(return_value=False)
+        mock_manager.has_unfinished_job = AsyncMock(return_value=False)
 
         await consumer.consume()
 
-        mock_manager.get_first_unfinished_job.assert_called_once_with(mock_gt_agent.id)
-        mock_turn_runner.run_task_turn.assert_not_called()
-
+    mock_manager.has_unfinished_job.assert_awaited_once_with(mock_gt_agent.id)
+    mock_turn_runner.run_queue_turn.assert_not_awaited()
+    assert consumer.status == AgentStatus.IDLE
 
 
 @pytest.mark.asyncio
-async def test_consume_stops_on_failed_task(consumer, mock_gt_agent, mock_turn_runner):
-    pending_task = MagicMock(spec=GtScheduleJob)
-    pending_task.id = 100
-    pending_task.status = ScheduleJobStatus.PENDING
-    pending_task.task_data = {"room_id": 1}
-
-    running_task = MagicMock(spec=GtScheduleJob)
-    running_task.id = 100
-    running_task.status = ScheduleJobStatus.RUNNING
-    running_task.task_data = {"room_id": 1}
-
+async def test_consume_loops_until_queue_empty(consumer, mock_gt_agent, mock_turn_runner):
+    """队列非空 → 调 run_queue_turn；每轮结束后跑一次协作任务兜底扫描；队列清空即退出。"""
     with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
-            mock_manager.get_first_unfinished_job = AsyncMock(return_value=pending_task)
-            mock_manager.transition_job_status = AsyncMock(return_value=running_task)
-            mock_manager.update_job_status = AsyncMock()
-            mock_manager.has_consumable_job = AsyncMock(return_value=False)
-
-            mock_turn_runner.run_task_turn = AsyncMock(side_effect=RuntimeError("inference failed"))
-
+        mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, True, False])
+        with patch.object(consumer, "_check_and_schedule_collaboration_tasks", new=AsyncMock()) as mock_check:
             await consumer.consume()
 
-            assert consumer.status == AgentStatus.FAILED
-            mock_manager.update_job_status.assert_called_once_with(100, ScheduleJobStatus.FAILED, error_message="inference failed")
-            assert consumer._mock_activity_service.add_activity.await_args_list[-1].kwargs == {
-                "gt_agent": mock_gt_agent,
-                "activity_type": AgentActivityType.AGENT_STATE,
-                "status": AgentActivityStatus.SUCCEEDED,
-                "detail": AgentStatus.FAILED.name,
-                "error_message": "inference failed",
-            }
+    assert mock_turn_runner.run_queue_turn.await_count == 2
+    for call in mock_turn_runner.run_queue_turn.await_args_list:
+        assert call.args == ()  # 无 job 入参：队列由 runner 自己按未完成口径查
+    assert mock_check.await_count == 2
+    assert consumer.status == AgentStatus.IDLE
 
 
 @pytest.mark.asyncio
-async def test_consume_running_task_retries_and_keeps_failed_status_on_error(consumer, mock_gt_agent, mock_turn_runner):
-    running_task = MagicMock(spec=GtScheduleJob)
-    running_task.id = 101
-    running_task.status = ScheduleJobStatus.RUNNING
-    running_task.task_data = {"room_id": 42}
+async def test_consume_marks_running_jobs_failed_on_error(consumer, mock_gt_agent, mock_turn_runner):
+    """异常：当前 RUNNING job 逐条置 FAILED，Agent 状态置 FAILED。"""
+    running_jobs = [_job(101), _job(102)]
+    mock_turn_runner.run_queue_turn = AsyncMock(side_effect=RuntimeError("inference failed"))
 
     with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
-        mock_manager.get_first_unfinished_job = AsyncMock(return_value=running_task)
+        mock_manager.has_unfinished_job = AsyncMock(return_value=True)
+        mock_manager.get_running_jobs = AsyncMock(return_value=running_jobs)
         mock_manager.update_job_status = AsyncMock()
-
-        mock_turn_runner.run_task_turn = AsyncMock(side_effect=RuntimeError("retry failed"))
 
         await consumer.consume()
 
-        mock_turn_runner.run_task_turn.assert_called_once_with(running_task)
-        mock_manager.update_job_status.assert_called_once_with(101, ScheduleJobStatus.FAILED, error_message="retry failed")
-        assert consumer.status == AgentStatus.FAILED
-        assert consumer._mock_activity_service.add_activity.await_args_list[-1].kwargs == {
-            "gt_agent": mock_gt_agent,
-            "activity_type": AgentActivityType.AGENT_STATE,
-            "status": AgentActivityStatus.SUCCEEDED,
-            "detail": AgentStatus.FAILED.name,
-            "error_message": "retry failed",
-        }
+    assert mock_manager.update_job_status.await_args_list == [
+        ((101, ScheduleJobStatus.FAILED), {"error_message": "inference failed"}),
+        ((102, ScheduleJobStatus.FAILED), {"error_message": "inference failed"}),
+    ]
+    assert consumer.status == AgentStatus.FAILED
+    assert consumer._mock_activity_service.add_activity.await_args_list[-1].kwargs == {
+        "gt_agent": mock_gt_agent,
+        "activity_type": AgentActivityType.AGENT_STATE,
+        "status": AgentActivityStatus.SUCCEEDED,
+        "detail": AgentStatus.FAILED.name,
+        "error_message": "inference failed",
+    }
 
 
+@pytest.mark.asyncio
+async def test_consume_passes_error_to_job_without_touching_other_jobs(consumer, mock_gt_agent, mock_turn_runner):
+    """异常时只作用于当前 RUNNING job（PENDING / NOTIFIED 的不动）。"""
+    mock_turn_runner.run_queue_turn = AsyncMock(side_effect=RuntimeError("boom"))
+
+    with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
+        mock_manager.has_unfinished_job = AsyncMock(return_value=True)
+        mock_manager.get_running_jobs = AsyncMock(return_value=[])
+        mock_manager.update_job_status = AsyncMock()
+
+        await consumer.consume()
+
+    mock_manager.update_job_status.assert_not_called()
+    assert consumer.status == AgentStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_consume_failure_does_not_auto_restart(consumer, mock_turn_runner):
+    """FAILED 收尾后不自动续起（队列里还有 job 也不原地重启）。"""
+    mock_turn_runner.run_queue_turn = AsyncMock(side_effect=RuntimeError("boom"))
+    consumer._aio_consumer_task = asyncio.current_task()
+
+    with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
+        mock_manager.has_unfinished_job = AsyncMock(return_value=True)
+        mock_manager.get_running_jobs = AsyncMock(return_value=[])
+        mock_manager.update_job_status = AsyncMock()
+        with patch.object(consumer, "start") as mock_start:
+            await consumer.consume()
+
+    mock_start.assert_not_called()
+    assert consumer._aio_consumer_task is None
+    assert consumer.status == AgentStatus.FAILED
+
+
+@pytest.mark.asyncio
+async def test_consume_auto_restarts_when_job_arrives_after_exit(consumer, mock_turn_runner):
+    """正常收尾时若队列又有了未完成 job，自动续起消费。"""
+    consumer._aio_consumer_task = asyncio.current_task()
+
+    with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
+        # 循环内第一次 True（跑一轮）→ 第二次 False（退出循环）→ 收尾时又查到 True（新 job 到了）
+        mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, False, True])
+        with patch.object(consumer, "_check_and_schedule_collaboration_tasks", new=AsyncMock()):
+            with patch.object(consumer, "start") as mock_start:
+                await consumer.consume()
+
+    mock_start.assert_called_once()
+    assert consumer._aio_consumer_task is None
 
 
 # ─── cancel_current_turn 相关测试 ────────────────────────────
@@ -150,43 +194,42 @@ def test_cancel_current_turn_sets_flag_and_cancels_task(consumer):
     mock_task.cancel.assert_called_once()
 
 
-@pytest.mark.asyncio
-async def test_consume_handles_cancel_request(consumer, mock_gt_agent, mock_turn_runner):
-    """人工取消：CancelledError + _cancel_requested=True → 执行 cancel 收尾逻辑。"""
-    pending_task = MagicMock(spec=GtScheduleJob)
-    pending_task.id = 200
-    pending_task.status = ScheduleJobStatus.PENDING
+# ─── 人工停止 ────────────────────────────────────────────────
 
-    running_task = MagicMock(spec=GtScheduleJob)
-    running_task.id = 200
-    running_task.status = ScheduleJobStatus.RUNNING
 
-    # 模拟 cancel_current_turn() 的行为：先设置标志，再引发 CancelledError
-    def _simulate_cancel(*args, **kwargs):
+def _simulate_human_cancel(consumer):
+    def _side_effect(*args, **kwargs):
         consumer._cancel_requested = True
         raise asyncio.CancelledError
+    return _side_effect
 
-    mock_turn_runner.run_task_turn = AsyncMock(side_effect=_simulate_cancel)
-    mock_turn_runner.handle_cancel_turn = AsyncMock()
+
+@pytest.mark.asyncio
+async def test_consume_handles_cancel_request(consumer, mock_gt_agent, mock_turn_runner):
+    """人工取消：CancelledError + _cancel_requested=True → 收尾当前 RUNNING job 并回 IDLE。"""
+    running_jobs = [_job(200)]
+    mock_turn_runner.run_queue_turn = AsyncMock(side_effect=_simulate_human_cancel(consumer))
 
     with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
-        mock_manager.get_first_unfinished_job = AsyncMock(return_value=pending_task)
-        mock_manager.transition_job_status = AsyncMock(return_value=running_task)
+        mock_manager.has_unfinished_job = AsyncMock(return_value=True)
+        mock_manager.get_running_jobs = AsyncMock(return_value=running_jobs)
         mock_manager.update_job_status = AsyncMock()
-        mock_manager.has_consumable_job = AsyncMock(return_value=False)
 
         await consumer.consume()
 
-    # handle_cancel_turn 应被调用
-    mock_turn_runner.handle_cancel_turn.assert_awaited_once()
-    # task 应被标记为 CANCELLED
-    mock_manager.update_job_status.assert_called_once_with(200, ScheduleJobStatus.CANCELLED, error_message="cancelled by user")
+    # handle_cancel_turn 应被调用（不再传 job 入参）
+    mock_turn_runner.handle_cancel_turn.assert_awaited_once_with()
+    # 当前 RUNNING job 应被置 CANCELLED
+    mock_manager.update_job_status.assert_awaited_once_with(
+        200, ScheduleJobStatus.CANCELLED, error_message="cancelled by user",
+    )
     # 活动记录应包含 CANCELLED
     cancel_activity_calls = [
         call for call in consumer._mock_activity_service.add_activity.await_args_list
         if call.kwargs.get("status") == AgentActivityStatus.CANCELLED
     ]
     assert len(cancel_activity_calls) == 1
+    assert cancel_activity_calls[0].kwargs["detail"] == "Turn 被操作者停止"
     # 最终状态应是 IDLE（不是 FAILED）
     assert consumer.status == AgentStatus.IDLE
     # flag 应已重置
@@ -194,33 +237,39 @@ async def test_consume_handles_cancel_request(consumer, mock_gt_agent, mock_turn
 
 
 @pytest.mark.asyncio
-async def test_consume_reraises_cancelled_error_when_not_human_stop(consumer, mock_gt_agent, mock_turn_runner):
-    """非人工取消的 CancelledError（如 hot reload）应原样 re-raise。"""
-    pending_task = MagicMock(spec=GtScheduleJob)
-    pending_task.id = 300
-    pending_task.status = ScheduleJobStatus.PENDING
-
-    running_task = MagicMock(spec=GtScheduleJob)
-    running_task.id = 300
-    running_task.status = ScheduleJobStatus.RUNNING
-
-    mock_turn_runner.run_task_turn = AsyncMock(side_effect=asyncio.CancelledError)
-    mock_turn_runner.handle_cancel_turn = AsyncMock()
+async def test_consume_human_cancel_skips_auto_restart(consumer, mock_turn_runner):
+    """人工停止退出时**不**自动续起：即使队列里还有别的未完成 job 也不原地重启。"""
+    consumer._aio_consumer_task = asyncio.current_task()
+    mock_turn_runner.run_queue_turn = AsyncMock(side_effect=_simulate_human_cancel(consumer))
 
     with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
-        mock_manager.get_first_unfinished_job = AsyncMock(return_value=pending_task)
-        mock_manager.transition_job_status = AsyncMock(return_value=running_task)
+        mock_manager.has_unfinished_job = AsyncMock(return_value=True)
+        mock_manager.get_running_jobs = AsyncMock(return_value=[_job(210)])
+        mock_manager.update_job_status = AsyncMock()
+        with patch.object(consumer, "start") as mock_start:
+            await consumer.consume()
+
+    mock_start.assert_not_called()
+    assert consumer._aio_consumer_task is None
+    assert consumer.status == AgentStatus.IDLE
+
+
+@pytest.mark.asyncio
+async def test_consume_reraises_cancelled_error_when_not_human_stop(consumer, mock_gt_agent, mock_turn_runner):
+    """非人工取消的 CancelledError（如 hot reload）应原样 re-raise。"""
+    mock_turn_runner.run_queue_turn = AsyncMock(side_effect=asyncio.CancelledError)
+
+    with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
+        mock_manager.has_unfinished_job = AsyncMock(return_value=True)
+        mock_manager.get_running_jobs = AsyncMock(return_value=[])
         mock_manager.update_job_status = AsyncMock()
 
-        # _cancel_requested 保持 False（默认）
         consumer._cancel_requested = False
 
         with pytest.raises(asyncio.CancelledError):
             await consumer.consume()
 
-    # handle_cancel_turn 不应被调用
     mock_turn_runner.handle_cancel_turn.assert_not_awaited()
-    # task 状态不应被更新（CancelledError 直接穿透）
     mock_manager.update_job_status.assert_not_called()
 
 
@@ -230,139 +279,38 @@ async def test_consume_resets_cancel_flag_at_entry(consumer, mock_turn_runner):
     consumer._cancel_requested = True  # 残留的脏状态
 
     with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
-        mock_manager.get_first_unfinished_job = AsyncMock(return_value=None)
-        mock_manager.has_consumable_job = AsyncMock(return_value=False)
+        mock_manager.has_unfinished_job = AsyncMock(return_value=False)
 
         await consumer.consume()
 
     assert consumer._cancel_requested is False
 
 
-# ─── 任务驱动型唤醒（TODO_TASK）相关测试 ────────────────────────────
+# ─── 协作任务兜底扫描（改调 schedulerService.ensure_job） ────────────────
 
 
 @pytest.mark.asyncio
-async def test_check_and_schedule_creates_collaboration_task(consumer, mock_gt_agent):
-    """有活跃协作任务且无已有调度记录时，应自动创建 TODO_TASK 调度。"""
+async def test_check_and_schedule_delegates_to_ensure_job(consumer, mock_gt_agent):
+    """有活跃协作任务时，经 `schedulerService.ensure_job` 补建 job（去重/拉起都归它）。"""
     mock_agent_task = MagicMock()
     mock_agent_task.id = 42
-    mock_agent_task.title = "整理文档"
 
-    with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_sched_mgr:
-        mock_sched_mgr.has_pending_collaboration_job = AsyncMock(return_value=False)
-        mock_sched_mgr.create_job = AsyncMock()
-
-        with patch("dal.db.gtAgentTaskManager.get_first_active_task", new=AsyncMock(return_value=mock_agent_task)):
+    with patch("dal.db.gtAgentTaskManager.get_first_active_task", new=AsyncMock(return_value=mock_agent_task)):
+        with patch("service.schedulerService.ensure_job", new=AsyncMock()) as mock_ensure:
             await consumer._check_and_schedule_collaboration_tasks()
 
-        mock_sched_mgr.create_job.assert_awaited_once_with(
-            mock_gt_agent.id,
-            ScheduleJobType.TODO_TASK,
-            {"agent_task_id": 42},
-        )
+    mock_ensure.assert_awaited_once_with(
+        mock_gt_agent.id,
+        ScheduleJobType.TODO_TASK,
+        {"agent_task_id": 42},
+    )
 
 
 @pytest.mark.asyncio
 async def test_check_and_schedule_skips_when_no_active_task(consumer):
-    """无活跃协作任务时，不创建调度记录。"""
-    with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_sched_mgr:
-        mock_sched_mgr.create_job = AsyncMock()
-
-        with patch("dal.db.gtAgentTaskManager.get_first_active_task", new=AsyncMock(return_value=None)):
+    """无活跃协作任务时，不调 ensure_job。"""
+    with patch("dal.db.gtAgentTaskManager.get_first_active_task", new=AsyncMock(return_value=None)):
+        with patch("service.schedulerService.ensure_job", new=AsyncMock()) as mock_ensure:
             await consumer._check_and_schedule_collaboration_tasks()
 
-        mock_sched_mgr.create_job.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_check_and_schedule_idempotent_when_already_scheduled(consumer, mock_gt_agent):
-    """已有 PENDING TODO_TASK 调度记录时，不重复创建（幂等）。"""
-    mock_agent_task = MagicMock()
-    mock_agent_task.id = 42
-    mock_agent_task.title = "整理文档"
-
-    with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_sched_mgr:
-        mock_sched_mgr.has_pending_collaboration_job = AsyncMock(return_value=True)
-        mock_sched_mgr.create_job = AsyncMock()
-
-        with patch("dal.db.gtAgentTaskManager.get_first_active_task", new=AsyncMock(return_value=mock_agent_task)):
-            await consumer._check_and_schedule_collaboration_tasks()
-
-        mock_sched_mgr.create_job.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_consume_triggers_collaboration_task_check_after_completion(consumer, mock_gt_agent, mock_turn_runner):
-    """任务完成（COMPLETED）后，应调用 _check_and_schedule_collaboration_tasks。"""
-    pending_task = MagicMock(spec=GtScheduleJob)
-    pending_task.id = 100
-    pending_task.status = ScheduleJobStatus.PENDING
-    pending_task.task_data = {"room_id": 1}
-
-    running_task = MagicMock(spec=GtScheduleJob)
-    running_task.id = 100
-    running_task.status = ScheduleJobStatus.RUNNING
-    running_task.task_data = {"room_id": 1}
-
-    with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
-        mock_manager.get_first_unfinished_job = AsyncMock(side_effect=[pending_task, None])
-        mock_manager.transition_job_status = AsyncMock(return_value=running_task)
-        mock_manager.update_job_status = AsyncMock()
-        mock_manager.has_consumable_job = AsyncMock(return_value=False)
-
-        with patch.object(consumer, "_check_and_schedule_collaboration_tasks", new=AsyncMock()) as mock_check:
-            await consumer.consume()
-            mock_check.assert_awaited_once()
-
-
-# ─── 认领置位（D5=(a)，#68）相关测试 ────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_claim_collaboration_task_delegates_to_service(consumer):
-    """认领置位应委托 `taskService.claim_task(assignee_id, agent_task_id)`。"""
-    with patch("service.taskService.claim_task", new=AsyncMock()) as mock_claim:
-        await consumer._claim_collaboration_task(42)
-
-    mock_claim.assert_awaited_once_with(consumer.gt_agent.id, 42)
-
-
-@pytest.mark.asyncio
-async def test_claim_collaboration_task_swallows_errors(consumer):
-    """认领置位失败不应抛出（不阻断任务执行）。"""
-    with patch("service.taskService.claim_task", new=AsyncMock(side_effect=RuntimeError("boom"))):
-        await consumer._claim_collaboration_task(42)  # 不应抛出
-
-
-@pytest.mark.asyncio
-async def test_consume_continues_when_claim_task_raises(consumer, mock_gt_agent, mock_turn_runner):
-    """fail-safe 可红（#68）：认领置位抛异常 ⇒ consume 不中断、任务照常执行完成。
-
-    判据 = 「不改唤醒链路」：认领置位（`claim_task`）异常绝不能中断 consume 循环。
-    负对照：若去掉 `_claim_collaboration_task` 的 try/except（异常上抛）⇒ 本用例转红。
-    """
-    pending_task = MagicMock(spec=GtScheduleJob)
-    pending_task.id = 100
-    pending_task.status = ScheduleJobStatus.PENDING
-    pending_task.job_type = ScheduleJobType.TODO_TASK
-    pending_task.task_data = {"room_id": 1, "agent_task_id": 42}
-
-    running_task = MagicMock(spec=GtScheduleJob)
-    running_task.id = 100
-    running_task.status = ScheduleJobStatus.RUNNING
-    running_task.job_type = ScheduleJobType.TODO_TASK
-    running_task.task_data = {"room_id": 1, "agent_task_id": 42}
-
-    with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
-        mock_manager.get_first_unfinished_job = AsyncMock(side_effect=[pending_task, None])
-        mock_manager.transition_job_status = AsyncMock(return_value=running_task)
-        mock_manager.update_job_status = AsyncMock()
-        mock_manager.has_consumable_job = AsyncMock(return_value=False)
-
-        with patch.object(consumer, "_check_and_schedule_collaboration_tasks", new=AsyncMock()):
-            with patch("service.taskService.claim_task", new=AsyncMock(side_effect=RuntimeError("claim boom"))):
-                await consumer.consume()  # 不应抛出
-
-    # 任务照常执行完成（不因认领失败被中断）
-    mock_turn_runner.run_task_turn.assert_awaited_once_with(running_task)
-    mock_manager.update_job_status.assert_any_await(100, ScheduleJobStatus.COMPLETED)
+    mock_ensure.assert_not_awaited()

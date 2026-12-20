@@ -5,9 +5,10 @@
   2. 自动调度：ROOM_MESSAGE turn 完成后，若有 TODO/IN_PROGRESS 协作任务，自动创建调度记录
   3. 幂等保护：重复触发不会创建多条 TODO_TASK 调度记录
   4. Turn 执行：TODO_TASK turn 注入任务上下文后正常完成
-  5. 自动重唤醒：agent 调用 finish_action 但未完成协作任务时，下一轮 turn 结束后再次创建调度
+  5. 自动重唤醒：agent 调用 confirm_job 但未完成协作任务时，下一轮 turn 结束后再次创建调度
 """
 import asyncio
+import json
 import os
 import sys
 
@@ -72,6 +73,51 @@ class _CollabTaskCase(ServiceTestCase):
         team = await gtTeamManager.get_team(TEAM)
         alice_db = await gtAgentManager.get_agent(team.id, "alice")
         return team, alice_db, agentService.get_agent(alice_db.id)
+
+    # ── T4 队列驱动（claim_job → 干活 → confirm_job）的脚本辅助 ──────────
+
+    async def _run_consume(self, alice, steps: list[dict]) -> None:
+        """在脚本化 LLM 下跑一次 `consume()`。
+
+        - 脚本里 `confirm_job` 的 `job_id=0` 占位在调用时替换成该 Agent 当前 RUNNING job
+          的真实 id（队列驱动下 `confirm_job` 必须带具体 job id，而兜底扫描补建的 job
+          id 是动态的）；
+        - 把 `_aio_consumer_task` 指到当前 task：手动 `consume()` 期间 `ensure_job` 的
+          拉起判定（`_is_consumer_running`）应看到「消费协程正在运行」，否则它会
+          `asyncio.create_task` 出第二个并发消费协程。
+        """
+        remaining = list(steps)
+        agent_id = alice.gt_agent.id
+        alice.job_consumer._aio_consumer_task = asyncio.current_task()
+
+        async def _handler(model, ctx):
+            assert remaining, "脚本已用尽：consume 的推理次数超出预期"
+            res = remaining.pop(0)
+            for tc in res.get("tool_calls", []):
+                args = tc.get("arguments") or {}
+                if tc["name"] == "confirm_job" and args.get("job_id") == 0:
+                    running = await gtScheduleJobManager.get_running_jobs(agent_id)
+                    assert running, f"没有 RUNNING job 可确认: {res}"
+                    args["job_id"] = running[0].id
+                    tc["arguments"] = args
+            return self.normalize_to_mock(res)
+
+        try:
+            with self.patch_infer(handler=_handler):
+                await alice.job_consumer.consume()
+        finally:
+            alice.job_consumer._aio_consumer_task = None
+
+    @staticmethod
+    def _tool_result_content(history, tool_name: str) -> str:
+        """取本轮最后一次该工具调用对应的 tool_result 正文。"""
+        for item in reversed(list(history)):
+            for tc in (item.tool_calls or []):
+                if tc.function_name == tool_name:
+                    result = history.find_tool_result_by_call_id(tc.id)
+                    if result is not None:
+                        return result.content or ""
+        raise AssertionError(f"history 里找不到 {tool_name} 的 tool_result")
 
     async def _create_collab_task(self, agent_id: int, team_id: int, title: str = "测试协作任务", description: str = "", initial_status: TaskStatus = TaskStatus.IN_PROGRESS) -> GtAgentTask:
         """创建一条协作任务，默认状态为 IN_PROGRESS（模拟已开始处理的任务）。
@@ -208,7 +254,7 @@ class TestAutoSchedule(_CollabTaskCase):
     """验证 turn 完成后自动调度协作任务。"""
 
     async def test_collaboration_task_auto_scheduled_after_turn_completion(self):
-        """consume 完成 ROOM_MESSAGE turn 后，若有 IN_PROGRESS 协作任务，应自动创建 TODO_TASK 调度。"""
+        """清空房间 job 后，仍有 IN_PROGRESS 协作任务 ⇒ 收尾扫描经 ensure_job 补建 TODO_TASK 并以第二个行动完成。"""
         await self.create_room(TEAM, "general", ["alice", "bob"])
         room = roomService.get_room_by_key(f"general@{TEAM}")
         team, alice_db, alice = await self._get_alice()
@@ -224,13 +270,15 @@ class TestAutoSchedule(_CollabTaskCase):
         bob_id = agentService.get_agent_id_by_stable_name(room.team_id, "bob")
         await room.add_message(bob_id, "hello")
 
-        # 响应顺序：1) ROOM_MESSAGE turn 结束（无发言）; 2-3) 自动触发的 TODO_TASK turn 完成任务
-        with self.patch_infer(responses=[
-            {"tool_calls": [{"name": "finish_action", "arguments": {"confirm_no_need_talk": True}}]},
+        # 行动 1：只确认房间 job（无发言）→ 队列清空 → 收尾扫描补建 TODO_TASK job；
+        # 行动 2：认领协作任务 → advance → confirm_job。
+        await self._run_consume(alice, [
+            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": room_sched.id}}]},
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": room_sched.id, "confirm_no_need_talk": True}}]},
+            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已完成"}}]},
-            {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-        ]):
-            await alice.job_consumer.consume()
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+        ])
 
         # ROOM_MESSAGE 调度应已完成
         completed_sched = await gtScheduleJobManager.get_job(room_sched.id)
@@ -241,7 +289,11 @@ class TestAutoSchedule(_CollabTaskCase):
             GtScheduleJob.agent_id == alice_db.id,
             GtScheduleJob.job_type == ScheduleJobType.TODO_TASK,
         ).aio_execute())
-        assert len(all_scheds) >= 1, "ROOM_MESSAGE turn 完成后，应自动创建协作任务调度"
+        matched = [t for t in all_scheds if t.task_data.get("agent_task_id") == agent_task.id]
+        assert matched, "ROOM_MESSAGE turn 完成后，应自动创建协作任务调度"
+        assert all(t.status == ScheduleJobStatus.COMPLETED for t in matched), (
+            f"自动补建的协作任务调度应被第二个行动处理完成: {[(t.id, t.status.name) for t in matched]}"
+        )
 
         # 清理
         agent_task.status = TaskStatus.DONE
@@ -266,12 +318,13 @@ class TestAutoSchedule(_CollabTaskCase):
         await room.activate_scheduling()
         await room.add_message(bob_db.id, "请帮我验收一下刚提交的任务")
 
-        with self.patch_infer(responses=[
-            {"tool_calls": [{"name": "finish_action", "arguments": {"confirm_no_need_talk": True}}]},
+        await self._run_consume(alice, [
+            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": room_sched.id}}]},
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": room_sched.id, "confirm_no_need_talk": True}}]},
+            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": review_task.id, "action": "advance", "note": "验收通过"}}]},
-            {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-        ]):
-            await alice.job_consumer.consume()
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+        ])
 
         completed_sched = await gtScheduleJobManager.get_job(room_sched.id)
         assert completed_sched.status == ScheduleJobStatus.COMPLETED
@@ -280,9 +333,10 @@ class TestAutoSchedule(_CollabTaskCase):
             GtScheduleJob.agent_id == alice_db.id,
             GtScheduleJob.job_type == ScheduleJobType.TODO_TASK,
         ).aio_execute())
-        assert any(t.task_data.get("agent_task_id") == review_task.id for t in all_scheds), (
-            "ROOM_MESSAGE turn 完成后，应自动创建待自己验收任务的协作调度"
-        )
+        assert any(
+            t.task_data.get("agent_task_id") == review_task.id and t.status == ScheduleJobStatus.COMPLETED
+            for t in all_scheds
+        ), "ROOM_MESSAGE turn 完成后，应自动创建并完成待自己验收任务的协作调度"
 
     async def test_collaboration_task_not_duplicated_idempotent(self):
         """若已存在 PENDING 的 TODO_TASK 调度，重复触发不应创建第二条。"""
@@ -385,7 +439,7 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
     """验证 TODO_TASK turn 的执行逻辑。"""
 
     async def test_collaboration_task_turn_injects_task_context_into_history(self):
-        """执行 TODO_TASK turn 后，历史中应包含任务通知提示。"""
+        """队列驱动下：队列概览进 ROOM_TURN_BEGIN，任务通知全文随 claim_job 的 tool_result 交给模型。"""
         team, alice_db, alice = await self._get_alice()
 
         agent_task = await self._create_collab_task(
@@ -399,18 +453,22 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
             {"agent_task_id": agent_task.id},
         )
 
-        with self.patch_infer(responses=[
+        await self._run_consume(alice, [
+            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已完成"}}]},
-            {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-        ]):
-            await alice.job_consumer.consume()
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+        ])
         from constants import AgentHistoryTag
         history = alice.job_consumer._turn_runner._history
         turn_begin_entries = [h for h in history if AgentHistoryTag.ROOM_TURN_BEGIN in (h.tags or [])]
         assert len(turn_begin_entries) >= 1
-        content = turn_begin_entries[-1].content or ""
-        assert "任务通知" in content
-        assert "编写单元测试" in content
+        queue_content = turn_begin_entries[-1].content or ""
+        assert "编写单元测试" in queue_content, f"队列概览里应列出该 job 的来源（任务标题）: {queue_content}"
+        assert "claim_job" in queue_content, queue_content
+
+        task_detail = self._tool_result_content(history, "claim_job")
+        assert "任务通知" in task_detail, f"claim_job 应把任务通知全文作为工具结果返回: {task_detail}"
+        assert "编写单元测试" in task_detail, task_detail
 
         # 调度记录应已 COMPLETED
         completed_sched = await gtScheduleJobManager.get_job(sched.id)
@@ -421,7 +479,7 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
         await gtAgentTaskManager.update_task(agent_task, [GtAgentTask.status])
 
     async def test_collaboration_task_turn_completes_without_room(self):
-        """TODO_TASK turn 不依赖房间，finish_action 应成功终止 turn。"""
+        """TODO_TASK turn 不依赖房间，confirm_job 应成功终止 turn。"""
         team, alice_db, alice = await self._get_alice()
 
         agent_task = await self._create_collab_task(alice_db.id, team.id, title="无房间任务")
@@ -433,12 +491,12 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
 
         completed = False
 
-        with self.patch_infer(responses=[
+        await self._run_consume(alice, [
+            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已完成"}}]},
-            {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-        ]):
-            await alice.job_consumer.consume()
-            completed = True
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+        ])
+        completed = True
 
         assert completed, "TODO_TASK turn 应正常完成（不因缺少房间而异常）"
 
@@ -450,39 +508,99 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
         await gtAgentTaskManager.update_task(agent_task, [GtAgentTask.status])
 
     async def test_collaboration_task_rewake_if_not_completed(self):
-        """Agent 调用 finish_action 完成 turn，但协作任务仍为 IN_PROGRESS（未标记完成），应自动再次创建调度（重唤醒）。"""
+        """行动清空队列但协作任务仍需自己处理时，收尾扫描应再补建一条 TODO_TASK 调度（重唤醒）。
+
+        队列驱动下「任务没处理完就确认」被 `confirm_job` 的门禁挡住，所以「未完成」的形态变成：
+        这一行动只清掉了房间 job，协作任务仍挂在自己名下（IN_PROGRESS）。
+        """
+        await self.create_room(TEAM, "rewake_room", ["alice", "bob"])
+        room = roomService.get_room_by_key(f"rewake_room@{TEAM}")
         team, alice_db, alice = await self._get_alice()
 
-        # 创建一个保持 IN_PROGRESS 状态的协作任务（agent 不调用 update_task 更新为 DONE）
+        # 创建一个保持 IN_PROGRESS 状态的协作任务（本轮不处理它）
         agent_task = await self._create_collab_task(alice_db.id, team.id, title="未完成协作任务")
-        sched1 = await gtScheduleJobManager.create_job(
+        room_sched = await gtScheduleJobManager.create_job(
             alice_db.id,
-            ScheduleJobType.TODO_TASK,
-            {"agent_task_id": agent_task.id},
+            ScheduleJobType.ROOM_MESSAGE,
+            {"room_id": room.room_id},
         )
+        await room.activate_scheduling()
 
-        # Agent 第一轮只调用 finish_action，不更新任务状态 → 触发重唤醒
-        # 第二轮（自动创建的重唤醒调度）：更新任务为 DONE 后再 finish_action → 循环正常结束
-        with self.patch_infer(responses=[
-            {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
+        # 行动 1：只确认房间 job → 队列清空 → 收尾扫描补建 TODO_TASK（重唤醒）
+        # 行动 2：认领协作任务 → advance → confirm_job → 循环正常结束
+        await self._run_consume(alice, [
+            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": room_sched.id}}]},
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": room_sched.id, "confirm_no_need_talk": True}}]},
+            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "完成"}}]},
-            {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-        ]):
-            await alice.job_consumer.consume()
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+        ])
 
-        # 第一轮调度应 COMPLETED
-        completed_sched = await gtScheduleJobManager.get_job(sched1.id)
+        # 房间调度应 COMPLETED
+        completed_sched = await gtScheduleJobManager.get_job(room_sched.id)
         assert completed_sched.status == ScheduleJobStatus.COMPLETED
 
-        # 协作任务未完成时，应自动创建了第二条唤醒调度（重唤醒机制）
+        # 协作任务未完成时，应自动补建了唤醒调度（重唤醒机制）
         all_todo_scheds = list(await GtScheduleJob.select().where(
             GtScheduleJob.agent_id == alice_db.id,
             GtScheduleJob.job_type == ScheduleJobType.TODO_TASK,
         ).aio_execute())
-        rewake_scheds = [s for s in all_todo_scheds if s.id != sched1.id]
+        rewake_scheds = [s for s in all_todo_scheds if s.task_data.get("agent_task_id") == agent_task.id]
         assert len(rewake_scheds) >= 1, "协作任务未完成时，应自动创建新的唤醒调度（重唤醒）"
+        assert all(s.status == ScheduleJobStatus.COMPLETED for s in rewake_scheds), (
+            f"重唤醒调度应被第二个行动处理完成: {[(s.id, s.status.name) for s in rewake_scheds]}"
+        )
 
-        # 清理（任务已由第二轮置为 DONE，无需额外清理）
+    async def test_single_action_handles_room_and_task_jobs_in_order(self):
+        """§4.2 端到端混排：同一个行动连续处理「房间消息 + 协作任务」两条 job。
+
+        claim_job（不传 id → 最早一条）→ 发言 → confirm_job 房间 job → 队列未空 ⇒ 行动继续
+        → claim_job 协作任务 → update_task advance → confirm_job → 队列清空 ⇒ 行动自动结束，
+        且房间轮次在确认房间 job 时已推进。
+        """
+        await self.create_room(TEAM, "mixed_room", ["alice", "bob"])
+        room = roomService.get_room_by_key(f"mixed_room@{TEAM}")
+        team, alice_db, alice = await self._get_alice()
+        bob_db = await gtAgentManager.get_agent(team.id, "bob")
+
+        await room.activate_scheduling()
+        assert room.get_current_turn_agent_id() == alice_db.id
+        # 给 alice 一条 bobs 的消息：claim_job 会把它作为 tool_result 返回，且发言门禁生效
+        await room.add_message(bob_db.id, "请处理一下这条消息")
+
+        room_sched = await gtScheduleJobManager.create_job(
+            alice_db.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
+        )
+        agent_task = await self._create_collab_task(alice_db.id, team.id, title="混排协作任务")
+        task_sched = await gtScheduleJobManager.create_job(
+            alice_db.id, ScheduleJobType.TODO_TASK, {"agent_task_id": agent_task.id},
+        )
+        assert room_sched.id < task_sched.id
+
+        await self._run_consume(alice, [
+            # 1) 认领最早一条（不传 job_id）：房间消息 job
+            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+            {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "mixed_room", "msg": "收到，马上处理"}}]},
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": room_sched.id}}]},
+            # 2) 队列未空 ⇒ 行动继续；不传 job_id 认领下一条：协作任务 job
+            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+            {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已完成"}}]},
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": task_sched.id}}]},
+        ])
+
+        room_done = await gtScheduleJobManager.get_job(room_sched.id)
+        task_done = await gtScheduleJobManager.get_job(task_sched.id)
+        assert room_done.status == ScheduleJobStatus.COMPLETED
+        assert task_done.status == ScheduleJobStatus.COMPLETED
+        assert not await gtScheduleJobManager.has_unfinished_job(alice_db.id), "队列清空后行动应结束"
+
+        reloaded_task = await gtAgentTaskManager.get_task(agent_task.id)
+        assert reloaded_task.status == TaskStatus.DONE
+        assert any(m.content == "收到，马上处理" for m in room.messages)
+        # 房间轮次在确认房间 job 时已推进：发言棒不再停在 alice，但房间仍处于调度中
+        assert room.get_current_turn_agent_id() != alice_db.id
+        assert room.state.name == "SCHEDULING"
+        assert alice.job_consumer.status == AgentStatus.IDLE
 
 
 class TestTaskDrivenToolUsage(_CollabTaskCase):
@@ -499,8 +617,6 @@ class TestTaskDrivenToolUsage(_CollabTaskCase):
         只断言第 3 段是不够的：通知里没有前序/范围信息时模型只能瞎猜，
         而「advance 能跑通」在没读通知的直连调用里也成立。
         """
-        from constants import AgentHistoryTag
-
         team, alice_db, alice = await self._get_alice()
         bob_db = await gtAgentManager.get_agent(team.id, "bob")
 
@@ -517,17 +633,16 @@ class TestTaskDrivenToolUsage(_CollabTaskCase):
             {"agent_task_id": task.id},
         )
 
-        with self.patch_infer(responses=[
+        await self._run_consume(alice, [
+            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {
                 "task_id": task.id, "action": "advance", "note": "初审通过"}}]},
-            {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-        ]):
-            await alice.job_consumer.consume()
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+        ])
 
         history = alice.job_consumer._turn_runner._history
-        turn_begin_entries = [h for h in history if AgentHistoryTag.ROOM_TURN_BEGIN in (h.tags or [])]
-        assert turn_begin_entries, "没有 ROOM_TURN_BEGIN 记录 ⇒ 通知没注入"
-        content = turn_begin_entries[-1].content or ""
+        # tool_result 正文是 JSON（`message` 里才是 prompt 原文）
+        content = json.loads(self._tool_result_content(history, "claim_job"))["message"]
         assert "任务通知" in content, content
         assert "前序节点" in content, f"通知里没有前序节点段：{content}"
         assert "0: bob（执行）" in content, f"前序简表缺行或占位名没解析：{content}"
@@ -549,37 +664,19 @@ class TestTaskDrivenToolUsage(_CollabTaskCase):
         team, alice_db, alice = await self._get_alice()
 
         agent_task = await self._create_collab_task(alice_db.id, team.id, title="汇报任务")
-        await gtScheduleJobManager.create_job(
+        sched = await gtScheduleJobManager.create_job(
             alice_db.id,
             ScheduleJobType.TODO_TASK,
             {"agent_task_id": agent_task.id},
         )
 
-        # 模拟模型：先发消息，再改状态，最后 finish
-        responses = [
-            {
-                "tool_calls": [
-                    {
-                        "name": "send_chat_msg",
-                        "arguments": {"room_name": "collab_room", "msg": "我开始处理任务了"}
-                    }
-                ]
-            },
-            {
-                "tool_calls": [
-                    {
-                        "name": "update_task",
-                        "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已汇报"}
-                    }
-                ]
-            },
-            {
-                "tool_calls": [{"name": "finish_action", "arguments": {}}]
-            }
-        ]
-
-        with self.patch_infer(responses=responses):
-            await alice.job_consumer.consume()
+        # 模拟模型：认领 → 发消息汇报 → 改状态 → 确认
+        await self._run_consume(alice, [
+            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
+            {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "collab_room", "msg": "我开始处理任务了"}}]},
+            {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已汇报"}}]},
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+        ])
 
         # 验证消息是否送达
         messages = room.messages
@@ -605,11 +702,11 @@ class TestConsumeRetryBehavior(_CollabTaskCase):
         )
         await gtScheduleJobManager.update_job_status(sched.id, ScheduleJobStatus.FAILED)
 
-        with self.patch_infer(responses=[
+        await self._run_consume(alice, [
+            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "完成"}}]},
-            {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-        ]):
-            await alice.job_consumer.consume()
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+        ])
 
         completed_sched = await gtScheduleJobManager.get_job(sched.id)
         assert completed_sched.status == ScheduleJobStatus.COMPLETED
@@ -632,11 +729,11 @@ class TestConsumeRetryBehavior(_CollabTaskCase):
         await gtScheduleJobManager.update_job_status(sched.id, ScheduleJobStatus.FAILED)
         alice.job_consumer.status = AgentStatus.FAILED
 
-        with self.patch_infer(responses=[
+        await self._run_consume(alice, [
+            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "完成"}}]},
-            {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-        ]):
-            await alice.job_consumer.consume()
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+        ])
 
         completed_sched = await gtScheduleJobManager.get_job(sched.id)
         assert completed_sched.status == ScheduleJobStatus.COMPLETED
@@ -647,7 +744,7 @@ class TestConsumeRetryBehavior(_CollabTaskCase):
         await gtAgentTaskManager.update_task(agent_task, [GtAgentTask.status])
 
     async def test_consume_processes_multiple_tasks_sequentially(self):
-        """consume 应顺序处理多个 PENDING 调度，直到队列清空。"""
+        """一个行动里按 id ASC 逐条「认领 → 处理 → 确认」，直到队列清空。"""
         team, alice_db, alice = await self._get_alice()
 
         agent_task1 = await self._create_collab_task(alice_db.id, team.id, title="任务1")
@@ -659,13 +756,14 @@ class TestConsumeRetryBehavior(_CollabTaskCase):
             alice_db.id, ScheduleJobType.TODO_TASK, {"agent_task_id": agent_task2.id}
         )
 
-        with self.patch_infer(responses=[
+        await self._run_consume(alice, [
+            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched1.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task1.id, "action": "advance", "note": "完成"}}]},
-            {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": sched1.id}}]},
+            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched2.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task2.id, "action": "advance", "note": "完成"}}]},
-            {"tool_calls": [{"name": "finish_action", "arguments": {}}]},
-        ]):
-            await alice.job_consumer.consume()
+            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": sched2.id}}]},
+        ])
 
         sched1_result = await gtScheduleJobManager.get_job(sched1.id)
         sched2_result = await gtScheduleJobManager.get_job(sched2.id)

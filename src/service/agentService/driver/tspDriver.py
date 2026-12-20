@@ -25,7 +25,6 @@ from service import containerService, funcToolService, roomService, messageBus
 from service.funcToolService import toolArgsValidation
 from toolResult import error_result, invalid_json_args
 from service.agentService import toolRegistry
-from model.dbModel.gtScheduleJob import GtScheduleJob
 from util import containerUtil, llmApiUtil
 
 from .base import AgentDriver, AgentTurnSetup
@@ -34,12 +33,13 @@ logger = logging.getLogger(__name__)
 _DEFAULT_REQUEST_TIMEOUT_SEC = 190
 _RUN_CHAT_TURN_MAX_RETRIES = 3
 _RUN_CHAT_TURN_HINT = (
-    "你必须通过调用工具来行动。如果你不需要发言，或者已经完成了所有行动，"
-    "请务必调用 finish_action 结束行动（即跳过）。"
+    "你必须通过调用工具来行动。请用 list_jobs 查看未完成的 job 队列，用 claim_job 认领一条 job"
+    "（工具会返回该 job 的内容），处理完后用 confirm_job 确认；队列中所有 job 都确认后行动自动结束。"
+    "如无需发言，认领后直接调用 confirm_job（房间消息 job 传 confirm_no_need_talk=True）。"
 )
 _RUN_CHAT_TURN_ERROR_ACTION_HINT = (
     "系统提示: 检测到你将工具调用以 JSON 格式写入了消息文本，这将无法被送达用户。"
-    "你必须通过调用 send_chat_msg / finish_action 工具，而不是在消息内容中输出 JSON。"
+    "你必须通过调用 send_chat_msg / claim_job / confirm_job 等工具，而不是在消息内容中输出 JSON。"
     "请重新行动，直接调用相应的工具。"
 )
 # `enter_container` 的 resolve 失败里，只有这两个错误码**证明容器已经不在**，
@@ -667,7 +667,6 @@ class TspAgentDriver(AgentDriver):
             self.host.tool_registry.register(
                 tool,
                 funcToolService.run_tool_call,
-                marks_turn_finish=function_name == "finish_action",
                 self_interrupt=function_name == "reload_team",
                 # `console` 只有路由到 reload 子命令才自中断，靠参数判定（#154 D6）。
                 self_interrupt_predicate=funcToolService.get_self_interrupt_predicate(function_name),
@@ -698,8 +697,8 @@ class TspAgentDriver(AgentDriver):
             hint_prompt_error_action=_RUN_CHAT_TURN_ERROR_ACTION_HINT,
         )
 
-    async def run_task_turn(self, job: GtScheduleJob, synced_count: int) -> None:
-        raise RuntimeError("TspAgentDriver 不再直接执行 run_task_turn，请使用 Agent.run_task_turn")
+    async def run_queue_turn(self, turn_prompt: str) -> None:
+        raise RuntimeError("TspAgentDriver 不再直接执行 run_queue_turn，请使用 AgentTurnRunner.run_queue_turn")
 
     async def _execute_tsp_tool(
         self,

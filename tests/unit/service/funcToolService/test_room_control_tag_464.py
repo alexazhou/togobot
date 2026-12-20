@@ -1,6 +1,6 @@
 """#464 / #467 单元测试：`get_room_info(tag=...)` —— 按标签过滤房间。
 
-## 口径变更（#467，Operator 2026-12-05 19:22–19:26 定）
+## 口径变更（#467，Operator 2026-12-05 19:22–19:26 定；#668 再改）
 
 `#464` 曾让 `tag="CONTROL"` 在「未传成员参数」时**自动锁定调用方自己**。`#467` 把这条取消：
 
@@ -9,14 +9,23 @@
 - 要一步定位「我自己的控制房」，必须**显式**给出自己的成员条件：
   `tag="CONTROL", member_names=["<自己的名字>"]`。
 
+`#668`（Operator 2026-12-20 02:41「按自己所在的房间进行过滤」；03:03 更正：仅列表分支）
+把**列表**结果范围收窄到**调用者自己所在的房间**（房间成员关系为口径）：
+
+- 列表里别人的控制房不再出现（`tag="CONTROL"` 只列出「自己也在里面」的控制房）——
+  与本文件第 1 组原判据方向相反，故该组已按新口径改写；
+- 调用者身份 `agent_id` 重新成为**列表分支**的必要条件：缺失时 `MISSING_CONTEXT`
+  （第 4 组原「无身份不报错」已随之改写；单查照旧不需要身份，见 `test_room_caller_filter_668.py`）；
+- `tag` 仍然只做标签过滤（不隐式锁定），只是过滤范围限于「自己所在的房间」。
+
 ## 判据分组（各自会单独漂移，所以分开钉）
 
-1. **标签过滤本身**：`tag="CONTROL"` 返回全部带标签的房间，别人的控制房**也要出现**
-   （这条正是 #467 反转 #464 的地方 —— 若实现退回「自动锁定自己」，它会红）。
-2. **显式定位**：`tag` + 自己的成员条件 ⇒ 只返回自己那一间（替代掉被删掉的自动锁定用法）。
-3. **返回结构统一**（#467 的 A）：有过滤与无过滤**顶层都只有** `success` / `rooms`
-   （`count` 与 `applied_filters` 已删）。
-4. **无身份不报错**（#467 的 B 后半）：`tag="CONTROL"` + 上下文无 `agent_id` ⇒ 正常返回。
+1. **标签过滤在「自己所在」范围内生效**：`tag="CONTROL"` 只返回调用者自己也在其中的
+   控制房（别人的控制房被排除），且自己所在但没打该标签的房间也被排除。
+2. **显式定位**：`tag` + 自己的成员条件 ⇒ 只返回自己那一间。
+3. **返回结构与条数**（#467 的 A）：有过滤与无过滤**顶层都只有** `success` / `rooms`
+   （`count` 与 `applied_filters` 已删）；不传过滤时条数 = 自己所在的房间数。
+4. **无身份必须失败**（#668）：`tag="CONTROL"` + 上下文无 `agent_id` ⇒ `MISSING_CONTEXT`。
 5. **组合语义**：`tag` 与 `member_*` 同时给 ⇒ **同时满足**（不是「任一个」）。
 6. **不是 CONTROL 硬编码**：`tag="DEPT"` 也走同一条过滤逻辑。
 
@@ -112,15 +121,16 @@ def _sample() -> tuple[list[SimpleNamespace], list[SimpleNamespace]]:
 
 
 # --------------------------------------------------------------------------- #
-# ① 标签过滤本身（#467 反转 #464 的自动锁定）
+# ① 标签过滤本身（#668 收窄到「调用者自己所在的房间」；#467 曾反转 #464 的自动锁定）
 # --------------------------------------------------------------------------- #
 
 
 @pytest.mark.asyncio
-async def test_tag_control_returns_all_control_rooms_of_team(monkeypatch) -> None:
-    """`tag="CONTROL"` 只按标签过滤 ⇒ 返回团队内**所有**控制房，含别人的（#467 的 B）。
+async def test_tag_control_returns_only_own_control_rooms(monkeypatch) -> None:
+    """`tag="CONTROL"` ⇒ 只返回**调用者自己也在其中**的控制房（#668）。
 
-    若实现退回 #464 的「未传成员就自动锁定调用方」，这里只会剩 `self_control`，用例即红。
+    样本里既有「别人的控制房」（102，调用者不在 ⇒ 现在必须被排除），也有「调用者所在但
+    没打 CONTROL 标签的房间」（103/104，tag 过滤必须排除）：两侧都红得起来。
     """
     rooms, agents = _sample()
     _patch(monkeypatch, rooms, agents)
@@ -129,19 +139,23 @@ async def test_tag_control_returns_all_control_rooms_of_team(monkeypatch) -> Non
 
     assert res["success"] is True, res
     names = sorted(room["room_name"] for room in res["rooms"])
-    assert names == ["other_control", "self_control"], f"tag 未能按标签列出全部控制房：{names}"
+    assert names == ["self_control"], f"tag 过滤范围不对：{names}"
 
 
 @pytest.mark.asyncio
-async def test_tag_control_without_agent_identity_succeeds(monkeypatch) -> None:
-    """`tag="CONTROL"` 且上下文没有 `agent_id` ⇒ **正常返回**，不再报 `MISSING_CONTEXT`（#467 的 B）。"""
+async def test_tag_control_without_agent_identity_is_rejected(monkeypatch) -> None:
+    """`tag="CONTROL"` 且上下文没有 `agent_id` ⇒ `MISSING_CONTEXT`（#668 反转 #467 的 B 后半）。
+
+    没身份就判不了「自己是否在房间里」，静默返回全部控制房会把别人的控制房漏出去。
+    """
     rooms, agents = _sample()
     _patch(monkeypatch, rooms, agents)
 
     res = await tools.get_room_info(tag=RoomTag.CONTROL.value, _context=_ctx(None))
 
-    assert res["success"] is True, res
-    assert len(res["rooms"]) == 2, f"缺身份不应影响标签过滤：{[r['room_name'] for r in res['rooms']]}"
+    assert res["success"] is False, res
+    assert res["error_code"] == toolResult.MISSING_CONTEXT, res
+    assert "rooms" not in res, f"失败回执不该带房间数据：{res}"
 
 
 @pytest.mark.asyncio
@@ -197,14 +211,18 @@ async def test_explicit_member_id_filter_locates_own_control_room(monkeypatch) -
 
 @pytest.mark.asyncio
 async def test_without_tag_body_is_unchanged(monkeypatch) -> None:
-    """不传任何过滤 ⇒ 顶层只有 `success` / `rooms`，且条数即全部房间。"""
+    """不传任何过滤 ⇒ 顶层只有 `success` / `rooms`，且条数即**调用者自己所在**的房间数（#668）。"""
     rooms, agents = _sample()
     _patch(monkeypatch, rooms, agents)
 
     res = await tools.get_room_info(_context=_ctx(SELF_ID))
 
     assert set(res) == {"success", "rooms"}, f"无过滤路径多出了字段：{sorted(res)}"
-    assert len(res["rooms"]) == len(rooms)
+    # 样本 4 间房里 102（别人的控制房）不含 SELF ⇒ 只剩 3 间；恒等于 len(rooms) 已不成立（#668）。
+    assert sorted(room["room_name"] for room in res["rooms"]) == [
+        "dept_room", "self_control", "self_dm"
+    ], res["rooms"]
+    assert len(res["rooms"]) == len(rooms) - 1
 
 
 @pytest.mark.asyncio

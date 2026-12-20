@@ -245,7 +245,7 @@ class TestDeleteDeptLocator:
         `delete_dept()` 会走到「删掉整个团队」的分支。
         """
         outcome = asyncio.run(
-            funcTools.delete_dept(_context=ToolCallContext(agent_id=1, team_id=1, chat_room=None))
+            funcTools.delete_dept(_context=ToolCallContext(agent_id=1, team_id=1))
         )
 
         assert outcome.get("success") is False, f"不给定位竟然成功了：{outcome}"

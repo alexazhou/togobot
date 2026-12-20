@@ -25,9 +25,9 @@ import service.deptService as deptService
 import service.ormService as ormService
 import service.persistenceService as persistenceService
 import service.roomService as roomService
-from constants import AgentStatus, EmployStatus, RoleTemplateType
+from constants import AgentStatus, EmployStatus, RoleTemplateType, ScheduleJobStatus, ScheduleJobType
 from exception import ForwardToolCall
-from dal.db import gtAgentManager, gtDeptManager, gtRoleTemplateManager, gtRoomManager, gtTeamManager
+from dal.db import gtAgentManager, gtDeptManager, gtRoleTemplateManager, gtRoomManager, gtScheduleJobManager, gtTeamManager
 from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtDept import GtDept
 from model.dbModel.gtRoleTemplate import GtRoleTemplate
@@ -110,8 +110,9 @@ def _build_registry(*, is_root_leader: bool) -> AgentToolRegistry:
     不存在的链路（转发信号会一路冒到用例里），权限判据也就变成「console 自己的实现」
     ——正是本单要消灭的那份重复实现。
 
-    注册口径照抄三个 driver：`marks_turn_finish` / 静态 `self_interrupt`（`reload_team`）
-    / 动态判定器（`console`）三者缺一，D6 的自中断行为就测不到。
+    注册口径照抄三个 driver：静态 `self_interrupt`（`reload_team`）/ 动态判定器
+    （`console`）两者缺一，D6 的自中断行为就测不到。（结束行动由 job 队列是否清空驱动，
+    不靠工具静态标记；`marks_turn_finish` 参数已于 #674 从 `register()` 删除。）
 
     用 `load_func_tools()` 而不是 `get_tools()`：后者受 D2 开关影响会隐藏 16 个原工具，
     但**执行侧必须始终可用**（console 的第 2 跳要查得到它们），这正是 D2 的约定。
@@ -121,7 +122,6 @@ def _build_registry(*, is_root_leader: bool) -> AgentToolRegistry:
         registry.register(
             func_tool.to_openai_tool(),
             funcToolService.run_tool_call,
-            marks_turn_finish=name == "finish_action",
             self_interrupt=name == "reload_team",
             self_interrupt_predicate=func_tool_core.get_self_interrupt_predicate(name),
         )
@@ -256,7 +256,7 @@ class TestConsoleTool(_ConsoleViaRegistry, ServiceTestCase):
 
     def _ctx(self, name: str = "alice") -> ToolCallContext:
         """默认以 alice（根主管，有 Admin）身份调用，权限用例会显式换成 bob。"""
-        return ToolCallContext(agent_id=self.agent_ids[name], team_id=self.team_id, chat_room=None)
+        return ToolCallContext(agent_id=self.agent_ids[name], team_id=self.team_id)
 
     async def _fake_runtime_agents(self, statuses: dict[str, AgentStatus] | None = None):
         """构造运行态 agent 桩列表（异步取 DB，避免在 async 用例里跑事件循环）。"""
@@ -457,9 +457,17 @@ class TestConsoleTool(_ConsoleViaRegistry, ServiceTestCase):
         assert via["message"] == direct["message"]
 
     async def test_cc1_wake_up_agent_success_path(self, monkeypatch):
-        """wake_up_agent 成功分支 ↔ `agent wake`：两侧都返回 success 且消息一致。"""
+        """wake_up_agent 成功分支 ↔ `agent wake`：两侧都返回 success 且消息一致。
+
+        T3 起 `wake_up_agent` 拉起前有 `has_unfinished_job` 判定（队列空不拉起，
+        step2 §3.5）：这里先给 bob 造一条 FAILED 的未完成 job，否则两侧都会走「队列空」拒绝分支。
+        """
         bob = await gtAgentManager.get_agent(self.team_id, "bob")
         assert bob is not None
+        job = await gtScheduleJobManager.create_job(
+            bob.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": 0},
+        )
+        await gtScheduleJobManager.update_job_status(job.id, ScheduleJobStatus.FAILED)
         fake = _FakeRuntimeAgent(bob, AgentStatus.FAILED)
         monkeypatch.setattr(agentService, "get_team_agents", lambda team_id: [fake])
         direct = await wake_up_agent("bob", _context=self._ctx())
@@ -1481,7 +1489,7 @@ class TestConsoleDuplicateAgentName(_ConsoleViaRegistry, ServiceTestCase):
         cls._prepare_registries(cls.boss_id)
 
     def _ctx(self) -> ToolCallContext:
-        return ToolCallContext(agent_id=self.boss_id, team_id=self.team_id, chat_room=None)
+        return ToolCallContext(agent_id=self.boss_id, team_id=self.team_id)
 
     def _runtime_stub(self, monkeypatch, statuses: dict[int, AgentStatus] | None = None):
         """运行时桩只含 ON_BOARD —— 与真实 `agentService` 一致（它只加载在职）。"""

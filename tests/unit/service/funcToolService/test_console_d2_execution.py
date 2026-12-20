@@ -101,7 +101,7 @@ async def _forward_via_registry(
     registry: toolRegistry.AgentToolRegistry, target: str, args: dict | None = None
 ) -> toolRegistry.ToolExecutionResult:
     _register_console_stub(registry, target, args)
-    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock())
+    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1)
     tool_call = llmApiUtil.OpenAIToolCall(
         id="tc_d2_hop", function={"name": "console", "arguments": "{}"}
     )
@@ -113,17 +113,19 @@ async def _forward_via_registry(
 # ---------------------------------------------------------------------------
 
 def test_forward_command_count():
-    """报总数：可见性收敛模型的转发面读数（#652 后 35 条命令 / 38 个转发目标）。"""
+    """报总数：可见性收敛模型的转发面读数（#665 后 39 条命令 / 42 个转发目标）。"""
     table = consoleRegistry.get_table()
     # 28 → 33：#434 的 `resource` 组 5 条（upload / ls / get / download / rm）。
     # 33 → 35：#652 的 `task folder-create` / `task folder-modify` 两条命令
     #   （= 新工具 `create_task_folder` / `modify_task_folder`，各挂 1 条 console 命令）。
-    assert len(table.specs) == 35, f"命令表已变化（现 {len(table.specs)} 条）"
-    assert len(FORWARD_COMMANDS) == 35
-    # 38 = 32 个命令表工具（dept 4 / agent 5 / room 4 / role 5 / task 6 / resource 5 /
-    #      container 1 / time 1 / reload 1；`dept ls` 与 `dept get` 等共用同一个工具）
+    # 35 → 39：#665 的 `config` 组 4 条（ls / get / validate / test），各挂 1 个新工具
+    #   （`config_ls` / `config_get` / `config_validate` / `config_test`）。
+    assert len(table.specs) == 39, f"命令表已变化（现 {len(table.specs)} 条）"
+    assert len(FORWARD_COMMANDS) == 39
+    # 42 = 36 个命令表工具（dept 4 / agent 5 / room 4 / role 5 / task 6 / resource 5 /
+    #      container 1 / time 1 / reload 1 / config 4；`dept ls` 与 `dept get` 等共用同一个工具）
     #      + 6 个扩展子树靶子
-    assert len(FORWARD_TARGETS) == 38, f"转发目标数变了：{FORWARD_TARGETS}"
+    assert len(FORWARD_TARGETS) == 42, f"转发目标数变了：{FORWARD_TARGETS}"
     assert table.help_spec.tool is None
 
 
@@ -233,7 +235,7 @@ def test_default_mode_both_tools_stay_both(target, monkeypatch):
 async def test_hidden_mode_direct_call_to_console_only_tool_is_rejected(hidden_mode):
     """隐藏模式下模型直接调用 `update_dept`（hop 0）→ 可见性拒绝，提示走 console。"""
     registry = _build_registry()
-    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1, chat_room=MagicMock())
+    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1)
     tool_call = llmApiUtil.OpenAIToolCall(
         id="tc_direct", function={"name": "update_dept", "arguments": "{}"}
     )

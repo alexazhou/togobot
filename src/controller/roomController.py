@@ -610,7 +610,7 @@ class TeamRoomWaitIdleHandler(BaseHandler):
 
     **语义边界（重要）**：idle 表示「**房间消息维度**已停下」——没有在飞的消息回合、
     没有待消费的房间调度任务。它**不覆盖** agent 正在执行的协作任务（`TODO_TASK`
-    回合在 `agentTurnRunner.run_task_turn` 里 `room = None`，不参与房间状态机），
+    回合不绑定房间（room 上下文由 `claim_job` 作为工具结果交给模型），不参与房间状态机），
     所以 agent 在跑任务时本接口仍可能返回 idle。需要「整个 agent 都不忙」的调用方
     不能用本接口，得另找信号。
 

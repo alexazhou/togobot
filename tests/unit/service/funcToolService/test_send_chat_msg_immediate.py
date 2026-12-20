@@ -27,7 +27,7 @@ def _room(room_type: RoomType, agent_ids: list[int], *, room_id: int = 1, name: 
 
 
 def _context(agent_id: int = 1, chat_room: MagicMock | None = None) -> ToolCallContext:
-    return ToolCallContext(agent_id=agent_id, team_id=1, chat_room=chat_room)
+    return ToolCallContext(agent_id=agent_id, team_id=1)
 
 
 def _target_agent(host_managed: bool):

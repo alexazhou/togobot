@@ -4,6 +4,7 @@ import logging
 from pydantic import BaseModel, ValidationError
 
 from controller.baseController import BaseHandler
+from service import configService
 from service.thirdPartyService import deepseekService, xiaomiMimoService
 from util import configUtil, jsonUtil
 from util.configUtil.configTypes import ThirdPartyServicesConfig
@@ -50,17 +51,11 @@ class ThirdPartyServicesConfigHandler(BaseHandler):
             self.return_with_error(error_code="validation_error", error_desc=str(e))
             return
 
-        for service_name, enabled, api_key in (
-            ("DeepSeek", services.deepseek.enabled, services.deepseek.api_key),
-            ("Xiaomi MiMo", services.xiaomi_mimo.enabled, services.xiaomi_mimo.api_key),
-        ):
-
-            if enabled and not api_key.strip():
-                self.return_with_error(
-                    error_code="validation_error",
-                    error_desc=f"启用 {service_name} 搜索服务时必须配置 API Key",
-                )
-                return
+        # 启用中的服务必须配 API Key（校验逻辑在 configService，#664 T2）
+        error = configService.validate_third_party_services(services)
+        if error:
+            self.return_with_error(**error)
+            return
 
         def mutator(setting):
             setting.third_party_services = services

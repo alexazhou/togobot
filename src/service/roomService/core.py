@@ -13,7 +13,6 @@ from model.dbModel.base import atomic
 from model.dbModel.gtDept import DeptRoomSpec
 from model.dbModel.gtRoom import GtRoom
 from model.dbModel.gtRoomMessage import GtRoomMessage
-from model.dbModel.gtScheduleJob import GtScheduleJob
 from model.dbModel.gtTeam import GtTeam
 from model.dbModel.gtAgent import GtAgent
 from constants import MessageBusTopic, RoomState, RoomTag, RoomType, SpecialAgent, OPERATOR_READ_INDEX_KEY
@@ -31,12 +30,14 @@ def resolve_room_max_rounds(max_rounds: int | None) -> int:
 
 @dataclass
 class ToolCallContext:
-    """工具调用时注入的上下文，包含当前 Agent、工具名和聊天室信息。"""
+    """工具调用时注入的上下文：当前 Agent 与所在团队。
+
+    只放「调用方身份」这类稳定信息。房间 / job 由工具自己按 `agent_id` 现查 DB 与
+    `roomService`（见 `jobInbox`），不放进上下文——上下文里的快照会和 DB 漂移。
+    """
     agent_id: int
     team_id: int
-    chat_room: ChatRoom | None = None
     tool_name: str = ""
-    schedule_job: GtScheduleJob | None = None
 
 _rooms: Dict[str, ChatRoom] = {}  # room_key -> ChatRoom
 _rooms_by_id: Dict[int, ChatRoom] = {}
@@ -257,7 +258,8 @@ async def get_or_create_control_room(team_id: int, agent_id: int) -> tuple[ChatR
         agent_ids=[SpecialAgent.OPERATOR.value, agent_id],
         max_rounds=-1,
         # #464：控制房创建即打标签，Agent 侧据此按标签筛出来（#467 起需显式带自己的成员条件：
-        # `get_room_info(tag="CONTROL", member_names=["<自己的名字>"])`）。
+        # `get_room_info(tag="CONTROL", member_names=["<自己的名字>"])`；#668 起列表已只含
+        # 调用者自己所在的房间，`tag="CONTROL"` 即可定位自己的控制房）。
         tags=[RoomTag.CONTROL.value],
     )
 

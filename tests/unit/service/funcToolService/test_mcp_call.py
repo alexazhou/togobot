@@ -520,7 +520,7 @@ async def test_console_second_hop_executes_mcp_call(served_dir):
     for tool in func_tool_core.get_all_tools():
         registry.register(tool, func_tool_core.run_tool_call)
 
-    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1, chat_room=None)
+    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1)
     tool_call = llmApiUtil.OpenAIToolCall(
         id="tc_mcp_hop",
         function={"name": "console", "arguments": json.dumps({"command": f"openapi list {spec_path}"})},

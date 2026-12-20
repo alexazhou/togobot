@@ -240,8 +240,7 @@ class TestTurnScheduling(ServiceTestCase):
         """用户手动停止 turn（handle_cancel_turn）应把房间切回 IDLE 并将 speaker_index=None 持久化。"""
         from unittest.mock import AsyncMock, MagicMock
         from constants import ScheduleJobType
-        from dal.db import gtRoomManager
-        from model.dbModel.gtScheduleJob import GtScheduleJob
+        from dal.db import gtRoomManager, gtScheduleJobManager
         from service.agentService.agentTurnRunner import AgentTurnRunner
 
         await self.create_room(TEAM, "cancel_persist_r", ["alice", "bob"], max_rounds=5)
@@ -254,11 +253,13 @@ class TestTurnScheduling(ServiceTestCase):
         runner.driver = MagicMock()
         runner.driver.cancel_turn = AsyncMock()
         runner._history.finalize_cancel_turn = AsyncMock()
-        # 模拟 run_task_turn finally 已清空 _current_room 后，通过 job 定位房间并落库 IDLE
-        job = GtScheduleJob(id=1, agent_id=alice_gt.id, job_type=ScheduleJobType.ROOM_MESSAGE, task_data={"room_id": room.room_id})
+        # T4 起不再有 `_current_room` / job 入参：按该 Agent 未完成 job 定位房间并落库 IDLE
+        await gtScheduleJobManager.create_job(
+            alice_gt.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
+        )
 
         with patch("service.agentService.agentTurnRunner.agentActivityService.fail_started_activities", new=AsyncMock()):
-            await runner.handle_cancel_turn(job)
+            await runner.handle_cancel_turn()
 
         assert room.state == RoomState.IDLE
         assert (await gtRoomManager.get_room_state(room.room_id))[1] is None

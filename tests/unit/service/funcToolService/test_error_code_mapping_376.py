@@ -1,4 +1,12 @@
-"""#376 B4 判据（第二步）：九类 69 处（#467 前为 70）的最终错误码映射（按 message 文本钉，不按行号）。
+"""#376 B4 判据（第二步）：九类 98 处（#467 前 70、#467 后 69、#668 后 70、#658 后 98）的最终错误码映射（按 message 文本钉，不按行号）。
+
+#658（T3）：扫描面加入 `service/agentService/jobInbox.py`（job 收件箱三工具的实现），
+70 → 98（+28：`NOT_FOUND` +3 / `PERMISSION_DENIED` +2 / `MISSING_CONTEXT` +3 /
+`INVALID_STATE` +9，其余为 tools.py 里 `wake_up_agent` 门禁与 `finish_action` 兼容壳
+各 +1 `INVALID_STATE` 计入上数）。逐条来历见 `EXPECTED_CODES` 各键上的注释。
+
+#661（T6）：`finish_action` 兼容壳删除 ⇒ 98 → 95（`MISSING_CONTEXT` −2 / `INVALID_STATE` −1，
+两处上下文文案与「无 RUNNING job」那处随壳一起消失）。
 
 为什么用 **AST 扫源码**而不是逐条调函数：
 1. 66 处散在两个文件、分布在几十个函数里，逐条调需要各自的 DB/上下文替身，
@@ -25,23 +33,34 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[4] / "src"
 TASK_SERVICE = SRC / "service" / "taskService.py"
 TOOLS = SRC / "service" / "funcToolService" / "tools.py"
+#: #658（T3）：job 收件箱实现（`list_jobs` / `claim_job` / `confirm_job` 与 `finish_action`
+#: 兼容壳）独立成模块。扫描面必须含它，否则新工具里的失败出口全部落在判据视野之外
+#: ——「一张没被扫的表」比「没有这张表」更危险。
+JOB_INBOX = SRC / "service" / "agentService" / "jobInbox.py"
 
-#: 九类 69 处的最终码分布（4 处已有具体码的记在 `KEPT_SPECIFIC` 里）
+#: 九类 70 处（#668：+1，「自己所在房间」过滤需要调用者身份）的最终码分布（4 处已有具体码的记在 `KEPT_SPECIFIC` 里）
 #: #467：删掉「`tag=CONTROL` 无身份」出口后总处数 70 → 69，`MISSING_CONTEXT` 25 → 24。
 # 键是 `toolResult.<CONST>` 的常量名（判据按常量名收集，不必 import 常量，
 # 这样常量值改了也不会让判据假绿）。
 EXPECTED_CODES = {
     # #453：`room ls --member` 的成员名解析不到 ⇒ 29 → 30（成员名未命中，指路 `agent ls`）
     # #557：+1（`taskService.move_task_folder` 的「任务目录不存在」）⇒ 30 → 31
-    "NOT_FOUND": 31,  # 任务/事件 6 + 成员 11 + 部门 4 + 房间 6 + 角色模板 3 + 目录 1
+    # #658：+3（`claim_job` 指定 job 不存在 / 无待认领 job、`confirm_job` job 不存在）⇒ 31 → 34
+    "NOT_FOUND": 34,  # 任务/事件 6 + 成员 11 + 部门 4 + 房间 6 + 角色模板 3 + 目录 1 + job 3
     # #557：+1（`move_task_folder` 的「任务目录不属于当前团队」）⇒ 9 → 10
-    "PERMISSION_DENIED": 10,  # 跨团队 6 + SYSTEM 只读 4
+    # #658：+2（`claim_job` / `confirm_job` 的「job 不属于你」）⇒ 10 → 12
+    "PERMISSION_DENIED": 12,  # 跨团队 6 + SYSTEM 只读 4 + job 归属 2
     # #464：+1（`tag=CONTROL` 但上下文无 agent_id —— 显式失败，不退化成「列出全部控制房」）
     # #467：−1（该报错点随「`tag=CONTROL` 自动锁定」一起删除 ⇒ 回到 24；
     #        缺身份不再是 `get_room_info` 的失败条件，见 #467 判据 B）
     # #557：+1（`list_task_folders` 缺团队上下文）⇒ 24 → 25
     # #652：+2（`create_task_folder` / `modify_task_folder` 各一处「无法获取团队上下文」）⇒ 25 → 27
-    "MISSING_CONTEXT": 27,
+    # #668：+1（`get_room_info` 缺调用者身份 `agent_id` —— 结果按「自己所在的房间」过滤，
+    #        没身份就没法过滤，故新增一处 `missing_context`）⇒ 27 → 28
+    # #658：+3（`list_jobs` / `claim_job` / `confirm_job` 的上下文门禁各一处）⇒ 28 → 31
+    # #661（T6）：−2（`tools.finish_action` 的「当前没有激活的房间上下文」与
+    #   `jobInbox.legacy_finish_action` 的「当前没有激活的上下文」随兼容壳删除）⇒ 31 → 29
+    "MISSING_CONTEXT": 29,
     # #453：+2（`--match` 非法值、`--member-id` 非正整数）
     # #464：+1（非法 tag）⇒ 5 → 6
     # #557：+2（`update_task` 的「目录变更与其它变更互斥」「folder_id 与 clear_folder 互斥」）
@@ -49,7 +68,11 @@ EXPECTED_CODES = {
     # #652：+2（`modify_task_folder` 的「parent_id 与 clear_parent 不能同时指定」与
     #        「至少提供 name、parent_id 或 clear_parent 之一」）⇒ 8 → 10
     "INVALID_TOOL_ARGS": 10,  # 角色模板 type 非法 + driver 非法 + 优先级非法 + match / member_ids / tag 非法 + 目录互斥 2
-    "INVALID_STATE": 1,  # 房间成员不足 2 人
+    # #658：1 → 10（+9）—— jobInbox 7 处（claim：已有一条 RUNNING / CAS 失败 / 不可认领状态；
+    #   confirm：非 RUNNING / CAS 失败 / 任务仍持棒 / 房间未发言）+ tools 2 处
+    #   （`wake_up_agent` 队列为空、`finish_action` 兼容壳无 RUNNING job）。
+    # #661（T6）：−1（`finish_action` 兼容壳「无 RUNNING job」那处随壳删除）⇒ 10 → 9。
+    "INVALID_STATE": 9,  # 房间成员不足 2 人 + job 状态 8 处
     # #453：新增码。成员名多命中 ⇒ 换通道（`--member-id`），与 `NOT_FOUND`（去找名字）
     # 是两种不同的自纠动作，所以独立成码（改善文档 §5 / #376「一码一动作」口径）。
     "AMBIGUOUS_MEMBER": 1,
@@ -79,7 +102,7 @@ def _const_code(node: ast.AST) -> str | None:
 def _failure_calls() -> list[tuple[str, str, str]]:
     """收集 `toolResult.failure(<msg>, toolResult.<CONST>)`：(文件, 文案源码, 码常量)。"""
     calls: list[tuple[str, str, str]] = []
-    for path in (TASK_SERVICE, TOOLS):
+    for path in (TASK_SERVICE, TOOLS, JOB_INBOX):
         tree = _parse(path)
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
@@ -99,7 +122,7 @@ def _failure_calls() -> list[tuple[str, str, str]]:
 def _bare_failure_dicts() -> list[tuple[str, str]]:
     """仍手写的 `{"success": False, "message": ...}`（不含 error_code）——即 backlog 读数。"""
     bare: list[tuple[str, str]] = []
-    for path in (TASK_SERVICE, TOOLS):
+    for path in (TASK_SERVICE, TOOLS, JOB_INBOX):
         text = path.read_text(encoding="utf-8")
         for node in ast.walk(_parse(path)):
             if not isinstance(node, ast.Dict):
@@ -120,10 +143,10 @@ def _bare_failure_dicts() -> list[tuple[str, str]]:
 
 
 def test_converged_code_distribution() -> None:
-    """九类已收敛的 69 处（#467 前为 66、#652 后为 69），按最终码分组后的处数必须与裁定一致。
+    """九类已收敛的 95 处（#467 前为 66、#652 后为 69、#668 后为 70、#658 后为 98、#661 后为 95），按最终码分组后的处数必须与裁定一致。
 
     `AGENT_NOT_FAILED` **不计入九类分布**：它是 B5 专项（wake 对非 FAILED 成员），
-    不属于 §二 B4 点名的那九类场景；混进来会让"九类 69 处"这个口径说不清。
+    不属于 §二 B4 点名的那九类场景；混进来会让"九类 70 处"这个口径说不清。
     """
     counter = Counter(
         code for _, _, code in _failure_calls() if code != "AGENT_NOT_FAILED"
@@ -136,8 +159,13 @@ def test_converged_code_distribution() -> None:
     )
 
 
-def test_backlog_count_is_40() -> None:
-    """九类之外仍有 40 处手写失败字典，本批**不动**。
+def test_backlog_count_is_37() -> None:
+    """九类之外仍有 37 处手写失败字典（#658 前 40），本批**不动**。
+
+    #658（T3）：40 → 37（−3）——原 `tools.finish_action` 的 3 处手写失败字典随实现迁入
+    `jobInbox`，改用 `toolResult.failure(msg)`（仍不带码：三处都在「完成态受阻」路径上，
+    码由 `confirm_job` / 兼容壳的门禁处另给）。扫描面同步加入 `jobInbox.py`，新增的
+    手写失败字典为 0（本文件断言的就是 37 这个总数）。
 
     #417 读数 43 → 40（−3），逐条来历（对 `0a20b575` 现算差集，可复算）：
       - `taskService` −2：`create_task` 的「无效的初始状态」与 `update_task` 的
@@ -157,7 +185,7 @@ def test_backlog_count_is_40() -> None:
     """
     bare = _bare_failure_dicts()
 
-    assert len(bare) == 40, f"backlog 处数变了：{len(bare)}（期望 40）"
+    assert len(bare) == 37, f"backlog 处数变了：{len(bare)}（期望 37）"
     # 顺手钉住"没有越界"：backlog 里若混入九类文案，说明有处漏收敛
     nine_marks = ("未找到成员", "未找到部门", "未找到房间", "未找到角色模板", "当前没有可用的团队上下文")
     leaked = [seg for _, seg in bare if any(m in seg for m in nine_marks)]
@@ -197,8 +225,6 @@ def test_missing_context_maps_to_missing_context() -> None:
     for fragment in (
         "当前没有可用的团队上下文",
         "当前没有可用的房间上下文",
-        "当前没有激活的上下文",
-        "当前没有激活的房间上下文",
         "无法获取团队上下文",
         "无法获取当前 Agent 上下文",
     ):

@@ -35,7 +35,7 @@ def test_openapi_and_graphql_call_are_console_only():
 @pytest.mark.asyncio
 async def test_direct_call_to_openapi_or_graphql_tool_is_rejected():
     registry = _build_registry()
-    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1, chat_room=None)
+    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1)
 
     for tool_name in ("openapi_call", "graphql_call"):
         call = llmApiUtil.OpenAIToolCall(
@@ -51,7 +51,7 @@ async def test_direct_call_to_openapi_or_graphql_tool_is_rejected():
 async def test_readonly_agent_cannot_bypass_execute_gate_via_openapi_or_graphql():
     registry = _build_registry()
     registry.apply_tool_allow_specs(["Category:Basic", "Category:Read"])
-    ctx = toolRegistry.ToolCallContext(agent_id=2, team_id=1, chat_room=None)
+    ctx = toolRegistry.ToolCallContext(agent_id=2, team_id=1)
 
     for cmd in (
         "openapi call https://api.example.com/openapi.json --tool getPets",
@@ -91,7 +91,7 @@ async def test_spec_console_routing_and_help():
 @pytest.mark.asyncio
 async def test_mcp_session_help_and_start_message():
     assert "跨调用保留" in mcp_console.MCP_HELP_SUMMARY
-    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1, chat_room=None)
+    ctx = toolRegistry.ToolCallContext(agent_id=1, team_id=1)
     res = await console("mcp session start", _context=ctx)
     assert res["active"] is True
     assert "跨调用保留" in res["message"]

@@ -20,7 +20,6 @@ from dal.db import gtAgentManager, gtTeamManager
 from model.dbModel.agentMessage import AgentMessage
 from model.dbModel.gtAgentHistory import GtAgentHistory
 from service import agentService, ormService, persistenceService, presetService, roomService
-from service.roomService import ChatRoom
 from util import configUtil, llmApiUtil
 from ...base import ServiceTestCase
 
@@ -80,9 +79,8 @@ class TestCtrlRoomMessageInjectionDuringGroupTurn(ServiceTestCase):
         turn_runner.driver.turn_setup = SimpleNamespace(max_retries=1, hint_prompt="")
         turn_runner._advance_step = AsyncMock(return_value=TurnStepResult.TURN_DONE)
 
-        group_room = MagicMock(spec=ChatRoom)
         with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock()):
-            await turn_runner._run_turn_loop(group_room)
+            await turn_runner._run_turn_loop()
 
     async def test_regular_message_not_read_during_group_turn(self):
         """普通消息不提前读取：本轮 loop 期间保持未读，等本轮结束后的下一轮再读。"""

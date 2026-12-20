@@ -98,13 +98,27 @@ class TestPersistenceRestoreIntegration(ServiceTestCase):
         room = roomService.get_room_by_key(f"general@{TEAM}")
 
         replies = {
-            "alice": [{"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "from alice"}, "id": "a1"}]}, {"tool_calls": [{"name": "finish_action", "arguments": {}, "id": "a2"}]}],
-            "bob": [{"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "from bob"}, "id": "b1"}]}, {"tool_calls": [{"name": "finish_action", "arguments": {}, "id": "b2"}]}],
+            "alice": [
+                {"tool_calls": [{"name": "claim_job", "arguments": {}, "id": "a0"}]},
+                {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "from alice"}, "id": "a1"}]},
+                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}, "id": "a2"}]},
+            ],
+            "bob": [
+                {"tool_calls": [{"name": "claim_job", "arguments": {}, "id": "b0"}]},
+                {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "from bob"}, "id": "b1"}]},
+                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}, "id": "b2"}]},
+            ],
         }
 
         async def fake_infer(model, ctx):
             name = next((n for n in replies if f"你当前的名字：{n}" in ctx.system_prompt), None)
-            res = replies[name].pop(0) if name and replies[name] else {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "..."}}]}
+            agent_id = agentService.get_agent_id_by_stable_name(room.team_id, name) if name else None
+            if name and replies[name]:
+                res = replies[name].pop(0)
+            else:
+                res = await self.auto_queue_step(agent_id)
+            if agent_id is not None:
+                res = await self.bind_running_job_id(agent_id, res)
             return self.normalize_to_mock(res)
 
         from constants import MessageBusTopic
@@ -201,20 +215,26 @@ class TestPersistenceRestoreIntegration(ServiceTestCase):
 
         replies = {
             "alice": [
+                {"tool_calls": [{"name": "claim_job", "arguments": {}, "id": "a0"}]},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "from alice after restart"}, "id": "a1"}]},
-                {"tool_calls": [{"name": "finish_action", "arguments": {}, "id": "a2"}]},
+                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}, "id": "a2"}]},
             ],
             "bob": [
+                {"tool_calls": [{"name": "claim_job", "arguments": {}, "id": "b0"}]},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "from bob after restart"}, "id": "b1"}]},
-                {"tool_calls": [{"name": "finish_action", "arguments": {}, "id": "b2"}]},
+                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}, "id": "b2"}]},
             ],
         }
 
         async def fake_infer(model, ctx):
             name = next((n for n in replies if f"你当前的名字：{n}" in ctx.system_prompt), None)
-            res = replies[name].pop(0) if name and replies[name] else {
-                "tool_calls": [{"name": "finish_action", "arguments": {}, "id": "fallback"}],
-            }
+            agent_id = agentService.get_agent_id_by_stable_name(room.team_id, name) if name else None
+            if name and replies[name]:
+                res = replies[name].pop(0)
+            else:
+                res = await self.auto_queue_step(agent_id)
+            if agent_id is not None:
+                res = await self.bind_running_job_id(agent_id, res)
             return self.normalize_to_mock(res)
 
         from constants import MessageBusTopic
@@ -231,7 +251,7 @@ class TestPersistenceRestoreIntegration(ServiceTestCase):
                 # 唯一的人工动作就是「启动调度」——没有任何 resume/wake_up 调用
                 await scheduler.start_scheduling(team_name=None)
                 await asyncio.wait_for(alice_arrived.wait(), timeout=5.0)
-                # 消息先落库、`finish_action` 之后 job 才 COMPLETED，故按 job 终态收口
+                # 消息先落库、`confirm_job` 之后 job 才 COMPLETED，故按 job 终态收口
                 deadline = asyncio.get_event_loop().time() + 5.0
                 while True:
                     settled = await gtScheduleJobManager.get_job(job.id)

@@ -41,7 +41,12 @@ CATEGORY_CONFIG: dict[str, ToolCategory] = {
     "wake_up_agent": ToolCategory.BASIC,
     "start_chat": ToolCategory.BASIC,
     "send_chat_msg": ToolCategory.BASIC,
-    "finish_action": ToolCategory.BASIC,
+    # Agent Job 收件箱（T3）：查看 / 认领 / 确认自己名下的 job。归 BASIC —— 和
+    # `send_chat_msg` / `update_task` 同属「Agent 干活的必需能力」，`Category:Basic`
+    # 权限面下必须在场，否则有权限的 Agent 也看不到自己的收件箱。
+    "list_jobs": ToolCategory.BASIC,
+    "claim_job": ToolCategory.BASIC,
+    "confirm_job": ToolCategory.BASIC,
     "create_task": ToolCategory.BASIC,
     "update_task": ToolCategory.BASIC,
     "get_task_detail": ToolCategory.BASIC,
@@ -57,6 +62,14 @@ CATEGORY_CONFIG: dict[str, ToolCategory] = {
     # **不决定「哪条子命令可用」**——子命令的权限由本模块 `execute_tool_call` 在转发
     # 后的第 2 跳按目标工具自己的 `enabled` 判定（#160：判定只有这一份实现）。
     "console": ToolCategory.BASIC,
+    # #665：console `config` 只读命令组的第 2 跳目标（`config_ls` / `config_get` /
+    # `config_validate` / `config_test`，均 CONSOLE_ONLY）。归 BASIC 与 `console` 同层：
+    # step1 §4.3 明确本期复用 console 的可见性控制、不加角色级细粒度鉴权；输出全部经
+    # `configService` 脱敏（密钥只显示「是否已设置」）。
+    "config_ls": ToolCategory.BASIC,
+    "config_get": ToolCategory.BASIC,
+    "config_validate": ToolCategory.BASIC,
+    "config_test": ToolCategory.BASIC,
     # 长期记忆工具：与任务/技能同属基础能力，默认对所有 Agent 生效
     "memory_list": ToolCategory.BASIC,
     "memory_read": ToolCategory.BASIC,
@@ -212,7 +225,6 @@ class RegisteredTool:
     tool: llmApiUtil.OpenAITool
     handler: ToolHandler
     category: ToolCategory | None = None
-    marks_turn_finish: bool = False
     self_interrupt: bool = False
     #: 动态自中断判定（#154 D6）：同一个工具「有时自中断、有时不自中断」时用它。
     #: 例如 `console` 只有路由到 `reload` 子命令才自中断，其余子命令都是普通返回；
@@ -258,7 +270,6 @@ class AgentToolRegistry:
         tool: llmApiUtil.OpenAITool,
         handler: ToolHandler,
         *,
-        marks_turn_finish: bool = False,
         self_interrupt: bool = False,
         self_interrupt_predicate: Callable[[Any], bool] | None = None,
     ) -> None:
@@ -269,7 +280,6 @@ class AgentToolRegistry:
             tool=tool,
             handler=handler,
             category=category,
-            marks_turn_finish=marks_turn_finish,
             self_interrupt=self_interrupt,
             self_interrupt_predicate=self_interrupt_predicate,
             visibility=tool.visibility,
@@ -459,7 +469,7 @@ class AgentToolRegistry:
             #
             # 为什么要在这里兜 `except`（#164）：`post_process` 是外部回调，抛异常时
             # 原来会穿透 `execute_tool_call` → `_run_tool_to_item` → `_advance_step` →
-            # `_run_turn_loop` → `run_task_turn`（只捕 CancelledError）→ `jobConsumer`
+            # `_run_turn_loop` → `run_queue_turn`（只捕 CancelledError）→ `jobConsumer`
             # 的 `except Exception`，结果是 **job FAILED + agent 置 FAILED**，属 turn 级
             # 崩溃而非工具级失败。更糟的是崩在 `finalize_history_item` 之前，TOOL 条目
             # 永久停在 INIT，续跑时会命中 `_advance_step` 的 TOOL/INIT 分支把**同一个

@@ -284,6 +284,22 @@ class AgentHistoryStore:
             target.tags = list(target.tags) + [AgentHistoryTag.SELF_INTERRUPT]
         await gtAgentHistoryManager.update_agent_history_by_id(history_id, tags=target.tags)
 
+    async def add_history_tag(self, history_id: int, tag: AgentHistoryTag) -> None:
+        """为已落库的条目追加一个 tag 并持久化（幂等：已有该 tag 时不写库）。
+
+        `confirm_job` 批次收尾后需要给那条 `TOOL` 记录补 `ROOM_TURN_FINISH`
+        （结束当前的 active turn）——此时该条目已经 `finalize_history_item` 落库，
+        不能再改 status/message，只补 tag。
+        """
+        target: GtAgentHistory | None = next((i for i in self._items if i.id == history_id), None)
+        if target is None:
+            return
+        if tag in target.tags:
+            return
+        target.tags = list(target.tags) + [tag]
+        await gtAgentHistoryManager.update_agent_history_by_id(history_id, tags=target.tags)
+        self._bump_revision()
+
     async def finalize_history_item(
         self,
         history_id: int,

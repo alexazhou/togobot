@@ -39,6 +39,7 @@ from constants import (
     AgentHistoryTag,
     DriverType,
     OpenaiApiRole,
+    ScheduleJobStatus,
     ScheduleJobType,
 )
 from controller import agentController
@@ -407,36 +408,41 @@ class TestManualCompactMutex(ServiceTestCase):
         抢同一份 `_history`：compact 的 `reload_from_db()` 会整体覆盖 `_items`，
         把 turn 刚 append 的消息抹掉。
 
-        判定用「`get_first_unfinished_job` 是否被调用」而不是 sleep 一段时间看结果：
-        取 job 是 `consume()` 通过等待后的第一个动作，它被调用就说明等待没起作用。
+        判定用「`has_unfinished_job` 是否被调用」而不是 sleep 一段时间看结果：
+        查未完成队列是 `consume()` 通过等待后的第一个动作，它被调用就说明等待没起作用。
         """
         history = await _seed_history(_AGENT_ID)
         agent = _make_agent(history)
         consumer = agent.job_consumer
 
-        runner = consumer._turn_runner
-        runner.run_task_turn = AsyncMock()  # type: ignore[method-assign]
-
         job = await gtScheduleJobManager.create_job(_AGENT_ID, ScheduleJobType.ROOM_MESSAGE, {})
+
+        runner = consumer._turn_runner
+
+        async def _finish_job():
+            # 替身 turn：认领 + 确认都归工具，这里直接把队列清空（否则 consume 会继续循环）
+            await gtScheduleJobManager.update_job_status(job.id, ScheduleJobStatus.COMPLETED)
+
+        runner.run_queue_turn = AsyncMock(side_effect=_finish_job)  # type: ignore[method-assign]
 
         gate = _Gate()
         handler, captured = _build_handler()
         _patch_runtime(monkeypatch, agent)
 
         job_fetched = asyncio.Event()
-        real_get_first = gtScheduleJobManager.get_first_unfinished_job
+        real_has_unfinished = gtScheduleJobManager.has_unfinished_job
 
-        async def _spy_get_first(agent_id: int):
+        async def _spy_has_unfinished(agent_id: int):
             job_fetched.set()
-            return await real_get_first(agent_id)
+            return await real_has_unfinished(agent_id)
 
         with (
             mock.patch(_CONFIG_PATCH, return_value=_mock_config()),
             _patch_compact_infer(_gated_infer(gate, "这是压缩摘要：turn 互斥。")),
             mock.patch(_ACTIVITY_PATCH, _mock_activity_service()),
             mock.patch(
-                "service.agentService.jobConsumer.gtScheduleJobManager.get_first_unfinished_job",
-                _spy_get_first,
+                "service.agentService.jobConsumer.gtScheduleJobManager.has_unfinished_job",
+                _spy_has_unfinished,
             ),
         ):
             compact_task = asyncio.create_task(handler.post(str(_AGENT_ID)))
@@ -445,10 +451,10 @@ class TestManualCompactMutex(ServiceTestCase):
 
             consume_task = asyncio.create_task(consumer.consume())
 
-            # compact 仍卡着：consume 必须停在等待里，连 job 都不该去取
+            # compact 仍卡着：consume 必须停在等待里，连队列都不该去查
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(job_fetched.wait(), 0.25)
-            runner.run_task_turn.assert_not_awaited()
+            runner.run_queue_turn.assert_not_awaited()
 
             gate.release.set()
             await asyncio.wait_for(compact_task, 10)
@@ -456,6 +462,6 @@ class TestManualCompactMutex(ServiceTestCase):
             await asyncio.wait_for(consume_task, 10)
 
         assert captured[0]["success"] is True
-        runner.run_task_turn.assert_awaited_once_with(job)
+        runner.run_queue_turn.assert_awaited_once_with()
         assert _memory_summary_count(history) == 1
         assert _infer_summary_count(history) <= 1

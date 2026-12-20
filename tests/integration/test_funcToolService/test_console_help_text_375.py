@@ -41,13 +41,12 @@ async def entry(tmp_path: Path):
         registry.register(
             func_tool.to_openai_tool(),
             funcToolService.run_tool_call,
-            marks_turn_finish=name == "finish_action",
             self_interrupt=name == "reload_team",
             self_interrupt_predicate=func_tool_core.get_self_interrupt_predicate(name),
         )
     registry.apply_tool_allow_specs(build_runtime_allow_specs(None, is_root_leader=True))
 
-    ctx = ToolCallContext(agent_id=1, team_id=TEAM_ID, chat_room=None)
+    ctx = ToolCallContext(agent_id=1, team_id=TEAM_ID)
 
     async def call(command: str) -> dict:
         tool_call = OpenAIToolCall(

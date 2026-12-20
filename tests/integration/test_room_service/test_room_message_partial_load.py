@@ -359,7 +359,6 @@ class TestRoomMessagePartialLoad(ServiceTestCase):
         ctx = ToolCallContext(
             agent_id=await self._agent_id("alice"),
             team_id=self.team_id,
-            chat_room=roomService.get_room(gt_room.id),
         )
         detail = await get_room_info(name="count_room", _context=ctx)
         assert detail["success"] is True

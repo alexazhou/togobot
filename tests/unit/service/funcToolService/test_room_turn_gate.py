@@ -1,12 +1,14 @@
-"""#307：`finish_action` 误报「未在收到消息的房间发言」——判定源回归判据。
+"""#307：`confirm_job` 误报「未在收到消息的房间发言」——判定源回归判据。
 
-**为什么要这组用例**：`tools.py:2106` 只读 `chat_room.current_turn_has_content`，而该标志是
+**为什么要这组用例**：房间发言门禁若只读 `room.current_turn_has_content`，而该标志是
 「**调度器当前 turn** 有没有内容」，不是「**这个 agent** 在本房间有没有发过言」。两者在
 「房间已不在本 agent 的 turn 上」时分离：agent 的消息合法落库了，标志仍是 False ⇒ 误报。
 
 这里用**真实**的 `ChatRoom` + `RoomScheduler`，只把落库（`store.append_and_assign_seq`）、
 DB 持久化（`gtRoomManager.update_room_state`）、事件发布（`messageBus.publish`）与 agent 名字打桩，
-驱动真实的 `add_message` / `handle_finish_request` / `finish_action` 全链路。
+驱动真实的 `add_message` / `handle_finish_request` / `confirm_job` 全链路。
+（`confirm_job` 取代已删除的 `confirm_job` 壳：job / 房间由 `jobInbox` 用打桩的
+`gtScheduleJobManager` 与 `roomService` 现查，判定与文案仍是生产那一份。）
 """
 
 from __future__ import annotations
@@ -16,8 +18,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from constants import RoomState, RoomType, SpecialAgent
-from service.funcToolService.tools import finish_action
+from types import SimpleNamespace
+
+from constants import RoomState, RoomType, ScheduleJobStatus, ScheduleJobType, SpecialAgent
+from service.agentService import jobInbox
+from service.funcToolService.tools import confirm_job
 from service.roomService import chatRoom as chat_room_mod
 from service.roomService import roomScheduler as rs_mod
 from service.roomService.chatRoom import ChatRoom
@@ -74,8 +79,58 @@ def _chat_room(agent_ids: List[int], room_type: RoomType = RoomType.PRIVATE) -> 
     return room
 
 
-def _ctx(agent_id: int, room: ChatRoom) -> ToolCallContext:
-    return ToolCallContext(agent_id=agent_id, team_id=1, chat_room=room)
+JOB_ID = 9001
+ROOM_ID = 7  # 与 `_fake_gt_room` 里的 room.id 一致
+
+# 每次调用 `_confirm` 时改写：当前这次确认是谁、针对哪个房间。
+_CALL: dict = {"agent_id": 1, "room": None}
+
+
+def _room_job(*, agent_id: int, status: ScheduleJobStatus = ScheduleJobStatus.RUNNING) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=JOB_ID,
+        agent_id=agent_id,
+        job_type=ScheduleJobType.ROOM_MESSAGE,
+        status=status,
+        task_data={"room_id": ROOM_ID},
+        error_message=None,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _job_inbox_stubs(monkeypatch):
+    """把 `confirm_job` 现查的外部设施打桩：job 行与 roomService 查房间。
+
+    `agent_id` / 房间取 `_CALL` 里的当前值，让「谁在确认」与前面的 `add_message` 对得上。
+    """
+    jobs = SimpleNamespace(
+        get_job=AsyncMock(side_effect=lambda job_id: _room_job(agent_id=_CALL["agent_id"])),
+        transition_job_status=AsyncMock(
+            side_effect=lambda job_id, frm, to: _room_job(
+                agent_id=_CALL["agent_id"], status=ScheduleJobStatus.COMPLETED
+            )
+        ),
+    )
+    monkeypatch.setattr(jobInbox, "gtScheduleJobManager", jobs)
+    monkeypatch.setattr(
+        jobInbox,
+        "roomService",
+        SimpleNamespace(get_room=lambda room_id: _CALL["room"] if room_id == ROOM_ID else None),
+    )
+    # 私聊未读尾唤醒不属于本文件判据（由 test_job_inbox_tools 覆盖），避免真实 DB 依赖
+    monkeypatch.setattr(jobInbox, "wake_next_turn_if_unread", AsyncMock(return_value=False))
+    yield
+
+
+async def _confirm(agent_id: int, room: ChatRoom, *, confirm_no_need_talk: bool = False) -> dict:
+    """以 `agent_id` 身份确认该房间的 RUNNING 房间消息 job（等价于旧的 `confirm_job` 调用）。"""
+    _CALL["agent_id"] = agent_id
+    _CALL["room"] = room
+    return await confirm_job(
+        job_id=JOB_ID,
+        confirm_no_need_talk=confirm_no_need_talk,
+        _context=ToolCallContext(agent_id=agent_id, team_id=1),
+    )
 
 
 @pytest.mark.asyncio
@@ -100,7 +155,7 @@ async def test_post_in_idle_room_counts_as_speaking() -> None:
         "前提核对：IDLE 分支确实把调度器标志清零了（这正是误报的来源）"
     )
 
-    result = await finish_action(_context=_ctx(1, room))
+    result = await _confirm(1, room)
     assert result["success"] is True, f"消息已在房间内，不该报未发言: {result['message']}"
 
 
@@ -110,7 +165,7 @@ async def test_post_in_scheduling_turn_still_counts() -> None:
     room = _chat_room([1, OP])
     room._scheduler.activate()
     await room.add_message(1, "正常发言")
-    result = await finish_action(_context=_ctx(1, room))
+    result = await _confirm(1, room)
     assert result["success"] is True, result["message"]
 
 
@@ -119,7 +174,7 @@ async def test_finish_without_posting_still_reports() -> None:
     """反方向格：本轮真的没在这个房间发过言 ⇒ 仍必须报错（判定不能被修成恒真）。"""
     room = _chat_room([1, OP])
     room._scheduler.activate()
-    result = await finish_action(_context=_ctx(1, room))
+    result = await _confirm(1, room)
     assert result["success"] is False
     assert "未在收到消息的房间" in result["message"]
 
@@ -130,7 +185,7 @@ async def test_other_agent_message_does_not_count_as_mine() -> None:
     room = _chat_room([1, 2, OP], RoomType.GROUP)
     room._scheduler.activate()  # 当前发言人 = 1
     await room.add_message(2, "2 插话")
-    result = await finish_action(_context=_ctx(1, room))
+    result = await _confirm(1, room)
     assert result["success"] is False, "agent 2 的发言不能被记到 agent 1 头上"
     assert "未在收到消息的房间" in result["message"]
 
@@ -189,7 +244,7 @@ async def test_operator_never_scheduled_as_speaker() -> None:
 async def test_previous_speaker_must_speak_again_after_turn_advance() -> None:
     """换人后上一轮的发言记录必须失效（钉 `_go_next_agent` 里的 `_turn_speakers.clear()`）。
 
-    漏清 ⇒ 上一轮发言人跨轮记忆 ⇒ 他在新一轮**没发言也能通过** `finish_action` ——
+    漏清 ⇒ 上一轮发言人跨轮记忆 ⇒ 他在新一轮**没发言也能通过** `confirm_job` ——
     方向与 #307 修的误报相反（假绿放行），比误报更危险。
     """
     room = _chat_room([1, 2])
@@ -200,7 +255,7 @@ async def test_previous_speaker_must_speak_again_after_turn_advance() -> None:
     assert room._scheduler.get_current_turn_agent_id() == 2, "已换到 B"
 
     assert room.has_spoken_in_turn(1) is False, "换人后 A 上一轮的发言记录必须失效"
-    result = await finish_action(_context=_ctx(1, room))
+    result = await _confirm(1, room)
     assert result["success"] is False, "A 在新一轮没发言，不能被上一轮的记录放行"
     assert "未在收到消息的房间" in result["message"]
 
@@ -217,7 +272,7 @@ async def test_previous_speaker_must_speak_again_after_cancel() -> None:
     assert room.state == RoomState.IDLE
 
     assert room.has_spoken_in_turn(1) is False, "人工停止后本轮记录必须失效"
-    result = await finish_action(_context=_ctx(1, room))
+    result = await _confirm(1, room)
     assert result["success"] is False
     assert "未在收到消息的房间" in result["message"]
 
@@ -228,7 +283,7 @@ async def test_confirm_no_need_talk_still_rejected_after_speaking() -> None:
     room = _chat_room([1, OP])
     room._scheduler.activate()
     await room.add_message(1, "正常发言")
-    result = await finish_action(_context=_ctx(1, room), confirm_no_need_talk=True)
+    result = await _confirm(1, room, confirm_no_need_talk=True)
     assert result["success"] is False
     assert "已经通过 send_chat_msg 发过消息" in result["message"]
     assert room.name in result["message"]
@@ -268,7 +323,7 @@ async def test_set_current_speaker_index_clears_stale_record() -> None:
     """钉 `set_current_speaker_index` 里的 `_turn_speakers.clear()`
 
     入口是真实方法 `rebuild_state_from_history`（房间运行时态重建 / 恢复持久化发言位都会走它）：
-    重建后上一轮的发言记录必须失效，否则重建完就能白嫖通过 `finish_action`。
+    重建后上一轮的发言记录必须失效，否则重建完就能白嫖通过 `confirm_job`。
     """
     room = _chat_room([1, 2])
     room._scheduler.activate()
@@ -278,7 +333,7 @@ async def test_set_current_speaker_index_clears_stale_record() -> None:
     room.rebuild_state_from_history(0)
     assert room.has_spoken_in_turn(1) is False, "重建发言位后上一轮记录必须失效"
 
-    result = await finish_action(_context=_ctx(1, room))
+    result = await _confirm(1, room)
     assert result["success"] is False
     assert "未在收到消息的房间" in result["message"]
 
@@ -288,7 +343,7 @@ async def test_wake_from_idle_clears_stale_record() -> None:
     """钉 `on_message` 非 SCHEDULING 分支（IDLE 唤醒）里的 `_turn_speakers.clear()`
 
     房间 IDLE 且残留 `{1}` 时，被一条新消息唤醒 ⇒ 新一轮开始，1 的旧记录必须失效。
-    漏清 ⇒ 1 在新一轮**一句没说也能通过 `finish_action`**（假绿放行）。
+    漏清 ⇒ 1 在新一轮**一句没说也能通过 `confirm_job`**（假绿放行）。
     """
     room = await _idle_room_with_stale_record()
     assert room.state == RoomState.IDLE
@@ -300,7 +355,7 @@ async def test_wake_from_idle_clears_stale_record() -> None:
     assert room.has_spoken_in_turn(2) is True, "唤醒者本人算发言"
     assert room.has_spoken_in_turn(1) is False, "唤醒后上一轮的记录必须失效"
 
-    result = await finish_action(_context=_ctx(1, room))
+    result = await _confirm(1, room)
     assert result["success"] is False, "1 在新一轮没发言，不能被唤醒前的记录放行"
     assert "未在收到消息的房间" in result["message"]
 
@@ -310,7 +365,7 @@ async def test_finish_on_idle_room_clears_stale_record() -> None:
     """钉 `handle_finish_request` 的「IDLE 唤醒」分支里的 `_turn_speakers.clear()`
 
     该分支注释写着「IDLE 唤醒：重置轮次状态后直接调度」—— 它意味着「新一轮开始」，
-    所以进入后上一轮的记录必须失效；漏清 ⇒ 同一条记录能被用来**连续放行两次** `finish_action`。
+    所以进入后上一轮的记录必须失效；漏清 ⇒ 同一条记录能被用来**连续放行两次** `confirm_job`。
 
     为什么必须用 3 人房间且「插话者不在 0 号位」：`_advance_to_first_dispatchable()` 若把 0 号位
     当作上一位发言人跳过，会在 `_go_next_agent()` 里顺手清掉集合，那处的 clear 就变成**不可观测**的
@@ -338,10 +393,10 @@ async def test_finish_on_idle_room_clears_stale_record() -> None:
     assert room.state == RoomState.IDLE
     assert room.has_spoken_in_turn(2) is True, "前提：IDLE 停止路径不清集合，2 的旧记录仍在"
 
-    first = await finish_action(_context=_ctx(2, room))
+    first = await _confirm(2, room)
     assert first["success"] is True, "刚发过言 ⇒ 这一次应当放行（#307 的语义）"
     assert room.has_spoken_in_turn(2) is False, "进了「IDLE 唤醒」分支 ⇒ 新一轮开始，旧记录必须失效"
 
-    second = await finish_action(_context=_ctx(2, room))
+    second = await _confirm(2, room)
     assert second["success"] is False, "同一条记录不能被用来连续放行两次"
     assert "未在收到消息的房间" in second["message"]

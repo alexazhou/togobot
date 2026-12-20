@@ -7,12 +7,12 @@ from zoneinfo import ZoneInfo
 
 from constants import (
     AgentClearField, ALLOWED_AGENT_CLEAR_FIELDS, ALLOWED_DEPT_CLEAR_FIELDS, ALLOWED_ROOM_CLEAR_FIELDS,
-    AgentStatus, ScheduleJobType, CONTAINER_SELF_MOUNT_PATH, CONTAINER_SHARED_MOUNT_PATH,
+    AgentStatus, CONTAINER_SELF_MOUNT_PATH, CONTAINER_SHARED_MOUNT_PATH,
     DeptClearField, DriverType, EmployStatus, ExecEnv, RoleTemplateType, RoomClearField,
-    RoomState, RoomTag, RoomType, SpecialAgent, TaskStatus, ToolVisibility,
+    RoomState, RoomTag, RoomType, SpecialAgent, ToolVisibility,
 )
 from exception import TogoException
-from dal.db import gtAgentManager, gtRoomManager, gtRoleTemplateManager, gtTeamManager, gtAgentTaskManager, gtRoomMessageManager
+from dal.db import gtAgentManager, gtRoomManager, gtRoleTemplateManager, gtTeamManager, gtAgentTaskManager, gtRoomMessageManager, gtScheduleJobManager
 from model.coreModel import ContainerTarget
 from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtDept import GtDept
@@ -24,12 +24,18 @@ import service.roomService as roomService
 import service.skillService as skillService
 import service.thirdPartyService as thirdPartyService
 from service.funcToolService import mcpTool, webFetchTool
+# #665 T3：`config` 只读命令（config ls/get/validate/test）。导入函数名同时触发
+# `configTool` 的 `@tool` 注册，并让 `consoleSchema._tool_metadata` / 快照脚本按
+# `getattr(tools, name)` 解析到它们（否则 help 用途行会退化成占位、快照静默漏项）。
+from service.funcToolService.configTool import (  # noqa: F401
+    config_get,
+    config_ls,
+    config_test,
+    config_validate,
+)
 from .toolSpec import Arg, ConsoleCommand, Target, tool
 from service.agentService.toolRegistry import validate_tool_allow_specs
-from service.agentService.prompts import (
-    TODO_TASK_CANCEL_INSTRUCTION,
-    TODO_TASK_NO_CANCEL_INSTRUCTION,
-)
+from service.agentService import jobInbox
 from service.thirdPartyService.result import ThirdPartySearchResult
 from util import configUtil, i18nUtil, workspaceUtil
 import toolResult
@@ -1104,25 +1110,25 @@ async def get_room_info(
     _context: ToolCallContext = None,
 ) -> dict:
     """查询房间，返回房间名、类型、状态、成员与标签；详情另含当前轮次与消息数。
-
-    不传任何过滤参数时列出团队全部房间；传入过滤参数后按「房间里包含的人 / 房间标签」
-    过滤列表（详见各参数）。**两条路径的返回结构完全一致**：`{success, rooms}`，条数即
-    `len(rooms)`（#467 删掉了 `count` 与 `applied_filters`）。
+    **列表只返回你自己所在的房间**（以房间成员关系为准，各类房间同此口径）：自己不在的
+    房间不出现在列表里；按 id / name 单查是精确查找，不受此限（照旧返回该房间）。
+    不传过滤参数时列出自己所在的全部房间；传入过滤参数后在该范围内再按「房间里包含的
+    人 / 房间标签」过滤列表（详见各参数——与「自己所在」是**同时满足**）。
+    **两条路径的返回结构完全一致**：`{success, rooms}`，条数即 `len(rooms)`
+    （#467 删掉了 `count` 与 `applied_filters`）。
 
     **空数组 ≠ 没给条件**：`member_ids=[]` / `member_names=[]` 是「要求匹配 0 个成员」的
     合法意图 ⇒ 成功返回空列表 `rooms: []`；只有 `None`（不传）才表示「没有这个条件」。
 
     Args:
-        room_id: 房间 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回团队全部房间的列表。
+        room_id: 房间 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回自己所在房间的列表。
         name: 房间名称；纯数字名称请用本参数显式指定，避免被当作 ID。
         member_names: 按成员过滤（仅列表生效）：成员名或显示名，多个取并集；重名请改用 member_ids。
         member_ids: 按成员 id 过滤（仅列表生效）：精确通道，绕过名称解析与歧义，多个取并集。
         match: 过滤组合方式：any（默认）= 含任一给定成员；all = 同时含全部给定成员。
-        tag: 按房间标签过滤（仅列表生效），取值见 `RoomTag`。**只做标签过滤，不隐含任何身份限定**
-            ——`tag="CONTROL"` 返回团队内所有带该标签的房间（所有人的控制房）。要一步定位
-            「我自己的控制房」，请**显式**同时给出自己的成员条件：
-            `tag="CONTROL", member_names=["<自己的名字>"]`。与 `member_names` / `member_ids`
-            同时给出时按「同时满足」处理。
+        tag: 按房间标签过滤（仅列表生效），取值见 `RoomTag`；只在「你自己所在的房间」范围内
+            生效（如 `tag="CONTROL"` 返回你自己所在的带该标签的房间）。与 `member_names` /
+            `member_ids` 同时给出时按「同时满足」处理。
     """
     ok, team_id = _require_team_context(_context)
     if not ok:
@@ -1133,6 +1139,14 @@ async def get_room_info(
     normalized_name = None if name is None else name.strip()
 
     if room_id is None and normalized_name is None:
+        # #668：列表按「调用者自己所在的房间」过滤 —— 必须有调用者身份（agent_id）。
+        # 单查分支不需要它（精确查找照旧返回，见下），所以校验只放在列表分支里。
+        caller_id = _context.agent_id if _context is not None else None
+        if caller_id is None or caller_id <= 0:
+            return toolResult.failure(
+                "当前没有可用的 Agent 身份上下文（get_room_info 列表只返回你自己所在的房间）。",
+                toolResult.MISSING_CONTEXT,
+            )
         if match not in _ROOM_MEMBER_MATCHES:
             return toolResult.failure(
                 f"match 只接受 {' / '.join(_ROOM_MEMBER_MATCHES)}；收到的值：{match!r}",
@@ -1162,6 +1176,10 @@ async def get_room_info(
         room_configs = await gtRoomManager.get_rooms_by_team(team_id)
         rooms: list[dict[str, Any]] = []
         for room_config in room_configs:
+            # #668：只返回调用者自己所在的房间（房间成员关系为唯一口径，各类房间同此；
+            # 与成员/标签过滤是「同时满足」）。
+            if caller_id not in _room_member_ids(room_config):
+                continue
             if filtering and not _room_matches_members(room_config, requested, match):
                 continue
             if normalized_tag is not None and normalized_tag not in (room_config.tags or []):
@@ -1177,7 +1195,7 @@ async def get_room_info(
         if room_config is not None and room_config.team_id != team_id:
             room_config = None
     elif normalized_name == "":
-        # 显式传空串不等于「省略」：省略是「返回全部房间」，空串是一个不存在的名字。
+        # 显式传空串不等于「省略」：省略是「返回自己所在房间的列表」，空串是一个不存在的名字。
         return toolResult.failure("未找到房间: name=", toolResult.NOT_FOUND)
     else:
         room_config = await gtRoomManager.get_room_by_team_and_name(team_id, normalized_name)
@@ -1472,6 +1490,14 @@ async def wake_up_agent(agent_name: str, _context: ToolCallContext = None) -> di
             "（wake_up_agent 仅用于恢复 FAILED 状态的成员；如需通知 IDLE 成员处理事项，"
             "请使用 send_chat_msg）。",
             toolResult.AGENT_NOT_FAILED,
+        )
+
+    # 拉起前提统一（step2 §3.5）：队列为空不拉起——唤醒一个没有未完成 job 的 Agent
+    # 只会让它空转一轮（写一次 ACTIVE 活动再退回 IDLE），对谁都没有产出。
+    if not await gtScheduleJobManager.has_unfinished_job(target_agent.gt_agent.id):
+        return toolResult.failure(
+            f"{agent_name} 当前没有未完成的 job（队列为空），无需唤醒：消费循环只在有 job 时才拉起。",
+            toolResult.INVALID_STATE,
         )
 
     target_agent.start_consumer_task()
@@ -3016,111 +3042,53 @@ async def send_chat_msg(
         insert_immediately=effective_immediate,
     )
 
-    if _context.chat_room is not None and target_room.room_id == _context.chat_room.room_id:
-        return {"success": True, "message": f"消息已送达房间{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 finish_action 结束行动。"}
-
-    return {"success": True, "message": f"消息已送达 {target_room.name}{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 finish_action 结束行动。"}
+    return {"success": True, "message": f"消息已送达 {target_room.name}{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 confirm_job 确认你已认领的 job。"}
 
 
 @tool(visibility=ToolVisibility.TOOL_ONLY)
-async def finish_action(_context: ToolCallContext = None, confirm_no_need_talk: bool = False) -> dict:
-    """结束行动，把行动机会让给下一位成员；完成所有发言和工具调用后，或确认无需行动时调用。
+async def list_jobs(_context: ToolCallContext = None) -> dict:
+    """查看你名下全部未完成的 job（房间消息 / 协作任务），按到达先后（先到在前）排列。
 
-    Args:
-        confirm_no_need_talk: 本轮未在收到消息通知的房间发言、且确认无需发言时设 true；已在对应房间发言时不得设置（直接调用即可）。直接输出的文字不算房间发言（须用 send_chat_msg），用户看不到。
+    每条 job 含 id、类型（ROOM_MESSAGE / TODO_TASK）、来源（房间名 / 任务标题）、摘要、
+    状态（PENDING 待认领 / NOTIFIED 已通知 / RUNNING 处理中 / FAILED 被打断）与产生时间；
+    已完成 / 已取消的不在队列里。同一时刻只处理一条 job：先 claim_job 认领，处理完
+    confirm_job 确认。
     """
     if _context is None:
-        logger.warning("结束行动失败，上下文未设置")
-        return toolResult.failure("当前没有激活的上下文。", toolResult.MISSING_CONTEXT)
+        return toolResult.failure("当前没有可用的上下文。", toolResult.MISSING_CONTEXT)
+    return await jobInbox.list_jobs_for_agent(_context.agent_id)
 
-    job_type = _context.schedule_job.job_type if _context.schedule_job is not None else ScheduleJobType.ROOM_MESSAGE
 
-    if job_type == ScheduleJobType.TODO_TASK:
-        import service.taskService as taskService
+@tool(visibility=ToolVisibility.TOOL_ONLY)
+async def claim_job(job_id: Optional[int] = None, _context: ToolCallContext = None) -> dict:
+    """认领一条未完成的 job 开始处理（同一时刻只处理一条），并把该 job 的内容直接返回给你。
 
-        agent_task_id = _context.schedule_job.task_data.get("agent_task_id")
-        agent_task = await gtAgentTaskManager.get_task(agent_task_id) if agent_task_id else None
-        if agent_task is not None:
-            # 单一真值（设计 §4.2）：接力棒是否仍在本 Agent 手上且未处理。
-            # 旧的 is_assignee / is_reviewer 双分支在多段执行链（[EXEC(A), EXEC(B)]）上
-            # 认不出 B，在交棒后又会把 A 认成还要干活的人。
-            still_holding = (
-                agent_task.current_owner_id == _context.agent_id
-                and agent_task.status in (
-                    TaskStatus.TODO, TaskStatus.IN_PROGRESS,
-                    TaskStatus.WAIT_REVIEW, TaskStatus.REVIEWING,
-                )
-            )
-            if still_holding:
-                logger.warning(
-                    f"finish_action 被拒绝，接力棒仍在本 Agent 手上: agent_id={_context.agent_id}, "
-                    f"agent_task_id={agent_task_id}, status={agent_task.status.value}"
-                )
-                # 取消权限与执行侧同源（`taskService.can_cancel` 内部走 `_is_claimed`）：
-                # 给一条必然被拒的指令 → 重试耗尽 → Agent FAILED（#187 现场）。
-                cancel_instruction = (
-                    TODO_TASK_CANCEL_INSTRUCTION
-                    if await taskService.can_cancel(agent_task, _context.agent_id)
-                    else TODO_TASK_NO_CANCEL_INSTRUCTION
-                )
-                current_stage = agent_task.current_stage or 0
-                reject_hint = ""
-                if current_stage > 0:
-                    reject_hint = (
-                        f"- 审核不通过 / 需要前序返工：调用 `update_task(task_id={agent_task.id}, "
-                        f'action="reject", target_stage=0, note="打回原因")`'
-                        f"（target_stage 可选范围 0 .. {current_stage - 1}）。\n"
-                    )
-                return {
-                    "success": False,
-                    "message": f"""\
-finish 失败，接力棒当前仍在你手上：任务【{agent_task.title}】状态为 {agent_task.status.value}，尚未处理完毕。
+    认领成功后该 job 置为处理中（RUNNING）：房间消息 job 返回该房间的未读消息，
+    协作任务 job 返回任务详情。处理完后调用 confirm_job 确认（确认前它一直是处理中）。
 
-请先处理本棒：
-- 完成本棒产出 / 审核通过：调用 `update_task(task_id={agent_task.id}, action="advance", note="结果说明")`；若当前已是最后一个节点，这一步会直接完成整单。
-{reject_hint}- 若需暂缓（外部阻塞，本轮无法完成）：调用 `update_task(task_id={agent_task.id}, action="hold", note="阻塞原因")`。
-{cancel_instruction}
-完成后再调用 finish_action。""",
-                }
-        logger.info(f"Agent 结束协作任务行动: agent_id={_context.agent_id}")
-        return {"success": True, "message": "已结束了本轮行动."}
+    Args:
+        job_id: 要认领的 job id（见 list_jobs）；不传则认领最早一条尚未认领的 job（PENDING / NOTIFIED / FAILED）。
+    """
+    if _context is None:
+        return toolResult.failure("当前没有可用的上下文。", toolResult.MISSING_CONTEXT)
+    return await jobInbox.claim_job_for_agent(_context.agent_id, job_id)
 
-    elif job_type == ScheduleJobType.ROOM_MESSAGE:
-        if _context.chat_room is None:
-            logger.warning("结束行动失败，聊天室上下文未设置")
-            return toolResult.failure("当前没有激活的房间上下文。", toolResult.MISSING_CONTEXT)
 
-        # 判定源：**本 agent 本轮在本房间发过言**（不是「调度器当前 turn 有内容」）。
-        # 后者在「房间已不在该 agent 的 turn 上」（人工停止 / IDLE 唤醒 / 已推进到下一位）
-        # 时会是假 False，于是消息明明已落库却报「未发言」——#307。
-        has_spoken = _context.chat_room.has_spoken_in_turn(_context.agent_id)
-        room_name = _context.chat_room.name
+@tool(visibility=ToolVisibility.TOOL_ONLY)
+async def confirm_job(job_id: int, confirm_no_need_talk: bool = False, _context: ToolCallContext = None) -> dict:
+    """确认一条你已认领（处理中）的 job 已处理完毕，使它进入完成态。
 
-        if confirm_no_need_talk and has_spoken:
-            return {
-                "success": False,
-                "message": f"finish_action 失败：你本轮在房间【{room_name}】已经通过 send_chat_msg 发过消息了，不需要设置 confirm_no_need_talk=true。请直接调用 finish_action（不带任何参数）结束行动。",
-            }
+    这是 job 进入完成态的唯一途径。协作任务 job 需先处理完任务（advance / reject / hold /
+    cancel），任务仍停在需要你处理的状态时确认会被拒绝；房间消息 job 需本轮在该房间发过言
+    （确实无需发言则传 confirm_no_need_talk=true）。确认后队列还有未完成 job 就继续处理。
 
-        if not confirm_no_need_talk and not has_spoken:
-            return {
-                "success": False,
-                "message": f"""\
-finish 失败，你本次行动中，未在收到消息的房间【{room_name}】发言。
-
-1. 如果你忘记发言（或者是不小心用直接输出替代了向房间发言），那么请调用 send_chat_msg 发送消息。
-2. 如果你确认不需要发言，请设置 confirm_no_need_talk=true 重新调用 finish_action。""",
-            }
-
-        logger.info(f"Agent 结束行动: agent_id={_context.agent_id}")
-        ok = await _context.chat_room.handle_finish_request(_context.agent_id)
-
-        if not ok:
-            current_id = _context.chat_room.get_current_turn_agent_id()
-            logger.warning(f"finish_turn 被房间拒绝（发言位不匹配），但仍视为行动结束: agent_id={_context.agent_id}, current_turn_id={current_id}, room={_context.chat_room.key}")
-
-        return {"success": True, "message": "已结束了本轮行动."}
-
+    Args:
+        job_id: 要确认的 job id，必须是你自己认领的、状态为处理中（RUNNING）的 job。
+        confirm_no_need_talk: 本轮未在收到消息的房间发言、且确认无需发言时设 true；已在对应房间发言时不得设置（直接调用即可）。直接输出的文字不算房间发言（须用 send_chat_msg），用户看不到。
+    """
+    if _context is None:
+        return toolResult.failure("当前没有可用的上下文。", toolResult.MISSING_CONTEXT)
+    return await jobInbox.confirm_job_for_agent(_context.agent_id, job_id, confirm_no_need_talk)
 
 
 # ---------------------------------------------------------------------------

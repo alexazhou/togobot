@@ -14,8 +14,8 @@ from typing import Awaitable, Callable, List
 from constants import (
     AgentActivityStatus, AgentActivityType,
     AgentHistoryStatus, AgentHistoryTag,
-    ScheduleJobType, DriverType, ModelInput, OpenaiApiRole, RoomState, RoomType, SpecialAgent,
-    TaskStatus, TurnStepResult,
+    ScheduleJobStatus, DriverType, ModelInput, OpenaiApiRole, RoomType,
+    TurnStepResult,
 )
 from model.coreModel.agentModel import AgentContextUsage
 from model.coreModel.gtCoreChatModel import GtCoreAgentDialogContext
@@ -23,29 +23,21 @@ from model.dbModel.gtRoomMessage import GtRoomMessage
 from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtAgentHistory import GtAgentHistory
 from model.dbModel.agentMessage import AgentMessage
-from model.dbModel.gtScheduleJob import GtScheduleJob
-from model.dbModel.gtAgentTask import GtAgentTask
 from model.dbModel.historyUsage import CompactStage, HistoryUsage
-from service import agentActivityService, llmService, roomService, taskService
+from service import agentActivityService, llmService, roomService
 from service.agentActivityService import AgentActivityMeta
 from service.agentService.agentHistoryStore import AgentHistoryStore, HistoryTokenSnapshot
-from service.agentService import compact, contextUsage, promptBuilder, visionFallback
+from service.agentService import compact, contextUsage, jobInbox, promptBuilder, visionFallback
 from service.llmService.core import resolve_model
 from service.agentService.driver import AgentDriverConfig, AgentTurnSetup
 from service.agentService.driver.factory import build_agent_driver
 from service.agentService.toolRegistry import AgentToolRegistry, RegisteredTool, ToolExecutionResult
 from service.roomService import ChatRoom, ToolCallContext
 from util import configUtil, llmApiUtil, sessionUtil
-from util.assertUtil import assertNotNull
-from dal.db import gtAgentHistoryManager, gtAgentManager, gtAgentTaskEventManager, gtAgentTaskManager, gtAgentTaskStageManager
+from dal.db import gtAgentHistoryManager, gtScheduleJobManager
+from dal.db.gtScheduleJobManager import UNFINISHED_JOB_STATUSES, job_room_id
 
 logger = logging.getLogger(__name__)
-
-
-def _stage_node_type_value(node_type: object) -> str:
-    """把节点类型统一成 `"EXECUTION"` / `"REVIEW"` 字符串（枚举 / 裸值都吃）。"""
-    value = getattr(node_type, "value", node_type)
-    return str(value)
 
 # 流式 token 进度的写库节流：每 200ms 或每 10 个 chunk 更新一次活动记录。
 # 推理与上下文压缩共用同一套节流参数。
@@ -133,8 +125,10 @@ class AgentTurnRunner:
         self._history: AgentHistoryStore = AgentHistoryStore(gt_agent.id or 0)
         self.tool_registry: AgentToolRegistry = AgentToolRegistry()
         self.driver = build_agent_driver(self, driver_config or AgentDriverConfig(driver_type=DriverType.NATIVE))
-        self._current_room: ChatRoom | None = None
-        self._current_job: GtScheduleJob | None = None
+        # 活动记录 metadata 的 `task_room_id`：当前 RUNNING job 的房间（无则 None）。
+        # 在可能改变「当前 RUNNING job」的位置经 `_refresh_current_task_room_id` 刷新，
+        # `_base_metadata` 只读缓存值（同步方法，避免每个活动都查库）。
+        self._current_task_room_id: int | None = None
         # 手动 compact 的互斥标志。手动 compact 是**唯一**会「整体覆盖 _items」
         # （`reload_from_db`）又不在 turn 里面跑的路径，必须与 turn 互斥：
         # - 与 turn 互斥：`JobConsumer.consume()` 在取 job 前等它归位；
@@ -209,6 +203,23 @@ class AgentTurnRunner:
         assert first_message_id is not None, "生成 session id 时 history 为空或首条消息未落库"
         return sessionUtil.build_agent_session_id(self.gt_agent.id, first_message_id)
 
+    async def _refresh_current_task_room_id(self) -> None:
+        """刷新 `_current_task_room_id`：取当前 RUNNING job 的房间（无则 None）。
+
+        原 `_current_room` 被移除后，活动记录里的 `task_room_id` 从「当前 RUNNING job」
+        现算：一次行动可跨多条不同来源的 job，房间不再由 run 入口绑死。
+        刷新点只放在可能改变「当前 RUNNING job」的位置（队列注入 / 认领 / 确认 /
+        失败恢复 / turn 收尾）。
+        """
+        running = await gtScheduleJobManager.get_running_jobs(self.gt_agent.id)
+        room_id: int | None = None
+        for job in running:
+            rid = job_room_id(job)
+            if rid is not None:
+                room_id = rid
+                break
+        self._current_task_room_id = room_id
+
     def _base_metadata(self, **extra) -> AgentActivityMeta:
         """构建活动记录 metadata，自动附加 task_room_id 与执行环境（§8）。
 
@@ -216,7 +227,7 @@ class AgentTurnRunner:
         漏一个就会出现「有的活动显示环境、有的不显示」这种前后不一致。
         """
         meta = AgentActivityMeta(
-            task_room_id=self._current_room.room_id if self._current_room is not None else None,
+            task_room_id=self._current_task_room_id,
             **extra,
         )
         return meta.merge_exec_env(self.driver.get_exec_env())
@@ -284,216 +295,118 @@ class AgentTurnRunner:
 
     # ─── Turn 运行方法 ──────────────────────────────────────
 
-    async def handle_cancel_turn(self, job: GtScheduleJob | None = None) -> None:
-        """人工取消当前 turn 的收尾逻辑：driver 清理 → room 停止并持久化 → history 清理。"""
+    async def handle_cancel_turn(self) -> None:
+        """人工取消当前 turn 的收尾逻辑：driver 清理 → 未完成房间 job 的房间逐个停止 → history 清理 → 活动收尾。
+
+        不再依赖 `_current_room`：停止可能发生在 `claim_job` 之前（场上还没有 RUNNING job），
+        所以遍历该 Agent 全部未完成 job 涉及的房间逐个收尾（去重）。
+        """
         await self.driver.cancel_turn()
-        target_room = self._current_room
-        if target_room is None and job is not None and job.job_type == ScheduleJobType.ROOM_MESSAGE:
-            room_id = (job.task_data or {}).get("room_id")
-            if room_id is not None:
-                target_room = roomService.get_room(room_id)
-        if target_room is not None:
-            target_room.cancel_current_turn()
-            await target_room.persist_state()
+        await self._cancel_unfinished_rooms()
         await self._history.finalize_cancel_turn()
         await agentActivityService.fail_started_activities(self.gt_agent.id, error_message="cancelled by user")
+        self._current_task_room_id = None
 
-    async def _resolve_event_actor_name(self, actor_id: int) -> str:
-        """事件 actor 的展示名：系统 / Operator / agent 的 display_name。"""
-        if actor_id == SpecialAgent.SYSTEM.value:
-            return "系统"
-        if actor_id == SpecialAgent.OPERATOR.value:
-            return "Operator"
-        agent = await gtAgentManager.get_agent_by_id(actor_id)
-        return agent.display_name if agent is not None else f"Agent#{actor_id}"
+    async def _cancel_unfinished_rooms(self) -> None:
+        """遍历该 Agent 未完成 job 涉及的房间，逐个 `cancel_current_turn()` + `persist_state()`。"""
+        jobs = await gtScheduleJobManager.get_jobs_by_status(self.gt_agent.id, UNFINISHED_JOB_STATUSES)
+        room_ids: list[int] = []
+        for job in jobs:
+            rid = job_room_id(job)
+            if rid is not None and rid not in room_ids:
+                room_ids.append(rid)
+        for rid in room_ids:
+            room = roomService.get_room(rid)
+            if room is None:
+                continue
+            room.cancel_current_turn()
+            await room.persist_state()
 
-    async def _build_latest_task_event_line(self, agent_task_id: int) -> str | None:
-        """取该任务最后一条**非认领**事件，渲染为通知里「最近事件」的单行文本（无则返回 None）。
+    async def run_queue_turn(self) -> None:
+        """执行一个完整 turn：队列注入 → 推理 → 工具调用循环（一次行动 = 清空整个队列）。
 
-        只读：仅查事件与 actor 展示名，不改状态、不触发唤醒/通知。
+        - 新行动（`has_active_turn()` 为 False）：注入 `job_queue.j2` 队列概览（带 `ROOM_TURN_BEGIN`），
+          并把其中的 `PENDING` 批量迁 `NOTIFIED`。
+        - 续跑（`has_active_turn()` 为 True，异常/重启打断）：不重复注入队列概览，
+          先把被打断置为 `FAILED` 的 job 恢复回 `RUNNING`，随后由 Agent 自己 `confirm_job` 收尾。
         """
-        # exclude_claim：跳过「执行人认领」这条系统噪声。认领由 consumer 在 turn 开始前
-        # 写入（`taskService.claim_task`），必然是本任务最新一条，会把创建人刚写的
-        # 说明挤出通知——#64 / #83 / #86 都实际发生过这种遮盖。
-        events = await gtAgentTaskEventManager.list_events(agent_task_id, limit=1, exclude_claim=True)
-        if not events:
-            return None
-        event = events[0]
-        return promptBuilder.build_task_event_line(
-            actor_name=await self._resolve_event_actor_name(event.actor_id),
-            from_status=event.from_status,
-            to_status=event.to_status,
-            content=event.content,
-            created_at=event.created_at,
-        )
-
-    def _needs_task_attention(self, agent_task: GtAgentTask) -> bool:
-        """门禁：接力棒此刻是否停在本人手上、且任务未进入终态/未搁置。
-
-        唯一真值 = `current_owner_id == 本人` **且** 状态在 `TODO / IN_PROGRESS / WAIT_REVIEW / REVIEWING`。
-        - `assignee_id`（首棒负责人）与 `reviewer_id`（兼容快照列）**都不再参与判断**：
-          多段执行/多级审核链上它们只代表首棒与某个审核节点，用它们放行会让
-          「棒已交出去的人」被唤醒并重复处理，也可能漏掉中间棒次。
-        - 其余状态（`DONE` / `CANCELLED` / `ON_HOLD` / `PENDING`）→ 不需要，跳过本回合，
-          避免空转唤醒。
-        """
-        return (
-            agent_task.current_owner_id == self.gt_agent.id
-            and agent_task.status in (
-                TaskStatus.TODO, TaskStatus.IN_PROGRESS,
-                TaskStatus.WAIT_REVIEW, TaskStatus.REVIEWING,
-            )
-        )
-
-    async def _build_task_stage_context(self, agent_task: GtAgentTask) -> dict:
-        """读取节点链，组装通知里要用的棒次信息；**任何异常都降级为不渲染**，绝不阻断回合。
-
-        降级只会让通知少一行「当前节点 / 前序节点」，动作指引（advance / hold / cancel）
-        仍然完整——通知是唤醒的唯一凭据，为它读库失败而放弃整个回合是本末倒置。
-
-        Returns:
-            `current_stage` / `total_stages` / `stage_label` / `node_type` / `prev_stages`
-            （`prev_stages` 为 `[{"index", "owner_name", "node_label"}]`）。
-        """
-        cursor = max(0, int(agent_task.current_stage or 0))
-        context: dict = {
-            "current_stage": cursor,
-            # 0 = 未知：节点链没读到时不能替模型判断「这是不是最后一棒」，交给模板走中性文案。
-            "total_stages": 0,
-            "stage_label": "",
-            "node_type": None,
-            "prev_stages": [],
-        }
         try:
-            stages = await gtAgentTaskStageManager.get_stages_by_task(agent_task.id)
-            if not stages:
-                return context
-            context["total_stages"] = len(stages)
-            if cursor >= len(stages):
-                # 脏数据（游标越界）：只报总数，不渲染具体节点，避免把别人的名字挂到本棒上。
-                return context
-            current = stages[cursor]
-            context["stage_label"] = current.name or ""
-            context["node_type"] = _stage_node_type_value(current.node_type)
-            prev = stages[:cursor]
-            if not prev:
-                return context
-            prev_owners = await gtAgentManager.get_agents_by_ids([stage.owner_id for stage in prev])
-            owner_names = {agent.id: agent.name for agent in prev_owners}
-            context["prev_stages"] = [
-                {
-                    "index": stage.stage_index,
-                    "owner_name": owner_names.get(stage.owner_id, f"agent#{stage.owner_id}"),
-                    "node_label": "审核" if _stage_node_type_value(stage.node_type) == "REVIEW" else "执行",
-                }
-                for stage in prev
-            ]
-            return context
-        except Exception:  # noqa: BLE001 —— 节点链只影响文案，任何异常都必须降级而非中断回合
-            logger.warning(
-                f"读取任务节点链失败，通知里将不渲染棒次信息: agent_task_id={agent_task.id}, "
-                f"agent_id={self.gt_agent.id}",
-                exc_info=True,
-            )
-            return context
+            if self._history.has_active_turn():
+                await self._restore_failed_jobs_to_running()
+                turn_prompt = ""
+            else:
+                turn_prompt = await self._inject_job_queue()
+                if not turn_prompt:
+                    # 队列为空（job 在 consume 判定与注入之间被取消/完成）：不空跑一次推理。
+                    logger.info(f"队列为空，跳过本轮: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+                    return
 
-    async def run_task_turn(self, job: GtScheduleJob) -> None:
-        """执行一个完整 chat turn：同步消息 → 推理 → 工具调用循环。
-
-        支持两种模式：
-        - ROOM_MESSAGE：从房间同步消息后运行 turn loop，完成后刷新房间消息队列。
-        - TODO_TASK：向 history 注入任务通知 prompt 后运行 turn loop，无房间依赖。
-        若存在未完成 turn，则走续跑路径。
-        """
-        is_todo_task = job.job_type == ScheduleJobType.TODO_TASK
-
-        if is_todo_task:
-            agent_task_id = job.task_data.get("agent_task_id")
-            assertNotNull(agent_task_id, error_message=f"job 缺少 agent_task_id, agent_id={self.gt_agent.id}, job_id={job.id}")
-            agent_task = await gtAgentTaskManager.get_task(agent_task_id)
-            assertNotNull(agent_task, error_message=f"agent_task_id={agent_task_id} 不存在, agent_id={self.gt_agent.id}")
-            if not self._needs_task_attention(agent_task):
-                # 门禁：调度记录不随任务状态失效；棒已不在本人手上（已交棒 / 已改派 / 已终态 /
-                # 已搁置）时直接结束本回合，不注入通知、不调用 LLM
-                # （调用方会把调度记录正常置为 COMPLETED）。
-                logger.info(
-                    f"协作任务无需处理，跳过本回合: {self.gt_agent.name}(agent_id={self.gt_agent.id}), "
-                    f"agent_task_id={agent_task_id}, status={agent_task.status.value}, "
-                    f"current_owner_id={agent_task.current_owner_id}, current_stage={agent_task.current_stage}"
-                )
-                return
-            logger.info(f"协作任务 turn 开始: {self.gt_agent.name}(agent_id={self.gt_agent.id}), agent_task_id={agent_task_id}, title={agent_task.title!r}")
-            room = None
-        else:
-            room_id = job.task_data.get("room_id")
-            assertNotNull(room_id, error_message=f"job 缺少 room_id, agent_id={self.gt_agent.id}, job_id={job.id}")
-            room = roomService.get_room(room_id)
-            assertNotNull(room, error_message=f"room_id={room_id} 不存在, agent_id={self.gt_agent.id}")
-            assert room.state != RoomState.INIT, (
-                f"Agent 不应在 INIT 状态下收到任务: agent_id={self.gt_agent.id}, room={room.name}, state={room.state}"
-            )
-
-        self._current_room = room
-        self._current_job = job
-        try:
             if self.driver.host_managed_turn_loop:
                 assert self.driver.started is True, f"driver 尚未启动: agent_id={self.gt_agent.id}"
-
-                if not self._history.has_active_turn():
-                    if is_todo_task:
-                        stage_context = await self._build_task_stage_context(agent_task)
-                        task_prompt = promptBuilder.build_task_turn_prompt(
-                            task_id=agent_task.id,
-                            title=agent_task.title,
-                            description=agent_task.description,
-                            status_value=agent_task.status.value,
-                            current_stage=stage_context["current_stage"],
-                            total_stages=stage_context["total_stages"],
-                            stage_label=stage_context["stage_label"],
-                            node_type=stage_context["node_type"],
-                            prev_stages=stage_context["prev_stages"],
-                            # 取消权限单一口径见 `taskService.can_cancel`（认领后归当前持棒人）。
-                            can_cancel=await taskService.can_cancel(agent_task, self.gt_agent.id),
-                            latest_event=await self._build_latest_task_event_line(agent_task.id),
-                        )
-                        await self._history.append_history_message(GtAgentHistory.build(
-                            AgentMessage(role=OpenaiApiRole.USER, content=task_prompt),
-                            tags=[AgentHistoryTag.ROOM_TURN_BEGIN],
-                        ))
-                        await agentActivityService.add_activity(
-                            gt_agent=self.gt_agent,
-                            activity_type=AgentActivityType.TASK_RECEIVED,
-                            status=AgentActivityStatus.SUCCEEDED,
-                            detail=agent_task.title,
-                            metadata=self._base_metadata(),
-                        )
-                    else:
-                        synced_count = await self.collect_room_messages(room, as_update=False)
-                        if synced_count == 0:
-                            logger.info(f"无新消息，自动跳过本轮: {self.gt_agent.name}(agent_id={self.gt_agent.id}), room={room.name}")
-                            await room.handle_finish_request(self.gt_agent.id)
-                            await self._wake_next_turn_if_unread(room)
-                            return
-
                 # 本轮消息已注入 history、尚未开始推理：此刻广播一次，
                 # 让面板在「推理前的等待时间」里就能看到上下文涨了。
                 self._publish_context_usage()
-
-                await self._run_turn_loop(room)
-                if room is not None:
-                    await self._wake_next_turn_if_unread(room)
-
+                await self._run_turn_loop()
             else:
-                synced_count = 1 if is_todo_task else await self.collect_room_messages(room, as_update=False)
-                await self.driver.run_task_turn(job, synced_count)
-
-        except asyncio.CancelledError:
-            if not is_todo_task and room is not None:
-                room.cancel_current_turn()
-            raise
+                await self.driver.run_queue_turn(turn_prompt)
         finally:
-            self._current_room = None
-            self._current_job = None
+            self._current_task_room_id = None
+
+    async def _inject_job_queue(self) -> str:
+        """新行动开始：把未完成 job 的队列概览注入 history，并把 `PENDING` 批量迁 `NOTIFIED`。
+
+        必须在进入 `_run_turn_loop` 之前做：history 为空时 `is_safe_for_immediate_insert()`
+        为 False（进不了安全边界）；且不带 `ROOM_TURN_BEGIN` 会让 `has_active_turn()`
+        判不出 turn 已开始。返回空串表示队列为空（未注入任何内容）。
+        """
+        jobs = await gtScheduleJobManager.get_jobs_by_status(self.gt_agent.id, UNFINISHED_JOB_STATUSES)
+        if not jobs:
+            return ""
+        rows = [await jobInbox.describe_job(job) for job in jobs]
+        prompt = promptBuilder.build_job_queue_prompt(rows)
+        await self._history.append_history_message(GtAgentHistory.build(
+            AgentMessage(role=OpenaiApiRole.USER, content=prompt),
+            tags=[AgentHistoryTag.ROOM_TURN_BEGIN],
+        ))
+        pending_ids = [job.id for job in jobs if job.status == ScheduleJobStatus.PENDING]
+        if pending_ids:
+            await gtScheduleJobManager.transition_status_bulk(
+                pending_ids, ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
+            )
+        await self._refresh_current_task_room_id()
+        return prompt
+
+    async def _restore_failed_jobs_to_running(self) -> None:
+        """续跑分支：把被打断置为 `FAILED` 的 job 逐条原子恢复回 `RUNNING`。
+
+        不恢复的话，续跑完成后调 `confirm_job` 会因状态不是 `RUNNING` 而被永久拒绝。
+        """
+        failed_jobs = await gtScheduleJobManager.get_jobs_by_status(self.gt_agent.id, (ScheduleJobStatus.FAILED,))
+        for job in failed_jobs:
+            await gtScheduleJobManager.transition_job_status(job.id, ScheduleJobStatus.FAILED, ScheduleJobStatus.RUNNING)
+        await self._refresh_current_task_room_id()
+
+    async def _notify_pending_jobs(self) -> None:
+        """安全边界：把运行中新增的 `PENDING` job 以 `job_notification.j2` 告知 Agent 并迁 `NOTIFIED`。
+
+        不带 `ROOM_TURN_BEGIN`：这不是又一次行动开始，只是行动中途到达的新 job 提示。
+        同一条 job 只会被通知一次（迁到 `NOTIFIED` 后不再命中 `status == PENDING` 的查询）。
+        """
+        pending_jobs = await gtScheduleJobManager.get_jobs_by_status(self.gt_agent.id, (ScheduleJobStatus.PENDING,))
+        if not pending_jobs:
+            return
+        rows = [await jobInbox.describe_job(job) for job in pending_jobs]
+        prompt = promptBuilder.build_job_notification_prompt(rows)
+        await self._history.append_history_message(GtAgentHistory.build(
+            AgentMessage(role=OpenaiApiRole.USER, content=prompt),
+        ))
+        await gtScheduleJobManager.transition_status_bulk(
+            [job.id for job in pending_jobs], ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
+        )
+
+    async def all_jobs_confirmed(self) -> bool:
+        """队列是否已清空（没有任何未完成 job）：`confirm_job` 批次收尾的行动结束判定。"""
+        return not await gtScheduleJobManager.has_unfinished_job(self.gt_agent.id)
 
     async def collect_room_messages(self, room: ChatRoom, *, as_update: bool) -> int:
         """统一的房间消息收取入口：拉取未读 → 过滤自身 → 构造 prompt 写入 history。
@@ -543,34 +456,13 @@ class AgentTurnRunner:
         return 1
 
     async def _wake_next_turn_if_unread(self, room: ChatRoom | None) -> None:
-        """Turn 结束后，若私聊控制房间仍有未读消息，唤醒下一轮（替代旧 flush_queued_messages）。
+        """Turn 结束后，若私聊控制房间仍有未读消息，唤醒下一轮（实现见 `jobInbox`）。
 
-        三个限定条件，每个都有对应的事故背景：
-
-        - `RoomType.PRIVATE`：群聊一轮结束后会推进到下一位 AI，state 仍是 SCHEDULING、
-          current_turn_agent_id 是下一位 AI。此时调 handle_finish_request(OPERATOR)
-          必然触发 `caller != current_id` 告警，纯噪声。
-        - `state == RoomState.IDLE`：只有私聊单 AI 说完切回 IDLE 时，由 OPERATOR
-          唤醒才正好进入下一轮调度；房间还在 SCHEDULING 说明后继有人接手，不该插队。
-        - `has_unread_messages`：只对「还有正经消息没读」唤醒。若只按
-          `insert_immediately` 唤醒，Agent 发完言后自己那条消息会把自己再叫醒一次（空转）。
-
-        唤醒触发者传「房间内除自己外的另一成员」而非恒传 OPERATOR：
-        双 AI 单聊 `[A, B]` 里 `handle_finish_request` 会把触发者记为 `_last_speaker_id` 并跳过，
-        传 OPERATOR 会跳过 OPERATOR（不在房间里），于是从 index=0 开始 → 误唤醒发送方 A。
-        传另一成员后，跳过它正好落到自己，`current_turn_agent_id` 为接收方 B。
+        三个限定条件（`RoomType.PRIVATE` / `state == IDLE` / 仍有他人未读）与
+        「传房间内另一成员而非 OPERATOR」的理由都写在 `jobInbox.wake_next_turn_if_unread`；
+        `confirm_job` 推进房间轮次后也调用同一份实现（T3 起两处共用）。
         """
-        if (
-            room is not None
-            and room.room_type == RoomType.PRIVATE
-            and room.state == RoomState.IDLE
-            and await room.has_unread_messages(self.gt_agent.id)
-        ):
-            other_id = next(
-                (aid for aid in room.get_agent_ids() if aid != self.gt_agent.id),
-                room.OPERATOR_MEMBER_ID,
-            )
-            await room.handle_finish_request(other_id)
+        await jobInbox.wake_next_turn_if_unread(room, self.gt_agent.id)
 
     async def _inject_immediate_messages(self, room: ChatRoom) -> None:
         """安全边界插话：把该房间当前所有未读消息 **按 seq 顺序一次性**交给 Agent。
@@ -581,24 +473,26 @@ class AgentTurnRunner:
         """
         await self.collect_room_messages(room, as_update=True)
 
-    async def _run_turn_loop(self, room: ChatRoom | None) -> None:
-        """基于 history 状态推进的统一循环。room 为 None 时跳过房间相关操作（协作任务模式）。"""
+    async def _run_turn_loop(self) -> None:
+        """基于 history 状态推进的统一循环（一次行动清空整个队列）。"""
         tools = self.tool_registry.export_openai_tools()
         turn_setup: AgentTurnSetup = self.driver.turn_setup
         failed_action_count = 0
         next_tool_choice: str | None = None
 
         while True:
-            # 检查该 Agent 所在的所有已激活单聊房间是否有未读的立即注入消息
-            # （含 Operator 控制房，它在 get_private_rooms_for_agent 里排首位）。
-            # 注意：触发条件只看 immediate（'什么时候读'），但 _inject_immediate_messages
-            # 收取的是该房间的全部未读（'读哪些'）。两者刻意分开，见该方法 docstring。
+            # 安全边界：只在「当前批次已完成」时插入新消息（不打断执行中的工具调用）。
+            # 1) 运行中新增的 PENDING job → `job_notification.j2` 并迁 NOTIFIED；
+            # 2) 单聊房间（含 Operator 控制房，在 get_private_rooms_for_agent 里排首位）的
+            #    立即注入消息：触发条件只看 immediate（'什么时候读'），但
+            #    _inject_immediate_messages 收取的是该房间的全部未读（'读哪些'）。
             if self._history.is_safe_for_immediate_insert():
+                await self._notify_pending_jobs()
                 for priv_room in roomService.get_private_rooms_for_agent(self.gt_agent.team_id, self.gt_agent.id):
                     if await priv_room.has_unread_immediate_messages(self.gt_agent.id):
                         await self._inject_immediate_messages(priv_room)
 
-            result = await self._advance_step(room, tools, tool_choice=next_tool_choice)
+            result = await self._advance_step(tools, tool_choice=next_tool_choice)
             next_tool_choice = None
 
             if result == TurnStepResult.TURN_DONE:
@@ -653,13 +547,13 @@ class AgentTurnRunner:
                     f"failed_actions={failed_action_count}, max_retries={turn_setup.max_retries}"
                 )
 
-    async def _advance_step(self, room: ChatRoom | None, tools: list[llmApiUtil.OpenAITool], tool_choice: str | None = None) -> TurnStepResult:
+    async def _advance_step(self, tools: list[llmApiUtil.OpenAITool], tool_choice: str | None = None) -> TurnStepResult:
         """根据当前 history 状态推进一个 step。
 
         返回:
-            `TURN_DONE`：finish 类工具执行成功，turn 已结束
-            `TOOL_EXECUTE_SUCCESS`：非 finish 工具执行成功，turn 继续推进
-            `TOOL_EXECUTE_FAILED_FINISH`：finish 类工具执行失败
+            `TURN_DONE`：行动已结束（finish 类工具成功 / 队列已清空的 `confirm_job` 成功）
+            `TOOL_EXECUTE_SUCCESS`：普通工具执行成功，turn 继续推进
+            `TOOL_EXECUTE_FAILED_FINISH`：finish 类工具或 `confirm_job` 执行失败
             `LLM_OUTPUT_NO_ACTION`：模型输出纯文本，无工具调用
             `LLM_OUTPUT_ERROR`：模型输出格式异常（如将 tool call 写入 content 字段）
             `LLM_OUTPUT_TOOL_CALLS`：模型生成了 tool_calls，待执行
@@ -679,7 +573,7 @@ class AgentTurnRunner:
                     role=OpenaiApiRole.TOOL,
                     tool_call_id=first_tc.id,
                 )
-                return await self._run_tool_to_item(first_tc, output_item, room)
+                return await self._run_tool_to_item(first_tc, output_item)
             elif status in (AgentHistoryStatus.INIT, AgentHistoryStatus.FAILED):
                 return await self._infer_and_classify(last_item, tools, tool_choice=tool_choice)
             else:
@@ -690,7 +584,7 @@ class AgentTurnRunner:
                 tool_call = self._history.find_tool_call_by_id(last_item.tool_call_id)
                 if tool_call is None:
                     raise RuntimeError(f"工具调用不存在: agent_id={self.gt_agent.id}, tool_call_id={last_item.tool_call_id}")
-                return await self._run_tool_to_item(tool_call, last_item, room)
+                return await self._run_tool_to_item(tool_call, last_item)
             elif status == AgentHistoryStatus.SUCCESS:
                 pending_tc = self._history.get_first_pending_tool_call()
                 if pending_tc is not None:
@@ -1081,13 +975,16 @@ class AgentTurnRunner:
                 )
             raise
 
-    async def _run_tool_to_item(self, tool_call: llmApiUtil.OpenAIToolCall, output_item: GtAgentHistory, room: ChatRoom | None) -> TurnStepResult:
+    async def _run_tool_to_item(self, tool_call: llmApiUtil.OpenAIToolCall, output_item: GtAgentHistory) -> TurnStepResult:
         """执行单个工具调用，结果写入 output_item。
 
         返回：
-            `TURN_DONE`：turn 结束类工具（marks_turn_finish）执行成功。
-            `ERROR_ACTION`：turn 结束类工具执行失败，触发 failed_action_count 计数（防止死循环）。
-            `CONTINUE`：普通工具执行完毕，继续下一步。
+            `TURN_DONE`：行动结束（成功 `confirm_job` 且整批 tool 执行完毕、队列已清空时，
+                给该条 TOOL 记录补 `ROOM_TURN_FINISH`）。
+            `TOOL_EXECUTE_FAILED_FINISH`：`confirm_job` 执行失败，触发 failed_action_count
+                计数（防止死循环）。
+            `TOOL_EXECUTE_SUCCESS`：其余情况（普通工具，或 `confirm_job` 成功但队列未清空 /
+                本批还有未执行的 tool_call），继续下一步。
         """
         tool_name = tool_call.function_name
         tool_metadata = self._base_metadata(
@@ -1148,14 +1045,15 @@ class AgentTurnRunner:
                 # handler 会触发 agent 中断（CancelledError），item 以 INIT+tag 留在 DB。
                 await self._history.mark_self_interrupt_tag(output_item.id)
 
-        team_id = room.team_id if room is not None else self.gt_agent.team_id
         context = ToolCallContext(
             agent_id=self.gt_agent.id,
-            team_id=team_id,
-            chat_room=room,
-            schedule_job=self._current_job,
+            team_id=self.gt_agent.team_id,
         )
         exec_result:ToolExecutionResult = await self.tool_registry.execute_tool_call(tool_call, context)
+
+        # 认领 / 确认会改变「当前 RUNNING job」：刷新活动 metadata 用的 task_room_id 缓存。
+        if tool_name in ("claim_job", "confirm_job"):
+            await self._refresh_current_task_room_id()
 
         # ── 工具结果写入历史（read_image 图片挂附件，拆分/排序由 llmService 发送时处理）──
         # AgentMessage.from_tool_result() 把结果转成一条 TOOL 消息；图片结果把图片挂到
@@ -1166,7 +1064,6 @@ class AgentTurnRunner:
             message=final_message,
             status=AgentHistoryStatus.SUCCESS if exec_result.success else AgentHistoryStatus.FAILED,
             error_message=exec_result.error_message,
-            tags=[AgentHistoryTag.ROOM_TURN_FINISH] if (registered_tool.marks_turn_finish and exec_result.success) else None,
         )
         if final_message.attachments:
             logger.info(
@@ -1182,23 +1079,21 @@ class AgentTurnRunner:
             metadata_patch=AgentActivityMeta(tool_result=exec_result.result),
         )
 
-        if registered_tool.marks_turn_finish:
-            if exec_result.success:
+        if tool_name == "confirm_job":
+            if not exec_result.success:
+                # confirm_job 失败同样按 finish 类失败计入重试上限
+                return TurnStepResult.TOOL_EXECUTE_FAILED_FINISH
+            # 结束判定只看「整批 tool 执行完毕」之后的队列：本批仍有未执行的 tool_call 时
+            # 继续执行（否则并行 tool_calls 会留下悬空 tool_call_id）。
+            if self._history.get_first_pending_tool_call() is None and await self.all_jobs_confirmed():
+                await self._history.add_history_tag(output_item.id, AgentHistoryTag.ROOM_TURN_FINISH)
                 return TurnStepResult.TURN_DONE
-            # finish 类工具失败：触发 failed_action_count，防止 LLM 反复重试导致死循环
-            return TurnStepResult.TOOL_EXECUTE_FAILED_FINISH
         return TurnStepResult.TOOL_EXECUTE_SUCCESS
 
     # ─── AgentDriverHost 协议方法 ──────────────────────────
 
     async def execute_pending_tools(self) -> None:
-        """执行最后一条 assistant 消息中的所有 tool calls。
-
-        AgentDriverHost 协议方法，通过 _current_room 获取房间上下文，
-        由 run_task_turn 在调用前设置。协作任务模式下 _current_room 为 None。
-        """
-        room = self._current_room  # may be None for TODO_TASK
-
+        """执行最后一条 assistant 消息中的所有 tool calls（AgentDriverHost 协议方法，由 driver 调用）。"""
         last_msg: llmApiUtil.OpenAIMessage | None = self._history.get_last_assistant_message()
         if last_msg is None or last_msg.tool_calls is None or len(last_msg.tool_calls) == 0:
             return
@@ -1208,7 +1103,7 @@ class AgentTurnRunner:
                 role=OpenaiApiRole.TOOL,
                 tool_call_id=tool_call.id,
             )
-            await self._run_tool_to_item(tool_call, output_item, room)
+            await self._run_tool_to_item(tool_call, output_item)
 
     # ─── 内部辅助方法 ─────────────────────────────
 

@@ -75,6 +75,12 @@ _DECLARED_PARAMETER_ORDER: dict[str, list[str]] = {
     # 管理控制台（#154）：`command` 必填在前，`payload` 可选在后。
     # 顺序有意固定——把 `payload` 放前面会让模型先想配置再想命令，实测更易生成错命令。
     "console": ["command", "payload"],
+    # #665：console `config` 只读命令组（4 个 CONSOLE_ONLY 工具）按签名声明顺序登记。
+    # `config_ls` 先分段（查哪儿）再格式化开关；`get` / `test` 各一个必填位置槽。
+    "config_ls": ["section", "json"],
+    "config_get": ["path"],
+    "config_validate": [],
+    "config_test": ["target"],
     # #417：`stages` 成为唯一必填业务参数（取代 `assignee_id`，`reviewer_id`/`status` 随 v2
     # 兼容层删除），顺序按「标题 → 节点链（核心且必填）→ 描述 → 优先级 → 组织关系
     # （parent/depends/room）→ 创建即搁置 → 说明」重排；`hold_on_create` 与 `note`
@@ -91,7 +97,13 @@ _DECLARED_PARAMETER_ORDER: dict[str, list[str]] = {
     "set_mcp_server_enabled": ["name", "enable"],
     "delete_role_template": ["role_name"],
     "delete_room": ["name", "room_id", "dry_run"],
-    "finish_action": ["confirm_no_need_talk"],
+    # Agent Job 收件箱（T3）：`list_jobs` 无模型可见参数（agent 取自上下文）；
+    # `claim_job` 只有可选的 `job_id`（不传取最早未认领那条）；
+    # `confirm_job` 的 `job_id` 必填在最前（确认哪一条），`confirm_no_need_talk` 是可选开关。
+    # `finish_action` 兼容壳已随 T6 删除（参数表里不再有这一条）。
+    "list_jobs": [],
+    "claim_job": ["job_id"],
+    "confirm_job": ["job_id", "confirm_no_need_talk"],
     # #196：定位统一为「按 id 优先、按名次之」——`agent_name` 改名 `name`，并新增 `agent_id`。
     "get_agent_info": ["agent_id", "name"],
     "get_dept_info": ["dept_id", "name"],

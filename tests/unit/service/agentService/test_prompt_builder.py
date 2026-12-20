@@ -136,7 +136,7 @@ def test_task_turn_prompt_hides_stage_lines_when_context_degraded():
     """节点链读取失败时的降级形态：不出棒次行，但动作指引一条不少。
 
     调用方（`agentTurnRunner._build_task_stage_context`）异常时传默认值，
-    通知**不得**因为读库失败而缺指令——否则模型只会 finish_action 空转。
+    通知**不得**因为读库失败而缺指令——否则模型只会 confirm_job 空转。
     """
     result = promptBuilder.build_task_turn_prompt(_TASK_ID, "写周报", "整理进展", "IN_PROGRESS")
 

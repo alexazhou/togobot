@@ -59,7 +59,7 @@ def _mock_dependencies(monkeypatch, tmp_path, agent: GtAgent, batch_save_agents)
 
 
 def _context() -> ToolCallContext:
-    return ToolCallContext(agent_id=1, team_id=TEAM_ID, chat_room=None)
+    return ToolCallContext(agent_id=1, team_id=TEAM_ID)
 
 
 @pytest.mark.asyncio
