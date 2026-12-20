@@ -133,7 +133,7 @@ function closeConfirmDialog(): void {
     <ConfirmDialog
       :open="confirmOpen"
       :title="t('settings.teams.createConfirmTitle')"
-      :message="t('settings.teams.createConfirmMsg')"
+      :message="t('settings.teams.createConfirmMsg', { name: name.trim() })"
       :confirm-label="t('settings.teams.createConfirmBtn')"
       @close="closeConfirmDialog"
       @confirm="handleSubmit"

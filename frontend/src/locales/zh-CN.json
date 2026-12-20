@@ -1353,7 +1353,7 @@
       "createSuccess": "团队创建成功，请添加成员",
       "createFailed": "创建团队失败，请检查名称是否重复。",
       "createConfirmTitle": "确认创建团队",
-      "createConfirmMsg": "确认创建此团队？",
+      "createConfirmMsg": "确认创建团队“{name}”？",
       "createConfirmBtn": "确认创建"
     },
     "page": {

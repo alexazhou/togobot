@@ -390,7 +390,7 @@ onMounted(() => {
           <button type="button" class="mx-cell-action" @click="backToList()">{{ t('common.cancel') }}</button>
           <!-- 新建也要确认（PC 的 createConfirm） -->
           <div v-if="createConfirming" class="mx-confirm" data-test="create-confirm">
-            <p class="mx-panel-note">{{ t('settings.teams.createConfirmMsg') }}</p>
+            <p class="mx-panel-note">{{ t('settings.teams.createConfirmMsg', { name: createDraft.name.trim() }) }}</p>
             <button type="button" class="mx-cell-action mx-cell-action--primary" data-test="create-confirm-ok" :disabled="creating" @click="confirmCreate()">
               {{ creating ? t('settings.teams.creating') : t('settings.teams.createConfirmBtn') }}
             </button>
