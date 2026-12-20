@@ -44,6 +44,12 @@
   --mx-row-selected-bg: #28303b;
 }
 
+:root[data-theme='dark'][data-theme-preset='dark-black'] {
+  --mx-row-divider: #262626;
+  --mx-page-bg: #121212;
+  --mx-row-selected-bg: #262626;
+}
+
 @media (display-mode: standalone) {
   :root {
     --mx-safe-bottom: env(safe-area-inset-bottom, 0px);

@@ -50,3 +50,9 @@
   --settings-card-muted-text: color-mix(in srgb, var(--text-secondary) 74%, var(--text-primary) 26%);
   --settings-card-hint-text: color-mix(in srgb, var(--text-secondary) 56%, var(--text-tertiary) 44%);
 }
+
+:root[data-theme='dark'][data-theme-preset='dark-black'] {
+  --team-create-panel-border: var(--border-strong);
+  --accent-soft: rgba(160, 160, 168, 0.14);
+  --settings-table-row-active: #272b30;
+}

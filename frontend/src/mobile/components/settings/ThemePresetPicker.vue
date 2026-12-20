@@ -3,7 +3,7 @@
  * 主题预设选择（#512，对齐 PC `AppearanceSettingsSection.vue` 的预设卡片）。
  *
  * PC 上有两个分组：**浅色预设**（`light-white` 默认 / `light-blue`）与
- * **深色预设**（`dark-blue` 默认），每张卡片是「配色预览块 + 名称 + 默认/已选标记」。
+ * **深色预设**（`dark-blue` 默认 / `dark-black`），每张卡片是「配色预览块 + 名称 + 默认/已选标记」。
  * 手机端保持同一组预设与同一份数据来源（`theme/presets.ts` 的 `THEME_PRESETS`），
  * 只把卡片改成竖排整行 —— 393px 宽放不下 PC 的 `minmax(240px, 1fr)` 网格（两列会溢出）。
  *

@@ -1,7 +1,7 @@
 export type ThemeMode = 'dark' | 'light';
 
 export type LightThemeId = 'light-white' | 'light-blue';
-export type DarkThemeId = 'dark-blue';
+export type DarkThemeId = 'dark-blue' | 'dark-black';
 export type ThemePresetId = LightThemeId | DarkThemeId;
 
 export const DEFAULT_LIGHT_THEME: LightThemeId = 'light-white';
@@ -61,6 +61,19 @@ export const THEME_PRESETS: ThemePresetMeta[] = [
       accent: '#78b8ee',
     },
   },
+  {
+    id: 'dark-black',
+    mode: 'dark',
+    isDefault: false,
+    labelKey: 'settings.appearance.presets.darkBlack.label',
+    descKey: 'settings.appearance.presets.darkBlack.desc',
+    preview: {
+      page: '#121212',
+      panel: '#181818',
+      border: '#333333',
+      accent: '#78b8ee',
+    },
+  },
 ];
 
 export function normalizeLightTheme(value?: string | null): LightThemeId {
@@ -71,7 +84,7 @@ export function normalizeLightTheme(value?: string | null): LightThemeId {
 }
 
 export function normalizeDarkTheme(value?: string | null): DarkThemeId {
-  if (value === 'dark-blue') {
+  if (value === 'dark-blue' || value === 'dark-black') {
     return value;
   }
   return DEFAULT_DARK_THEME;

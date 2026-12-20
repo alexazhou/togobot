@@ -81,7 +81,7 @@ vi.mock('../../teamStore', () => ({
 
 // #512：主题预设用到的两个后端配置项（PC 侧同样从 appUiState 读/写）
 const lightTheme = ref<'light-white' | 'light-blue'>('light-white');
-const darkTheme = ref<'dark-blue'>('dark-blue');
+const darkTheme = ref<'dark-blue' | 'dark-black'>('dark-blue');
 
 const appVersion = ref('0.6.14');
 const autoCheckUpdate = ref(true);
@@ -833,12 +833,12 @@ describe('mobile/pages/MobileSettingsPage · #512 主题预设（对齐 PC appea
     return wrapper;
   }
 
-  it('主题面板里同时出现浅色与深色两组预设，且组内数量与 PC 一致（2 / 1）', async () => {
+  it('主题面板里同时出现浅色与深色两组预设，且组内数量与 PC 一致（2 / 2）', async () => {
     const wrapper = await openThemePanel();
     const pickers = wrapper.findAll('.mx-preset-list');
     expect(pickers.length).toBe(2);
     expect(pickers[0]!.findAll('.mx-preset').length).toBe(2); // light-white / light-blue
-    expect(pickers[1]!.findAll('.mx-preset').length).toBe(1); // dark-blue
+    expect(pickers[1]!.findAll('.mx-preset').length).toBe(2); // dark-blue / dark-black
   });
 
   it('点浅色预设 → 调 updateSystemConfig({light_theme})，并把后端返回值写回共享状态', async () => {
@@ -851,6 +851,18 @@ describe('mobile/pages/MobileSettingsPage · #512 主题预设（对齐 PC appea
 
     expect(updateSystemConfig).toHaveBeenCalledWith({ light_theme: 'light-blue' });
     expect(lightTheme.value).toBe('light-blue');
+  });
+
+  it('点深色预设 → 调 updateSystemConfig({dark_theme})，并把后端返回值写回共享状态', async () => {
+    const wrapper = await openThemePanel();
+
+    const darkBlack = wrapper.findAll('.mx-preset').find((b) => b.text().includes('纯净黑灰'));
+    expect(darkBlack).toBeTruthy();
+    await darkBlack!.trigger('click');
+    await flushPromises();
+
+    expect(updateSystemConfig).toHaveBeenCalledWith({ dark_theme: 'dark-black' });
+    expect(darkTheme.value).toBe('dark-black');
   });
 
   it('深色模式下点浅色预设 → 连模式一起切到浅色（与 PC 语义一致）', async () => {

@@ -287,7 +287,7 @@ function chooseTheme(value: string): void {
 // ── 主题预设（#512 对齐 PC `appearance` 分区）──
 /**
  * PC 的「外观」分区只有一件事：选浅色预设（`light-white` 默认 / `light-blue`）
- * 与深色预设（`dark-blue` 默认），写入后端 `light_theme` / `dark_theme`。
+ * 与深色预设（`dark-blue` 默认 / `dark-black`），写入后端 `light_theme` / `dark_theme`。
  * 手机端把这两组并入已有的「主题」面板 —— 同一个面板里先选「用哪种模式」，
  * 再选「这个模式下用哪套配色」。
  *

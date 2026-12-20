@@ -1315,6 +1315,10 @@
         "darkBlue": {
           "label": "Deep Sea Blue",
           "desc": "Classic deep navy background with low-contrast borders"
+        },
+        "darkBlack": {
+          "label": "Pure Black Gray",
+          "desc": "Neutral charcoal-gray surfaces and borders without color cast"
         }
       }
     },

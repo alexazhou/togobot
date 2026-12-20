@@ -331,6 +331,67 @@
   --surface-activity-item-active: #f7fbff;
 }
 
+:root[data-theme='dark'][data-theme-preset='dark-black'] {
+  /* Page-level background and ambient color anchors. */
+  --surface-page: #121212;
+  --surface-page-top: #171717;
+  --bg-canvas-accent-left: rgba(255, 255, 255, 0.03);
+  --bg-canvas-accent-right: rgba(255, 255, 255, 0.02);
+
+  /* Layered surfaces used by panels, overlays, and special content areas. */
+  --surface-panel: #181818;
+  --surface-panel-muted: #242424;
+  --surface-panel-deep: #0e0e0e;
+  --surface-overlay: rgba(14, 14, 14, 0.97);
+  --surface-elevated: #1f1f1f;
+
+  /* Text hierarchy from primary content to helper copy. */
+  --text-primary: #e4e4e7;
+  --text-secondary: #9a9aa2;
+  --text-tertiary: #6b6b73;
+  --text-on-accent: #f4f6f8;
+  --text-description: #b8b8bf;
+
+  /* Shared border strengths for cards, inputs, and separators. */
+  --border-subtle: #262626;
+  --border-default: #333333;
+  --border-strong: #454545;
+
+  /* Interactive emphasis for hover, selected, and focus states. */
+  --interactive-selected: #284b6e;
+  --interactive-hover-border: #525252;
+  --interactive-focus-border: #4c7ba8;
+  --interactive-focus-ring: rgba(76, 123, 168, 0.2);
+  --input-focus-border: #608fb8;
+  --input-focus-ring: rgba(96, 143, 184, 0.24);
+  --backend-selected-hover: #253648;
+  --backend-selected-active: #284b6e;
+  --backend-selected-strong: #315a82;
+
+  /* Table row hover */
+  --settings-table-row-hover: #222222;
+
+  /* Decorative shell glows for the outer app frame. */
+  --shell-glow-left: rgba(255, 255, 255, 0.025);
+  --shell-glow-right: rgba(255, 255, 255, 0.02);
+
+  /* Utility chrome tokens for scrollbars, switches, bubbles, and code blocks. */
+  --scrollbar-thumb: #3a3a3a;
+  --scrollbar-thumb-hover: #4e4e4e;
+  --toolbar-switch-off: #333333;
+  --toolbar-switch-handle: #e4e4e7;
+  --theme-switch-icon-active: #f0f0f2;
+  --chat-bubble-left-bg: #262626;
+  --chat-bubble-left-code-bg: #1c1c1c;
+  --chat-floating-message-bg: #1c1c1c;
+  --markdown-code-bg-default: #1e1e1e;
+  --markdown-inline-code-bg-default: #2a2a2a;
+  --markdown-table-header-bg-default: #222222;
+
+  /* Room list neutral borders. */
+  --room-card-border: rgba(255, 255, 255, 0.12);
+}
+
 /* 所有屏幕统一灰度抗锯齿：macOS 10.14+ 已无亚像素渲染，默认 auto 会触发 CoreText 笔画加粗，
    在 1x 非 Retina 屏上表现为字体发粗、发糊 */
 :root {
