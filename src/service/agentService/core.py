@@ -744,7 +744,7 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
             agent.name = data.name
             agent.role_template_id = data.role_template_id
             agent.model = data.model or ""
-            agent.driver = data.driver or DriverType.NATIVE
+            agent.driver = data.driver or DriverType.TSP
             agent.employ_status = EmployStatus.ON_BOARD
             # #616：`data.i18n is None` = 未提供 ⇒ 保留 existing 的原值（上面 `agent` 就是它）。
             if data.i18n is not None:
@@ -762,7 +762,7 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
                 name=data.name,
                 role_template_id=data.role_template_id,
                 model=data.model or "",
-                driver=data.driver or DriverType.NATIVE,
+                driver=data.driver or DriverType.TSP,
                 employ_status=EmployStatus.ON_BOARD,
                 # 新建没有「原值」可保留，未提供就是 `{}`（与改造前一致）。
                 i18n=data.i18n if data.i18n is not None else {},

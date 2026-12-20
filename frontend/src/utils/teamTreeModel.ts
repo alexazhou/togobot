@@ -112,13 +112,21 @@ export function buildDriverCatalog(
   config: FrontendConfig | null,
   autoLabel: string,
 ): MemberDriverOption[] {
-  return [
-    { value: '', label: autoLabel },
-    ...((config?.driver_types ?? []).map((item) => ({
+  const rank = (name: string): number => {
+    const upper = name.toUpperCase();
+    if (upper === 'TSP') return 0;
+    if (upper === 'NATIVE') return 1;
+    if (upper === 'CLAUDE_SDK') return 2;
+    return 1;
+  };
+  const items = (config?.driver_types ?? [])
+    .map((item) => ({
       value: item.name,
-      label: item.description ? `${item.name} · ${item.description}` : item.name,
-    }))),
-  ];
+      label: item.name,
+      ...(item.description ? { description: item.description } : {}),
+    }))
+    .sort((a, b) => rank(a.value) - rank(b.value));
+  return [{ value: '', label: autoLabel }, ...items];
 }
 
 export function createDraftNodeIdFromAgentId(agentId: number): string {
@@ -294,7 +302,7 @@ export function buildMembersSavePayload(root: DraftOrgNode | null): Array<{
       name: node.memberName,
       role_template_id: node.roleTemplateId ?? 0,
       model: node.model,
-      driver: node.driver || 'native',
+      driver: node.driver || 'tsp',
     }))
     .sort((left, right) => {
       const leftKey = left.id ?? Number.MAX_SAFE_INTEGER;
@@ -392,7 +400,7 @@ export function buildCommittedMembersSaveBaseline(agents: AgentInfo[]): Array<{
       name: agent.name,
       role_template_id: agent.role_template_id ?? 0,
       model: agent.model || '',
-      driver: parseDriverTypeValue(agent.driver || '') || 'native',
+      driver: parseDriverTypeValue(agent.driver || '') || 'tsp',
     }))
     .sort((left, right) => {
       const leftKey = left.id ?? Number.MAX_SAFE_INTEGER;

@@ -14,6 +14,7 @@ export type MemberTemplateOption = {
 export type MemberDriverOption = {
   value: string;
   label: string;
+  description?: string;
 };
 
 type UseMemberEditorDialogOptions = {
@@ -60,18 +61,21 @@ export function useMemberEditorDialog(options: UseMemberEditorDialogOptions) {
       `${item.displayName} ${item.name}`.toLowerCase().includes(keyword)
     ));
   });
-  const memberDriverOptions = computed(() => {
-    const optionsMap = new Map<string, string>();
+  const memberDriverOptions = computed<MemberDriverOption[]>(() => {
+    const optionsMap = new Map<string, MemberDriverOption>();
 
     options.driverCatalog.value.forEach((driver) => {
-      optionsMap.set(driver.value, driver.label);
+      optionsMap.set(driver.value, driver);
     });
 
     if (memberEditorDriver.value && !optionsMap.has(memberEditorDriver.value)) {
-      optionsMap.set(memberEditorDriver.value, memberEditorDriver.value);
+      optionsMap.set(memberEditorDriver.value, {
+        value: memberEditorDriver.value,
+        label: memberEditorDriver.value,
+      });
     }
 
-    return Array.from(optionsMap.entries()).map(([value, label]) => ({ value, label }));
+    return Array.from(optionsMap.values());
   });
 
   function resetDialogState(): void {

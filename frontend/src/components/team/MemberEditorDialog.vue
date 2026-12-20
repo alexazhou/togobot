@@ -463,7 +463,9 @@ async function saveAvatar(value: string | null): Promise<void> {
 }
 
 .member-editor-field {
+  min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 36px auto;
   gap: 6px;
   align-content: start;

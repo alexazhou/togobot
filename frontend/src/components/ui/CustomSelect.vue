@@ -4,6 +4,8 @@ import { computed, onBeforeUnmount, onMounted, ref, type CSSProperties } from 'v
 type CustomSelectOption = {
   value: string;
   label: string;
+  /** 可选第二行说明文本：仅在下拉菜单中展示，不显示在已选值按钮里。 */
+  description?: string;
   /**
    * 可选分组标题：同一 `group` 的选项在菜单里归到该组，前边渲染一条组标题。
    * 省略时按平铺列表渲染（既有调用方行为不变）。
@@ -149,12 +151,15 @@ onBeforeUnmount(() => {
               :key="option.value"
               type="button"
               class="custom-select__option"
-              :class="{ 'is-selected': option.value === modelValue, 'is-unavailable': option.unavailable }"
+              :class="{ 'is-selected': option.value === modelValue, 'is-unavailable': option.unavailable, 'has-description': Boolean(option.description) }"
               role="option"
               :aria-selected="option.value === modelValue"
               @click="selectOption(option.value)"
             >
-              <span>{{ option.label }}</span>
+              <span class="custom-select__option-content">
+                <span class="custom-select__option-label">{{ option.label }}</span>
+                <span v-if="option.description" class="custom-select__option-desc">{{ option.description }}</span>
+              </span>
               <span v-if="option.value === modelValue" class="custom-select__check">✓</span>
             </button>
           </div>
@@ -165,12 +170,15 @@ onBeforeUnmount(() => {
           :key="option.value"
           type="button"
           class="custom-select__option"
-          :class="{ 'is-selected': option.value === modelValue }"
+          :class="{ 'is-selected': option.value === modelValue, 'has-description': Boolean(option.description) }"
           role="option"
           :aria-selected="option.value === modelValue"
           @click="selectOption(option.value)"
         >
-          <span>{{ option.label }}</span>
+          <span class="custom-select__option-content">
+            <span class="custom-select__option-label">{{ option.label }}</span>
+            <span v-if="option.description" class="custom-select__option-desc">{{ option.description }}</span>
+          </span>
           <span v-if="option.value === modelValue" class="custom-select__check">✓</span>
         </button>
       </div>
@@ -181,6 +189,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .custom-select {
   position: relative;
+  width: 100%;
+  min-width: 0;
 }
 
 .custom-select__button {
@@ -316,11 +326,31 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-.custom-select__option > span {
+.custom-select__option.has-description {
+  padding: 6px 8px;
+}
+
+.custom-select__option-content {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.custom-select__option-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.custom-select__option-desc {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--text-muted, #7c8698);
+  white-space: normal;
+  word-break: break-word;
 }
 
 .custom-select__option:hover,

@@ -132,7 +132,7 @@ class AgentTurnRunner:
         self._prompt_refresh_fn: Callable[[], Awaitable[str]] | None = prompt_refresh_fn
         self._history: AgentHistoryStore = AgentHistoryStore(gt_agent.id or 0)
         self.tool_registry: AgentToolRegistry = AgentToolRegistry()
-        self.driver = build_agent_driver(self, driver_config or AgentDriverConfig(driver_type=DriverType.NATIVE))
+        self.driver = build_agent_driver(self, driver_config or AgentDriverConfig(driver_type=DriverType.TSP))
         self._current_room: ChatRoom | None = None
         self._current_job: GtScheduleJob | None = None
         # 手动 compact 的互斥标志。手动 compact 是**唯一**会「整体覆盖 _items」

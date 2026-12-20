@@ -40,7 +40,7 @@ class AgentSaveItem(BaseModel):
     name: str
     role_template_id: int
     model: str = ""
-    driver: DriverType = DriverType.NATIVE
+    driver: DriverType = DriverType.TSP
     allow_tools: list[str] | None = None
     allow_skills: list[str] | None = None
     i18n: dict | None = None
