@@ -48,36 +48,6 @@ async def create_job(
     return job
 
 
-async def has_pending_room_job(
-    agent_id: int,
-    room_id: int,
-    *,
-    include_failed: bool = False,
-) -> bool:
-    """检查 Agent 是否已存在同房间的未完成调度任务（PENDING / NOTIFIED，可含 FAILED）。
-
-    `NOTIFIED` 也是「还没被认领」：已通知 Agent 但尚未 `claim_job` 的房间 job 若不算命中，
-    再次收到房间事件时会重复新建，Agent 的收件箱里就会出现同一房间的两条 job。
-
-    Args:
-        include_failed: 为 True 时，也将 FAILED 任务计入检查范围（用于防止重复创建任务）。
-    """
-    statuses = [ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED]
-    if include_failed:
-        statuses.append(ScheduleJobStatus.FAILED)
-    jobs = await (
-        GtScheduleJob
-        .select()
-        .where(
-            GtScheduleJob.agent_id == agent_id,
-            GtScheduleJob.status.in_(statuses),  # type: ignore[attr-defined]
-        )
-        .order_by(GtScheduleJob.id.asc())  # type: ignore[attr-defined]
-        .aio_execute()
-    )
-    return any(job_room_id(job) == room_id for job in jobs)
-
-
 def job_room_id(job: GtScheduleJob) -> int | None:
     """从 `task_data` 里取出该 job 所属的房间 id；不含房间信息时返回 None。
 
@@ -119,8 +89,7 @@ _ROOM_SCOPED_JOB_TYPES = (ScheduleJobType.ROOM_MESSAGE,)
 async def has_unfinished_room_job(room_id: int) -> bool:
     """检查房间是否存在未完成（PENDING / NOTIFIED / RUNNING）的调度任务。
 
-    与 `has_pending_room_job` 的区别：那个按 **agent** 维度查未认领（PENDING / NOTIFIED），
-    这里是按 **room** 维度查「还没被消费完」的任务（含已在执行的 RUNNING）。
+    按 **room** 维度查「还没被消费完」的任务（含已在执行的 RUNNING）。
     用途是 `wait_idle` 判定「房间确实停下来了」：只看房间状态 IDLE 不够——
     消息入库到 job 被消费之间存在「状态已回 IDLE、job 还在队列里」的空隙。
 
@@ -238,17 +207,6 @@ async def get_first_unclaimed_job(agent_id: int) -> GtScheduleJob | None:
     )
 
 
-async def has_consumable_job(agent_id: int) -> bool:
-    """检查 Agent 是否仍有未完成调度任务（决定消费循环是否要自动续起）。
-
-    直接委托 `has_unfinished_job`：旧实现只看「首条是否为 PENDING」，
-    会把 `NOTIFIED`（已通知待认领）和 `RUNNING`（意外退出时还在飞）判成「没活了」，
-    于是 Agent 正常退出后不再被拉起，队列里剩下的 job 就静默搁置了
-    （step2_technical.md §3.5）。
-    """
-    return await has_unfinished_job(agent_id)
-
-
 async def get_agent_ids_with_unfinished_jobs(agent_ids: list[int]) -> set[int]:
     """批量返回存在未完成调度任务（PENDING / NOTIFIED / RUNNING / FAILED）的 agent_id 集合。
 
@@ -269,24 +227,6 @@ async def get_agent_ids_with_unfinished_jobs(agent_ids: list[int]) -> set[int]:
         .aio_execute()
     )
     return {row.agent_id for row in rows}
-
-
-async def has_pending_collaboration_job(agent_id: int, agent_task_id: int) -> bool:
-    """检查是否已存在对应 agent_task_id 的未认领（PENDING / NOTIFIED）TODO_TASK 调度记录（幂等检查）。
-
-    `NOTIFIED` 计入命中：已通知但还没被认领的协作任务 job 若不算，重复事件会再建一条。
-    """
-    jobs = await (
-        GtScheduleJob
-        .select()
-        .where(
-            GtScheduleJob.agent_id == agent_id,
-            GtScheduleJob.job_type == ScheduleJobType.TODO_TASK,
-            GtScheduleJob.status.in_(UNCLAIMED_JOB_STATUSES),  # type: ignore[attr-defined]
-        )
-        .aio_execute()
-    )
-    return any(job_agent_task_id(job) == agent_task_id for job in jobs)
 
 
 async def transition_job_status(

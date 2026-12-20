@@ -369,9 +369,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
         """T4：驱动不再自造 room prompt（房间上下文改由 `claim_job` 交回模型），
         首个 query 必须就是 host 传进来的 `turn_prompt` 原文。
 
-        旧的「roomName / sender / content 与会话包裹、空行」判据随驱动侧 prompt 拼装一起下线，
-        文案格式由 `tests/unit/service/agentService/test_prompt_builder.py` 的
-        `test_build_turn_begin_prompt_yaml_format` 覆盖。
+        旧的「roomName / sender / content 与会话包裹、空行」判据随驱动侧 prompt 拼装一起下线。
         """
         await self.create_room(TEAM, "lobby", ["alice", "bob"])
         agent = Agent(
@@ -383,10 +381,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
         fake_client = _FakeClaudeClient()
         driver._sdk_client = fake_client
 
-        turn_prompt = promptBuilder.build_turn_begin_prompt("lobby", [
-            ("系统提醒", "房间初始化", datetime(2024, 1, 1, 9, 0)),
-            ("bob", "hello alice", datetime(2024, 1, 1, 9, 1)),
-        ])
+        turn_prompt = promptBuilder.build_job_queue_prompt([])
 
         with patch("service.agentService.driver.claudeSdkDriver._RUN_CHAT_TURN_MAX_RETRIES", 0):
             with pytest.raises(RuntimeError, match="SDK 达到失败行动重试上限仍未完成行动"):

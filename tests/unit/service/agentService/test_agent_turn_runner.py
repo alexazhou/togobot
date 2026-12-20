@@ -96,7 +96,7 @@ from util.assertUtil import MakeSureException
 
 
 @pytest.mark.asyncio
-async def test_collect_room_messages_syncs_to_history(turn_runner):
+async def test_inject_immediate_messages_syncs_to_history(turn_runner):
     room = MagicMock(spec=ChatRoom)
     room.name = "test_room"
     room.team_id = 1
@@ -106,23 +106,24 @@ async def test_collect_room_messages_syncs_to_history(turn_runner):
     msg.sender_display_name = "OtherAgent"
     msg.content = "Hello"
     msg.send_time = datetime(2024, 1, 1, 9, 30, 27)
+    msg.attachments = None
 
     room.get_unread_messages = AsyncMock(return_value=[msg])
 
     with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock()):
-        count = await turn_runner.collect_room_messages(room, as_update=False)
+        count = await turn_runner._inject_immediate_messages(room)
 
     assert count == 1
     turn_runner._history.append_history_message.assert_called_once()
     call_args = turn_runner._history.append_history_message.call_args
     item = call_args.args[0]  # 第一个位置参数是 GtAgentHistory
     assert item.role == OpenaiApiRole.USER
-    assert AgentHistoryTag.ROOM_TURN_BEGIN in item.tags
+    assert AgentHistoryTag.ROOM_TURN_BEGIN not in item.tags
     assert "sendTime: '2024-01-01 09:30:27'" in (item.content or "")
 
 
 @pytest.mark.asyncio
-async def test_collect_room_messages_skips_own_messages(turn_runner):
+async def test_inject_immediate_messages_skips_own_messages(turn_runner):
     room = MagicMock(spec=ChatRoom)
     room.name = "test_room"
 
@@ -134,27 +135,27 @@ async def test_collect_room_messages_skips_own_messages(turn_runner):
 
     room.get_unread_messages = AsyncMock(return_value=[msg])
 
-    count = await turn_runner.collect_room_messages(room, as_update=False)
+    count = await turn_runner._inject_immediate_messages(room)
 
     assert count == 0
     turn_runner._history.append_history_message.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_collect_room_messages_returns_zero_when_empty(turn_runner):
+async def test_inject_immediate_messages_returns_zero_when_empty(turn_runner):
     room = MagicMock(spec=ChatRoom)
     room.name = "test_room"
     room.get_unread_messages = AsyncMock(return_value=[])
 
-    count = await turn_runner.collect_room_messages(room, as_update=False)
+    count = await turn_runner._inject_immediate_messages(room)
 
     assert count == 0
     turn_runner._history.append_history_message.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_collect_room_messages_as_update_has_no_turn_begin_tag(turn_runner):
-    """as_update=True：中途插话用 update prompt，不能伪装成新的 turn 开始。"""
+async def test_inject_immediate_messages_has_no_turn_begin_tag(turn_runner):
+    """中途插话用 update prompt，不能伪装成新的 turn 开始。"""
     room = MagicMock(spec=ChatRoom)
     room.name = "test_room"
 
@@ -163,10 +164,11 @@ async def test_collect_room_messages_as_update_has_no_turn_begin_tag(turn_runner
     msg.sender_display_name = "OtherAgent"
     msg.content = "打断一下"
     msg.send_time = datetime(2024, 1, 1, 9, 30)
+    msg.attachments = None
     room.get_unread_messages = AsyncMock(return_value=[msg])
 
     with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock()):
-        count = await turn_runner.collect_room_messages(room, as_update=True)
+        count = await turn_runner._inject_immediate_messages(room)
 
     assert count == 1
     item = turn_runner._history.append_history_message.call_args.args[0]
@@ -175,7 +177,7 @@ async def test_collect_room_messages_as_update_has_no_turn_begin_tag(turn_runner
 
 
 @pytest.mark.asyncio
-async def test_collect_room_messages_publishes_read_status_when_cursor_advanced(turn_runner):
+async def test_inject_immediate_messages_publishes_read_status_when_cursor_advanced(turn_runner):
     """游标确实推进了就要广播，即使收到的是自己的消息（前端据此搬运消息）。"""
     room = MagicMock(spec=ChatRoom)
     room.name = "test_room"
@@ -183,77 +185,21 @@ async def test_collect_room_messages_publishes_read_status_when_cursor_advanced(
     own.sender_id = 1
     room.get_unread_messages = AsyncMock(return_value=[own])
 
-    count = await turn_runner.collect_room_messages(room, as_update=False)
+    count = await turn_runner._inject_immediate_messages(room)
 
     assert count == 0
     room.publish_read_status.assert_called_once()
 
 
 @pytest.mark.asyncio
-async def test_collect_room_messages_no_publish_when_nothing_unread(turn_runner):
+async def test_inject_immediate_messages_no_publish_when_nothing_unread(turn_runner):
     room = MagicMock(spec=ChatRoom)
     room.name = "test_room"
     room.get_unread_messages = AsyncMock(return_value=[])
 
-    await turn_runner.collect_room_messages(room, as_update=False)
+    await turn_runner._inject_immediate_messages(room)
 
     room.publish_read_status.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_wake_next_turn_only_for_idle_private_room_with_unread(turn_runner):
-    """三个条件同时满足才唤醒：PRIVATE + IDLE + 有他人未读消息。"""
-    from constants import RoomType
-
-    room = MagicMock(spec=ChatRoom)
-    room.room_type = RoomType.PRIVATE
-    room.state = RoomState.IDLE
-    room.OPERATOR_MEMBER_ID = -1
-    room.has_unread_messages = AsyncMock(return_value=True)
-    room.handle_finish_request = AsyncMock(return_value=True)
-
-    await turn_runner._wake_next_turn_if_unread(room)
-
-    room.handle_finish_request.assert_awaited_once_with(-1)
-
-
-@pytest.mark.asyncio
-async def test_wake_next_turn_passes_other_member_in_double_ai_private_room(turn_runner):
-    """双 AI 单聊：唤醒触发者传「另一成员」而非 OPERATOR，才能精确落到接收方自己。
-
-    旧实现恒传 OPERATOR，双 AI 房间 `[A, B]` 里调度从 index=0 开始 → 误唤醒发送方 A。
-    """
-    from constants import RoomType
-
-    room = MagicMock(spec=ChatRoom)
-    room.room_type = RoomType.PRIVATE
-    room.state = RoomState.IDLE
-    room.OPERATOR_MEMBER_ID = -1
-    room.get_agent_ids = MagicMock(return_value=[1, 2])  # 自己(1) + 另一成员(2)
-    room.has_unread_messages = AsyncMock(return_value=True)
-    room.handle_finish_request = AsyncMock(return_value=True)
-
-    await turn_runner._wake_next_turn_if_unread(room)
-
-    room.handle_finish_request.assert_awaited_once_with(2)
-
-
-@pytest.mark.asyncio
-async def test_wake_next_turn_falls_back_to_operator_when_no_other_member(turn_runner):
-    """房间成员只有自己时回退 OPERATOR，行为与旧实现一致（不抛错）。"""
-    from constants import RoomType
-
-    room = MagicMock(spec=ChatRoom)
-    room.room_type = RoomType.PRIVATE
-    room.state = RoomState.IDLE
-    room.OPERATOR_MEMBER_ID = -1
-    room.get_agent_ids = MagicMock(return_value=[1])  # 只有自己
-    room.has_unread_messages = AsyncMock(return_value=True)
-    room.handle_finish_request = AsyncMock(return_value=True)
-
-    await turn_runner._wake_next_turn_if_unread(room)
-
-    room.handle_finish_request.assert_awaited_once_with(-1)
 
 
 @pytest.mark.asyncio
@@ -279,32 +225,6 @@ async def test_safe_boundary_scans_all_private_rooms(turn_runner):
 
     turn_runner._inject_immediate_messages.assert_awaited_once_with(private_room)
 
-
-
-@pytest.mark.parametrize("room_type,state,has_unread", [
-    ("GROUP", RoomState.IDLE, True),          # 群聊轮次推进由调度器负责
-    ("PRIVATE", RoomState.SCHEDULING, True),  # 后继有人，不该插队
-    ("PRIVATE", RoomState.IDLE, False),       # 只读到自己发的，唤醒会空转
-])
-@pytest.mark.asyncio
-async def test_wake_next_turn_skipped_when_any_condition_fails(turn_runner, room_type, state, has_unread):
-    from constants import RoomType
-
-    room = MagicMock(spec=ChatRoom)
-    room.room_type = getattr(RoomType, room_type)
-    room.state = state
-    room.OPERATOR_MEMBER_ID = -1
-    room.has_unread_messages = AsyncMock(return_value=has_unread)
-    room.handle_finish_request = AsyncMock()
-
-    await turn_runner._wake_next_turn_if_unread(room)
-
-    room.handle_finish_request.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_wake_next_turn_ignores_none_room(turn_runner):
-    await turn_runner._wake_next_turn_if_unread(None)  # 不应抛异常
 
 
 @pytest.mark.asyncio

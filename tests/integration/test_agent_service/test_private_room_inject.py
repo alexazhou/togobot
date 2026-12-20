@@ -152,7 +152,7 @@ class TestPrivateRoomInjectionDuringGroupTurn(ServiceTestCase):
 
         alice_agent = agentService.get_agent(alice.id)
         turn_runner = alice_agent.job_consumer._turn_runner
-        synced = await turn_runner.collect_room_messages(room, as_update=False)
+        synced = await turn_runner._inject_immediate_messages(room)
 
         assert synced == 0, "已全部收取后再收一次应返回 0（调度任务据此跳过收尾）"
 

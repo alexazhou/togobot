@@ -408,17 +408,16 @@ class AgentTurnRunner:
         """队列是否已清空（没有任何未完成 job）：`confirm_job` 批次收尾的行动结束判定。"""
         return not await gtScheduleJobManager.has_unfinished_job(self.gt_agent.id)
 
-    async def collect_room_messages(self, room: ChatRoom, *, as_update: bool) -> int:
-        """统一的房间消息收取入口：拉取未读 → 过滤自身 → 构造 prompt 写入 history。
+    async def _inject_immediate_messages(self, room: ChatRoom) -> int:
+        """安全边界插话：把该房间当前所有未读消息 **按 seq 顺序一次性**交给 Agent。
 
-        `as_update` 决定语义，两个触发点共用同一套拉取与游标推进逻辑：
+        不是「只取 immediate 那几条」——触发源是 immediate，但收取范围是全部未读。
+        否则会出现「先发的普通消息 M1 被跳过、后发的 immediate M2 先被读到」，
+        正是本次要消灭的乱序。
 
-        - `False`（Turn 开始）：构造「本轮开始」的 prompt，带 `ROOM_TURN_BEGIN` 标签。
-        - `True`（安全边界插话）：构造「更新」prompt，**不带** turn 标签，
-          避免把一次中途插话伪装成又一个 turn 开始。
-
+        构造「更新」prompt（`turn_update.j2`），**不带** `ROOM_TURN_BEGIN` 标签，
+        避免把一次中途插话伪装成又一个 turn 开始。
         返回 1 表示「追加了条目」，0 表示「没有他人消息」（游标照常推进）。
-        尾唤醒与安全边界两种触发对返回值的期望不同，故必须显式返回。
         """
         new_msgs: List[GtRoomMessage] = await room.get_unread_messages(self.gt_agent.id)
 
@@ -434,17 +433,10 @@ class AgentTurnRunner:
         if not others:
             return 0
 
-        if as_update:
-            prompt = promptBuilder.build_turn_update_prompt(room.name, new_msgs, self.gt_agent.id)
-            await self._history.append_history_message(
-                GtAgentHistory.build(AgentMessage(role=OpenaiApiRole.USER, content=prompt))
-            )
-        else:
-            prompt = promptBuilder.build_turn_begin_prompt_from_messages(room.name, new_msgs, self.gt_agent.id)
-            await self._history.append_history_message(GtAgentHistory.build(
-                AgentMessage(role=OpenaiApiRole.USER, content=prompt),
-                tags=[AgentHistoryTag.ROOM_TURN_BEGIN],
-            ))
+        prompt = promptBuilder.build_turn_update_prompt(room.name, new_msgs, self.gt_agent.id)
+        await self._history.append_history_message(
+            GtAgentHistory.build(AgentMessage(role=OpenaiApiRole.USER, content=prompt))
+        )
 
         meta = self._base_metadata(messages=[{"sender": m.sender_display_name, "content": m.content} for m in others])
         await agentActivityService.add_activity(
@@ -454,24 +446,6 @@ class AgentTurnRunner:
             metadata=meta,
         )
         return 1
-
-    async def _wake_next_turn_if_unread(self, room: ChatRoom | None) -> None:
-        """Turn 结束后，若私聊控制房间仍有未读消息，唤醒下一轮（实现见 `jobInbox`）。
-
-        三个限定条件（`RoomType.PRIVATE` / `state == IDLE` / 仍有他人未读）与
-        「传房间内另一成员而非 OPERATOR」的理由都写在 `jobInbox.wake_next_turn_if_unread`；
-        `confirm_job` 推进房间轮次后也调用同一份实现（T3 起两处共用）。
-        """
-        await jobInbox.wake_next_turn_if_unread(room, self.gt_agent.id)
-
-    async def _inject_immediate_messages(self, room: ChatRoom) -> None:
-        """安全边界插话：把该房间当前所有未读消息 **按 seq 顺序一次性**交给 Agent。
-
-        不是「只取 immediate 那几条」——触发源是 immediate，但收取范围是全部未读。
-        否则会出现「先发的普通消息 M1 被跳过、后发的 immediate M2 先被读到」，
-        正是本次要消灭的乱序。
-        """
-        await self.collect_room_messages(room, as_update=True)
 
     async def _run_turn_loop(self) -> None:
         """基于 history 状态推进的统一循环（一次行动清空整个队列）。"""
@@ -778,13 +752,11 @@ class AgentTurnRunner:
                 patch.apply_request_status_event(event)
                 await agentActivityService.update_activity_progress(activity_id, metadata_patch=patch)
 
-            print('DEBUG: BEFORE INFER_STREAM')
             infer_result: llmService.InferResult = await llmService.infer_stream(
                 self.gt_agent.model, ctx, on_progress=_on_progress, on_status_event=_on_status_event,
             )
 
             # overflow retry
-            print('DEBUG: AFTER INFER_STREAM')
             if infer_result.ok is False or infer_result.response is None:
                 error = infer_result.error
                 if (
@@ -839,7 +811,6 @@ class AgentTurnRunner:
                         self.gt_agent.model, ctx, on_progress=_on_progress, on_status_event=_on_status_event,
                     )
 
-                print('DEBUG: AFTER INFER_STREAM')
             if infer_result.ok is False or infer_result.response is None:
                     error_message = infer_result.error_message or "unknown inference error"
                     raise RuntimeError(error_message) from infer_result.error

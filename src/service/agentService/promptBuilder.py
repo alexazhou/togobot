@@ -10,7 +10,6 @@ from constants import EVENT_CONTENT_MAX_CHARS, EVENT_TRUNCATED_SUFFIX, TaskStatu
 from dal.db import gtAgentManager
 from model.dbModel.gtRoomMessage import GtRoomMessage
 from service.agentService.promptRenderer import render_prompt
-from service.agentService.prompts import TURN_CONTEXT_SUFFIX
 from util import configUtil, sysInfoUtil
 
 logger = logging.getLogger(__name__)
@@ -40,46 +39,6 @@ def render_message_content(content: str, attachments: list[dict] | None) -> str:
         return content
     body = content or ""
     return "\n".join([body, *lines]) if body else "\n".join(lines)
-
-
-def build_turn_begin_prompt(room_name: str, messages: list[tuple]) -> str:
-    """构建 turn begin prompt，使用 YAML 格式。
-
-    Args:
-        room_name: 房间名称
-        messages: 消息列表，每项为 `(sender, content, send_time)`；带附件时可为
-            `(sender, content, send_time, attachments)`（`attachments` 为
-            `[{resource_id, filename, mime_type}]`，由渲染层拼成 `[附件: ...]` 行）。
-    """
-    msg_data = []
-    for item in messages:
-        sender, content, send_time, *rest = item
-        attachments = rest[0] if rest else None
-        msg_data.append({
-            "sender": sender,
-            "sendTime": _format_time(send_time),
-            "content": render_message_content(content, attachments),
-        })
-    return render_prompt(
-        "turn_begin.j2",
-        room_name=room_name,
-        messages=msg_data,
-        turn_context_suffix=TURN_CONTEXT_SUFFIX,
-    )
-
-
-def build_turn_begin_prompt_from_messages(
-    room_name: str,
-    messages: list[GtRoomMessage],
-    exclude_agent_id: int,
-) -> str:
-    """从消息列表构建 turn begin prompt，自动过滤自己的消息。"""
-    filtered_messages: list[tuple] = []
-    for msg in messages:
-        if msg.sender_id == exclude_agent_id:
-            continue
-        filtered_messages.append((msg.sender_display_name, msg.content, msg.send_time, msg.attachments))
-    return build_turn_begin_prompt(room_name, filtered_messages)
 
 
 def build_turn_update_prompt(

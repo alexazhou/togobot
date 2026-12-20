@@ -46,24 +46,8 @@ def test_render_task_turn_multi_stage_with_events():
     assert 'action="cancel"' in out
 
 
-def test_render_turn_begin_and_update():
-    """测试 turn_begin.j2 和 turn_update.j2 的渲染（支持原生数据与已格式化 YAML）。"""
-    # 原生消息结构
-    msgs = [{"sender": "Alice", "sendTime": "2026-11-04 12:00", "content": "hello\nworld"}]
-    out_native = render_prompt("turn_begin.j2", room_name="room_a", messages=msgs)
-    assert "roomName: room_a" in out_native
-    assert "sender: Alice" in out_native
-    assert "content: |" in out_native  # 多行使用 literal block 样式
-    assert "claim_job" in out_native and "confirm_job" in out_native
-    assert "finish_action" not in out_native
-
-    # 兼容直接传入 yaml_block 字符串
-    out_begin = render_prompt("turn_begin.j2", yaml_block="roomName: demo\nmessages: []")
-    assert "当前轮到你行动，新消息如下:" in out_begin
-    assert "roomName: demo" in out_begin
-    assert "claim_job" in out_begin and "confirm_job" in out_begin
-    assert "finish_action" not in out_begin
-
+def test_render_turn_update():
+    """测试 turn_update.j2 的渲染。"""
     out_update = render_prompt("turn_update.j2", room_name="room_a", yaml_block="roomName: demo\nmessages: [content: hi]")
     assert "收到来自私聊房间【room_a】的补充消息，请在当前工作过程中参考" in out_update
     assert 'room_name="room_a"' in out_update

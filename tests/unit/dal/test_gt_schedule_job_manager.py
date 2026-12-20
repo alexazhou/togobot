@@ -227,7 +227,6 @@ async def test_notified_counts_as_unfinished_for_agent_level_queries(job_db):
     job = await _seed_job(agent_id=1, status=ScheduleJobStatus.NOTIFIED)
 
     assert await gtScheduleJobManager.has_unfinished_job(1) is True
-    assert await gtScheduleJobManager.has_consumable_job(1) is True
     assert await gtScheduleJobManager.get_agent_ids_with_unfinished_jobs([1, 2]) == {1}
     first = await gtScheduleJobManager.get_first_unfinished_job(1)
     assert first is not None and first.id == job.id
@@ -236,55 +235,14 @@ async def test_notified_counts_as_unfinished_for_agent_level_queries(job_db):
 
 
 async def test_notified_room_job_counts_for_room_level_queries(job_db):
-    """NOTIFIED 的房间 job 既算「已有同房间未完成 job」（防重复新建），也算房间仍忙碌（防假 idle）。"""
+    """NOTIFIED 的房间 job 算房间仍忙碌（防假 idle）。"""
     await _seed_job(
         agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, task_data={"room_id": 7},
         status=ScheduleJobStatus.NOTIFIED,
     )
 
-    assert await gtScheduleJobManager.has_pending_room_job(1, 7) is True
-    assert await gtScheduleJobManager.has_pending_room_job(1, 8) is False
     assert await gtScheduleJobManager.has_unfinished_room_job(7) is True
     assert await gtScheduleJobManager.has_unfinished_room_job(8) is False
-
-    # 字符串 room_id 同样命中（与 job_room_id 同款 int 容错：漏判就是重复建 job）
-    await _seed_job(
-        agent_id=2, job_type=ScheduleJobType.ROOM_MESSAGE, task_data={"room_id": "7"},
-        status=ScheduleJobStatus.NOTIFIED,
-    )
-    assert await gtScheduleJobManager.has_pending_room_job(2, 7) is True
-
-
-async def test_notified_collaboration_job_is_pending(job_db):
-    """NOTIFIED 的 TODO_TASK 也算「已有调度记录」（幂等检查），并容错字符串 agent_task_id。"""
-    await _seed_job(
-        agent_id=1, job_type=ScheduleJobType.TODO_TASK,
-        task_data={"agent_task_id": "99"}, status=ScheduleJobStatus.NOTIFIED,
-    )
-
-    assert await gtScheduleJobManager.has_pending_collaboration_job(1, 99) is True
-    assert await gtScheduleJobManager.has_pending_collaboration_job(1, 100) is False
-    assert await gtScheduleJobManager.has_pending_collaboration_job(2, 99) is False
-
-
-async def test_has_consumable_job_only_false_when_no_unfinished_left(job_db):
-    """`has_consumable_job` 委托 `has_unfinished_job`：PENDING / NOTIFIED / RUNNING / FAILED 全为 True。"""
-    for idx, status in enumerate((
-        ScheduleJobStatus.PENDING,
-        ScheduleJobStatus.NOTIFIED,
-        ScheduleJobStatus.RUNNING,
-        ScheduleJobStatus.FAILED,
-    ), start=1):
-        await _seed_job(agent_id=idx, status=status)
-        assert await gtScheduleJobManager.has_consumable_job(idx) is True, status
-
-    for idx, status in enumerate(
-        (ScheduleJobStatus.COMPLETED, ScheduleJobStatus.CANCELLED), start=10,
-    ):
-        await _seed_job(agent_id=idx, status=status)
-        assert await gtScheduleJobManager.has_consumable_job(idx) is False, status
-
-    assert await gtScheduleJobManager.has_consumable_job(999) is False
 
 
 async def test_get_first_unfinished_job_orders_purely_by_id(job_db):

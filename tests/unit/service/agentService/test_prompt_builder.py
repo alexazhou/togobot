@@ -78,16 +78,6 @@ def test_build_turn_update_prompt_multiline_content_uses_block_style():
     assert "\\n" not in result
 
 
-def test_build_turn_begin_prompt_yaml_format():
-    result = promptBuilder.build_turn_begin_prompt(
-        "myRoom", [("Charlie", "hi there", datetime(2024, 1, 1, 12, 34, 56))])
-    assert "roomName: myRoom" in result
-    assert "sender: Charlie" in result
-    assert "sendTime: '2024-01-01 12:34:56'" in result
-    assert "content: hi there" in result
-    assert "当前轮到你行动" in result
-
-
 # ─── 任务通知（单棒接力：单一模板 + 动作动词，无 has_reviewer 分支）────────────
 
 
@@ -758,21 +748,11 @@ def test_turn_update_prompt_renders_attachment_line_without_touching_content():
     assert msg.content == "帮我看下这个报错", "渲染附件提示不得回写 msg.content"
 
 
-def test_turn_begin_prompt_renders_attachment_line():
-    msg = _msg_with_attachments(2, "Alice", "截图在这里", [_IMAGE])
-
-    result = promptBuilder.build_turn_begin_prompt_from_messages("testRoom", [msg], exclude_agent_id=1)
-
-    assert _IMAGE_LINE in result
-    assert "截图在这里" in result
-    assert msg.content == "截图在这里"
-
-
 def test_image_only_message_keeps_sender_and_time_context():
     """纯图片消息（content 为空）：附件行就是正文，但发送者与时间不能因此丢失。"""
     msg = _msg_with_attachments(2, "Alice", "", [_IMAGE])
 
-    result = promptBuilder.build_turn_begin_prompt_from_messages("testRoom", [msg], exclude_agent_id=1)
+    result = promptBuilder.build_turn_update_prompt("testRoom", [msg], exclude_agent_id=1)
 
     assert "sender: Alice" in result
     assert "sendTime: '2024-01-01 09:30:15'" in result
@@ -794,7 +774,5 @@ def test_messages_without_attachments_have_no_attachment_line():
     msgs = [_msg(2, "Alice", "hello", send_time=datetime(2024, 1, 1, 9, 30, 15))]
 
     update = promptBuilder.build_turn_update_prompt("testRoom", msgs, exclude_agent_id=1)
-    begin = promptBuilder.build_turn_begin_prompt_from_messages("testRoom", msgs, exclude_agent_id=1)
 
     assert "[附件:" not in update
-    assert "[附件:" not in begin

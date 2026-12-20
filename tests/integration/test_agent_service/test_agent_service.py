@@ -414,8 +414,8 @@ class TestAgentStatus(_agentServiceCase):
 class TestAgentHistorySync(_agentServiceCase):
     """Agent 历史同步、消息拉取相关测试。"""
 
-    async def test_collect_room_messages(self):
-        """collect_room_messages 会把房间中的新增消息拉取进 agent 历史。"""
+    async def test_inject_immediate_messages(self):
+        """_inject_immediate_messages 会把房间中的新增消息拉取进 agent 历史。"""
         await self.create_room(TEAM, "general", ["alice", "bob"])
         room = roomService.get_room_by_key(f"general@{TEAM}")
         await room.activate_scheduling()
@@ -423,23 +423,21 @@ class TestAgentHistorySync(_agentServiceCase):
         await room.add_message(bob_id, "hello alice")
 
         alice = agentService.get_agent(agentService.get_agent_id_by_stable_name(room.team_id, "alice"))
-        synced_count = await alice.job_consumer._turn_runner.collect_room_messages(room, as_update=False)
+        synced_count = await alice.job_consumer._turn_runner._inject_immediate_messages(room)
 
-        # 初始公告 + bob 消息会聚合成一条"轮到发言"上下文消息（YAML 格式）
+        # 初始公告 + bob 消息会聚合成一条补充消息上下文（YAML 格式，无 ROOM_TURN_BEGIN 标签）
         assert synced_count == 1
         assert len(alice.job_consumer._turn_runner._history) == 1
         content = alice.job_consumer._turn_runner._history[0].content or ""
-        assert content.startswith("当前轮到你行动，新消息如下:")
+        assert "收到来自私聊房间【general】的补充消息" in content
         assert "sender: 系统提醒" in content
         assert "sender: bob" in content
         assert "content: hello alice" in content
-        assert "用 claim_job 认领一条" in content
-        assert "处理完后用 confirm_job 确认" in content
         assert "finish_action" not in content
-        assert alice.job_consumer._turn_runner._history[0].tags == [AgentHistoryTag.ROOM_TURN_BEGIN]
+        assert alice.job_consumer._turn_runner._history[0].tags == []
 
-    async def test_collect_room_messages_appends_complete_turn_prompt_as_last_history(self):
-        """collect_room_messages 追加到 history 的最后一条必须是完整 turn prompt。"""
+    async def test_inject_immediate_messages_appends_complete_update_prompt_as_last_history(self):
+        """_inject_immediate_messages 追加到 history 的最后一条必须是完整 turn update prompt。"""
         await self.create_room(TEAM, "general", ["alice", "bob"])
         room = roomService.get_room_by_key(f"general@{TEAM}")
         await room.activate_scheduling()
@@ -453,18 +451,14 @@ class TestAgentHistorySync(_agentServiceCase):
         item.seq = 0
         alice.inject_history_messages([item])
 
-        synced_count = await alice.job_consumer._turn_runner.collect_room_messages(room, as_update=False)
+        synced_count = await alice.job_consumer._turn_runner._inject_immediate_messages(room)
 
-        # 验证生成的 prompt 格式（YAML 格式，包含每条消息的发送时间）
-        expected_prompt = promptBuilder.build_turn_begin_prompt("general", [
-            (msg.sender_display_name, msg.content, msg.send_time)
-            for msg in room.messages
-        ])
+        expected_prompt = promptBuilder.build_turn_update_prompt("general", room.messages, alice.gt_agent.id)
 
         assert synced_count == 1
         assert len(alice.job_consumer._turn_runner._history) == 2
         assert alice.job_consumer._turn_runner._history[-1].content == expected_prompt
-        assert alice.job_consumer._turn_runner._history[-1].tags == [AgentHistoryTag.ROOM_TURN_BEGIN]
+        assert alice.job_consumer._turn_runner._history[-1].tags == []
         assert alice.job_consumer._turn_runner._history[0].content == "older context"
         assert alice.job_consumer._turn_runner._history[0].tags == []
 
@@ -472,8 +466,8 @@ class TestAgentHistorySync(_agentServiceCase):
 class TestSyncRoomSkipsOwnMessages(_agentServiceCase):
     """单独测试类：验证同步时过滤自己的消息。
 
-    注意：此测试需要独立的测试类，避免 TestAgentHistorySync 中其他测试（如
-    test_collect_room_messages）往 alice 的 history 里添加消息后污染历史状态。
+    注意：此测试需要独立的测试类，避免 TestAgentHistorySync 中其他测试往
+    alice 的 history 里添加消息后污染历史状态。
     """
 
     async def test_sync_room_skips_own_messages(self):
@@ -486,7 +480,7 @@ class TestSyncRoomSkipsOwnMessages(_agentServiceCase):
         alice_id = agentService.get_agent_id_by_stable_name(room.team_id, "alice")
         await room.add_message(alice_id, "i am talking")
 
-        synced_count = await alice.job_consumer._turn_runner.collect_room_messages(room, as_update=False)
+        synced_count = await alice.job_consumer._turn_runner._inject_immediate_messages(room)
         # 只应有初始公告，不应有自己的消息
         assert synced_count == 1
         assert len(alice.job_consumer._turn_runner._history) == 1
@@ -507,7 +501,7 @@ class TestAgentHistoryCrossRoom(_agentServiceCase):
 
         alice_id = agentService.get_agent_id_by_stable_name(general_room.team_id, "alice")
         alice = agentService.get_agent(alice_id)
-        synced_count = await alice.job_consumer._turn_runner.collect_room_messages(general_room, as_update=False)
+        synced_count = await alice.job_consumer._turn_runner._inject_immediate_messages(general_room)
         assert synced_count == 1
         assert any("roomName: general" in (item.content or "") for item in alice.job_consumer._turn_runner._history)
 
@@ -529,7 +523,7 @@ class TestAgentHistoryCrossRoom(_agentServiceCase):
 
         reloaded_alice = agentService.get_agent(alice_id)
         private_room = roomService.get_room_by_key(f"alice_private@{TEAM}")
-        private_synced_count = await reloaded_alice.job_consumer._turn_runner.collect_room_messages(private_room, as_update=False)
+        private_synced_count = await reloaded_alice.job_consumer._turn_runner._inject_immediate_messages(private_room)
 
         assert private_synced_count == 1
         history_contents = [item.content or "" for item in reloaded_alice.job_consumer._turn_runner._history]
