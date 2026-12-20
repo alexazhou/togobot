@@ -61,7 +61,8 @@ def test_registry_register_and_list() -> None:
     
     tool = registry.get_registered_tool("list_dir")
     assert tool.category == ToolCategory.READ
-    assert tool.marks_turn_finish is False
+    # marks_turn_finish 机制已整条删除（#674）：注册结果不再带该字段
+    assert not hasattr(tool, "marks_turn_finish")
 
 def test_registry_clear() -> None:
     registry = AgentToolRegistry()

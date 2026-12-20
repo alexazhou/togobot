@@ -225,7 +225,6 @@ class RegisteredTool:
     tool: llmApiUtil.OpenAITool
     handler: ToolHandler
     category: ToolCategory | None = None
-    marks_turn_finish: bool = False
     self_interrupt: bool = False
     #: 动态自中断判定（#154 D6）：同一个工具「有时自中断、有时不自中断」时用它。
     #: 例如 `console` 只有路由到 `reload` 子命令才自中断，其余子命令都是普通返回；
@@ -271,7 +270,6 @@ class AgentToolRegistry:
         tool: llmApiUtil.OpenAITool,
         handler: ToolHandler,
         *,
-        marks_turn_finish: bool = False,
         self_interrupt: bool = False,
         self_interrupt_predicate: Callable[[Any], bool] | None = None,
     ) -> None:
@@ -282,7 +280,6 @@ class AgentToolRegistry:
             tool=tool,
             handler=handler,
             category=category,
-            marks_turn_finish=marks_turn_finish,
             self_interrupt=self_interrupt,
             self_interrupt_predicate=self_interrupt_predicate,
             visibility=tool.visibility,

@@ -194,12 +194,39 @@ _AGENT_PROBE_TOOLS = [
     ),
     OpenAITool(
         function=OpenAIFunction(
-            name="finish_action",
-            description="结束行动",
+            name="list_jobs",
+            description="查看你的 job 队列（未完成的待办）",
             parameters=OpenAIFunctionParameter(
                 type="object",
                 properties={},
                 required=[],
+            ),
+        )
+    ),
+    OpenAITool(
+        function=OpenAIFunction(
+            name="claim_job",
+            description="认领一条 job 开始处理",
+            parameters=OpenAIFunctionParameter(
+                type="object",
+                properties={
+                    "job_id": {"type": "integer", "description": "要认领的 job id（见 list_jobs）；不传则认领最早一条尚未认领的 job"},
+                },
+                required=[],
+            ),
+        )
+    ),
+    OpenAITool(
+        function=OpenAIFunction(
+            name="confirm_job",
+            description="确认一条 job 已处理完毕",
+            parameters=OpenAIFunctionParameter(
+                type="object",
+                properties={
+                    "job_id": {"type": "integer", "description": "要确认的 job id，必须是你自己认领的、状态为处理中的 job"},
+                    "confirm_no_need_talk": {"type": "boolean", "description": "本轮未在收到消息的房间发言、且确认无需发言时设 true"},
+                },
+                required=["job_id"],
             ),
         )
     ),
@@ -217,7 +244,8 @@ def build_agent_probe_request(
         messages=[
             OpenAIMessage.text(
                 OpenaiApiRole.SYSTEM,
-                "你是一个团队协作 Agent。你需要通过工具完成行动，并在结束时调用 finish_action。",
+                "你是一个团队协作 Agent。你需要通过工具完成行动：用 list_jobs 查看待办，"
+                "用 claim_job 认领一条 job，处理完用 confirm_job 显式确认（队列清空即行动结束）。",
             ),
             OpenAIMessage.text(
                 OpenaiApiRole.USER,
