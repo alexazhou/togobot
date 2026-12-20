@@ -521,9 +521,10 @@ function saveMemberEditor(): void {
 
   if (editingPendingSlotId.value) {
     const pendingNode = findNodeById(nextTree, editingPendingSlotId.value);
+    const isRootSlot = nextTree.id === editingPendingSlotId.value;
     const nextNode = createMemberNode(nextMemberName, undefined, {
-      hasAssignedDepartment: pendingNode?.hasAssignedDepartment ?? false,
-      deptName: '',
+      hasAssignedDepartment: isRootSlot || (pendingNode?.hasAssignedDepartment ?? false),
+      deptName: isRootSlot ? t('teamTree.defaultRootDeptName') : '',
       deptResponsibility: '',
     });
     nextNode.roleTemplateId = memberEditorTemplateId.value;

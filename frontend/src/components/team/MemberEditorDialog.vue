@@ -83,6 +83,14 @@ const driverModel = computed({
 
 const employeeNumberDisplay = computed(() => props.employeeNumber || t('member.employeePending'));
 const canSaveMember = computed(() => Boolean(props.memberName.trim() && props.selectedTemplateId !== null));
+const saveDisabledReason = computed(() => {
+  const missingName = !props.memberName.trim();
+  const missingRole = props.selectedTemplateId === null;
+  if (missingName && missingRole) return t('member.saveDisabledMissingBoth');
+  if (missingName) return t('member.saveDisabledMissingName');
+  if (missingRole) return t('member.saveDisabledMissingRole');
+  return '';
+});
 const memberTemplateSoul = computed(() => props.currentTemplateSoul.trim() || t('member.noSoul'));
 const selectedTemplateOption = computed(() =>
   props.templateOptions.find((item) => item.id === props.selectedTemplateId) ?? null,
@@ -290,15 +298,22 @@ const avatarEditable = computed(() => Boolean(props.editable));
           <button type="button" class="ghost-button" @click="emit('close')">
             {{ editable ? t('common.cancel') : t('common.close') }}
           </button>
-          <button
+          <span
             v-if="editable"
-            type="button"
-            class="secondary-button"
-            :disabled="!canSaveMember"
-            @click="emit('save')"
+            class="member-save-btn-wrap"
           >
-            {{ t('common.save') }}
-          </button>
+            <button
+              type="button"
+              class="secondary-button"
+              :disabled="!canSaveMember"
+              @click="emit('save')"
+            >
+              {{ t('common.save') }}
+            </button>
+            <div v-if="saveDisabledReason" class="member-save-tooltip" role="tooltip">
+              {{ saveDisabledReason }}
+            </div>
+          </span>
         </div>
       </div>
     </section>
@@ -364,7 +379,51 @@ const avatarEditable = computed(() => Boolean(props.editable));
   gap: 12px;
 }
 
-.member-editor-actions-main > button {
+.member-save-btn-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.member-save-tooltip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: max-content;
+  max-width: 240px;
+  padding: 6px 10px;
+  background: var(--text-strong);
+  color: var(--panel-bg);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(2px);
+  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s;
+  z-index: 100;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.member-save-tooltip::after {
+  content: "";
+  position: absolute;
+  bottom: -6px;
+  right: 22px;
+  border-width: 6px 6px 0;
+  border-style: solid;
+  border-color: var(--text-strong) transparent transparent transparent;
+}
+
+.member-save-btn-wrap:hover .member-save-tooltip,
+.member-save-btn-wrap:focus-within .member-save-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.member-editor-actions-main button {
   min-width: 88px;
   height: 32px;
   padding: 0 14px;
