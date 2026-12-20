@@ -20,7 +20,10 @@ p90 3.06s），而复用同一 inode 只要 ~4ms；现写脚本会撞 3s/2s 的�
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -183,6 +186,36 @@ async def test_stderr_is_truncated_in_message_but_full_stderr_kept(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+async def _wait_for_child_pid(pid_file: Path, *, timeout: float, what: str) -> int:
+    """等假脚本写完 pid 并读回一个**合法**的 pid；超时带明确信息失败（不静默 break）。
+
+    等待判据是「能解析出正整数 pid」，不是「文件存在」：文件可能存在但内容还没被读到
+    （历史 flake 就是 `int(pid_file.read_text().strip())` 读到空串报 ValueError，#675）。
+    假脚本侧已改为原子写（临时文件 + `os.replace`），这里再用「读到合法 pid」的判据
+    兜住文件可见性的调度抖动。上限明确（`timeout` 秒），等不到就报出等了多久、
+    等的是什么、最后观察到的状态。
+    """
+    deadline = time.monotonic() + timeout
+    last_state = "文件不存在"
+    while True:
+        if pid_file.exists():
+            raw = pid_file.read_text(encoding="utf-8").strip()
+            last_state = f"文件存在，内容={raw!r}"
+            try:
+                pid = int(raw)
+            except ValueError:
+                pass
+            else:
+                if pid > 0:
+                    return pid
+        if time.monotonic() >= deadline:
+            pytest.fail(
+                f"等待{what}超时（已等 {timeout:.1f}s）："
+                f"仍未在 {pid_file} 读到合法 pid（最后观察：{last_state}）"
+            )
+        await asyncio.sleep(0.02)
+
+
 async def test_timeout_kills_child_process_and_raises(tmp_path, monkeypatch):
     """超时必须 kill 子进程并立刻抛错，不能只是停止等待（否则留下僵尸）。
 
@@ -198,33 +231,36 @@ async def test_timeout_kills_child_process_and_raises(tmp_path, monkeypatch):
 
     assert "超时" in str(excinfo.value)
 
-    # 子进程必须已经死掉：kill -0 对它应当失败
-    assert pid_file.exists(), "假脚本未启动"
-    pid = int(pid_file.read_text().strip())
+    # 子进程必须已经死掉：kill -0 对它应当失败。
+    # 先等文件里出现**合法**的 pid 再取用——判据不是 exists()（文件存在 ≠ 内容可读，见 #675）。
+    pid = await _wait_for_child_pid(pid_file, timeout=5.0, what="超时用例的假 docker 子进程写出 pid")
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
 
 
 async def test_cancellation_kills_child_process(tmp_path, monkeypatch):
     """上层取消（工具调用被中断）时同样要回收子进程，不留孤儿。"""
-    import asyncio
-
     pid_file = tmp_path / "child.pid"
     script = _use_fake_docker(monkeypatch, sleep=30, pidfile=pid_file)
     cli = DockerCli(binary_path=script)
 
     task = asyncio.create_task(cli.run(["info"], timeout_sec=60))
-    # 等假脚本真正启动
-    for _ in range(100):
-        if pid_file.exists():
-            break
-        await asyncio.sleep(0.02)
+    # 等假脚本真正启动并把 pid 写完整（读到合法 pid 才算）；等不到就收掉任务再失败。
+    try:
+        pid = await _wait_for_child_pid(
+            pid_file, timeout=10.0, what="取消用例的假 docker 子进程写出 pid"
+        )
+    except BaseException:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, DockerCliError):
+            await task
+        raise
+
     task.cancel()
 
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    pid = int(pid_file.read_text().strip())
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
 
