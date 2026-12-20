@@ -114,7 +114,8 @@ class TestSdkDoSend(ServiceTestCase):
         """`confirm_job` 成功且队列清空后，本轮应结束（`_turn_done` 置 True）。
 
         T5 起退出判定改为 `tool_name == "confirm_job" and await self.host.all_jobs_confirmed()`：
-        驱动不再看静态 `marks_turn_finish`，而是看队列里是否还留有未完成 job。
+        驱动不看工具静态标记（`marks_turn_finish` 机制已于 #674 删除），而是看队列里是否
+        还留有未完成 job。
         """
         driver, agent, room = await self._make_driver_with_room("alice", "lobby")
         job = await gtScheduleJobManager.create_job(

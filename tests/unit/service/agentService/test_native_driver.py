@@ -89,11 +89,14 @@ async def test_native_driver_marks_turn_finish_removed(
     driver: NativeAgentDriver,
     mock_host: MagicMock,
 ) -> None:
-    """T5：Driver 不再静态标记「哪个工具结束 turn」（`marks_turn_finish` 特判已去掉）。
+    """T5 起 Driver 不再静态标记「哪个工具结束 turn」；#674 起该机制已整条删除。
 
     结束由队列是否清空驱动：`agentTurnRunner` 在成功的 `confirm_job` 批次收尾时查
     `all_jobs_confirmed()`。若还给某个工具打静态标记，它在没有清空队列时就会
     提前结束行动。
+
+    #674 把 `marks_turn_finish` 字段与参数一并删掉后，这里的判据从「每个工具都标 False」
+    换成「注册结果根本没有这个字段」——字段若被重新加回来，本用例立刻变红。
     """
     list_tool = _make_tool("list_jobs")
     confirm_tool = _make_tool("confirm_job")
@@ -109,8 +112,8 @@ async def test_native_driver_marks_turn_finish_removed(
     for name in ("list_jobs", "confirm_job", "claim_job"):
         registered = mock_host.tool_registry.get_registered_tool(name)
         assert registered is not None, f"工具未注册: {name}"
-        assert registered.marks_turn_finish is False, (
-            f"T5 起不再用 marks_turn_finish 标记 turn 结束（{name} 仍为 True）"
+        assert not hasattr(registered, "marks_turn_finish"), (
+            f"#674 起 marks_turn_finish 机制已删（{name} 又带上了这个字段）"
         )
 
 

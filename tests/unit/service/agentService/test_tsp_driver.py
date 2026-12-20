@@ -297,7 +297,8 @@ async def test_tsp_driver_run_queue_turn_is_disabled(mock_tsp_host: MagicMock) -
 @pytest.mark.asyncio
 async def test_tsp_driver_turn_setup_uses_job_queue_wording(mock_tsp_host: MagicMock) -> None:
     """T5：tsp driver 的提示词改为 job 队列口径（list_jobs / claim_job / confirm_job），
-    且不再用 `marks_turn_finish` 静态标记 turn 结束（结束由队列是否清空驱动）。"""
+    且不再用静态标记 turn 结束（结束由队列是否清空驱动）；#674 起 `marks_turn_finish` 字段已删，
+    判据改为「注册结果没有这个字段」。"""
     config = AgentDriverConfig(driver_type="tsp", options={})
     tool_names = ("list_jobs", "claim_job", "confirm_job")
     tools = [
@@ -326,8 +327,8 @@ async def test_tsp_driver_turn_setup_uses_job_queue_wording(mock_tsp_host: Magic
     for name in tool_names:
         registered = mock_tsp_host.tool_registry.get_registered_tool(name)
         assert registered is not None, f"工具未注册: {name}"
-        assert registered.marks_turn_finish is False, (
-            f"T5 起不再用 marks_turn_finish 标记 turn 结束（{name} 仍为 True）"
+        assert not hasattr(registered, "marks_turn_finish"), (
+            f"#674 起 marks_turn_finish 机制已删（{name} 又带上了这个字段）"
         )
 
 

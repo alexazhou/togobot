@@ -205,8 +205,8 @@ class ClaudeSdkAgentDriver(AgentDriver):
             is_error = result_data.get("success", True) is not True
 
             if is_error is False:
-                # 退出判定：只有 `confirm_job` 成功、且队列里已无未完成 job 才算本轮行动结束。
-                # 不再依赖静态 `marks_turn_finish`——结束由「队列是否清空」驱动。
+                # 退出判定：只有 `confirm_job` 成功、且队列里已无未完成 job 才算本轮行动结束
+                # （结束由「队列是否清空」驱动，不靠工具静态标记）。
                 if tool_name == "confirm_job" and await self.host.all_jobs_confirmed():
                     self._turn_done = True
 

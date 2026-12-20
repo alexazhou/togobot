@@ -483,7 +483,7 @@ async def test_run_tool_to_item_persists_tool_result_into_activity_metadata(turn
     # 调 `registered_tool.triggers_self_interrupt(tool_call)`（动态自中断判定），
     # SimpleNamespace 上没这个方法，mock 会与生产对象走形。
     turn_runner.tool_registry.get_registered_tool = MagicMock(
-        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+        return_value=RegisteredTool(tool=None, handler=None)
     )
 
     with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock(return_value=MagicMock(id=7))) as mock_add_activity, patch(
@@ -657,72 +657,6 @@ async def test_handle_cancel_turn_cancels_each_unfinished_room_once(turn_runner,
     assert turn_runner._current_task_room_id is None
 
 
-# ─── finish 类工具失败防死循环测试 ──────────────────────────────
-
-
-def _make_finish_tool_exec_result(success: bool) -> ToolExecutionResult:
-    if success:
-        return ToolExecutionResult(tool_call_id="tc-finish", result={"success": True}, success=True)
-    return ToolExecutionResult(
-        tool_call_id="tc-finish",
-        result={"success": False, "message": "未在收到消息的房间发言"},
-        success=False,
-        error_message="未在收到消息的房间发言",
-    )
-
-
-@pytest.mark.asyncio
-async def test_run_tool_to_item_returns_turn_done_when_finish_tool_succeeds(turn_runner):
-    """marks_turn_finish=True 且执行成功时，应返回 TURN_DONE。"""
-    room = MagicMock(spec=ChatRoom)
-    room.team_id = 1
-    output_item = MagicMock(spec=GtAgentHistory)
-    output_item.id = 10
-    output_item.tags = []
-    tool_call = llmApiUtil.OpenAIToolCall(
-        id="tc-finish", function={"name": "confirm_job", "arguments": "{}"}
-    )
-
-    turn_runner.tool_registry.execute_tool_call = AsyncMock(
-        return_value=_make_finish_tool_exec_result(success=True)
-    )
-    turn_runner.tool_registry.get_registered_tool = MagicMock(
-        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=True)
-    )
-
-    with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock(return_value=MagicMock(id=1))), \
-         patch("service.agentService.agentTurnRunner.agentActivityService.update_activity_progress", new=AsyncMock()):
-        result = await turn_runner._run_tool_to_item(tool_call, output_item)
-
-    assert result == TurnStepResult.TURN_DONE
-
-
-@pytest.mark.asyncio
-async def test_run_tool_to_item_returns_error_action_when_finish_tool_fails(turn_runner):
-    """marks_turn_finish=True 且执行失败时，应返回 TOOL_EXECUTE_FAILED_FINISH（触发 failed_action_count）。"""
-    room = MagicMock(spec=ChatRoom)
-    room.team_id = 1
-    output_item = MagicMock(spec=GtAgentHistory)
-    output_item.id = 11
-    output_item.tags = []
-    tool_call = llmApiUtil.OpenAIToolCall(
-        id="tc-finish", function={"name": "confirm_job", "arguments": "{}"}
-    )
-
-    turn_runner.tool_registry.execute_tool_call = AsyncMock(
-        return_value=_make_finish_tool_exec_result(success=False)
-    )
-    turn_runner.tool_registry.get_registered_tool = MagicMock(
-        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=True)
-    )
-
-    with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock(return_value=MagicMock(id=2))), \
-         patch("service.agentService.agentTurnRunner.agentActivityService.update_activity_progress", new=AsyncMock()):
-        result = await turn_runner._run_tool_to_item(tool_call, output_item)
-
-    assert result == TurnStepResult.TOOL_EXECUTE_FAILED_FINISH
-
-
 @pytest.mark.asyncio
 async def test_run_turn_loop_raises_after_repeated_finish_failures(turn_runner):
     """finish 类工具反复失败时，_run_turn_loop 应在超出 max_retries 后抛出 RuntimeError（防死循环）。
@@ -748,7 +682,7 @@ async def test_run_turn_loop_raises_after_repeated_finish_failures(turn_runner):
 
 @pytest.mark.asyncio
 async def test_run_turn_loop_does_not_count_normal_tool_failures(turn_runner):
-    """普通工具（marks_turn_finish=False）失败后返回 TOOL_EXECUTE_SUCCESS，不应计入 failed_action_count。"""
+    """普通工具失败后返回 TOOL_EXECUTE_SUCCESS，不应计入 failed_action_count。"""
     room = MagicMock(spec=ChatRoom)
     turn_runner.driver = MagicMock()
     turn_runner.driver.turn_setup = SimpleNamespace(
@@ -865,7 +799,7 @@ def _make_run_tool_fixture(turn_runner, result, *, tool_name="read_image", succe
         success=success,
     ))
     turn_runner.tool_registry.get_registered_tool = MagicMock(
-        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+        return_value=RegisteredTool(tool=None, handler=None)
     )
     return tool_call, output_item
 
@@ -1899,7 +1833,7 @@ async def test_confirm_job_success_ends_turn_when_queue_empty(turn_runner, mock_
         tool_call_id="tc-confirm", result={"success": True, "message": "已确认"}, success=True,
     ))
     turn_runner.tool_registry.get_registered_tool = MagicMock(
-        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+        return_value=RegisteredTool(tool=None, handler=None)
     )
     turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
     turn_runner._history.add_history_tag = AsyncMock()
@@ -1924,7 +1858,7 @@ async def test_confirm_job_success_continues_when_queue_not_empty(turn_runner, m
         tool_call_id="tc-confirm", result={"success": True}, success=True,
     ))
     turn_runner.tool_registry.get_registered_tool = MagicMock(
-        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+        return_value=RegisteredTool(tool=None, handler=None)
     )
     turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
     turn_runner._history.add_history_tag = AsyncMock()
@@ -1950,7 +1884,7 @@ async def test_confirm_job_batch_finish_waits_for_remaining_tool_calls(turn_runn
         tool_call_id="tc-confirm", result={"success": True}, success=True,
     ))
     turn_runner.tool_registry.get_registered_tool = MagicMock(
-        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+        return_value=RegisteredTool(tool=None, handler=None)
     )
     turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=remaining)
     turn_runner._history.add_history_tag = AsyncMock()
@@ -1978,7 +1912,7 @@ async def test_confirm_job_failure_returns_failed_finish(turn_runner, mock_job_m
         error_message="未在收到消息的房间发言",
     ))
     turn_runner.tool_registry.get_registered_tool = MagicMock(
-        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+        return_value=RegisteredTool(tool=None, handler=None)
     )
     turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
     turn_runner._history.add_history_tag = AsyncMock()
@@ -2007,7 +1941,7 @@ async def test_tool_changing_running_job_refreshes_task_room_id(turn_runner, moc
         tool_call_id="tc-x", result={"success": True}, success=True,
     ))
     turn_runner.tool_registry.get_registered_tool = MagicMock(
-        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+        return_value=RegisteredTool(tool=None, handler=None)
     )
     turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
     turn_runner._history.add_history_tag = AsyncMock()

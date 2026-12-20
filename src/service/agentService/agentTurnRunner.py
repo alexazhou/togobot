@@ -979,11 +979,12 @@ class AgentTurnRunner:
         """执行单个工具调用，结果写入 output_item。
 
         返回：
-            `TURN_DONE`：行动结束（finish 类工具成功；或成功 `confirm_job` 且整批 tool
-                执行完毕、队列已清空时，给该条 TOOL 记录补 `ROOM_TURN_FINISH`）。
-            `TOOL_EXECUTE_FAILED_FINISH`：finish 类工具 / `confirm_job` 执行失败，
-                触发 failed_action_count 计数（防止死循环）。
-            `TOOL_EXECUTE_SUCCESS`：普通工具执行完毕，继续下一步。
+            `TURN_DONE`：行动结束（成功 `confirm_job` 且整批 tool 执行完毕、队列已清空时，
+                给该条 TOOL 记录补 `ROOM_TURN_FINISH`）。
+            `TOOL_EXECUTE_FAILED_FINISH`：`confirm_job` 执行失败，触发 failed_action_count
+                计数（防止死循环）。
+            `TOOL_EXECUTE_SUCCESS`：其余情况（普通工具，或 `confirm_job` 成功但队列未清空 /
+                本批还有未执行的 tool_call），继续下一步。
         """
         tool_name = tool_call.function_name
         tool_metadata = self._base_metadata(
@@ -1063,7 +1064,6 @@ class AgentTurnRunner:
             message=final_message,
             status=AgentHistoryStatus.SUCCESS if exec_result.success else AgentHistoryStatus.FAILED,
             error_message=exec_result.error_message,
-            tags=[AgentHistoryTag.ROOM_TURN_FINISH] if (registered_tool.marks_turn_finish and exec_result.success) else None,
         )
         if final_message.attachments:
             logger.info(
@@ -1079,11 +1079,6 @@ class AgentTurnRunner:
             metadata_patch=AgentActivityMeta(tool_result=exec_result.result),
         )
 
-        if registered_tool.marks_turn_finish:
-            if exec_result.success:
-                return TurnStepResult.TURN_DONE
-            # finish 类工具失败：触发 failed_action_count，防止 LLM 反复重试导致死循环
-            return TurnStepResult.TOOL_EXECUTE_FAILED_FINISH
         if tool_name == "confirm_job":
             if not exec_result.success:
                 # confirm_job 失败同样按 finish 类失败计入重试上限

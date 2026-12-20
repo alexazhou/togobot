@@ -111,8 +111,8 @@ def _build_registry(*, is_root_leader: bool) -> AgentToolRegistry:
     ——正是本单要消灭的那份重复实现。
 
     注册口径照抄三个 driver：静态 `self_interrupt`（`reload_team`）/ 动态判定器
-    （`console`）两者缺一，D6 的自中断行为就测不到。（T5 起 driver 不再传
-    `marks_turn_finish`——结束行动由 job 队列是否清空驱动。）
+    （`console`）两者缺一，D6 的自中断行为就测不到。（结束行动由 job 队列是否清空驱动，
+    不靠工具静态标记；`marks_turn_finish` 参数已于 #674 从 `register()` 删除。）
 
     用 `load_func_tools()` 而不是 `get_tools()`：后者受 D2 开关影响会隐藏 16 个原工具，
     但**执行侧必须始终可用**（console 的第 2 跳要查得到它们），这正是 D2 的约定。

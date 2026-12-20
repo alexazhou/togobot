@@ -61,7 +61,7 @@ async def main():
     from service.agentService.toolRegistry import RegisteredTool
 
     runner.tool_registry.get_registered_tool = MagicMock(
-        return_value=RegisteredTool(tool=None, handler=None, marks_turn_finish=False)
+        return_value=RegisteredTool(tool=None, handler=None)
     )
 
     # mock activity service
