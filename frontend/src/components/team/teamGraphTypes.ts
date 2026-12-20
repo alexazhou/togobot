@@ -9,5 +9,6 @@ export type TeamGraphNode = {
   employeeNumber?: string;
   avatarName: string;
   avatarSeed?: string;
+  avatarRef?: string | null;
   children: TeamGraphNode[];
 };

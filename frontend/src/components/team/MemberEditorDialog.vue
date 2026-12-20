@@ -1,10 +1,7 @@
 <script setup lang="ts">
 import ModalDialog from '../ui/ModalDialog.vue';
-import { computed, ref, watch } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getAgentDetail, updateAgentProperties } from '../../api';
-import { showGlobalSuccessToast } from '../../appUiState';
-import { normalizeAvatarRef } from '../../avatar';
 import AvatarPicker from '../ui/AvatarPicker.vue';
 import AgentCardBase from '../agent/AgentCardBase.vue';
 import AgentTemplateCard from '../agent/AgentTemplateCard.vue';
@@ -28,6 +25,7 @@ const props = defineProps<{
   currentTemplateModel: string;
   currentTemplateSoul: string;
   driver: string;
+  avatar?: string | null;
   driverOptions: MemberDriverOption[];
   templateOptions: MemberTemplateOption[];
 }>();
@@ -40,6 +38,7 @@ const emit = defineEmits<{
   'update:keyword': [value: string];
   'update:selectedTemplate': [value: number | null];
   'update:driver': [value: string];
+  'update:avatar': [value: string | null];
 }>();
 
 const { t } = useI18n();
@@ -85,66 +84,22 @@ const driverModel = computed({
 const employeeNumberDisplay = computed(() => props.employeeNumber || t('member.employeePending'));
 const canSaveMember = computed(() => Boolean(props.memberName.trim() && props.selectedTemplateId !== null));
 const memberTemplateSoul = computed(() => props.currentTemplateSoul.trim() || t('member.noSoul'));
-const selectedMemberAvatarSeed = computed(() => props.memberName.trim());
-
-/**
- * 头像（#517）：这个弹窗属于**团队管理后台**入口，与「属性页」复用同一个
- * `AvatarPicker` 组件。
- *
- * 保存节奏与其它字段不同 —— 其它字段进草稿树、随「保存成员」一起提交，而头像是
- * **即时保存**：它不参与组织树的草稿模型（`useTeamOrgTree` 的 draft 里没有头像这一格，
- * 硬塞进去要改整条 save 载荷），所以这里直接调 `modify_properties`，并明确提示
- * 「立即生效」。好处是权限/状态无关（成员编辑要求团队停用，而 modify_properties
- * 走 `hot_reload_agent`，停用状态下同样可用）。
- */
-const avatarRef = ref<string | null>(null);
-const avatarLoading = ref(false);
-const avatarSaving = ref(false);
-
-/** 当前 Agent 是否已有 id（新建成员在保存前没有 id，无法写头像）。 */
-const avatarEditable = computed(() => Boolean(props.editable) && props.agentId !== null && !avatarSaving.value && !avatarLoading.value);
-
-watch(
-  () => [props.open, props.agentId] as const,
-  async ([open, agentId]) => {
-    avatarRef.value = null;
-    if (!open || agentId === null) {
-      return;
-    }
-    avatarLoading.value = true;
-    try {
-      // 自己取一次详情：头像不属于组织树草稿，父组件没有把它传进来。
-      // 这次请求顺带把 `avatar` 引用灌进全局注册表（见 `api/agents.ts`）。
-      const detail = await getAgentDetail(agentId);
-      avatarRef.value = normalizeAvatarRef(detail.avatar);
-    } catch (error) {
-      console.error('Failed to load agent avatar', error);
-    } finally {
-      avatarLoading.value = false;
-    }
-  },
-  { immediate: true },
+const selectedTemplateOption = computed(() =>
+  props.templateOptions.find((item) => item.id === props.selectedTemplateId) ?? null,
+);
+const selectedMemberAvatarName = computed(() =>
+  props.memberName.trim() || selectedTemplateOption.value?.name || props.selectedTemplateName,
+);
+const selectedMemberAvatarSeed = computed(() =>
+  props.memberName.trim() || selectedTemplateOption.value?.name || props.selectedTemplateName,
 );
 
-async function saveAvatar(value: string | null): Promise<void> {
-  if (!avatarEditable.value || props.agentId === null) {
-    return;
-  }
-  const previous = avatarRef.value;
-  // 乐观更新：选择器要立刻显示选中态；失败时回滚。
-  avatarRef.value = value;
-  avatarSaving.value = true;
-  try {
-    const detail = await updateAgentProperties(props.agentId, { avatar: value });
-    avatarRef.value = normalizeAvatarRef(detail.avatar);
-    showGlobalSuccessToast(t('agent.avatarSaved'));
-  } catch (error) {
-    avatarRef.value = previous;
-    console.error('Failed to save avatar', error);
-  } finally {
-    avatarSaving.value = false;
-  }
-}
+const avatarModel = computed({
+  get: () => props.avatar ?? null,
+  set: (value: string | null) => emit('update:avatar', value),
+});
+
+const avatarEditable = computed(() => Boolean(props.editable));
 
 </script>
 
@@ -244,19 +199,20 @@ async function saveAvatar(value: string | null): Promise<void> {
                 :title="memberNameModel"
                 :subtitle="selectedTemplateName"
                 :employee-number="employeeNumber"
-                :avatar-name="memberNameModel"
+                :avatar-name="selectedMemberAvatarName"
                 :avatar-seed="selectedMemberAvatarSeed"
+                :avatar-ref="avatarModel"
                 :selected="false"
                 variant="graph"
               />
               <AvatarPicker
                 class="member-selected-avatar-picker"
                 variant="icon"
-                :model-value="avatarRef"
-                :agent-name="memberNameModel"
+                :model-value="avatarModel"
+                :agent-name="selectedMemberAvatarName"
                 :disabled="!avatarEditable"
-                :trigger-title="props.agentId === null ? t('agent.avatarNewMemberHint') : (editable ? t('agent.avatarImmediateHint') : t('agent.avatarSectionTitle'))"
-                @update:model-value="saveAvatar"
+                :trigger-title="t('agent.avatarSectionTitle')"
+                @update:model-value="avatarModel = $event"
               />
             </div>
             <div v-else class="member-template-empty member-selected-empty">
@@ -264,17 +220,14 @@ async function saveAvatar(value: string | null): Promise<void> {
               <AvatarPicker
                 class="member-selected-avatar-picker--empty"
                 variant="icon"
-                :model-value="avatarRef"
-                :agent-name="memberNameModel"
+                :model-value="avatarModel"
+                :agent-name="selectedMemberAvatarName"
                 :disabled="!avatarEditable"
-                :trigger-title="props.agentId === null ? t('agent.avatarNewMemberHint') : (editable ? t('agent.avatarImmediateHint') : t('agent.avatarSectionTitle'))"
-                @update:model-value="saveAvatar"
+                :trigger-title="t('agent.avatarSectionTitle')"
+                @update:model-value="avatarModel = $event"
               />
             </div>
           </div>
-          <small v-if="props.agentId === null" class="member-editor-field-note member-selected-avatar-note">
-            {{ t('agent.avatarNewMemberHint') }}
-          </small>
         </section>
 
         <section class="member-soul-panel">

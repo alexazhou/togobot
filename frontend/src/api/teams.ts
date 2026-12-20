@@ -12,6 +12,7 @@ export async function saveMembersByTeamId(
     role_template_id: number;
     model: string;
     driver: string;
+    avatar?: string | null;
   }>,
 ): Promise<AgentInfo[]> {
   const data = await requestJson<{ agents: RawAgentInfo[] }>(`/teams/${teamId}/agents/save.json`, {

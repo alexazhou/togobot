@@ -756,6 +756,10 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
                 agent.allow_tools = data.allow_tools
             if data.allow_skills is not None:
                 agent.allow_skills = data.allow_skills
+            if data.avatar == "":
+                agent.avatar = None
+            elif data.avatar is not None:
+                agent.avatar = data.avatar
         else:
             agent = GtAgent(
                 team_id=team_id,
@@ -769,6 +773,7 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
                 # #617：新建同样没有原值可保留，未提供就是 `None`（默认授权 / 全部技能）。
                 allow_tools=data.allow_tools,
                 allow_skills=data.allow_skills,
+                avatar=None if not data.avatar else data.avatar,
             )
 
         agents_to_save.append(agent)

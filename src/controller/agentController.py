@@ -44,6 +44,7 @@ class AgentSaveItem(BaseModel):
     allow_tools: list[str] | None = None
     allow_skills: list[str] | None = None
     i18n: dict | None = None
+    avatar: str | None = None
 
 
 class AgentsSaveRequest(BaseModel):
@@ -109,6 +110,8 @@ class TeamAgentsSaveHandler(BaseHandler):
         for item in request.agents:
             error_msg = validate_tool_allow_specs(item.allow_tools or [])
             assertUtil.assertEqual(error_msg, None, error_message=error_msg or "", error_code="invalid_tool_allow_specs")
+            if "avatar" in item.model_fields_set:
+                _assert_valid_avatar_ref(item.avatar)
 
         _tpl_ids = list({a.role_template_id for a in request.agents})
         _fetched = await gtRoleTemplateManager.get_role_templates_by_ids(_tpl_ids)
@@ -129,6 +132,12 @@ class TeamAgentsSaveHandler(BaseHandler):
                     # `{}` / `[]` 不可区分，「未带字段」会被当成「清空」（#616 / #617）。
                     # `None` 原样传下去，由 `overwrite_team_agents` 解释成「未提供 ⇒ 保留原值」。
                     i18n=item.i18n,
+                    # 同理：显式传 `avatar: null` 用 `""` 哨兵通知下层清空，省略则传 `None` 保留原值。
+                    avatar=(
+                        ""
+                        if "avatar" in item.model_fields_set and _normalize_avatar_ref(item.avatar) is None
+                        else _normalize_avatar_ref(item.avatar)
+                    ),
                 )
                 for item in request.agents
             ],

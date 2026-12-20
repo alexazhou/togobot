@@ -132,6 +132,7 @@ function buildChildShellStyle(child: TeamGraphNode): Record<string, string> {
         :employee-number="node.employeeNumber"
         :avatar-name="node.kind === 'pending' ? '' : node.avatarName"
         :avatar-seed="node.kind === 'pending' ? '' : (node.avatarSeed || node.avatarName)"
+        :avatar-ref="node.kind === 'pending' ? undefined : node.avatarRef"
         :variant="root ? 'leader' : 'graph'"
         @click="handlePrimaryAction"
       />

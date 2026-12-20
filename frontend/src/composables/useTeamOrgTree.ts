@@ -190,6 +190,7 @@ const {
   memberEditorTemplateId,
   memberEditorModel,
   memberEditorDriver,
+  memberEditorAvatar,
   memberEditorOpen,
   memberEditorEditable,
   memberEditorAgentId,
@@ -211,6 +212,7 @@ const {
   resolveName: (nodeId: string) => findNodeById(draftOrgTree.value, nodeId)?.memberName || nodeId,
   resolveModel: (nodeId: string) => findNodeById(draftOrgTree.value, nodeId)?.model || '',
   resolveDriver: (nodeId: string) => findNodeById(draftOrgTree.value, nodeId)?.driver || '',
+  resolveAvatar: (nodeId: string) => findNodeById(draftOrgTree.value, nodeId)?.avatar ?? null,
   resolveTemplateId: (nodeId: string) => findNodeById(draftOrgTree.value, nodeId)?.roleTemplateId ?? null,
   canLoadMemberDetail: (nodeId: string) => Boolean(findNodeById(draftOrgTree.value, nodeId)?.agentId),
 });
@@ -221,7 +223,7 @@ const currentTemplateName = computed(() => currentMemberTemplateOption.value?.di
 const currentTemplateSoul = computed(() => currentMemberTemplateOption.value?.soul || '');
 
 watch(
-  [memberEditorName, memberEditorKeyword, memberEditorTemplateId, memberEditorModel, memberEditorDriver],
+  [memberEditorName, memberEditorKeyword, memberEditorTemplateId, memberEditorModel, memberEditorDriver, memberEditorAvatar],
   () => {
     if (memberEditorStatus.value) {
       memberEditorStatus.value = '';
@@ -253,6 +255,7 @@ function toGraphNode(node: DraftOrgNode): TeamGraphNode {
     employeeNumber: node.employeeNumber,
     avatarName: node.memberName,
     avatarSeed: node.memberName,
+    avatarRef: node.avatar ?? null,
     children: node.children.map((child) => toGraphNode(child)),
   };
 }
@@ -526,6 +529,7 @@ function saveMemberEditor(): void {
     nextNode.roleTemplateId = memberEditorTemplateId.value;
     nextNode.model = memberEditorModel.value.trim();
     nextNode.driver = memberEditorDriver.value || '';
+    nextNode.avatar = memberEditorAvatar.value ?? null;
 
     if (nextTree.id === editingPendingSlotId.value) {
       draftOrgTree.value = nextNode;
@@ -550,6 +554,7 @@ function saveMemberEditor(): void {
   targetNode.roleTemplateId = memberEditorTemplateId.value;
   targetNode.model = memberEditorModel.value.trim();
   targetNode.driver = memberEditorDriver.value || targetNode.driver || '';
+  targetNode.avatar = memberEditorAvatar.value ?? null;
   draftOrgTree.value = nextTree;
   memberEditorStatus.value = '';
   showGlobalSuccessToast(t('teamTree.updatedToTree'));
@@ -770,6 +775,7 @@ function openMemberViewerByNode(_agentId: number | null, nodeId: string, _agentN
     memberEditorTemplateId,
     memberEditorModel,
     memberEditorDriver,
+    memberEditorAvatar,
     memberEditorOpen,
     memberEditorEditable,
     memberEditorAgentId,
