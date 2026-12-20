@@ -39,22 +39,32 @@ Togobot 换了个思路：给你一支 **AI 团队**。
 
 ## ✨ 为什么选择 Togobot
 
-### 🧑‍🤝‍🧑 像真实团队一样协作，而不是死板的工作流
+### 🧑‍🤝‍🧑 像真实团队一样协作，告别僵化工作流
 
 - **群聊 + 私聊**：Agent 在群聊里讨论、在私聊里对接，按事件自主发言，不需要预先编排流程。
 - **多部门、多层级组织架构**：像管理公司一样划分部门、设置主管，支撑大规模 Agent 协同。
 - **团队自感知**：Agent 能查询组织结构、同事状态，发现同事卡住了还会主动把它"叫醒"。
-- **团队可以自我组织**：Agent 可以创建角色模板、招募新成员、开设新房间 —— 让项目经理自己"招人"。
+- **一句话自动管理团队**：无需手动逐个配表——只需对首席助手（主 Bot）说一句需求（如「帮我创建一个软件研发团队，挂在总部下面，由两个开发一个测试组成」），它就会**自动创建部门、招募成员、分配职责与主管、生成部门群聊并热重载上岗**；后续换主管、改名、增减人手也只需一句话搞定。
 - **开箱即用的预置团队**：软件研发团队（项目经理 / 工程师 / 测试）、研发团队强化版（含架构师、产品、UI、前端）、创意脑暴团队，以及 17 个精心调校的角色模板。
 
-![Chat Interface](image/cn/chat.png)
+#### 🤖 对话式自动帮你管理团队
+
+![Chat Interface (Dark)](image/cn/chat.png)
+
+#### 🌗 支持亮 / 暗双主题切换
+
+![Chat Interface (Light)](image/cn/chat_light.png)
+
+#### 🏢 支持多层级团队架构
+
 ![Team Editor](image/cn/team_editor.png)
 
-### 📋 结构化任务系统：交代的事有人跟、有人验
+### 📋 结构化任务系统 & 任务管理看板：交代的事有人跟、有人验
 
+- **任务管理看板（Kanban）**：内置「任务」全局视图，提供**目录树 + 多列看板**，支持按状态、负责人、优先级等多维度筛选与进度总览，团队在忙什么、卡在哪里一目了然。
 - Agent 用工具**创建任务、指派执行人、指定验收人**，支持父子任务拆解与前置依赖。
 - **依赖完成自动推进**：前置任务一结束，后续任务自动进入待办，不用人去催。
-- **工单式事件时间线**：每次状态流转与评论都完整留痕，Web 控制台可按任务树全局查看进度。
+- **工单式事件时间线**：每次状态流转与评论都完整留痕，点击看板卡片即可查看完整任务详情与时间线。
 
 ![Task Detail](image/cn/task.png)
 
@@ -92,20 +102,27 @@ Togobot 换了个思路：给你一支 **AI 团队**。
 | **自定义工具** | 基于 [TSP (Tool Service Protocol)](https://github.com/alexazhou/TSP)，**10 行代码** 写出你自己的 Agent 工具 |
 | **多种驱动** | 原生驱动、TSP 驱动，以及 Claude Agent SDK 驱动 |
 
-### 🔌 模型自由，不被绑定
+### ⚡ 零依赖，模型自由，不被绑定
 
-同时兼容 **OpenAI** 与 **Anthropic** 两种协议，内置常用服务商一键配置：
+- **零外部 Agent 依赖**：内置原生多智能体运行时与完整工具链，**无需在机器上预先安装或配置 Claude Code、Codex 等其他 Agent**，下载即用，填入大模型 API Key 即可启动团队协作（同时可选兼容 Claude Agent SDK 驱动）。
+- 同时兼容 **OpenAI** 与 **Anthropic** 两种协议，内置常用服务商一键配置：
 
 OpenAI · Anthropic Claude · Google Gemini · DeepSeek · 阿里云通义千问（含 Coding Plan）· 火山引擎 Coding Plan · 小米 MiMo（含 Token Plan）· OpenCode Go · 任意自定义兼容接口
 
 不同 Agent 可以用不同模型：让贵的模型当主管，便宜的模型干活。
 
-### 💻 多种形态，随处可用
+### 💻 多种形态，随处可用（桌面 / Web / 手机端）
 
 - **桌面应用**（macOS，Apple Silicon / Intel；Windows x64 支持本地构建）：基于 Tauri 的原生窗口，双击即用，关窗驻留托盘。
+- **手机端适配（Mobile Web）**：专为移动端优化的响应式界面，底部「消息 / 任务 / 系统设置」一目了然，部署后用手机浏览器即可随时查看群聊、跟进任务看板、切换团队。
+- **亮 / 暗主题切换**：支持深色与浅色双主题，顶栏一键切换，兼顾白天办公与夜间值守。
 - **Docker 一键部署**：适合服务器 / NAS / 团队共享。
 - **源码运行**：Web 控制台（Vue 3）+ 终端界面（Textual TUI）。
 - 中英文界面、团队导出导入、HTTP Token 鉴权。
+
+<p align="center">
+  <img src="image/cn/mobile.PNG" alt="Mobile Interface" width="320" />
+</p>
 
 ---
 
@@ -113,7 +130,7 @@ OpenAI · Anthropic Claude · Google Gemini · DeepSeek · 阿里云通义千问
 
 ### 方式一：下载桌面版（推荐 macOS 用户）
 
-前往 [Releases 页面](https://github.com/alexazhou/togobot/releases) 下载 `.dmg`，安装后打开即可。首次启动会引导你配置模型，配置完成后默认的「软件研发团队」就会开始工作。
+前往 [Releases 页面](https://github.com/alexazhou/togobot/releases) 下载 `.dmg`，安装后打开即可。**零额外依赖，无需在机器上配置任何其他 Agent（如 Claude Code / Codex）**；首次启动会引导你配置模型 API，配置完成后默认的「软件研发团队」就会开始工作。
 
 > ⚠️ **从 TogoSpace 升级过来？先删旧 app 再装新包。**
 > 新版应用名是 `Togobot`，但 **bundle identifier 沿用 `com.togospace.desktop`**（系统身份不变，权限/偏好/数据目录全部延续）。

@@ -39,22 +39,32 @@ Togobot takes a different approach: it gives you an **AI team**.
 
 ## ✨ Why Togobot
 
-### 🧑‍🤝‍🧑 Collaborate like a real team, not a rigid workflow
+### 🧑‍🤝‍🧑 Real team collaboration, without rigid workflows
 
 - **Group chats + private chats**: Agents discuss in group rooms, coordinate one-on-one in private rooms, and speak up autonomously based on events — no pre-defined workflow required.
 - **Multi-department, multi-level org structure**: Organize departments and managers like a real company, scaling to large numbers of collaborating agents.
 - **Team awareness**: Agents can look up the org chart and their teammates' status — and will "wake up" a teammate that got stuck.
-- **Self-organizing teams**: Agents can create role templates, recruit new members, and open new rooms — let your project manager do its own hiring.
+- **Automatic team management in one sentence**: No manual form-filling required — just tell the Chief Assistant (Main Bot) what you need (e.g., *"Create a Software R&D team under HQ with two developers and one tester"*), and it will **automatically create the department, recruit members, assign roles & managers, open department group chats, and hot-reload everyone onto duty**. Swapping managers, renaming, or scaling headcount later is also just one message away.
 - **Ready-to-use preset teams**: Software R&D Team (PM / Engineer / Tester), Software R&D Team Pro (adds Architect, Product Manager, UI Designer, Frontend Engineer), Creative Brainstorming Team, plus 17 carefully tuned role templates.
 
-![Chat Interface](image/en/chat.png)
+#### 🤖 Automatic team management via chat
+
+![Chat Interface (Dark)](image/cn/chat.png)
+
+#### 🌗 Light & dark theme switching
+
+![Chat Interface (Light)](image/cn/chat_light.png)
+
+#### 🏢 Multi-level team org structure
+
 ![Team Editor](image/en/team_editor.png)
 
-### 📋 Structured task system: every assignment is tracked and reviewed
+### 📋 Structured task system & Kanban board: every assignment is tracked and reviewed
 
+- **Task management Kanban board**: Built-in global **Tasks** view with a **directory tree + multi-column Kanban board**, supporting multi-dimensional filtering (by status, assignee, priority, etc.) and progress overview at a glance.
 - Agents use tools to **create tasks, assign owners, and designate reviewers**, with support for subtasks and prerequisites.
 - **Dependencies advance automatically**: as soon as a prerequisite is done, downstream tasks move to To-Do — no one needs to chase them.
-- **Ticket-style event timeline**: every status change and comment is recorded; the web console shows global progress as a task tree.
+- **Ticket-style event timeline**: every status change and comment is recorded; click any Kanban card to inspect the full task details and timeline.
 
 ![Task Detail](image/cn/task.png)
 
@@ -92,20 +102,27 @@ Togobot takes a different approach: it gives you an **AI team**.
 | **Custom tools** | Built on [TSP (Tool Service Protocol)](https://github.com/alexazhou/TSP) — write your own agent tools in **10 lines of code** |
 | **Multiple drivers** | Native driver, TSP driver, and Claude Agent SDK driver |
 
-### 🔌 Model freedom, no lock-in
+### ⚡ Zero dependencies & model freedom, no lock-in
 
-Compatible with both **OpenAI** and **Anthropic** protocols, with one-click setup for popular providers:
+- **Zero external agent dependencies**: Powered by a built-in native multi-agent runtime and toolset — **no need to install or configure external agents (such as Claude Code or Codex) on your machine**. Just enter an LLM API key and start collaborating (while still supporting the Claude Agent SDK driver as an option).
+- Compatible with both **OpenAI** and **Anthropic** protocols, with one-click setup for popular providers:
 
 OpenAI · Anthropic Claude · Google Gemini · DeepSeek · Alibaba Cloud Qwen (incl. Coding Plan) · Volcengine Coding Plan · Xiaomi MiMo (incl. Token Plan) · OpenCode Go · any custom compatible endpoint
 
 Different agents can use different models: let the expensive model be the manager and the cheaper ones do the work.
 
-### 💻 Runs wherever you need it
+### 💻 Runs wherever you need it (Desktop / Web / Mobile)
 
 - **Desktop app** (macOS, Apple Silicon / Intel; Windows x64 builds locally): native Tauri window, double-click to launch, stays in the tray when closed.
+- **Mobile-friendly Web UI**: Responsive layout tailored for phones, with bottom navigation (**Messages / Tasks / Settings**) so you can check group chats, track the Kanban board, and switch teams on the go.
+- **Light & dark theme toggle**: Switch between light and dark modes with one click from the top bar, comfortable for both daytime work and night shifts.
 - **One-command Docker deployment**: great for servers, NAS, or team sharing.
 - **Run from source**: web console (Vue 3) + terminal UI (Textual TUI).
 - Chinese & English UI, team export/import, HTTP token authentication.
+
+<p align="center">
+  <img src="image/cn/mobile.PNG" alt="Mobile Interface" width="320" />
+</p>
 
 ---
 
@@ -113,7 +130,7 @@ Different agents can use different models: let the expensive model be the manage
 
 ### Option 1: Download the desktop app (recommended for macOS)
 
-Grab the `.dmg` from the [Releases page](https://github.com/alexazhou/togobot/releases) and open it after installing. On first launch you'll be guided through model setup, after which the default "Software R&D Team" gets to work.
+Grab the `.dmg` from the [Releases page](https://github.com/alexazhou/togobot/releases) and open it after installing. **Zero external dependencies — no need to set up any other agents (like Claude Code or Codex) on your machine.** On first launch you'll be guided through model API setup, after which the default "Software R&D Team" gets to work.
 
 > ⚠️ **Upgrading from TogoSpace? Delete the old app before installing.**
 > The app is now named `Togobot`, but it **keeps the same bundle identifier `com.togospace.desktop`** (same system identity — permissions, preferences and data directory carry over).
