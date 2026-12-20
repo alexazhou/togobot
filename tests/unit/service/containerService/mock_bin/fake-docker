@@ -21,7 +21,7 @@
   TOGO_FAKE_DOCKER_STDERR    直接写到 stderr 的文本
   TOGO_FAKE_DOCKER_EXIT      退出码（默认 0）
   TOGO_FAKE_DOCKER_SLEEP     先睡这么多秒（模拟 hang）
-  TOGO_FAKE_DOCKER_PIDFILE   把自己的 pid 写进该文件（配合 SLEEP 验证「超时会 kill」）
+  TOGO_FAKE_DOCKER_PIDFILE   把自己的 pid **原子地**写进该文件（配合 SLEEP 验证「超时会 kill」）
   TOGO_FAKE_DOCKER_ECHO_ARGV 非空时逐行回显全部 argv（用于断言传参）
 
 行为配置（behavior json）的匹配优先级与改造前一致：
@@ -43,6 +43,22 @@ def _write_calls(argv: list[str]) -> None:
         return
     with Path(calls).open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(argv, ensure_ascii=False) + "\n")
+
+
+def _write_pidfile(pidfile: str) -> None:
+    """把自身 pid **原子地**写进 pidfile（写同目录临时文件 → `os.replace` 替换）。
+
+    不能直接 `Path(pidfile).write_text(...)`：它的第一步是 `open(..., "w")`，
+    文件对外立刻可见但内容还是空的，真正的字节要到下一行才写进去。用例在轮询这个
+    文件，并发/并行下会读到「文件存在但内容为空」的中间态（#675 的 flake：
+    `int(pid_file.read_text().strip())` 报 `ValueError: invalid literal for int() with base 10: ''`）。
+    `os.replace` 是原子替换：读者要么看不到文件，要么看到**完整**的 pid，
+    永远不会看到半写状态。
+    """
+    target = Path(pidfile)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    tmp.write_text(str(os.getpid()), encoding="utf-8")
+    os.replace(tmp, target)
 
 
 def _resolve_behavior(argv: list[str]) -> dict:
@@ -71,7 +87,7 @@ def main() -> int:
 
     pidfile = os.environ.get("TOGO_FAKE_DOCKER_PIDFILE")
     if pidfile:
-        Path(pidfile).write_text(str(os.getpid()), encoding="utf-8")
+        _write_pidfile(pidfile)
 
     sleep_for = os.environ.get("TOGO_FAKE_DOCKER_SLEEP")
     if sleep_for:
