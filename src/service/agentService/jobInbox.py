@@ -477,9 +477,9 @@ async def claim_job_for_agent(agent_id: int, job_id: Optional[int] = None) -> di
     claimed = await gtScheduleJobManager.transition_job_status(job.id, job.status, ScheduleJobStatus.RUNNING)
     if claimed is None:
         latest = await gtScheduleJobManager.get_job(job.id)
-        current = latest.status.name if latest is not None else "未知"
+        current_status = latest.status.name if latest is not None else "未知"
         return toolResult.failure(
-            f"认领 job #{job.id} 失败：状态已被改变（当前 {current}）。请调用 list_jobs 查看最新队列。",
+            f"认领 job #{job.id} 失败：状态已被改变（当前 {current_status}）。请调用 list_jobs 查看最新队列。",
             toolResult.INVALID_STATE,
         )
     claimed = claimed or job
