@@ -247,7 +247,8 @@
       "get_room_info": "Get Room Info",
       "create_room": "Create Room",
       "get_task_detail": "Get Task Info",
-      "get_task_event": "Get Task Event"
+      "get_task_event": "Get Task Event",
+      "confirm_job": "Complete Job"
     },
     "tokenEstimate": "Est. {count}",
     "tokenCompactRange": "tokens {before} → {after}",
@@ -304,6 +305,8 @@
     "toolResultTooDeep": "… (nesting too deep, omitted)",
     "toolResultCircular": "… (circular reference)",
     "toolResultTaskHead": "**Task #{id}**: {title}",
+    "toolResultConfirmJob": "Job #{id} completed",
+    "toolResultConfirmJobWithSummary": "{summary} completed",
     "toolResultStage": "Stage",
     "toolResultCurrentOwner": "Current owner",
     "toolResultUpdatedAt": "Updated",

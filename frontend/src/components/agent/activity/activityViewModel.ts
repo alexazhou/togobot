@@ -474,7 +474,7 @@ export function getActivityToolArguments(t: Translate, activity: AgentActivity, 
     return readTrimmedString((toolArguments as { container_id?: unknown }).container_id);
   }
 
-  if (toolName === 'list_containers' || toolName === 'exit_to_host') {
+  if (toolName === 'list_containers' || toolName === 'exit_to_host' || toolName === 'confirm_job') {
     return '';
   }
 

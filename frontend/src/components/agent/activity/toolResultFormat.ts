@@ -31,6 +31,7 @@ export const DEDICATED_TOOL_RESULT_TOOLS = [
   'list_tasks',
   'update_task',
   'create_task',
+  'confirm_job',
 ] as const;
 
 const DEDICATED_TOOL_SET: ReadonlySet<string> = new Set<string>(DEDICATED_TOOL_RESULT_TOOLS);
@@ -563,6 +564,29 @@ function formatTaskMutation(t: Translate, payload: Rec): string | null {
   return lines.join('\n');
 }
 
+function formatConfirmJob(t: Translate, payload: Rec): string | null {
+  const jobId = typeof payload.job_id === 'number' ? String(payload.job_id) : oneLine(payload.job_id);
+  let summary = oneLine(payload.summary);
+  if (summary === '' && typeof payload.message === 'string') {
+    const roomMatch = /（房间【([^】]+)】）/.exec(payload.message);
+    if (roomMatch) {
+      summary = `【${oneLine(roomMatch[1])}】房间消息`;
+    } else {
+      const match = /（([^）]+)）/.exec(payload.message);
+      if (match) {
+        summary = oneLine(match[1]);
+      }
+    }
+  }
+  if (summary !== '') {
+    return t('agent.toolResultConfirmJobWithSummary', { summary });
+  }
+  if (jobId === '') {
+    return null;
+  }
+  return t('agent.toolResultConfirmJob', { id: jobId });
+}
+
 /**
  * 专用排版的唯一入口：命中工具 + 结构对得上就返回可读文本，否则返回 `null`
  * （调用方交回通用展平路径）。
@@ -606,6 +630,8 @@ export function formatDedicatedToolResult(
     case 'update_task':
     case 'create_task':
       return formatTaskMutation(t, payload);
+    case 'confirm_job':
+      return formatConfirmJob(t, payload);
     default:
       return null;
   }

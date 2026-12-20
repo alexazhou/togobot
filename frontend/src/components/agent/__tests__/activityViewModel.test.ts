@@ -846,4 +846,33 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
 
     expect(v.toolResult).toBe('**状态**：验收中 → 已完成');
   });
+
+  it('confirm_job：标题显示「完成工作」，不展示参数，内容只写「xxx处理完成」', () => {
+    const v = dedicatedView('confirm_job', {
+      success: true,
+      job_id: 31627,
+      job_type: 'ROOM_MESSAGE',
+      status: 'COMPLETED',
+      summary: '【小马哥】房间消息',
+      message: '【小马哥】房间消息处理完成，房间轮次已推进。',
+    }, { job_id: 31627 });
+
+    expect(v.displayToolName).toBe('完成工作');
+    expect(v.showToolArguments).toBe(false);
+    expect(v.toolResultDedicated).toBe(true);
+    expect(v.toolResult).toBe('【小马哥】房间消息处理完成');
+  });
+
+  it('confirm_job 历史记录仅带旧 message 时也能提取简介且不展示 list_jobs 提示', () => {
+    const v = dedicatedView('confirm_job', {
+      success: true,
+      job_id: 31627,
+      job_type: 'ROOM_MESSAGE',
+      status: 'COMPLETED',
+      message: '已确认 job #31627（房间【小马哥】）并置为 COMPLETED，房间轮次已推进。可调用 list_jobs 查看是否还有其他未完成 job。',
+    });
+
+    expect(v.toolResultDedicated).toBe(true);
+    expect(v.toolResult).toBe('【小马哥】房间消息处理完成');
+  });
 });

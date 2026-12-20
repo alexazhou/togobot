@@ -603,6 +603,7 @@ async def confirm_job_for_agent(agent_id: int, job_id: int, confirm_no_need_talk
         return toolResult.failure(_confirm_reject_reason(job), toolResult.INVALID_STATE)
 
     room: "ChatRoom" | None = None
+    task: GtAgentTask | None = None
     if job.job_type == ScheduleJobType.TODO_TASK:
         task_id = job_agent_task_id(job)
         task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
@@ -642,11 +643,19 @@ async def confirm_job_for_agent(agent_id: int, job_id: int, confirm_no_need_talk
             f"确认 job #{job.id} 失败：状态已被改变（当前 {current}）。", toolResult.INVALID_STATE,
         )
 
+    if job.job_type == ScheduleJobType.TODO_TASK:
+        target = task.title if task is not None else f"任务#{job_agent_task_id(job)}"
+        summary = f"{target} 任务变更"
+    else:
+        target = f"【{room.name}】" if room is not None else f"【房间#{job_room_id(job)}】"
+        summary = f"{target}房间消息"
+
     result: dict = {
         "success": True,
         "job_id": job.id,
         "job_type": job.job_type.name,
         "status": ScheduleJobStatus.COMPLETED.name,
+        "summary": summary,
     }
     if job.job_type == ScheduleJobType.ROOM_MESSAGE and room is not None:
         # 推进房间轮次 + 私聊未读尾唤醒：必须由这里接管，否则房间会永久停在该 Agent 的 turn 上。
@@ -660,13 +669,9 @@ async def confirm_job_for_agent(agent_id: int, job_id: int, confirm_no_need_talk
             )
         woken = await wake_next_turn_if_unread(room, agent_id)
         result["message"] = (
-            f"已确认 job #{job.id}（房间【{room.name}】）并置为 COMPLETED，房间轮次已推进"
+            f"{summary}处理完成，房间轮次已推进"
             f"{'（私聊未读消息已触发下一轮）' if woken else ''}。"
-            "可调用 list_jobs 查看是否还有其他未完成 job。"
         )
     else:
-        result["message"] = (
-            f"已确认 job #{job.id}（{job.job_type.name}）并置为 COMPLETED。"
-            "可调用 list_jobs 查看是否还有其他未完成 job。"
-        )
+        result["message"] = f"{summary}处理完成。"
     return result

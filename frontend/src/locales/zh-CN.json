@@ -247,7 +247,8 @@
       "get_room_info": "查询房间",
       "create_room": "创建房间",
       "get_task_detail": "查询任务信息",
-      "get_task_event": "查询任务事件"
+      "get_task_event": "查询任务事件",
+      "confirm_job": "完成工作"
     },
     "tokenEstimate": "估算 {count}",
     "tokenCompactRange": "tokens {before} → {after}",
@@ -304,6 +305,8 @@
     "toolResultTooDeep": "…（层级过深，已省略）",
     "toolResultCircular": "…（循环引用）",
     "toolResultTaskHead": "**任务 #{id}**：{title}",
+    "toolResultConfirmJob": "工作 #{id} 处理完成",
+    "toolResultConfirmJobWithSummary": "{summary}处理完成",
     "toolResultStage": "阶段",
     "toolResultCurrentOwner": "当前持棒",
     "toolResultUpdatedAt": "更新时间",
