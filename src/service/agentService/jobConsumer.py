@@ -20,12 +20,6 @@ from util import asyncUtil
 
 logger = logging.getLogger(__name__)
 
-#: 等待「手动 compact」结束时消费协程的轮询间隔。
-#: compact 的耗时主体是一次 LLM 摘要调用（秒级），50ms 的轮询在延迟与空转间取中；
-#: 这里刻意不用事件/条件变量：compact 是低频操作，多等 ≤50ms 无感知，而条件变量
-#: 一旦漏掉 notify（异常路径）会让消费协程永久卡死，代价不对称。
-_COMPACTING_POLL_INTERVAL_SECONDS = 0.05
-
 
 class JobConsumer:
     """调度任务管道：认领 → 执行 → 状态流转。合并了原 AgentTaskExecutor 的职责。
@@ -119,11 +113,32 @@ class JobConsumer:
             {"agent_task_id": agent_task.id},
         )
 
+    async def _handle_user_cancel(self) -> None:
+        """人工停止当前 turn：回滚未完成态并取消当前 RUNNING job。"""
+        logger.info(f"Agent 任务被人工停止: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+        await self._turn_runner.handle_cancel_turn()
+        running_jobs = await gtScheduleJobManager.get_running_jobs(self.gt_agent.id)
+        for job in running_jobs:
+            await gtScheduleJobManager.update_job_status(
+                job.id, ScheduleJobStatus.CANCELLED, error_message="cancelled by user",
+            )
+        await agentActivityService.add_activity(
+            gt_agent=self.gt_agent, activity_type=AgentActivityType.AGENT_STATE,
+            status=AgentActivityStatus.CANCELLED, detail="Turn 被操作者停止",
+        )
+
+    async def _handle_turn_failure(self, error: Exception) -> None:
+        """turn 执行异常：将当前 RUNNING job 置 FAILED 并切换 Agent 状态。"""
+        logger.error(f"Agent 队列行动执行失败: {self.gt_agent.name}(agent_id={self.gt_agent.id}), error={error}")
+        for job in await gtScheduleJobManager.get_running_jobs(self.gt_agent.id):
+            await gtScheduleJobManager.update_job_status(job.id, ScheduleJobStatus.FAILED, error_message=str(error))
+        await self._set_status(AgentStatus.FAILED, str(error))
+
     # ─── 消费循环 ─────────────────────────────────────────────
     async def consume(self) -> None:
         """队列非空就开一轮行动（`run_queue_turn`），直到队列清空 / 人工停止 / 异常。
 
-        取 job、认领、标完成都不在这里：认领归 Agent 的 `claim_job`，标完成归 `confirm_job`。
+        取 job、认领、标完成都不在这里：自动认领与完成标定归 `jobInbox` / `finish_job`。
         这里只按 `has_unfinished_job`（PENDING / NOTIFIED / RUNNING / FAILED 统一口径）循环。
         """
         self._cancel_requested = False  # 防御性重置
@@ -136,69 +151,35 @@ class JobConsumer:
                 f"existing_task={id(existing)}, current_task={id(current_consumer)}"
             )
 
-        cancelled_by_user = False
-        while True:
-            # 与「手动 compact」互斥：compact 会 `reload_from_db()` 整体覆盖 `_items`，
-            # 这期间若开跑 turn，turn 在内存里 append 的消息会被旧快照抹掉（并进而
-            # 让 `_next_seq()` 与库里已占用的 seq 撞号、以及两次 compact 算出同一个
-            # `insert_seq` 后互相覆盖）。
-            #
-            # 等待放在 `_set_status(ACTIVE)` **之前**：此刻并没有 turn 在跑，状态就该
-            # 如实保持 IDLE，不让面板显示「忙碌」。这段窗口里点「停止」会拿到
-            # `agent_not_active`——与基线里「job 已落库但 turn 尚未开始」同构，
-            # 不是新引入的语义。
-            # 用 `is True` 而不是真值判断：runner 被替身/Mock 顶替时属性是任意对象，
-            # 真值判断会把它当「一直在压缩」而死等。
-            while self._turn_runner.is_compacting is True:
-                await asyncio.sleep(_COMPACTING_POLL_INTERVAL_SECONDS)
+        try:
+            while True:
+                # 与「手动 compact」互斥：compact 会 `reload_from_db()` 整体覆盖 `_items`，
+                # 这期间若开跑 turn，turn 在内存里 append 的消息会被旧快照抹掉。
+                # 等待放在 `_set_status(ACTIVE)` **之前**：此刻并没有 turn 在跑，状态就该
+                # 如实保持 IDLE，不让面板显示「忙碌」。
+                await self._turn_runner.wait_compact_idle()
 
-            await self._set_status(AgentStatus.ACTIVE)
+                if not await gtScheduleJobManager.has_unfinished_job(self.gt_agent.id):
+                    logger.info(f"无未完成任务，退出消费循环: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+                    break
 
-            if not await gtScheduleJobManager.has_unfinished_job(self.gt_agent.id):
-                logger.info(f"无未完成任务，退出消费循环: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
-                break
-
-            logger.info(f"开始队列行动: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
-            try:
+                await self._set_status(AgentStatus.ACTIVE)
+                logger.info(f"开始队列行动: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
                 await self._turn_runner.run_queue_turn()
-            except asyncio.CancelledError:
-                if not self._cancel_requested:
-                    raise  # 非人工停止（hot reload / 服务关闭），保持原有穿透行为
-                self._cancel_requested = False
-                cancelled_by_user = True
-                logger.info(f"Agent 任务被人工停止: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
-                await self._turn_runner.handle_cancel_turn()
-                running_jobs = await gtScheduleJobManager.get_running_jobs(self.gt_agent.id)
-                for job in running_jobs:
-                    await gtScheduleJobManager.update_job_status(
-                        job.id, ScheduleJobStatus.CANCELLED, error_message="cancelled by user",
-                    )
-                await agentActivityService.add_activity(
-                    gt_agent=self.gt_agent, activity_type=AgentActivityType.AGENT_STATE,
-                    status=AgentActivityStatus.CANCELLED, detail="Turn 被操作者停止",
-                )
-                break
-            except Exception as e:
-                logger.error(f"Agent 队列行动执行失败: {self.gt_agent.name}(agent_id={self.gt_agent.id}), error={e}")
-                for job in await gtScheduleJobManager.get_running_jobs(self.gt_agent.id):
-                    await gtScheduleJobManager.update_job_status(job.id, ScheduleJobStatus.FAILED, error_message=str(e))
-                await self._set_status(AgentStatus.FAILED, str(e))
-                break
-
-            logger.info(f"队列行动结束: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
-            await self._check_and_schedule_collaboration_tasks()
-
-        # 清理逻辑
-        if self.status != AgentStatus.FAILED:
-            await self._set_status(AgentStatus.IDLE)
-            logger.info(f"消费循环结束，状态回到 IDLE: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
-
-        if self._aio_consumer_task is current_consumer:
-            self._aio_consumer_task = None
-            # 人工停止退出时**不**自动续起：否则操作者点了「停止」，队列里还有别的
-            # PENDING / NOTIFIED job，就会立刻原地重启。
-            if self.status != AgentStatus.FAILED and not cancelled_by_user:
-                has_unfinished = await gtScheduleJobManager.has_unfinished_job(self.gt_agent.id)
-                if has_unfinished:
-                    logger.info(f"Agent 任务收尾时检测到未完成任务，自动续起消费: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
-                    self.start()
+                logger.info(f"队列行动结束: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+                await self._check_and_schedule_collaboration_tasks()
+        except asyncio.CancelledError:
+            if not self._cancel_requested:
+                raise  # 非人工停止（hot reload / 服务关闭），保持原有穿透行为
+            self._cancel_requested = False
+            await self._handle_user_cancel()
+        except Exception as e:
+            await self._handle_turn_failure(e)
+        finally:
+            # 必须在 `_set_status(IDLE)` 之前置 None：一旦 `_set_status` 让出事件循环，
+            # 新到达的 job 才能看到 `_aio_consumer_task is None` 并正常拉起新协程。
+            if self._aio_consumer_task is current_consumer:
+                self._aio_consumer_task = None
+            if self.status not in (AgentStatus.FAILED, AgentStatus.CLOSED):
+                await self._set_status(AgentStatus.IDLE)
+                logger.info(f"消费循环结束，状态回到 IDLE: {self.gt_agent.name}(agent_id={self.gt_agent.id})")

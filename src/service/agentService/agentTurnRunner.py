@@ -129,13 +129,14 @@ class AgentTurnRunner:
         # 在可能改变「当前 RUNNING job」的位置经 `_refresh_current_task_room_id` 刷新，
         # `_base_metadata` 只读缓存值（同步方法，避免每个活动都查库）。
         self._current_task_room_id: int | None = None
-        # 手动 compact 的互斥标志。手动 compact 是**唯一**会「整体覆盖 _items」
+        # 手动 compact 的互斥事件。手动 compact 是**唯一**会「整体覆盖 _items」
         # （`reload_from_db`）又不在 turn 里面跑的路径，必须与 turn 互斥：
-        # - 与 turn 互斥：`JobConsumer.consume()` 在取 job 前等它归位；
+        # - 与 turn 互斥：`JobConsumer.consume()` 在取 job 前等 `wait_compact_idle()`；
         # - 与另一次手动 compact 互斥：`execute_manual_compact` 进门检查并占用。
         # **不碰 `status`**：`status` 只是标签，`consume()` 进来无脑置 ACTIVE，
         # 拿它当锁会让「状态显示空闲但 Agent 正在干活」且 stop 被静默拒绝。
-        self._compacting: bool = False
+        self._compact_idle_event: asyncio.Event = asyncio.Event()
+        self._compact_idle_event.set()
 
     @property
     def is_compacting(self) -> bool:
@@ -145,7 +146,11 @@ class AgentTurnRunner:
         `_history`（compact 的 `reload_from_db` 会整体覆盖 `_items`，把这期间 turn
         在内存里 append 的消息抹掉）。
         """
-        return self._compacting
+        return not self._compact_idle_event.is_set()
+
+    async def wait_compact_idle(self) -> None:
+        """等待手动 compact 结束（未在压缩时立即返回）。"""
+        await self._compact_idle_event.wait()
 
     def try_acquire_manual_compact(self) -> bool:
         """检查并占用「手动 compact」临界区；已被占用返回 False。
@@ -155,14 +160,14 @@ class AgentTurnRunner:
         会双双通过检查。占用失败的调用方应立即拒绝请求，不得排队等待：
         排队会把「用户点了两次」变成「串行压了两次」。
         """
-        if self._compacting:
+        if not self._compact_idle_event.is_set():
             return False
-        self._compacting = True
+        self._compact_idle_event.clear()
         return True
 
     def release_manual_compact(self) -> None:
         """释放临界区。幂等（重复调用不会出错，也不会误放别人的占用）。"""
-        self._compacting = False
+        self._compact_idle_event.set()
 
     async def _refresh_system_prompt(self) -> None:
         """从数据库重建 System Prompt（只在 compact 切新 session 后调用）。
@@ -1256,9 +1261,9 @@ class AgentTurnRunner:
 
         本方法内不获锁，临界区由最外层 `Agent.compact_context()` 占用与释放；这里只断言前提成立——绕过临界区直接调用宁可当场失败，也不要产出分叉的数据。
         """
-        if not self._compacting:
+        if not self.is_compacting:
             raise RuntimeError(
-                f"execute_manual_compact 必须在 _compacting 临界区内调用: agent_id={self.gt_agent.id}。"
+                f"execute_manual_compact 必须在 _compact_idle_event 临界区内调用: agent_id={self.gt_agent.id}。"
                 "绕过临界区会与 turn / 另一次 compact 争抢同一份 _history"
                 "（reload_from_db 整体覆盖 _items）。"
             )

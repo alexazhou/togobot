@@ -21,6 +21,7 @@ def mock_gt_agent():
 def mock_turn_runner():
     turn_runner = MagicMock()
     turn_runner.is_compacting = False
+    turn_runner.wait_compact_idle = AsyncMock()
     turn_runner.run_queue_turn = AsyncMock()
     turn_runner.handle_cancel_turn = AsyncMock()
     return turn_runner
@@ -137,19 +138,28 @@ async def test_consume_failure_does_not_auto_restart(consumer, mock_turn_runner)
 
 
 @pytest.mark.asyncio
-async def test_consume_auto_restarts_when_job_arrives_after_exit(consumer, mock_turn_runner):
-    """正常收尾时若队列又有了未完成 job，自动续起消费。"""
+async def test_consume_clears_task_before_setting_idle(consumer, mock_turn_runner):
+    """退出时先清 `_aio_consumer_task` 再置 IDLE，且不再尾部递归调用 `self.start()`。"""
     consumer._aio_consumer_task = asyncio.current_task()
+    observed_task_during_idle = "unset"
+
+    async def _record_idle(status, error_message=None):
+        nonlocal observed_task_during_idle
+        if status == AgentStatus.IDLE:
+            observed_task_during_idle = consumer._aio_consumer_task
+        consumer.status = status
 
     with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_manager:
-        # 循环内第一次 True（跑一轮）→ 第二次 False（退出循环）→ 收尾时又查到 True（新 job 到了）
-        mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, False, True])
+        mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, False])
         with patch.object(consumer, "_check_and_schedule_collaboration_tasks", new=AsyncMock()):
-            with patch.object(consumer, "start") as mock_start:
-                await consumer.consume()
+            with patch.object(consumer, "_set_status", side_effect=_record_idle):
+                with patch.object(consumer, "start") as mock_start:
+                    await consumer.consume()
 
-    mock_start.assert_called_once()
+    mock_start.assert_not_called()
+    assert observed_task_during_idle is None
     assert consumer._aio_consumer_task is None
+    assert consumer.status == AgentStatus.IDLE
 
 
 # ─── cancel_current_turn 相关测试 ────────────────────────────
