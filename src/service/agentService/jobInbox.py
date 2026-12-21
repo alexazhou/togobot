@@ -51,6 +51,7 @@ from model.dbModel.gtScheduleJob import GtScheduleJob
 from service import agentActivityService, roomService
 from service.agentActivityService import AgentActivityMeta
 from service.agentService import promptBuilder
+from service.agentService.promptBuilder import format_time
 from service.agentService.prompts import (
     TODO_TASK_CANCEL_INSTRUCTION,
     TODO_TASK_NO_CANCEL_INSTRUCTION,
@@ -391,12 +392,6 @@ async def _peek_room_preview(room: "ChatRoom", agent_id: int) -> str:
     return body or sender
 
 
-def _format_time(value: Any) -> str:
-    if isinstance(value, datetime):
-        return value.strftime("%Y-%m-%d %H:%M:%S")
-    return "" if value is None else str(value)
-
-
 async def describe_job(job: GtScheduleJob) -> dict:
     """把一条 job 变成收件箱里的一行（`source` / `summary` / `display_line` 实时查）。"""
     task_data = job.task_data or {}
@@ -405,7 +400,7 @@ async def describe_job(job: GtScheduleJob) -> dict:
         "id": job.id,
         "job_type": job.job_type.name,
         "status": job.status.name,
-        "created_at": _format_time(job.created_at),
+        "created_at": format_time(job.created_at) if isinstance(job.created_at, datetime) else ("" if job.created_at is None else str(job.created_at)),
         "source": "",
         "summary": "",
         "display_line": "",
@@ -497,30 +492,29 @@ async def _cancel_stale_job(job: GtScheduleJob, reason: str) -> None:
         )
 
 
-async def _check_job_stale_reason(job: GtScheduleJob, agent_id: int) -> str | None:
-    """校验 job 是否已失效；失效返回取消原因，有效返回 None。"""
+async def _resolve_job_target(
+    job: GtScheduleJob,
+    agent_id: int,
+) -> tuple[GtAgentTask | None, "ChatRoom | None", str | None]:
+    """校验 job 是否有效并复用查到的任务/房间，避免预检与装载重复查库。"""
     if job.job_type == ScheduleJobType.TODO_TASK:
         task_id = job_agent_task_id(job)
         task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
         if task is None:
-            return f"task not found (task_id={task_id})"
+            return None, None, f"task not found (task_id={task_id})"
         if not needs_task_attention(task, agent_id):
-            return f"task no longer needs attention (task_id={task.id}, status={task.status.value})"
-        return None
+            return None, None, f"task no longer needs attention (task_id={task.id}, status={task.status.value})"
+        return task, None, None
 
     room_id = job_room_id(job)
     room = roomService.get_room(room_id) if room_id is not None else None
     if room is None:
-        return f"room not found (room_id={room_id})"
-    return None
+        return None, None, f"room not found (room_id={room_id})"
+    return None, room, None
 
 
-async def _load_claimed_room_job(job: GtScheduleJob, agent_id: int) -> dict:
+async def _load_claimed_room_job(job: GtScheduleJob, agent_id: int, room: "ChatRoom") -> dict:
     """装载已认领的 `ROOM_MESSAGE` job：拉未读 → 推进读游标 → 广播 → 记活动 → 返回结构化载荷。"""
-    room_id = job_room_id(job)
-    room = roomService.get_room(room_id) if room_id is not None else None
-    assert room is not None  # 已在预检中保证存在
-
     new_msgs = await room.get_unread_messages(agent_id)
     if new_msgs:
         room.publish_read_status()
@@ -556,13 +550,9 @@ async def _load_claimed_room_job(job: GtScheduleJob, agent_id: int) -> dict:
     }
 
 
-async def _load_claimed_task_job(job: GtScheduleJob, agent_id: int) -> dict:
+async def _load_claimed_task_job(job: GtScheduleJob, agent_id: int, task: GtAgentTask) -> dict:
     """装载已认领的 `TODO_TASK` job：`claim_task` 置位 → 记活动 → 返回结构化载荷。"""
     import service.taskService as taskService
-
-    task_id = job_agent_task_id(job)
-    task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
-    assert task is not None  # 已在预检中保证存在且需要处理
 
     try:
         await taskService.claim_task(agent_id, task.id)
@@ -605,7 +595,7 @@ async def auto_claim_next_job_for_agent(agent_id: int) -> dict | None:
         if target is None:
             return None
 
-        stale_reason = await _check_job_stale_reason(target, agent_id)
+        task, room, stale_reason = await _resolve_job_target(target, agent_id)
         if stale_reason is not None:
             await _cancel_stale_job(target, stale_reason)
             continue
@@ -620,8 +610,10 @@ async def auto_claim_next_job_for_agent(agent_id: int) -> dict | None:
             claimed = transitioned or target
 
         if claimed.job_type == ScheduleJobType.TODO_TASK:
-            return await _load_claimed_task_job(claimed, agent_id)
-        return await _load_claimed_room_job(claimed, agent_id)
+            assert task is not None
+            return await _load_claimed_task_job(claimed, agent_id, task)
+        assert room is not None
+        return await _load_claimed_room_job(claimed, agent_id, room)
 
 
 # ---------------------------------------------------------------------------

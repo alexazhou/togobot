@@ -124,13 +124,16 @@ def _status_text(status: TaskStatus | str | None) -> str | None:
     return status.value if isinstance(status, TaskStatus) else str(status)
 
 
-def _format_time(value: datetime | None) -> str:
+def format_time(value: datetime | None) -> str:
     """时间（应用本地时区）格式化为 YYYY-MM-DD HH:MM:SS。"""
     if value is None:
         return ""
     if value.tzinfo is not None:
         value = value.astimezone()
     return value.strftime("%Y-%m-%d %H:%M:%S")
+
+
+_format_time = format_time
 
 
 def build_task_event_line(
