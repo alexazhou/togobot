@@ -173,41 +173,41 @@ describe('#614 #620 折叠控件落位（静态样式口径）', () => {
     expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning')).toContain('min-width: 0');
   });
 
-  it('#640 发言正文不再用「百分比高度浮块」避让：展开态底部留固定 32px 让位带', () => {
-    // ① 整列不留白（沿用 #625）：正文块没有整列 padding-right
+  it('发言正文不再用「百分比高度浮块」或 padding-bottom：展开态右侧留固定 36px 让位带', () => {
+    // ① 整列不留白：未展开/短消息没有整列 padding-right
     expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply'))
       .not.toMatch(/padding-right:\s*[1-9]\d*px/);
 
     // ② 不能再回到 #625 的 `::before` 浮块：那个浮块 `height: 100%` 取自正文块高度，而它的
     //    `shape-outside` 又反过来改变正文换行行数（末行被挤到下一行）—— 引擎按「未缩进」的正文
-    //    算盒子高度，多出来那一行不参与盒高，正文就溢出卡片底边框（#640 手机端截图 393 现场：
-    //    末行「别顺手改）。」压到边框之外）。整份样式里都不许再出现浮块写法。
+    //    算盒子高度，多出来那一行不参与盒高，正文就溢出卡片底边框。整份样式里都不许再出现浮块写法。
     expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply :deep(> .markdown-content)::before'))
       .toBe('');
     const style = [...CHAT_REPLY_RULES.values()].join('\n');
     expect(style).not.toMatch(/\bfloat:\s*right/);
     expect(style).not.toMatch(/shape-outside/);
 
-    // ③ 让位改由固定 `padding-bottom: 32px` 承担（盖住手机端 32px / 桌面 28px 的箭头视觉），
-    //    且只挂在「可折叠 + 展开态」：折叠态（10em 截断 + 渐隐 + 箭头叠末行）与短消息（无箭头）都不加。
+    // ③ 展开态让位改由固定 `padding-right: 36px` 承担（盖住手机端 32px / 桌面 28px 的箭头宽度 + right 偏移），
+    //    不再用 `padding-bottom: 32px` 多占一行；且只挂在「可折叠 + 展开态」：折叠态与短消息（无箭头）都不加。
     const band = declarationsOf(
       CHAT_REPLY_RULES,
       '.agent-activity-item__chat-reply--collapsible:not(.agent-activity-item__chat-reply--collapsed)',
     );
-    expect(band).toMatch(/padding-bottom:\s*32px/);
+    expect(band).toMatch(/padding-right:\s*36px/);
+    expect(band).not.toContain('padding-bottom');
     expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply--collapsed'))
-      .not.toContain('padding-bottom');
+      .not.toContain('padding-right');
     expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply'))
-      .not.toContain('padding-bottom');
+      .not.toContain('padding-right');
 
-    // ④ 箭头贴底（bottom: 0），right 偏移落在让位带里；带高必须盖得住手机端 32px 的箭头视觉
+    // ④ 箭头贴底（bottom: 0），right 偏移与箭头宽度落在右侧让位带里（>= 36px）
     const base = declarationsOf(TOGGLE_RULES, '.agent-activity-item__chat-reply-toggle');
     expect(base).toContain('bottom: 0');
     const right = Number(base.match(/right:\s*(\d+)px/)?.[1] ?? '-1');
-    const bandPx = Number(band.match(/padding-bottom:\s*(\d+)px/)?.[1] ?? '0');
+    const bandPx = Number(band.match(/padding-right:\s*(\d+)px/)?.[1] ?? '0');
     expect(right).toBeGreaterThanOrEqual(0);
     expect(bandPx).toBeGreaterThan(right);
-    expect(bandPx).toBeGreaterThanOrEqual(32);
+    expect(bandPx).toBeGreaterThanOrEqual(36);
 
     // ⑤ 正文子项仍是撑满剩余宽度的 flex 子项（长串 / 代码块不会把正文块顶宽）
     expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply')).toContain('display: flex');

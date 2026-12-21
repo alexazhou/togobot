@@ -244,6 +244,7 @@
       "exit_to_host": "Exit to Host",
       "get_time": "Get Time",
       "get_agent_info": "Get Agent Info",
+      "get_dept_info": "Get Department Info",
       "get_room_info": "Get Room Info",
       "create_room": "Create Room",
       "get_task_detail": "Get Task Info",

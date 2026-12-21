@@ -244,6 +244,7 @@
       "exit_to_host": "退出容器",
       "get_time": "获取时间",
       "get_agent_info": "获取 Agent 信息",
+      "get_dept_info": "获取部门信息",
       "get_room_info": "查询房间",
       "create_room": "创建房间",
       "get_task_detail": "查询任务信息",
