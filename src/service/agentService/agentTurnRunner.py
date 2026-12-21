@@ -353,7 +353,8 @@ class AgentTurnRunner:
             self._current_task_room_id = None
 
     async def _inject_job_queue(self) -> str:
-        """新行动开始：把未完成 job 的队列概览注入 history，并把 `PENDING` 批量迁 `NOTIFIED`。
+        """新行动开始：把未完成 job 的队列概览注入 history，把 `PENDING` 批量迁 `NOTIFIED`，
+        并在当前无 `RUNNING` job 时自动认领队列第一条 job。
 
         必须在进入 `_run_turn_loop` 之前做：history 为空时 `is_safe_for_immediate_insert()`
         为 False（进不了安全边界）；且不带 `ROOM_TURN_BEGIN` 会让 `has_active_turn()`
@@ -362,17 +363,28 @@ class AgentTurnRunner:
         jobs = await gtScheduleJobManager.get_jobs_by_status(self.gt_agent.id, UNFINISHED_JOB_STATUSES)
         if not jobs:
             return ""
-        rows = [await jobInbox.describe_job(job) for job in jobs]
-        prompt = promptBuilder.build_job_queue_prompt(rows)
-        await self._history.append_history_message(GtAgentHistory.build(
-            AgentMessage(role=OpenaiApiRole.USER, content=prompt),
-            tags=[AgentHistoryTag.ROOM_TURN_BEGIN],
-        ))
         pending_ids = [job.id for job in jobs if job.status == ScheduleJobStatus.PENDING]
         if pending_ids:
             await gtScheduleJobManager.transition_status_bulk(
                 pending_ids, ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
             )
+
+        auto_claimed_message = ""
+        if not any(job.status == ScheduleJobStatus.RUNNING for job in jobs):
+            claim_result = await jobInbox.claim_job_for_agent(self.gt_agent.id, jobs[0].id)
+            if claim_result.get("success") is True:
+                auto_claimed_message = str(claim_result.get("message") or "")
+                jobs = await gtScheduleJobManager.get_jobs_by_status(self.gt_agent.id, UNFINISHED_JOB_STATUSES)
+
+        rows = [await jobInbox.describe_job(job) for job in jobs]
+        if auto_claimed_message:
+            prompt = promptBuilder.build_job_queue_prompt(rows, auto_claimed_message=auto_claimed_message)
+        else:
+            prompt = promptBuilder.build_job_queue_prompt(rows)
+        await self._history.append_history_message(GtAgentHistory.build(
+            AgentMessage(role=OpenaiApiRole.USER, content=prompt),
+            tags=[AgentHistoryTag.ROOM_TURN_BEGIN],
+        ))
         await self._refresh_current_task_room_id()
         return prompt
 

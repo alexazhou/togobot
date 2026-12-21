@@ -454,7 +454,6 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
         )
 
         await self._run_consume(alice, [
-            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已完成"}}]},
             {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
         ])
@@ -464,11 +463,7 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
         assert len(turn_begin_entries) >= 1
         queue_content = turn_begin_entries[-1].content or ""
         assert "编写单元测试" in queue_content, f"队列概览里应列出该 job 的来源（任务标题）: {queue_content}"
-        assert "claim_job" in queue_content, queue_content
-
-        task_detail = self._tool_result_content(history, "claim_job")
-        assert "任务通知" in task_detail, f"claim_job 应把任务通知全文作为工具结果返回: {task_detail}"
-        assert "编写单元测试" in task_detail, task_detail
+        assert "任务通知" in queue_content, f"空闲唤醒自动认领后应直接在开场提示中注入任务通知: {queue_content}"
 
         # 调度记录应已 COMPLETED
         completed_sched = await gtScheduleJobManager.get_job(sched.id)
@@ -634,15 +629,16 @@ class TestTaskDrivenToolUsage(_CollabTaskCase):
         )
 
         await self._run_consume(alice, [
-            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {
                 "task_id": task.id, "action": "advance", "note": "初审通过"}}]},
             {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
         ])
 
+        from constants import AgentHistoryTag
         history = alice.job_consumer._turn_runner._history
-        # tool_result 正文是 JSON（`message` 里才是 prompt 原文）
-        content = json.loads(self._tool_result_content(history, "claim_job"))["message"]
+        turn_begin_entries = [h for h in history if AgentHistoryTag.ROOM_TURN_BEGIN in (h.tags or [])]
+        assert len(turn_begin_entries) >= 1
+        content = turn_begin_entries[-1].content or ""
         assert "任务通知" in content, content
         assert "前序节点" in content, f"通知里没有前序节点段：{content}"
         assert "0: bob（执行）" in content, f"前序简表缺行或占位名没解析：{content}"

@@ -1576,16 +1576,16 @@ async def test_run_queue_turn_injects_job_queue_with_turn_begin_and_notifies_pen
 
     turn_runner._run_turn_loop = _loop
 
-    with patch("service.agentService.agentTurnRunner.jobInbox.describe_job",
+    with patch("service.agentService.agentTurnRunner.jobInbox.claim_job_for_agent",
+               new=AsyncMock(return_value={"success": True, "message": "CLAIMED_MSG"})), \
+         patch("service.agentService.agentTurnRunner.jobInbox.describe_job",
                new=AsyncMock(side_effect=[_job_row(1), _job_row(2)])), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_queue_prompt",
                return_value="QUEUE_PROMPT") as mock_build:
         await turn_runner.run_queue_turn()
 
-    mock_job_manager.get_jobs_by_status.assert_awaited_once_with(
-        turn_runner.gt_agent.id, UNFINISHED_JOB_STATUSES,
-    )
-    mock_build.assert_called_once_with([_job_row(1), _job_row(2)])
+    assert mock_job_manager.get_jobs_by_status.await_count == 2
+    mock_build.assert_called_once_with([_job_row(1), _job_row(2)], auto_claimed_message="CLAIMED_MSG")
     item = turn_runner._history.append_history_message.await_args.args[0]
     assert item.content == "QUEUE_PROMPT"
     assert AgentHistoryTag.ROOM_TURN_BEGIN in item.tags
@@ -1645,7 +1645,9 @@ async def test_run_queue_turn_delegates_to_driver_when_not_host_managed(turn_run
         return_value=[_schedule_job(1, room_id=11, status=ScheduleJobStatus.PENDING)]
     )
 
-    with patch("service.agentService.agentTurnRunner.jobInbox.describe_job", new=AsyncMock(return_value=_job_row(1))), \
+    with patch("service.agentService.agentTurnRunner.jobInbox.claim_job_for_agent",
+               new=AsyncMock(return_value={"success": True, "message": "CLAIMED_MSG"})), \
+         patch("service.agentService.agentTurnRunner.jobInbox.describe_job", new=AsyncMock(return_value=_job_row(1))), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_queue_prompt", return_value="QUEUE_PROMPT"):
         await turn_runner.run_queue_turn()
 

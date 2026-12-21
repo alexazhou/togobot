@@ -86,13 +86,10 @@ watch(
 }
 
 /*
- * #646（根因同 #640 对 ActivityChatReply 的结论）：**展开态不再**用 #625 的「`::before` 浮块
- * `height: 100%` + `shape-outside` 只让末 1~2 行缩进 36px」避让折叠箭头。
- * 那个浮块的高度取自正文块高度，而它的 shape 又反过来改变正文的换行行数（末行被挤到下一行）——
- * 引擎按「未缩进」的正文算盒子高度，多出来的那一行不参与盒高 ⇒ 展开态正文溢出块/卡片底边框
- * （Chrome 378–412px 约 16px）、WebKit 下折叠箭头压住末行。
- * 展开态的让位改由固定 `padding-bottom` 让位带承担（盖住手机端 32px / 桌面 28px 的箭头视觉）：
- * 盒子高度与正文内容脱钩，永远自洽。只在「可折叠 + 展开态」生效：短思考（无箭头）不加。
+ * #646：展开态用固定 `padding-right: 36px` 给右下角折叠箭头（桌面 28px / 手机 32px + right 2px）
+ * 留出右侧让位带：既不会像 `float: right + shape-outside` 那样改变盒高导致溢出，
+ * 也不会像 `padding-bottom: 32px` 那样在末行下方多占一整行空白。
+ * 只在「可折叠 + 展开态」生效：短思考（无箭头）不加。
  *
  * 折叠态（6em 截断 + `overflow: hidden`）**保留**浮块：那时块高被 `max-height` 钉死，浮块给
  * 底部 32px 里的末行让位、被挤出的行本来就被裁掉（不产生可见溢出）；保留它，折叠态的可见
@@ -107,7 +104,7 @@ watch(
 }
 
 .agent-activity-item__reasoning--collapsible:not(.agent-activity-item__reasoning--collapsed) {
-  padding-bottom: 32px;
+  padding-right: 36px;
 }
 
 .agent-activity-item__reasoning-mark {

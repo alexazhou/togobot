@@ -139,12 +139,10 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
 
         call_seq = {
             "alice": [
-                {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "你好，bob！"}}]},
                 {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
             ],
             "bob": [
-                {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "你好，alice！"}}]},
                 {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
             ],
@@ -187,7 +185,6 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             await _seed_history(alice, reset_item)
             call_seq = {
                 "alice": [
-                    {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
                     {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "manual_turn", "msg": "hello"}}]},
                     {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
                 ],

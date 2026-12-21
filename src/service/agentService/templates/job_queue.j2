@@ -4,7 +4,15 @@
 {{ {"jobs": jobs} | to_yaml }}
 ```
 
+{% if auto_claimed_message %}
+已自动为你认领队列第一条 job：
+
+{{ auto_claimed_message }}
+
+其余未完成 job 处理方式：
+{% else %}
 处理方式：
+{% endif %}
 - 查看队列：`list_jobs`（随时可调用，不会改变状态）；
 - 认领一条：`claim_job(job_id=...)`（不传 `job_id` 则认领最早一条未认领的 job），工具会把该 job 的内容直接返回给你（房间未读消息 / 协作任务详情）；
 - 确认完成：处理完后调用 `confirm_job(job_id=...)`；确认前该 job 保持处理中（RUNNING）；

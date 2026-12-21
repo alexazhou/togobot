@@ -65,14 +65,15 @@ def build_turn_update_prompt(
     return render_prompt("turn_update.j2", room_name=room_name, messages=filtered)
 
 
-def build_job_queue_prompt(jobs: list[dict]) -> str:
+def build_job_queue_prompt(jobs: list[dict], auto_claimed_message: str = "") -> str:
     """构建新行动开始时的队列概览（`job_queue.j2`，注入时带 `ROOM_TURN_BEGIN` 标签）。
 
     Args:
         jobs: `jobInbox.describe_job` 产出的行（id / job_type / status / source / summary / created_at），
             按 `id ASC`（到达先后）排列。
+        auto_claimed_message: 空闲唤醒时自动认领第一条 job 的结果说明；非空时会一并附在开场提示中。
     """
-    return render_prompt("job_queue.j2", jobs=jobs)
+    return render_prompt("job_queue.j2", jobs=jobs, auto_claimed_message=auto_claimed_message)
 
 
 def build_job_notification_prompt(jobs: list[dict]) -> str:
