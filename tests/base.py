@@ -322,26 +322,23 @@ class ServiceTestCase:
 
     @staticmethod
     async def bind_running_job_id(agent_id: int, res: dict) -> dict:
-        """把脚本响应里 `confirm_job` 的 `job_id=0` 占位换成该 Agent 当前 RUNNING job 的真实 id。
+        """把脚本响应里 `finish_job` 的 `job_id=0` 占位换成该 Agent 当前 RUNNING job 的真实 id。
 
-        队列驱动下 `confirm_job` 必须带具体 job id，而由调度器 / 兜底扫描补建的 job id
+        队列驱动下 `finish_job` 必须带具体 job id，而由调度器 / 兜底扫描补建的 job id
         在用例里是动态的；`0` 恒表示「我现在正处理的那条」。
         """
         for tc in res.get("tool_calls", []):
             args = tc.get("arguments") or {}
-            if tc["name"] == "confirm_job" and args.get("job_id") == 0:
+            if tc["name"] == "finish_job" and args.get("job_id") == 0:
                 running = await gtScheduleJobManager.get_running_jobs(agent_id)
-                assert running, f"agent_id={agent_id} 没有可确认的 RUNNING job: {res}"
+                assert running, f"agent_id={agent_id} 没有可结束的 RUNNING job: {res}"
                 args["job_id"] = running[0].id
                 tc["arguments"] = args
         return res
 
     @staticmethod
     async def auto_queue_step(agent_id: int) -> dict:
-        """队列驱动的兜底 LLM 步：有 RUNNING job 就确认，否则认领最早的未认领 job。
-
-        旧版兜底发假消息，在「确认」是唯一结束途径的队列驱动下会让队列永远清不空。
-        """
+        """队列驱动的兜底 LLM 步：有 RUNNING job 就调用 `finish_job` 结束。"""
         running = await gtScheduleJobManager.get_running_jobs(agent_id)
         if running:
             job = running[0]
@@ -350,8 +347,8 @@ class ServiceTestCase:
             args: dict = {"job_id": job.id}
             if room is not None and room.has_spoken_in_turn(agent_id) is False:
                 args["confirm_no_need_talk"] = True
-            return {"tool_calls": [{"name": "confirm_job", "arguments": args}]}
-        return {"tool_calls": [{"name": "claim_job", "arguments": {}}]}
+            return {"tool_calls": [{"name": "finish_job", "arguments": args}]}
+        return {"tool_calls": [{"name": "list_jobs", "arguments": {}}]}
 
     # ------------------------------------------------------------------
     # 类级别生命周期

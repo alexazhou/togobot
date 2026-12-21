@@ -224,10 +224,9 @@ class TestWsController(_ApiServiceCase):
                                if r["gt_room"]["name"] == room_name)
 
             # 预置只投本房间队列：给定 room 同时声明隔离（认不出房间名的请求一律 500）。
-            # 只投第一条 `claim_job`（b1 靠它证「本房间消费了自己的预置」）——之后队列耗尽，
-            # mock 回落到默认响应：队列驱动的 claim_job → send_chat_msg → confirm_job 自行把
-            # 回合走完。
-            self.set_mock_response({"tool_calls": [{"name": "claim_job", "arguments": {}}]}, room=room_name)
+            # 只投第一条 `list_jobs`（b1 靠它证「本房间消费了自己的预置」）——之后队列耗尽，
+            # mock 回落到默认响应：自动推送的 send_chat_msg → finish_job 自行把回合走完。
+            self.set_mock_response({"tool_calls": [{"name": "list_jobs", "arguments": {}}]}, room=room_name)
             assert room_name in self.get_mock_room_queues(), "房间队列未登记 ⇒ 隔离没生效"
 
             async with session.ws_connect(ws_url) as ws:

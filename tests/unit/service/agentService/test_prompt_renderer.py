@@ -18,8 +18,8 @@ def test_render_task_turn_single_stage():
     assert 'action="advance"' in out
     assert 'action="reject"' not in out
     assert "你无权自行取消任务" in out
-    # T5：任务尾声的收尾口径改为 confirm_job（job 确认），不再提 finish_action
-    assert "confirm_job" in out
+    # 任务尾声的收尾口径为 finish_job，不再提 finish_action
+    assert "finish_job" in out
     assert "finish_action" not in out
 
 
@@ -77,8 +77,9 @@ def test_system_prompt_uses_job_queue_wording():
         skills=[],
     )
     assert "finish_action" not in out, "系统提示仍在教模型调用 finish_action"
-    assert "confirm_job" in out
-    assert "claim_job" in out
+    assert "finish_job" in out
+    assert "list_jobs" in out
+    assert "claim_job" not in out
 
 
 def test_role_template_souls_have_no_finish_action():

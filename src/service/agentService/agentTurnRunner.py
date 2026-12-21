@@ -353,34 +353,27 @@ class AgentTurnRunner:
             self._current_task_room_id = None
 
     async def _inject_job_queue(self) -> str:
-        """新行动开始：把未完成 job 的队列概览注入 history，把 `PENDING` 批量迁 `NOTIFIED`，
-        并在当前无 `RUNNING` job 时自动认领队列第一条 job。
+        """新行动开始（方式 A：1 job = 1 turn）：自动认领队列首条有效 job 并推送正文，
+        同时将剩余队列中 `PENDING` 的 job 迁 `NOTIFIED` 并在末尾附带紧凑单行预览。
 
-        必须在进入 `_run_turn_loop` 之前做：history 为空时 `is_safe_for_immediate_insert()`
-        为 False（进不了安全边界）；且不带 `ROOM_TURN_BEGIN` 会让 `has_active_turn()`
-        判不出 turn 已开始。返回空串表示队列为空（未注入任何内容）。
+        失效 job（房间/任务不存在或任务已无需处理）会在认领前自动标 `CANCELLED` 跳过；
+        若队列为空或全部跳过，返回空串不触发 LLM 推理。
         """
-        jobs = await gtScheduleJobManager.get_jobs_by_status(self.gt_agent.id, UNFINISHED_JOB_STATUSES)
-        if not jobs:
+        claimed = await jobInbox.auto_claim_next_job_for_agent(self.gt_agent.id)
+        if claimed is None:
             return ""
-        pending_ids = [job.id for job in jobs if job.status == ScheduleJobStatus.PENDING]
+
+        claimed_id = claimed["job_id"]
+        jobs = await gtScheduleJobManager.get_jobs_by_status(self.gt_agent.id, UNFINISHED_JOB_STATUSES)
+        remaining_jobs = [job for job in jobs if job.id != claimed_id]
+        pending_ids = [job.id for job in remaining_jobs if job.status == ScheduleJobStatus.PENDING]
         if pending_ids:
             await gtScheduleJobManager.transition_status_bulk(
                 pending_ids, ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
             )
 
-        auto_claimed_message = ""
-        if not any(job.status == ScheduleJobStatus.RUNNING for job in jobs):
-            claim_result = await jobInbox.claim_job_for_agent(self.gt_agent.id, jobs[0].id)
-            if claim_result.get("success") is True:
-                auto_claimed_message = str(claim_result.get("message") or "")
-                jobs = await gtScheduleJobManager.get_jobs_by_status(self.gt_agent.id, UNFINISHED_JOB_STATUSES)
-
-        rows = [await jobInbox.describe_job(job) for job in jobs]
-        if auto_claimed_message:
-            prompt = promptBuilder.build_job_queue_prompt(rows, auto_claimed_message=auto_claimed_message)
-        else:
-            prompt = promptBuilder.build_job_queue_prompt(rows)
+        remaining_rows = [await jobInbox.describe_job(job) for job in remaining_jobs]
+        prompt = promptBuilder.build_job_queue_prompt(remaining_rows, claimed_job=claimed)
         await self._history.append_history_message(GtAgentHistory.build(
             AgentMessage(role=OpenaiApiRole.USER, content=prompt),
             tags=[AgentHistoryTag.ROOM_TURN_BEGIN],
@@ -1034,8 +1027,8 @@ class AgentTurnRunner:
         )
         exec_result:ToolExecutionResult = await self.tool_registry.execute_tool_call(tool_call, context)
 
-        # 认领 / 确认会改变「当前 RUNNING job」：刷新活动 metadata 用的 task_room_id 缓存。
-        if tool_name in ("claim_job", "confirm_job"):
+        # finish_job 会改变「当前 RUNNING job」：刷新活动 metadata 用的 task_room_id 缓存。
+        if tool_name == "finish_job":
             await self._refresh_current_task_room_id()
 
         # ── 工具结果写入历史（read_image 图片挂附件，拆分/排序由 llmService 发送时处理）──
@@ -1062,13 +1055,13 @@ class AgentTurnRunner:
             metadata_patch=AgentActivityMeta(tool_result=exec_result.result),
         )
 
-        if tool_name == "confirm_job":
+        if tool_name == "finish_job":
             if not exec_result.success:
-                # confirm_job 失败同样按 finish 类失败计入重试上限
+                # finish_job 失败同样按 finish 类失败计入重试上限
                 return TurnStepResult.TOOL_EXECUTE_FAILED_FINISH
-            # 结束判定只看「整批 tool 执行完毕」之后的队列：本批仍有未执行的 tool_call 时
-            # 继续执行（否则并行 tool_calls 会留下悬空 tool_call_id）。
-            if self._history.get_first_pending_tool_call() is None and await self.all_jobs_confirmed():
+            # 方式 A（1 job = 1 turn）：finish_job 成功且本批已无待执行 tool_call 即结束本轮，
+            # 若队列还有未完成 job，JobConsumer 消费循环会自动开启下一轮并推送下一条。
+            if self._history.get_first_pending_tool_call() is None:
                 await self._history.add_history_tag(output_item.id, AgentHistoryTag.ROOM_TURN_FINISH)
                 return TurnStepResult.TURN_DONE
         return TurnStepResult.TOOL_EXECUTE_SUCCESS

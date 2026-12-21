@@ -53,7 +53,8 @@ _MODEL_FIELDS = ("type", "properties", "required", "additionalProperties")
 #:   `config_test`）进默认组 ⇒ 51 → 55（合 55+6=61）。
 #: #658：`list_jobs` / `claim_job` / `confirm_job` 进默认组 ⇒ 55 → 58（合 58+6=64）。
 #: #661（T6）：`finish_action` 兼容壳删除 ⇒ 57 → 57（合 57+6=63）。
-DEFAULT_TOOL_COUNT = 57
+# 下线 `claim_job` ⇒ 56（合 56+6=62）。
+DEFAULT_TOOL_COUNT = 56
 CONTAINER_TOOL_COUNT = 6
 
 
@@ -235,7 +236,7 @@ def test_local_tool_payloads_have_no_keyword() -> None:
     """
 
     names = [tool.function.name for tool in funcCore.get_all_tools(include_container_tools=True)]
-    assert len(names) == DEFAULT_TOOL_COUNT + CONTAINER_TOOL_COUNT == 63, names
+    assert len(names) == DEFAULT_TOOL_COUNT + CONTAINER_TOOL_COUNT == 62, names
 
     integer_fields: list[str] = []
     for name in names:

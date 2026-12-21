@@ -95,7 +95,7 @@ class _CollabTaskCase(ServiceTestCase):
             res = remaining.pop(0)
             for tc in res.get("tool_calls", []):
                 args = tc.get("arguments") or {}
-                if tc["name"] == "confirm_job" and args.get("job_id") == 0:
+                if tc["name"] == "finish_job" and args.get("job_id") == 0:
                     running = await gtScheduleJobManager.get_running_jobs(agent_id)
                     assert running, f"没有 RUNNING job 可确认: {res}"
                     args["job_id"] = running[0].id
@@ -273,11 +273,9 @@ class TestAutoSchedule(_CollabTaskCase):
         # 行动 1：只确认房间 job（无发言）→ 队列清空 → 收尾扫描补建 TODO_TASK job；
         # 行动 2：认领协作任务 → advance → confirm_job。
         await self._run_consume(alice, [
-            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": room_sched.id}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": room_sched.id, "confirm_no_need_talk": True}}]},
-            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": room_sched.id, "confirm_no_need_talk": True}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已完成"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ])
 
         # ROOM_MESSAGE 调度应已完成
@@ -319,11 +317,9 @@ class TestAutoSchedule(_CollabTaskCase):
         await room.add_message(bob_db.id, "请帮我验收一下刚提交的任务")
 
         await self._run_consume(alice, [
-            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": room_sched.id}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": room_sched.id, "confirm_no_need_talk": True}}]},
-            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": room_sched.id, "confirm_no_need_talk": True}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": review_task.id, "action": "advance", "note": "验收通过"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ])
 
         completed_sched = await gtScheduleJobManager.get_job(room_sched.id)
@@ -455,7 +451,7 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
 
         await self._run_consume(alice, [
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已完成"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ])
         from constants import AgentHistoryTag
         history = alice.job_consumer._turn_runner._history
@@ -487,9 +483,8 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
         completed = False
 
         await self._run_consume(alice, [
-            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已完成"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ])
         completed = True
 
@@ -524,11 +519,9 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
         # 行动 1：只确认房间 job → 队列清空 → 收尾扫描补建 TODO_TASK（重唤醒）
         # 行动 2：认领协作任务 → advance → confirm_job → 循环正常结束
         await self._run_consume(alice, [
-            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": room_sched.id}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": room_sched.id, "confirm_no_need_talk": True}}]},
-            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": room_sched.id, "confirm_no_need_talk": True}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "完成"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ])
 
         # 房间调度应 COMPLETED
@@ -573,14 +566,12 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
         assert room_sched.id < task_sched.id
 
         await self._run_consume(alice, [
-            # 1) 认领最早一条（不传 job_id）：房间消息 job
-            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+            # 1) 系统自动推送最早一条：房间消息 job
             {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "mixed_room", "msg": "收到，马上处理"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": room_sched.id}}]},
-            # 2) 队列未空 ⇒ 行动继续；不传 job_id 认领下一条：协作任务 job
-            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": room_sched.id}}]},
+            # 2) 方式 A：消费循环自动推送下一条：协作任务 job
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已完成"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": task_sched.id}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": task_sched.id}}]},
         ])
 
         room_done = await gtScheduleJobManager.get_job(room_sched.id)
@@ -631,7 +622,7 @@ class TestTaskDrivenToolUsage(_CollabTaskCase):
         await self._run_consume(alice, [
             {"tool_calls": [{"name": "update_task", "arguments": {
                 "task_id": task.id, "action": "advance", "note": "初审通过"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ])
 
         from constants import AgentHistoryTag
@@ -668,10 +659,9 @@ class TestTaskDrivenToolUsage(_CollabTaskCase):
 
         # 模拟模型：认领 → 发消息汇报 → 改状态 → 确认
         await self._run_consume(alice, [
-            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
             {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "collab_room", "msg": "我开始处理任务了"}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "已汇报"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ])
 
         # 验证消息是否送达
@@ -699,9 +689,8 @@ class TestConsumeRetryBehavior(_CollabTaskCase):
         await gtScheduleJobManager.update_job_status(sched.id, ScheduleJobStatus.FAILED)
 
         await self._run_consume(alice, [
-            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "完成"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ])
 
         completed_sched = await gtScheduleJobManager.get_job(sched.id)
@@ -726,9 +715,8 @@ class TestConsumeRetryBehavior(_CollabTaskCase):
         alice.job_consumer.status = AgentStatus.FAILED
 
         await self._run_consume(alice, [
-            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "完成"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ])
 
         completed_sched = await gtScheduleJobManager.get_job(sched.id)
@@ -753,12 +741,10 @@ class TestConsumeRetryBehavior(_CollabTaskCase):
         )
 
         await self._run_consume(alice, [
-            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched1.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task1.id, "action": "advance", "note": "完成"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": sched1.id}}]},
-            {"tool_calls": [{"name": "claim_job", "arguments": {"job_id": sched2.id}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": sched1.id}}]},
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task2.id, "action": "advance", "note": "完成"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": sched2.id}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": sched2.id}}]},
         ])
 
         sched1_result = await gtScheduleJobManager.get_job(sched1.id)

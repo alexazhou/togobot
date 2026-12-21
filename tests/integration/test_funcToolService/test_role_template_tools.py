@@ -38,7 +38,7 @@ from service.funcToolService.tools import (
     update_role_template,
     wake_up_agent,
     send_chat_msg,
-    confirm_job,
+    finish_job,
 )
 from service.roomService import ToolCallContext
 from ...base import ServiceTestCase
@@ -118,7 +118,7 @@ class TestRoleTemplateToolMetadata(ServiceTestCase):
         """基础行动工具应归类到 BASIC。"""
         assert CATEGORY_CONFIG["wake_up_agent"] == ToolCategory.BASIC
         assert CATEGORY_CONFIG["send_chat_msg"] == ToolCategory.BASIC
-        assert CATEGORY_CONFIG["confirm_job"] == ToolCategory.BASIC
+        assert CATEGORY_CONFIG["finish_job"] == ToolCategory.BASIC
         assert "finish_action" not in CATEGORY_CONFIG
 
     async def test_tsp_tools_define_categories(self) -> None:

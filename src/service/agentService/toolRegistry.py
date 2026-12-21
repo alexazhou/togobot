@@ -41,12 +41,11 @@ CATEGORY_CONFIG: dict[str, ToolCategory] = {
     "wake_up_agent": ToolCategory.BASIC,
     "start_chat": ToolCategory.BASIC,
     "send_chat_msg": ToolCategory.BASIC,
-    # Agent Job 收件箱（T3）：查看 / 认领 / 确认自己名下的 job。归 BASIC —— 和
+    # Agent Job 收件箱：查看队列 / 结束当前 job。归 BASIC —— 和
     # `send_chat_msg` / `update_task` 同属「Agent 干活的必需能力」，`Category:Basic`
     # 权限面下必须在场，否则有权限的 Agent 也看不到自己的收件箱。
     "list_jobs": ToolCategory.BASIC,
-    "claim_job": ToolCategory.BASIC,
-    "confirm_job": ToolCategory.BASIC,
+    "finish_job": ToolCategory.BASIC,
     "create_task": ToolCategory.BASIC,
     "update_task": ToolCategory.BASIC,
     "get_task_detail": ToolCategory.BASIC,

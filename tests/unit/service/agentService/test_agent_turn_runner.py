@@ -1561,12 +1561,13 @@ def _job_row(job_id: int) -> dict:
 
 @pytest.mark.asyncio
 async def test_run_queue_turn_injects_job_queue_with_turn_begin_and_notifies_pending(turn_runner, mock_job_manager):
-    """新行动：注入 job_queue.j2（带 ROOM_TURN_BEGIN），并把 PENDING 批量迁 NOTIFIED。"""
+    """新行动（方式 A）：自动认领首条有效 job 并注入 job_queue.j2（带 ROOM_TURN_BEGIN），
+    把剩余 PENDING 批量迁 NOTIFIED。"""
     _host_managed_driver(turn_runner)
-    pending_job = _schedule_job(1, room_id=11, status=ScheduleJobStatus.PENDING)
-    notified_job = _schedule_job(2, agent_task_id=5, status=ScheduleJobStatus.NOTIFIED)
     running_job = _schedule_job(1, room_id=11, status=ScheduleJobStatus.RUNNING)
-    mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[pending_job, notified_job])
+    pending_job = _schedule_job(2, agent_task_id=5, status=ScheduleJobStatus.PENDING)
+    notified_job = _schedule_job(3, room_id=12, status=ScheduleJobStatus.NOTIFIED)
+    mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[running_job, pending_job, notified_job])
     mock_job_manager.get_running_jobs = AsyncMock(return_value=[running_job])
 
     seen_room_ids: list[int | None] = []
@@ -1575,23 +1576,26 @@ async def test_run_queue_turn_injects_job_queue_with_turn_begin_and_notifies_pen
         seen_room_ids.append(turn_runner._current_task_room_id)
 
     turn_runner._run_turn_loop = _loop
+    claimed_payload = {
+        "job_id": 1, "job_type": "ROOM_MESSAGE", "kind": "room_messages",
+        "room_name": "总部", "body": "roomName: 总部",
+    }
 
-    with patch("service.agentService.agentTurnRunner.jobInbox.claim_job_for_agent",
-               new=AsyncMock(return_value={"success": True, "message": "CLAIMED_MSG"})), \
+    with patch("service.agentService.agentTurnRunner.jobInbox.auto_claim_next_job_for_agent",
+               new=AsyncMock(return_value=claimed_payload)), \
          patch("service.agentService.agentTurnRunner.jobInbox.describe_job",
-               new=AsyncMock(side_effect=[_job_row(1), _job_row(2)])), \
+               new=AsyncMock(side_effect=[_job_row(2), _job_row(3)])), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_queue_prompt",
                return_value="QUEUE_PROMPT") as mock_build:
         await turn_runner.run_queue_turn()
 
-    assert mock_job_manager.get_jobs_by_status.await_count == 2
-    mock_build.assert_called_once_with([_job_row(1), _job_row(2)], auto_claimed_message="CLAIMED_MSG")
+    mock_build.assert_called_once_with([_job_row(2), _job_row(3)], claimed_job=claimed_payload)
     item = turn_runner._history.append_history_message.await_args.args[0]
     assert item.content == "QUEUE_PROMPT"
     assert AgentHistoryTag.ROOM_TURN_BEGIN in item.tags
-    # 只迁 PENDING（NOTIFIED 那条不重复处理）
+    # 只迁剩余中的 PENDING（NOTIFIED 那条不重复处理）
     mock_job_manager.transition_status_bulk.assert_awaited_once_with(
-        [1], ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
+        [2], ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
     )
     # 行动期内的 task_room_id 取自当前 RUNNING job 的房间
     assert seen_room_ids == [11]
@@ -1606,7 +1610,9 @@ async def test_run_queue_turn_skips_when_queue_empty(turn_runner, mock_job_manag
     driver.run_queue_turn = AsyncMock()
     mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[])
 
-    await turn_runner.run_queue_turn()
+    with patch("service.agentService.agentTurnRunner.jobInbox.auto_claim_next_job_for_agent",
+               new=AsyncMock(return_value=None)):
+        await turn_runner.run_queue_turn()
 
     turn_runner._history.append_history_message.assert_not_awaited()
     turn_runner._run_turn_loop.assert_not_awaited()
@@ -1645,8 +1651,12 @@ async def test_run_queue_turn_delegates_to_driver_when_not_host_managed(turn_run
         return_value=[_schedule_job(1, room_id=11, status=ScheduleJobStatus.PENDING)]
     )
 
-    with patch("service.agentService.agentTurnRunner.jobInbox.claim_job_for_agent",
-               new=AsyncMock(return_value={"success": True, "message": "CLAIMED_MSG"})), \
+    claimed_payload = {
+        "job_id": 1, "job_type": "ROOM_MESSAGE", "kind": "room_messages",
+        "room_name": "总部", "body": "roomName: 总部",
+    }
+    with patch("service.agentService.agentTurnRunner.jobInbox.auto_claim_next_job_for_agent",
+               new=AsyncMock(return_value=claimed_payload)), \
          patch("service.agentService.agentTurnRunner.jobInbox.describe_job", new=AsyncMock(return_value=_job_row(1))), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_queue_prompt", return_value="QUEUE_PROMPT"):
         await turn_runner.run_queue_turn()
@@ -1744,40 +1754,16 @@ async def test_notify_pending_jobs_is_idempotent_after_notified(turn_runner, moc
 
 
 @pytest.mark.asyncio
-async def test_confirm_job_success_ends_turn_when_queue_empty(turn_runner, mock_job_manager):
-    """成功 confirm_job + 整批 tool 已执行完 + 队列清空 → 写 ROOM_TURN_FINISH 并返回 TURN_DONE。"""
+async def test_finish_job_success_ends_turn_immediately(turn_runner, mock_job_manager):
+    """方式 A（1 job = 1 turn）：成功 finish_job + 整批 tool 已执行完 → 无论队列是否还有后续 job，
+    立即写 ROOM_TURN_FINISH 并返回 TURN_DONE（由 JobConsumer 消费循环无缝推下一条）。"""
     output_item = MagicMock(spec=GtAgentHistory)
     output_item.id = 55
     output_item.tags = []
-    tool_call = llmApiUtil.OpenAIToolCall(id="tc-confirm", function={"name": "confirm_job", "arguments": '{"job_id": 1}'})
+    tool_call = llmApiUtil.OpenAIToolCall(id="tc-finish", function={"name": "finish_job", "arguments": '{"job_id": 1}'})
 
     turn_runner.tool_registry.execute_tool_call = AsyncMock(return_value=ToolExecutionResult(
-        tool_call_id="tc-confirm", result={"success": True, "message": "已确认"}, success=True,
-    ))
-    turn_runner.tool_registry.get_registered_tool = MagicMock(
-        return_value=RegisteredTool(tool=None, handler=None)
-    )
-    turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
-    turn_runner._history.add_history_tag = AsyncMock()
-    mock_job_manager.has_unfinished_job = AsyncMock(return_value=False)
-
-    with _patched_activity():
-        result = await turn_runner._run_tool_to_item(tool_call, output_item)
-
-    assert result == TurnStepResult.TURN_DONE
-    turn_runner._history.add_history_tag.assert_awaited_once_with(55, AgentHistoryTag.ROOM_TURN_FINISH)
-
-
-@pytest.mark.asyncio
-async def test_confirm_job_success_continues_when_queue_not_empty(turn_runner, mock_job_manager):
-    """队列未清空（还有别的 job）→ 继续推进，不写 ROOM_TURN_FINISH。"""
-    output_item = MagicMock(spec=GtAgentHistory)
-    output_item.id = 56
-    output_item.tags = []
-    tool_call = llmApiUtil.OpenAIToolCall(id="tc-confirm", function={"name": "confirm_job", "arguments": '{"job_id": 1}'})
-
-    turn_runner.tool_registry.execute_tool_call = AsyncMock(return_value=ToolExecutionResult(
-        tool_call_id="tc-confirm", result={"success": True}, success=True,
+        tool_call_id="tc-finish", result={"success": True, "message": "已完成"}, success=True,
     ))
     turn_runner.tool_registry.get_registered_tool = MagicMock(
         return_value=RegisteredTool(tool=None, handler=None)
@@ -1789,28 +1775,27 @@ async def test_confirm_job_success_continues_when_queue_not_empty(turn_runner, m
     with _patched_activity():
         result = await turn_runner._run_tool_to_item(tool_call, output_item)
 
-    assert result == TurnStepResult.TOOL_EXECUTE_SUCCESS
-    turn_runner._history.add_history_tag.assert_not_awaited()
+    assert result == TurnStepResult.TURN_DONE
+    turn_runner._history.add_history_tag.assert_awaited_once_with(55, AgentHistoryTag.ROOM_TURN_FINISH)
 
 
 @pytest.mark.asyncio
-async def test_confirm_job_batch_finish_waits_for_remaining_tool_calls(turn_runner, mock_job_manager):
+async def test_finish_job_batch_finish_waits_for_remaining_tool_calls(turn_runner, mock_job_manager):
     """并行 tool_calls：本批还有未执行的 tool_call 时不得提前结束（否则悬空 tool_call_id）。"""
     output_item = MagicMock(spec=GtAgentHistory)
     output_item.id = 57
     output_item.tags = []
-    tool_call = llmApiUtil.OpenAIToolCall(id="tc-confirm", function={"name": "confirm_job", "arguments": '{"job_id": 1}'})
+    tool_call = llmApiUtil.OpenAIToolCall(id="tc-finish", function={"name": "finish_job", "arguments": '{"job_id": 1}'})
     remaining = llmApiUtil.OpenAIToolCall(id="tc-other", function={"name": "send_chat_msg", "arguments": "{}"})
 
     turn_runner.tool_registry.execute_tool_call = AsyncMock(return_value=ToolExecutionResult(
-        tool_call_id="tc-confirm", result={"success": True}, success=True,
+        tool_call_id="tc-finish", result={"success": True}, success=True,
     ))
     turn_runner.tool_registry.get_registered_tool = MagicMock(
         return_value=RegisteredTool(tool=None, handler=None)
     )
     turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=remaining)
     turn_runner._history.add_history_tag = AsyncMock()
-    mock_job_manager.has_unfinished_job = AsyncMock(return_value=False)
 
     with _patched_activity():
         result = await turn_runner._run_tool_to_item(tool_call, output_item)
@@ -1820,15 +1805,15 @@ async def test_confirm_job_batch_finish_waits_for_remaining_tool_calls(turn_runn
 
 
 @pytest.mark.asyncio
-async def test_confirm_job_failure_returns_failed_finish(turn_runner, mock_job_manager):
-    """confirm_job 失败 → TOOL_EXECUTE_FAILED_FINISH（计入 failed_action_count 防死循环）。"""
+async def test_finish_job_failure_returns_failed_finish(turn_runner, mock_job_manager):
+    """finish_job 失败 → TOOL_EXECUTE_FAILED_FINISH（计入 failed_action_count 防死循环）。"""
     output_item = MagicMock(spec=GtAgentHistory)
     output_item.id = 58
     output_item.tags = []
-    tool_call = llmApiUtil.OpenAIToolCall(id="tc-confirm", function={"name": "confirm_job", "arguments": '{"job_id": 1}'})
+    tool_call = llmApiUtil.OpenAIToolCall(id="tc-finish", function={"name": "finish_job", "arguments": '{"job_id": 1}'})
 
     turn_runner.tool_registry.execute_tool_call = AsyncMock(return_value=ToolExecutionResult(
-        tool_call_id="tc-confirm",
+        tool_call_id="tc-finish",
         result={"success": False, "message": "未在收到消息的房间发言"},
         success=False,
         error_message="未在收到消息的房间发言",
@@ -1848,16 +1833,12 @@ async def test_confirm_job_failure_returns_failed_finish(turn_runner, mock_job_m
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool_name", ["claim_job", "confirm_job"])
-async def test_tool_changing_running_job_refreshes_task_room_id(turn_runner, mock_job_manager, tool_name):
-    """认领 / 确认会改变「当前 RUNNING job」→ 刷新活动 metadata 的 task_room_id。
-
-    （`confirm_job` 兼容壳已随 #661 T6 删除，只剩这两个工具在改 RUNNING job。）
-    """
+async def test_finish_job_refreshes_task_room_id(turn_runner, mock_job_manager):
+    """finish_job 会改变「当前 RUNNING job」→ 刷新活动 metadata 的 task_room_id。"""
     output_item = MagicMock(spec=GtAgentHistory)
     output_item.id = 59
     output_item.tags = []
-    tool_call = llmApiUtil.OpenAIToolCall(id="tc-x", function={"name": tool_name, "arguments": "{}"})
+    tool_call = llmApiUtil.OpenAIToolCall(id="tc-x", function={"name": "finish_job", "arguments": "{}"})
 
     turn_runner.tool_registry.execute_tool_call = AsyncMock(return_value=ToolExecutionResult(
         tool_call_id="tc-x", result={"success": True}, success=True,
@@ -1867,7 +1848,6 @@ async def test_tool_changing_running_job_refreshes_task_room_id(turn_runner, moc
     )
     turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
     turn_runner._history.add_history_tag = AsyncMock()
-    mock_job_manager.has_unfinished_job = AsyncMock(return_value=True)  # 队列未清空，避免走 TURN_DONE 分支
     mock_job_manager.get_running_jobs = AsyncMock(
         return_value=[_schedule_job(1, room_id=22, status=ScheduleJobStatus.RUNNING)]
     )

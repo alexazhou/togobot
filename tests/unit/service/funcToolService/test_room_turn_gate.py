@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 from constants import RoomState, RoomType, ScheduleJobStatus, ScheduleJobType, SpecialAgent
 from service.agentService import jobInbox
-from service.funcToolService.tools import confirm_job
+from service.funcToolService.tools import finish_job
 from service.roomService import chatRoom as chat_room_mod
 from service.roomService import roomScheduler as rs_mod
 from service.roomService.chatRoom import ChatRoom
@@ -126,7 +126,7 @@ async def _confirm(agent_id: int, room: ChatRoom, *, confirm_no_need_talk: bool 
     """以 `agent_id` 身份确认该房间的 RUNNING 房间消息 job（等价于旧的 `confirm_job` 调用）。"""
     _CALL["agent_id"] = agent_id
     _CALL["room"] = room
-    return await confirm_job(
+    return await finish_job(
         job_id=JOB_ID,
         confirm_no_need_talk=confirm_no_need_talk,
         _context=ToolCallContext(agent_id=agent_id, team_id=1),

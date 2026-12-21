@@ -2025,11 +2025,9 @@ async def _upsert_agent(
     # 这里只建一个**探针对象**算候选值，不先在 existing 上赋字段 —— 否则拒绝时
     # 内存里那条（可能被 manager 缓存的）会留下脏值。探针用真 `GtAgent` 是为了
     # 复用 `display_name` 属性本身，不另写一份 i18n 解析。
-    # 这里是单条 upsert，入参不是「最终在职集合」，所以要拿**同队其它成员**来比；
-    # 含离职行（不限在职）：部门树变更会把成员状态翻成 ON_BOARD
-    # （`overwrite_team_agent_employ_status`），只比在职的话两条离职行可以同名、
-    # 日后同时入组织树再撞。本路径对 name 本来就不允许同队重名（同名行存在即走
-    # 「更新已有」分支），对齐到这个口径不算额外收紧。
+    # 这里是单条 upsert，入参不是「最终在职集合」，所以要拿**同队其它在职成员**来比：
+    # 只比 ON_BOARD —— 离职成员不占显示名。不能把离职行也算进来：`duplicate_agent_display_names`
+    # 是整批判重，会把 peers 之间存量的重复也当成本次冲突返回。
     if existing is None or name is not None or i18n is not None:
         from service.agentService.core import duplicate_agent_display_names
         probe = GtAgent(
@@ -2039,18 +2037,29 @@ async def _upsert_agent(
         self_id = existing.id if existing is not None else None
         display_peers = [
             other
-            for other in await gtAgentManager.get_team_all_agents(team_id)
+            for other in await gtAgentManager.get_team_all_agents(team_id, status=EmployStatus.ON_BOARD)
             if other.id != self_id
         ]
         duplicate_display_names = duplicate_agent_display_names([probe, *display_peers])
         if duplicate_display_names:
+            conflicts = [
+                other for other in display_peers if other.display_name == probe.display_name
+            ]
+            conflict_desc = "、".join(
+                f"{other.name}（id={other.id}）" for other in conflicts
+            )
             return {
                 "success": False,
                 "message": (
-                    f"成员显示名重复：{duplicate_display_names}。"
-                    "同一团队内成员的显示名（name 或 i18n.display_name）必须唯一。"
+                    f"成员显示名重复：{duplicate_display_names}，"
+                    f"与在职成员 {conflict_desc} 的显示名相同。"
+                    "同一团队内成员的显示名（name 或 i18n.display_name）必须唯一，请换一个显示名。"
                 ),
                 "error_code": "duplicate_agent_display_name",
+                "conflicts": [
+                    {"id": other.id, "name": other.name, "display_name": other.display_name}
+                    for other in conflicts
+                ],
             }
 
     old_name = existing.name if existing is not None else ""
@@ -3042,7 +3051,7 @@ async def send_chat_msg(
         insert_immediately=effective_immediate,
     )
 
-    return {"success": True, "message": f"消息已送达 {target_room.name}{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 confirm_job 确认你已认领的 job。"}
+    return {"success": True, "message": f"消息已送达 {target_room.name}{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 finish_job 结束当前 job。"}
 
 
 @tool(visibility=ToolVisibility.TOOL_ONLY)
@@ -3050,9 +3059,9 @@ async def list_jobs(_context: ToolCallContext = None) -> dict:
     """查看你名下全部未完成的 job（房间消息 / 协作任务），按到达先后（先到在前）排列。
 
     每条 job 含 id、类型（ROOM_MESSAGE / TODO_TASK）、来源（房间名 / 任务标题）、摘要、
-    状态（PENDING 待认领 / NOTIFIED 已通知 / RUNNING 处理中 / FAILED 被打断）与产生时间；
-    已完成 / 已取消的不在队列里。同一时刻只处理一条 job：先 claim_job 认领，处理完
-    confirm_job 确认。
+    状态（PENDING 待处理 / NOTIFIED 已通知 / RUNNING 处理中 / FAILED 被打断）与产生时间；
+    已完成 / 已取消的不在队列里。系统会自动按顺序为你推送待处理 job；当前 job 处理完后
+    调用 finish_job 结束。
     """
     if _context is None:
         return toolResult.failure("当前没有可用的上下文。", toolResult.MISSING_CONTEXT)
@@ -3060,35 +3069,20 @@ async def list_jobs(_context: ToolCallContext = None) -> dict:
 
 
 @tool(visibility=ToolVisibility.TOOL_ONLY)
-async def claim_job(job_id: Optional[int] = None, _context: ToolCallContext = None) -> dict:
-    """认领一条未完成的 job 开始处理（同一时刻只处理一条），并把该 job 的内容直接返回给你。
-
-    认领成功后该 job 置为处理中（RUNNING）：房间消息 job 返回该房间的未读消息，
-    协作任务 job 返回任务详情。处理完后调用 confirm_job 确认（确认前它一直是处理中）。
-
-    Args:
-        job_id: 要认领的 job id（见 list_jobs）；不传则认领最早一条尚未认领的 job（PENDING / NOTIFIED / FAILED）。
-    """
-    if _context is None:
-        return toolResult.failure("当前没有可用的上下文。", toolResult.MISSING_CONTEXT)
-    return await jobInbox.claim_job_for_agent(_context.agent_id, job_id)
-
-
-@tool(visibility=ToolVisibility.TOOL_ONLY)
-async def confirm_job(job_id: int, confirm_no_need_talk: bool = False, _context: ToolCallContext = None) -> dict:
-    """确认一条你已认领（处理中）的 job 已处理完毕，使它进入完成态。
+async def finish_job(job_id: int, confirm_no_need_talk: bool = False, _context: ToolCallContext = None) -> dict:
+    """结束一条你当前正在处理（RUNNING）的 job，使它进入完成态。
 
     这是 job 进入完成态的唯一途径。协作任务 job 需先处理完任务（advance / reject / hold /
-    cancel），任务仍停在需要你处理的状态时确认会被拒绝；房间消息 job 需本轮在该房间发过言
-    （确实无需发言则传 confirm_no_need_talk=true）。确认后队列还有未完成 job 就继续处理。
+    cancel），任务仍停在需要你处理的状态时结束会被拒绝；房间消息 job 需本轮在该房间发过言
+    （确实无需发言则传 confirm_no_need_talk=true）。结束后若队列还有未完成 job，系统会自动推送下一条。
 
     Args:
-        job_id: 要确认的 job id，必须是你自己认领的、状态为处理中（RUNNING）的 job。
+        job_id: 要结束的 job id，必须是你当前正在处理（RUNNING）的 job。
         confirm_no_need_talk: 本轮未在收到消息的房间发言、且确认无需发言时设 true；已在对应房间发言时不得设置（直接调用即可）。直接输出的文字不算房间发言（须用 send_chat_msg），用户看不到。
     """
     if _context is None:
         return toolResult.failure("当前没有可用的上下文。", toolResult.MISSING_CONTEXT)
-    return await jobInbox.confirm_job_for_agent(_context.agent_id, job_id, confirm_no_need_talk)
+    return await jobInbox.finish_job_for_agent(_context.agent_id, job_id, confirm_no_need_talk)
 
 
 # ---------------------------------------------------------------------------

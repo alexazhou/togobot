@@ -248,6 +248,7 @@
       "create_room": "Create Room",
       "get_task_detail": "Get Task Info",
       "get_task_event": "Get Task Event",
+      "finish_job": "Complete Job",
       "confirm_job": "Complete Job"
     },
     "tokenEstimate": "Est. {count}",

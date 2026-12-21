@@ -192,6 +192,10 @@ class ChatRoom:
             await self._scheduler.persist_state()
         return new_msgs
 
+    async def peek_unread_messages(self, agent_id: int) -> List[GtRoomMessage]:
+        """只读预览未读消息（不推进读游标，供队列摘要展示用）。"""
+        return await self._store.peek_unread(agent_id)
+
     async def has_unread_immediate_messages(self, agent_id: int) -> bool:
         return await self._store.has_unread_immediate_messages(agent_id)
 
@@ -269,7 +273,7 @@ class ChatRoom:
 
         # #307：消息一旦落地就记「该 agent 本轮在本房间发过言」——**必须在 on_message 之后**，
         # 因为 on_message 在「非 SCHEDULING / IDLE 唤醒」分支会清空本轮记录；否则此处会被它擦掉。
-        # confirm_job 的判定读这条记录，而不是 `current_turn_has_content`（后者是「调度器当前
+        # finish_job 的判定读这条记录，而不是 `current_turn_has_content`（后者是「调度器当前
         # turn 有没有内容」，房间不在该 agent 的 turn 上时会假 False，造成误报）。
         if sender_id != self.SYSTEM_MEMBER_ID:
             self._scheduler.mark_spoken(sender_id)

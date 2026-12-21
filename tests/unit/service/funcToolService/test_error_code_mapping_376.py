@@ -46,10 +46,11 @@ EXPECTED_CODES = {
     # #453：`room ls --member` 的成员名解析不到 ⇒ 29 → 30（成员名未命中，指路 `agent ls`）
     # #557：+1（`taskService.move_task_folder` 的「任务目录不存在」）⇒ 30 → 31
     # #658：+3（`claim_job` 指定 job 不存在 / 无待认领 job、`confirm_job` job 不存在）⇒ 31 → 34
-    "NOT_FOUND": 34,  # 任务/事件 6 + 成员 11 + 部门 4 + 房间 6 + 角色模板 3 + 目录 1 + job 3
+    # 下线 `claim_job`：−2 ⇒ 34 → 32
+    "NOT_FOUND": 32,  # 任务/事件 6 + 成员 11 + 部门 4 + 房间 6 + 角色模板 3 + 目录 1 + job 1
     # #557：+1（`move_task_folder` 的「任务目录不属于当前团队」）⇒ 9 → 10
-    # #658：+2（`claim_job` / `confirm_job` 的「job 不属于你」）⇒ 10 → 12
-    "PERMISSION_DENIED": 12,  # 跨团队 6 + SYSTEM 只读 4 + job 归属 2
+    # 下线 `claim_job`：−1 ⇒ 12 → 11
+    "PERMISSION_DENIED": 11,  # 跨团队 6 + SYSTEM 只读 4 + job 归属 1
     # #464：+1（`tag=CONTROL` 但上下文无 agent_id —— 显式失败，不退化成「列出全部控制房」）
     # #467：−1（该报错点随「`tag=CONTROL` 自动锁定」一起删除 ⇒ 回到 24；
     #        缺身份不再是 `get_room_info` 的失败条件，见 #467 判据 B）
@@ -60,7 +61,8 @@ EXPECTED_CODES = {
     # #658：+3（`list_jobs` / `claim_job` / `confirm_job` 的上下文门禁各一处）⇒ 28 → 31
     # #661（T6）：−2（`tools.finish_action` 的「当前没有激活的房间上下文」与
     #   `jobInbox.legacy_finish_action` 的「当前没有激活的上下文」随兼容壳删除）⇒ 31 → 29
-    "MISSING_CONTEXT": 29,
+    # 下线 `claim_job`：−1 ⇒ 29 → 28
+    "MISSING_CONTEXT": 28,
     # #453：+2（`--match` 非法值、`--member-id` 非正整数）
     # #464：+1（非法 tag）⇒ 5 → 6
     # #557：+2（`update_task` 的「目录变更与其它变更互斥」「folder_id 与 clear_folder 互斥」）
@@ -72,7 +74,8 @@ EXPECTED_CODES = {
     #   confirm：非 RUNNING / CAS 失败 / 任务仍持棒 / 房间未发言）+ tools 2 处
     #   （`wake_up_agent` 队列为空、`finish_action` 兼容壳无 RUNNING job）。
     # #661（T6）：−1（`finish_action` 兼容壳「无 RUNNING job」那处随壳删除）⇒ 10 → 9。
-    "INVALID_STATE": 9,  # 房间成员不足 2 人 + job 状态 8 处
+    # 下线 `claim_job`：−3 ⇒ 9 → 6
+    "INVALID_STATE": 6,  # 房间成员不足 2 人 + job 状态 5 处
     # #453：新增码。成员名多命中 ⇒ 换通道（`--member-id`），与 `NOT_FOUND`（去找名字）
     # 是两种不同的自纠动作，所以独立成码（改善文档 §5 / #376「一码一动作」口径）。
     "AMBIGUOUS_MEMBER": 1,

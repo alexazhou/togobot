@@ -393,12 +393,16 @@ describe('未知结构工具结果回退 JSON.stringify 与折叠判定', () => 
 describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
   const tZh: Translate = (key, named) => tReal(key, named as Record<string, string | number>);
 
-  function dedicatedView(toolName: string, toolResult: unknown) {
+  function dedicatedView(toolName: string, toolResult: unknown, toolArguments?: Record<string, unknown>) {
     return buildActivityView({
       activity: act({
         activity_type: 'tool_call',
         detail: toolName,
-        metadata: { tool_name: toolName, tool_result: toolResult },
+        metadata: {
+          tool_name: toolName,
+          tool_result: toolResult,
+          ...(toolArguments ? { tool_arguments: toolArguments } : {}),
+        },
       }),
       t: tZh,
       resolveTaskRoomName,
@@ -847,7 +851,23 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
     expect(v.toolResult).toBe('**状态**：验收中 → 已完成');
   });
 
-  it('confirm_job：标题显示「完成工作」，不展示参数，内容只写「xxx处理完成」', () => {
+  it('finish_job：标题显示「完成工作」，不展示参数，内容只写「xxx处理完成」', () => {
+    const v = dedicatedView('finish_job', {
+      success: true,
+      job_id: 31627,
+      job_type: 'ROOM_MESSAGE',
+      status: 'COMPLETED',
+      summary: '【小马哥】房间消息',
+      message: '【小马哥】房间消息处理完成，房间轮次已推进。',
+    }, { job_id: 31627 });
+
+    expect(v.displayToolName).toBe('完成工作');
+    expect(v.showToolArguments).toBe(false);
+    expect(v.toolResultDedicated).toBe(true);
+    expect(v.toolResult).toBe('【小马哥】房间消息处理完成');
+  });
+
+  it('confirm_job：历史记录仍显示「完成工作」，不展示参数，内容只写「xxx处理完成」', () => {
     const v = dedicatedView('confirm_job', {
       success: true,
       job_id: 31627,

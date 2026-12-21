@@ -1,19 +1,4 @@
 {
-  "claim_job": {
-    "description": "认领一条未完成的 job 开始处理（同一时刻只处理一条），并把该 job 的内容直接返回给你。",
-    "parameters": {
-      "job_id": {
-        "description": "要认领的 job id（见 list_jobs）；不传则认领最早一条尚未认领的 job（PENDING / NOTIFIED / FAILED）。",
-        "schema": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      }
-    },
-    "required": []
-  },
   "config_get": {
     "description": "按配置路径查询单个生效值（已脱敏）及其来源（custom / default）。",
     "parameters": {
@@ -67,26 +52,6 @@
     "description": "检查当前已保存配置的合法性（与设置页同一套校验规则，只读）。",
     "parameters": {},
     "required": []
-  },
-  "confirm_job": {
-    "description": "确认一条你已认领（处理中）的 job 已处理完毕，使它进入完成态。",
-    "parameters": {
-      "confirm_no_need_talk": {
-        "description": "本轮未在收到消息的房间发言、且确认无需发言时设 true；已在对应房间发言时不得设置（直接调用即可）。直接输出的文字不算房间发言（须用 send_chat_msg），用户看不到。",
-        "schema": {
-          "type": "boolean"
-        }
-      },
-      "job_id": {
-        "description": "要确认的 job id，必须是你自己认领的、状态为处理中（RUNNING）的 job。",
-        "schema": {
-          "type": "integer"
-        }
-      }
-    },
-    "required": [
-      "job_id"
-    ]
   },
   "console": {
     "description": "团队/组织/成员/房间/角色模板的管理控制台，用命令行完成管理操作。",
@@ -653,6 +618,26 @@
       }
     },
     "required": []
+  },
+  "finish_job": {
+    "description": "结束一条你当前正在处理（RUNNING）的 job，使它进入完成态。",
+    "parameters": {
+      "confirm_no_need_talk": {
+        "description": "本轮未在收到消息的房间发言、且确认无需发言时设 true；已在对应房间发言时不得设置（直接调用即可）。直接输出的文字不算房间发言（须用 send_chat_msg），用户看不到。",
+        "schema": {
+          "type": "boolean"
+        }
+      },
+      "job_id": {
+        "description": "要结束的 job id，必须是你当前正在处理（RUNNING）的 job。",
+        "schema": {
+          "type": "integer"
+        }
+      }
+    },
+    "required": [
+      "job_id"
+    ]
   },
   "get_agent_info": {
     "description": "查询成员，返回 ID、name、display_name、状态与所在部门。\n详情（单查）另含：模型（`model` / `effective_model`）、在职状态 `employ_status`、\n驱动 `driver`、授权面 `allow_tools` / `allow_skills`、所在房间 `rooms` 与 `can_wake_up`；\n`allow_tools` / `allow_skills` 为 `null` 表示未显式配置（默认授予 / 全部技能）。",

@@ -178,11 +178,13 @@ async def build_latest_task_event_line(agent_task_id: int) -> str | None:
     )
 
 
-async def build_task_detail_prompt(agent_task: GtAgentTask, agent_id: int) -> str:
-    """把协作任务渲染成「任务详情 prompt」（原 `run_task_turn` 注入 history 的那段文本）。
-
-    T3 起这份文本改为 `claim_job` 的 `tool_result` 返回内容，不再中途写 history。
-    """
+async def build_task_detail_prompt(
+    agent_task: GtAgentTask,
+    agent_id: int,
+    *,
+    job_id: int | None = None,
+) -> str:
+    """把协作任务渲染成「任务详情 prompt」。"""
     import service.taskService as taskService
 
     stage_context = await build_task_stage_context(agent_task)
@@ -199,6 +201,7 @@ async def build_task_detail_prompt(agent_task: GtAgentTask, agent_id: int) -> st
         # 取消权限单一口径见 `taskService.can_cancel`（认领后归当前持棒人）。
         can_cancel=await taskService.can_cancel(agent_task, agent_id),
         latest_event=await build_latest_task_event_line(agent_task.id),
+        job_id=job_id,
     )
 
 
@@ -266,8 +269,8 @@ async def task_still_holding_message(
             f'action="reject", target_stage=0, note="打回原因")`'
             f"（target_stage 可选范围 0 .. {current_stage - 1}）。\n"
         )
-    header = "confirm_job 失败，接力棒当前仍在你手上"
-    retry_call = f"完成后再调用 confirm_job(job_id={job_id})。"
+    header = "finish_job 失败，接力棒当前仍在你手上"
+    retry_call = f"完成后再调用 finish_job(job_id={job_id})。"
     return f"""\
 {header}：任务【{agent_task.title}】状态为 {agent_task.status.value}，尚未处理完毕。
 
@@ -291,11 +294,11 @@ def room_talk_gate_message(
     后者在「房间已不在该 agent 的 turn 上」（人工停止 / IDLE 唤醒 / 已推进到下一位）
     时会是假 False，于是消息明明已落库却报「未发言」——#307。
     """
-    tool_name = "confirm_job"
-    prefix_fail = "confirm_job 失败"
-    retry_plain = f"请直接调用 confirm_job(job_id={job_id})。"
+    tool_name = "finish_job"
+    prefix_fail = "finish_job 失败"
+    retry_plain = f"请直接调用 finish_job(job_id={job_id})。"
     retry_no_need_talk = (
-        f"请设置 confirm_no_need_talk=true 重新调用 confirm_job(job_id={job_id}, confirm_no_need_talk=True)。"
+        f"请设置 confirm_no_need_talk=true 重新调用 finish_job(job_id={job_id}, confirm_no_need_talk=True)。"
     )
 
     if confirm_no_need_talk and has_spoken:
@@ -341,6 +344,53 @@ async def _add_activity(agent_id: int, activity_type: AgentActivityType, *, deta
 # list_jobs
 # ---------------------------------------------------------------------------
 
+_PREVIEW_MAX_CHARS = 50
+
+_TASK_EVENT_ACTION_LABELS: dict[str, str] = {
+    "CREATE": "新建任务事件",
+    "ADVANCE": "任务交棒事件",
+    "REJECT": "任务打回事件",
+    "COMMENT": "任务评论事件",
+    "HOLD": "任务暂缓事件",
+    "RESUME": "任务恢复事件",
+}
+
+
+def _truncate_preview(text: str | None, max_chars: int = _PREVIEW_MAX_CHARS) -> str:
+    collapsed = " ".join((text or "").split())
+    if len(collapsed) <= max_chars:
+        return collapsed
+    return collapsed[:max_chars] + "..."
+
+
+def _task_event_action_label(action_type: str | None) -> str:
+    if not action_type:
+        return "任务事件"
+    return _TASK_EVENT_ACTION_LABELS.get(str(action_type).upper(), "任务事件")
+
+
+async def _peek_room_preview(room: "ChatRoom", agent_id: int) -> str:
+    """只读预览房间最新一条他人未读消息（不推进读游标）。"""
+    peek_fn = getattr(room, "peek_unread_messages", None)
+    if not callable(peek_fn):
+        return ""
+    try:
+        unread = await peek_fn(agent_id)
+    except Exception:  # noqa: BLE001 —— 预览失败降级为空，不影响队列展示
+        return ""
+    others = [m for m in (unread or []) if m.sender_id != agent_id]
+    if not others:
+        return ""
+    latest = others[-1]
+    body = _truncate_preview(latest.content)
+    if not body and getattr(latest, "attachments", None):
+        body = "[附件]"
+    sender = getattr(latest, "sender_display_name", "") or ""
+    if sender and body:
+        return f"{sender}：{body}"
+    return body or sender
+
+
 def _format_time(value: Any) -> str:
     if isinstance(value, datetime):
         return value.strftime("%Y-%m-%d %H:%M:%S")
@@ -348,12 +398,7 @@ def _format_time(value: Any) -> str:
 
 
 async def describe_job(job: GtScheduleJob) -> dict:
-    """把一条 job 变成收件箱里的一行（`source` / `summary` **实时查**，防改名过时）。
-
-    - `source`：`ROOM_MESSAGE` → 房间名；`TODO_TASK` → 任务标题。
-    - `summary`：优先 `task_data["latest_event"]`（T2 在任务变化时刷进去的「任务有更新」摘要），
-      没有时按类型给一句静态说明。
-    """
+    """把一条 job 变成收件箱里的一行（`source` / `summary` / `display_line` 实时查）。"""
     task_data = job.task_data or {}
     latest_event = task_data.get("latest_event")
     row: dict = {
@@ -363,25 +408,39 @@ async def describe_job(job: GtScheduleJob) -> dict:
         "created_at": _format_time(job.created_at),
         "source": "",
         "summary": "",
+        "display_line": "",
     }
     if job.job_type == ScheduleJobType.TODO_TASK:
         task_id = job_agent_task_id(job)
         task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
+        action_label = _task_event_action_label(task_data.get("event_action"))
         if task is None:
             row["source"] = f"任务#{task_id}"
             row["summary"] = "任务不存在（可能已被删除）"
+            row["display_line"] = f"job #{job.id}：处理{action_label}：{row['source']}"
         else:
             row["source"] = task.title
             row["summary"] = latest_event or f"任务状态 {task.status.value}"
+            preview_source = task_data.get("event_content") or latest_event or task.description
+            preview = _truncate_preview(preview_source)
+            detail = f"【{task.title}】{preview}" if preview else f"【{task.title}】"
+            row["display_line"] = f"job #{job.id}：处理{action_label}：{detail}"
     else:
         room_id = job_room_id(job)
         room = roomService.get_room(room_id) if room_id is not None else None
         if room is None:
             row["source"] = f"房间#{room_id}"
             row["summary"] = "房间不存在（可能已被删除）"
+            row["display_line"] = f"job #{job.id}：处理{row['source']}的消息"
         else:
             row["source"] = room.name
-            row["summary"] = latest_event or "房间有消息等待你处理"
+            preview = await _peek_room_preview(room, job.agent_id)
+            row["summary"] = preview or latest_event or "房间有消息等待你处理"
+            row["display_line"] = (
+                f"job #{job.id}：处理房间【{room.name}】的消息：{preview}"
+                if preview
+                else f"job #{job.id}：处理房间【{room.name}】的消息"
+            )
     return row
 
 
@@ -402,128 +461,84 @@ async def list_jobs_for_agent(agent_id: int) -> dict:
         "total": len(rows),
         "message": (
             f"你有 {len(rows)} 条未完成 job（按到达先后排列，id 升序）。"
-            "调用 claim_job(job_id=...) 认领一条（不传 job_id 取最早一条），处理完后调用 confirm_job(job_id=...) 确认。"
+            "系统会自动按顺序为你推送待处理 job；处理完当前 job 后请调用 finish_job(job_id=...) 结束。"
         ),
     }
 
 
 # ---------------------------------------------------------------------------
-# claim_job
+# 系统自动认领与内容装载（供 AgentTurnRunner._inject_job_queue 调用）
 # ---------------------------------------------------------------------------
 
-def _claim_reject_reason(job: GtScheduleJob) -> str:
-    """不可认领状态下的明确原因（step1 §3.3：不返回空结果）。"""
+def _finish_reject_reason(job: GtScheduleJob) -> str:
+    """`finish_job` 遇到非 RUNNING 状态时的明确原因（仅本人 RUNNING job 可结束）。"""
     if job.status == ScheduleJobStatus.COMPLETED:
-        return f"job #{job.id} 已完成（COMPLETED），不能再次认领。"
+        return f"job #{job.id} 已完成（COMPLETED），无需重复结束。"
     if job.status == ScheduleJobStatus.CANCELLED:
         reason = f"：{job.error_message}" if job.error_message else ""
-        return f"job #{job.id} 已被取消（CANCELLED{reason}），无法认领。"
-    if job.status == ScheduleJobStatus.RUNNING:
-        return f"job #{job.id} 已在处理中（RUNNING）；同一时刻只能处理一条，请先 confirm_job(job_id={job.id})。"
-    return f"job #{job.id} 当前状态为 {job.status.name}，无法认领。"
-
-
-def _confirm_reject_reason(job: GtScheduleJob) -> str:
-    """`confirm_job` 遇到非 RUNNING 状态时的明确原因（仅本人 RUNNING job 可确认）。"""
-    if job.status == ScheduleJobStatus.COMPLETED:
-        return f"job #{job.id} 已确认过了（COMPLETED），无需重复确认。"
-    if job.status == ScheduleJobStatus.CANCELLED:
-        reason = f"：{job.error_message}" if job.error_message else ""
-        return f"job #{job.id} 已被取消（CANCELLED{reason}），无法确认。"
+        return f"job #{job.id} 已被取消（CANCELLED{reason}），无法结束。"
     if job.status == ScheduleJobStatus.FAILED:
-        return (
-            f"job #{job.id} 当前是 FAILED（上次处理被中断）。"
-            f"请先重新认领 claim_job(job_id={job.id}) 再确认。"
-        )
+        return f"job #{job.id} 当前是 FAILED（上次处理被中断），无法直接结束。"
     return (
-        f"job #{job.id} 尚未认领（当前状态 {job.status.name}）。"
-        f"只有处理中（RUNNING）的 job 才能确认：请先 claim_job(job_id={job.id})。"
+        f"job #{job.id} 尚未开始处理（当前状态 {job.status.name}）。"
+        f"只有正在处理中（RUNNING）的 job 才能调用 finish_job。"
     )
 
 
-async def claim_job_for_agent(agent_id: int, job_id: Optional[int] = None) -> dict:
-    """`claim_job` 的实现：独占校验 → CAS 迁 `RUNNING` → 按类型返回房间未读 / 任务详情。"""
-    # 1) 同一时刻只处理一条：已有 RUNNING job 时拒绝，并指路 confirm_job。
-    running = await gtScheduleJobManager.get_running_jobs(agent_id)
-    if running:
-        current = running[0]
-        return toolResult.failure(
-            f"你当前已有一条处理中（RUNNING）的 job #{current.id}（{current.job_type.name}），同一时刻只能处理一条。"
-            f"请先完成并调用 confirm_job(job_id={current.id})，再认领下一条。",
-            toolResult.INVALID_STATE,
+async def _cancel_stale_job(job: GtScheduleJob, reason: str) -> None:
+    """系统自动认领前预检发现失效 job（房间/任务不存在或任务已无需处理），原子标 CANCELLED 跳过。"""
+    cancelled = await gtScheduleJobManager.transition_job_status(
+        job.id, job.status, ScheduleJobStatus.CANCELLED, error_message=reason,
+    )
+    if cancelled is not None:
+        logger.info(
+            "失效 job 已自动跳过并取消: agent_id=%s, job_id=%s, job_type=%s, reason=%s",
+            job.agent_id, job.id, job.job_type.name, reason,
         )
 
-    # 2) 选定目标 job（默认最早一条未认领；显式指定时校验归属与状态）。
-    if job_id is None:
-        job = await gtScheduleJobManager.get_first_unclaimed_job(agent_id)
-        if job is None:
-            return toolResult.failure(
-                "没有可认领的 job：你的队列里没有待认领（PENDING / NOTIFIED / FAILED）的 job。"
-                "可调用 list_jobs 查看当前队列。",
-                toolResult.NOT_FOUND,
-            )
-    else:
-        job = await gtScheduleJobManager.get_job(job_id)
-        if job is None:
-            return toolResult.failure(
-                f"job #{job_id} 不存在。可调用 list_jobs 查看你的队列。", toolResult.NOT_FOUND,
-            )
-        if job.agent_id != agent_id:
-            return toolResult.failure(f"job #{job_id} 不属于你，无法认领。", toolResult.PERMISSION_DENIED)
-        if job.status not in CLAIMABLE_JOB_STATUSES:
-            return toolResult.failure(_claim_reject_reason(job), toolResult.INVALID_STATE)
 
-    # 3) 原子 CAS：只有仍是原状态时才迁 RUNNING（防与终态取消/并发认领抢写）。
-    claimed = await gtScheduleJobManager.transition_job_status(job.id, job.status, ScheduleJobStatus.RUNNING)
-    if claimed is None:
-        latest = await gtScheduleJobManager.get_job(job.id)
-        current_status = latest.status.name if latest is not None else "未知"
-        return toolResult.failure(
-            f"认领 job #{job.id} 失败：状态已被改变（当前 {current_status}）。请调用 list_jobs 查看最新队列。",
-            toolResult.INVALID_STATE,
-        )
-    claimed = claimed or job
+async def _check_job_stale_reason(job: GtScheduleJob, agent_id: int) -> str | None:
+    """校验 job 是否已失效；失效返回取消原因，有效返回 None。"""
+    if job.job_type == ScheduleJobType.TODO_TASK:
+        task_id = job_agent_task_id(job)
+        task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
+        if task is None:
+            return f"task not found (task_id={task_id})"
+        if not needs_task_attention(task, agent_id):
+            return f"task no longer needs attention (task_id={task.id}, status={task.status.value})"
+        return None
 
-    if claimed.job_type == ScheduleJobType.TODO_TASK:
-        return await _claim_todo_task_job(claimed, agent_id)
-    return await _claim_room_message_job(claimed, agent_id)
-
-
-async def _claim_room_message_job(job: GtScheduleJob, agent_id: int) -> dict:
-    """`ROOM_MESSAGE` 认领结果：拉未读 → 推进读游标 → 广播 → 记活动 → 返回 prompt 文本。"""
-    result: dict = {
-        "success": True,
-        "job_id": job.id,
-        "job_type": job.job_type.name,
-        "status": ScheduleJobStatus.RUNNING.name,
-    }
     room_id = job_room_id(job)
     room = roomService.get_room(room_id) if room_id is not None else None
     if room is None:
-        result["message"] = (
-            f"已认领 job #{job.id}（ROOM_MESSAGE），但对应房间（room_id={room_id}）已不存在。"
-            f"如无需处理，可直接调用 confirm_job(job_id={job.id})。"
-        )
-        return result
+        return f"room not found (room_id={room_id})"
+    return None
+
+
+async def _load_claimed_room_job(job: GtScheduleJob, agent_id: int) -> dict:
+    """装载已认领的 `ROOM_MESSAGE` job：拉未读 → 推进读游标 → 广播 → 记活动 → 返回结构化载荷。"""
+    room_id = job_room_id(job)
+    room = roomService.get_room(room_id) if room_id is not None else None
+    assert room is not None  # 已在预检中保证存在
 
     new_msgs = await room.get_unread_messages(agent_id)
     if new_msgs:
-        # 游标已推进，先把最新读游标广播出去：前端据此把消息从浮动待读区移入主流。
         room.publish_read_status()
     others = [m for m in new_msgs if m.sender_id != agent_id]
     logger.info(
-        "claim_job 收取房间消息: agent_id=%s, job_id=%s, room=%s, raw=%s, others=%s",
+        "自动推送收取房间消息: agent_id=%s, job_id=%s, room=%s, raw=%s, others=%s",
         agent_id, job.id, room.name, len(new_msgs), len(others),
     )
     if not others:
-        # 认领仍成功：消息可能已在此前的行动中（如单聊 immediate）读过。
-        result["message"] = (
-            f"已认领 job #{job.id}（房间【{room.name}】），但该房间当前没有新增的未读消息。"
-            f"如无需补充发言，可直接调用 confirm_job(job_id={job.id}, confirm_no_need_talk=True)。"
-        )
-        return result
+        return {
+            "job_id": job.id,
+            "job_type": job.job_type.name,
+            "kind": "room_empty",
+            "room_name": room.name,
+            "body": "",
+        }
 
-    prompt_text = promptBuilder.build_turn_update_prompt(room.name, new_msgs, agent_id)
+    yaml_body = promptBuilder.build_room_messages_yaml(room.name, new_msgs, agent_id)
     await _add_activity(
         agent_id,
         AgentActivityType.MESSAGE_RECEIVED,
@@ -532,75 +547,96 @@ async def _claim_room_message_job(job: GtScheduleJob, agent_id: int) -> dict:
             messages=[{"sender": m.sender_display_name, "content": m.content} for m in others],
         ),
     )
-    result["message"] = (
-        f"已认领 job #{job.id}（房间【{room.name}】）。以下是该房间的未读消息：\n\n{prompt_text}\n\n"
-        f"处理完后调用 confirm_job(job_id={job.id}) 确认：本轮在该房间通过 send_chat_msg 发过言才可直接确认；"
-        f"确认不需要发言时传 confirm_no_need_talk=True。"
-    )
-    return result
-
-
-async def _claim_todo_task_job(job: GtScheduleJob, agent_id: int) -> dict:
-    """`TODO_TASK` 认领结果：`claim_task` 置位 → 记活动 → 返回任务详情 prompt。"""
-    import service.taskService as taskService
-
-    result: dict = {
-        "success": True,
+    return {
         "job_id": job.id,
         "job_type": job.job_type.name,
-        "status": ScheduleJobStatus.RUNNING.name,
+        "kind": "room_messages",
+        "room_name": room.name,
+        "body": yaml_body,
     }
+
+
+async def _load_claimed_task_job(job: GtScheduleJob, agent_id: int) -> dict:
+    """装载已认领的 `TODO_TASK` job：`claim_task` 置位 → 记活动 → 返回结构化载荷。"""
+    import service.taskService as taskService
+
     task_id = job_agent_task_id(job)
     task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
-    if task is None:
-        result["message"] = (
-            f"已认领 job #{job.id}（TODO_TASK），但对应协作任务（task_id={task_id}）已不存在。"
-            f"如无需处理，可直接调用 confirm_job(job_id={job.id})。"
-        )
-        return result
+    assert task is not None  # 已在预检中保证存在且需要处理
 
-    if not needs_task_attention(task, agent_id):
-        # 棒已不在本人手上（已交棒 / 已改派 / 已终态 / 已搁置）：认领仍成功，如实告知可直接确认。
-        result["agent_task_id"] = task.id
-        result["message"] = (
-            f"已认领 job #{job.id}（协作任务【{task.title}】，状态 {task.status.value}），"
-            f"但该任务当前不需要你处理（接力棒已不在你手上 / 任务已搁置 / 已进入终态）。"
-            f"可直接调用 confirm_job(job_id={job.id}) 结束这条 job。"
-        )
-        return result
-
-    # 认领置位（D5=(a)）：把 TODO 置为 IN_PROGRESS（系统写一条 CLAIM 事件，不唤醒）。
     try:
         await taskService.claim_task(agent_id, task.id)
-    except Exception as exc:  # noqa: BLE001 —— 认领置位失败不阻断本回合（与 jobConsumer 同口径）
+    except Exception as exc:  # noqa: BLE001 —— 认领置位失败不阻断本回合
         logger.warning(
-            "协作任务认领置位失败（不影响本次认领）: agent_id=%s, agent_task_id=%s, error=%s",
+            "协作任务认领置位失败（不影响本次推送）: agent_id=%s, agent_task_id=%s, error=%s",
             agent_id, task.id, exc,
         )
     refreshed = await gtAgentTaskManager.get_task(task.id) or task
-    prompt_text = await build_task_detail_prompt(refreshed, agent_id)
+    prompt_text = await build_task_detail_prompt(refreshed, agent_id, job_id=job.id)
     await _add_activity(agent_id, AgentActivityType.TASK_RECEIVED, detail=refreshed.title)
-    result["agent_task_id"] = refreshed.id
-    result["message"] = (
-        f"已认领 job #{job.id}（协作任务【{refreshed.title}】）。以下是任务详情：\n\n{prompt_text}\n\n"
-        f"处理完后调用 confirm_job(job_id={job.id}) 确认：任务仍停在你手上未处理完毕时确认会被拒绝。"
-    )
-    return result
+    return {
+        "job_id": job.id,
+        "job_type": job.job_type.name,
+        "kind": "task_detail",
+        "agent_task_id": refreshed.id,
+        "task_title": refreshed.title,
+        "body": prompt_text,
+    }
+
+
+async def auto_claim_next_job_for_agent(agent_id: int) -> dict | None:
+    """自动认领队列中第一条有效未完成 job，并返回供 `job_queue.j2` 渲染的结构化载荷。
+
+    - 若队列中已有 `RUNNING` job，优先校验并装载它；
+    - 对房间/任务已不存在或任务已无需处理的失效 job，在认领前直接原子标记 `CANCELLED` 并跳过，
+      不浪费一次 LLM 推理；
+    - 队列已空或全部跳过时返回 `None`。
+    """
+    while True:
+        jobs = await gtScheduleJobManager.get_jobs_by_status(agent_id, UNFINISHED_JOB_STATUSES)
+        if not jobs:
+            return None
+
+        running = [j for j in jobs if j.status == ScheduleJobStatus.RUNNING]
+        target = running[0] if running else next(
+            (j for j in jobs if j.status in CLAIMABLE_JOB_STATUSES),
+            None,
+        )
+        if target is None:
+            return None
+
+        stale_reason = await _check_job_stale_reason(target, agent_id)
+        if stale_reason is not None:
+            await _cancel_stale_job(target, stale_reason)
+            continue
+
+        claimed = target
+        if target.status != ScheduleJobStatus.RUNNING:
+            transitioned = await gtScheduleJobManager.transition_job_status(
+                target.id, target.status, ScheduleJobStatus.RUNNING,
+            )
+            if transitioned is None:
+                continue
+            claimed = transitioned or target
+
+        if claimed.job_type == ScheduleJobType.TODO_TASK:
+            return await _load_claimed_task_job(claimed, agent_id)
+        return await _load_claimed_room_job(claimed, agent_id)
 
 
 # ---------------------------------------------------------------------------
-# confirm_job
+# finish_job
 # ---------------------------------------------------------------------------
 
-async def confirm_job_for_agent(agent_id: int, job_id: int, confirm_no_need_talk: bool = False) -> dict:
-    """`confirm_job` 的实现：归属/RUNNING 校验 → 前置门禁 → CAS 迁 `COMPLETED` → 房间推进轮次。"""
+async def finish_job_for_agent(agent_id: int, job_id: int, confirm_no_need_talk: bool = False) -> dict:
+    """`finish_job` 的实现：归属/RUNNING 校验 → 前置门禁 → CAS 迁 `COMPLETED` → 房间推进轮次。"""
     job = await gtScheduleJobManager.get_job(job_id)
     if job is None:
         return toolResult.failure(f"job #{job_id} 不存在。可调用 list_jobs 查看你的队列。", toolResult.NOT_FOUND)
     if job.agent_id != agent_id:
-        return toolResult.failure(f"job #{job_id} 不属于你，无法确认。", toolResult.PERMISSION_DENIED)
+        return toolResult.failure(f"job #{job_id} 不属于你，无法结束。", toolResult.PERMISSION_DENIED)
     if job.status != ScheduleJobStatus.RUNNING:
-        return toolResult.failure(_confirm_reject_reason(job), toolResult.INVALID_STATE)
+        return toolResult.failure(_finish_reject_reason(job), toolResult.INVALID_STATE)
 
     room: "ChatRoom" | None = None
     task: GtAgentTask | None = None
@@ -609,7 +645,7 @@ async def confirm_job_for_agent(agent_id: int, job_id: int, confirm_no_need_talk
         task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
         if task is not None and needs_task_attention(task, agent_id):
             logger.warning(
-                "confirm_job 被拒绝，接力棒仍在本 Agent 手上: agent_id=%s, job_id=%s, agent_task_id=%s, status=%s",
+                "finish_job 被拒绝，接力棒仍在本 Agent 手上: agent_id=%s, job_id=%s, agent_task_id=%s, status=%s",
                 agent_id, job.id, task.id, task.status.value,
             )
             return toolResult.failure(
@@ -620,7 +656,7 @@ async def confirm_job_for_agent(agent_id: int, job_id: int, confirm_no_need_talk
         room = roomService.get_room(room_id) if room_id is not None else None
         if room is None:
             logger.warning(
-                "confirm_job: 房间已不存在，跳过发言校验: agent_id=%s, job_id=%s, room_id=%s",
+                "finish_job: 房间已不存在，跳过发言校验: agent_id=%s, job_id=%s, room_id=%s",
                 agent_id, job.id, room_id,
             )
         else:
@@ -640,7 +676,7 @@ async def confirm_job_for_agent(agent_id: int, job_id: int, confirm_no_need_talk
         latest = await gtScheduleJobManager.get_job(job.id)
         current = latest.status.name if latest is not None else "未知"
         return toolResult.failure(
-            f"确认 job #{job.id} 失败：状态已被改变（当前 {current}）。", toolResult.INVALID_STATE,
+            f"结束 job #{job.id} 失败：状态已被改变（当前 {current}）。", toolResult.INVALID_STATE,
         )
 
     if job.job_type == ScheduleJobType.TODO_TASK:

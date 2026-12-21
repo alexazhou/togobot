@@ -97,7 +97,7 @@ class TestSdkDoSend(ServiceTestCase):
         # 3. 驱动绑定（不调 startup，手动注册 tool_registry）
         driver = ClaudeSdkAgentDriver(agent.job_consumer._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
         agent.job_consumer._turn_runner.tool_registry.clear()
-        for t in funcToolService.get_tools_by_names(["send_chat_msg", "claim_job", "confirm_job"]):
+        for t in funcToolService.get_tools_by_names(["send_chat_msg", "finish_job"]):
             agent.job_consumer._turn_runner.tool_registry.register(
                 t,
                 funcToolService.run_tool_call,
@@ -110,13 +110,9 @@ class TestSdkDoSend(ServiceTestCase):
         await driver._build_claude_sdk_tool("send_chat_msg").handler({"room_name": "lobby", "msg": "hi everyone"})
         assert not driver._turn_done
 
-    async def test_confirm_job_sets_done(self) -> None:
-        """`confirm_job` 成功且队列清空后，本轮应结束（`_turn_done` 置 True）。
-
-        T5 起退出判定改为 `tool_name == "confirm_job" and await self.host.all_jobs_confirmed()`：
-        驱动不看工具静态标记（`marks_turn_finish` 机制已于 #674 删除），而是看队列里是否
-        还留有未完成 job。
-        """
+    async def test_finish_job_sets_done(self) -> None:
+        """方式 A（1 job = 1 turn）：`finish_job` 成功即结束本轮（`_turn_done` 置 True），
+        若队列仍有未完成 job，由 JobConsumer 消费循环无缝开启下一轮推送。"""
         driver, agent, room = await self._make_driver_with_room("alice", "lobby")
         job = await gtScheduleJobManager.create_job(
             agent.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
@@ -124,18 +120,14 @@ class TestSdkDoSend(ServiceTestCase):
         await gtScheduleJobManager.transition_job_status(
             job.id, ScheduleJobStatus.PENDING, ScheduleJobStatus.RUNNING,
         )
-        await driver._build_claude_sdk_tool("confirm_job").handler(
+        await driver._build_claude_sdk_tool("finish_job").handler(
             {"job_id": job.id, "confirm_no_need_talk": True},
         )
         assert driver._turn_done
         assert (await gtScheduleJobManager.get_job(job.id)).status == ScheduleJobStatus.COMPLETED
 
-    async def test_confirm_job_with_remaining_job_does_not_set_done(self) -> None:
-        """`confirm_job` 成功但队列仍有未完成 job 时，本轮不得结束（`_turn_done` 保持 False）。
-
-        这是 T5「退出由队列是否清空驱动」的核心判据：若沿用静态完成标记，多 job 行动
-        会在第一条 job 确认后就被截断，剩余 job 留在队列里没人处理。
-        """
+    async def test_finish_job_with_remaining_job_still_sets_done(self) -> None:
+        """方式 A：队列仍有未完成 job 时，`finish_job` 仍结束本轮，由外层消费循环推送下一条。"""
         driver, agent, room = await self._make_driver_with_room("alice", "lobby")
         job = await gtScheduleJobManager.create_job(
             agent.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
@@ -146,11 +138,11 @@ class TestSdkDoSend(ServiceTestCase):
         await gtScheduleJobManager.create_job(
             agent.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
         )
-        await driver._build_claude_sdk_tool("confirm_job").handler(
+        await driver._build_claude_sdk_tool("finish_job").handler(
             {"job_id": job.id, "confirm_no_need_talk": True},
         )
         assert (await gtScheduleJobManager.get_job(job.id)).status == ScheduleJobStatus.COMPLETED
-        assert driver._turn_done is False
+        assert driver._turn_done is True
 
     async def test_send_to_current_room_message_appears(self) -> None:
         """发到当前房间的消息应出现在该房间里。"""
@@ -163,7 +155,7 @@ class TestSdkDoSend(ServiceTestCase):
         driver, agent, room = await self._make_driver_with_room("alice", "lobby")
         result = await driver._build_claude_sdk_tool("send_chat_msg").handler({"room_name": "lobby", "msg": "hi"})
         text = result["content"][0]["text"]
-        assert "confirm_job" in text
+        assert "finish_job" in text
         assert "finish_action" not in text
 
     async def test_send_cross_room_does_not_set_done(self) -> None:
@@ -324,7 +316,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
         )
         driver = ClaudeSdkAgentDriver(
             agent.job_consumer._turn_runner,
-            AgentDriverConfig(driver_type="claude_sdk", options={"local_tool_names": ["send_chat_msg", "confirm_job"]}),
+            AgentDriverConfig(driver_type="claude_sdk", options={"local_tool_names": ["send_chat_msg", "finish_job"]}),
         )
 
         captured_options = {}
@@ -345,7 +337,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
             await driver.startup()
 
         exported_names = [tool.function.name for tool in agent.job_consumer._turn_runner.tool_registry.export_openai_tools()]
-        assert exported_names == ["send_chat_msg", "confirm_job"]
+        assert exported_names == ["send_chat_msg", "finish_job"]
         assert "allowed_tools" not in captured_options
 
     async def test_run_queue_turn_uses_max_retries_as_failed_action_retry_limit(self) -> None:
@@ -409,8 +401,8 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
                 f"{fn.__name__} 仍带 room 参数：房间上下文应由 claim_job 作为工具结果交给模型"
             )
 
-        assert "claim_job" in claudeSdkDriver._HINT_PROMPT
-        assert "confirm_job" in claudeSdkDriver._HINT_PROMPT
+        assert "finish_job" in claudeSdkDriver._HINT_PROMPT
+        assert "claim_job" not in claudeSdkDriver._HINT_PROMPT
         assert "finish_action" not in claudeSdkDriver._HINT_PROMPT
-        assert "confirm_job" in claudeSdkDriver._REMINDER_PROMPT
+        assert "finish_job" in claudeSdkDriver._REMINDER_PROMPT
         assert "finish_action" not in claudeSdkDriver._REMINDER_PROMPT

@@ -384,12 +384,9 @@ def test_all_local_tools_expose_param_descriptions_and_meaningful_description():
     assert not problems, "tool schema 存在以下问题：\n" + "\n".join(problems)
 
 
-def test_confirm_job_confirm_no_need_talk_description_is_visible():
-    """线上真实案例回归：`confirm_job.confirm_no_need_talk` 的三条规则必须进 schema。
-
-    （`finish_action` 兼容壳已随 #661 T6 删除，同一条规则现挂在 `confirm_job` 上。）
-    """
-    props = _props(tools.confirm_job, "confirm_job")
+def test_finish_job_confirm_no_need_talk_description_is_visible():
+    """线上真实案例回归：`finish_job.confirm_no_need_talk` 的三条规则必须进 schema。"""
+    props = _props(tools.finish_job, "finish_job")
     desc = props["confirm_no_need_talk"]["description"]
     assert desc
     assert "true" in desc

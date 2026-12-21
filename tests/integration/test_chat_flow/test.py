@@ -140,11 +140,11 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
         call_seq = {
             "alice": [
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "你好，bob！"}}]},
-                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+                {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
             ],
             "bob": [
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "你好，alice！"}}]},
-                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+                {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
             ],
         }
 
@@ -186,7 +186,7 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             call_seq = {
                 "alice": [
                     {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "manual_turn", "msg": "hello"}}]},
-                    {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+                    {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
                 ],
                 "bob": [],
             }
@@ -230,9 +230,8 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             )
             resps = [
                 {"content": "我直接回复"},
-                {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "turn_checker_room", "msg": "最终消息"}}]},
-                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": job.id}}]},
+                {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": job.id}}]},
             ]
             with self.patch_infer(responses=resps):
                 await alice.job_consumer._turn_runner.run_queue_turn()
@@ -254,11 +253,10 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             agent = agentService.get_agent(agentService.get_agent_id_by_stable_name(room.team_id, agent_name))
             assert agent.job_consumer.status == AgentStatus.IDLE, f"前序用例遗留了运行中的 consumer: {agent_name}"
 
-        # 预定义每个 agent 的调用序列：每人每轮 claim_job → 发言 → confirm_job
+        # 预定义每个 agent 的调用序列：每人每轮 发言 → finish_job
         turn = [
-            {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
             {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "a message"}}]},
-            {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}}]},
+            {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ]
         call_seq = {"alice": list(turn) * 2, "bob": list(turn) * 2}
 
@@ -341,7 +339,7 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
 
             # 待执行的 call_2 会把 "pending msg" 发出去（本轮已发言 → confirm_job 可过发言门禁）
             responses = [
-                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": job.id}}]},
+                {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": job.id}}]},
             ]
 
             with self.patch_infer(responses=responses):
@@ -381,8 +379,7 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             # LLM 先幻觉调用不存在的工具，再改用正确工具（本轮无发言 → confirm_no_need_talk=True）
             responses = [
                 {"tool_calls": [{"name": "finish_chat_turn", "arguments": {}}]},                              # 幻觉工具
-                {"tool_calls": [{"name": "claim_job", "arguments": {}}]},
-                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": job.id, "confirm_no_need_talk": True}}]},
+                {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": job.id, "confirm_no_need_talk": True}}]},
             ]
             with self.patch_infer(responses=responses):
                 await alice.job_consumer._turn_runner.run_queue_turn()

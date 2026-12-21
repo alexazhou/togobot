@@ -59,10 +59,9 @@ def test_openai_default_response_ids_differ_across_rounds():
 def test_openai_default_response_is_queue_driven_only():
     """三种动作各自产出对应工具；**任何分支都不再产出 `finish_action`**。"""
     cases = {
-        "claim": ("claim_job", {}),
         "send": ("send_chat_msg", {"room_name": "alice_private", "msg": "Mock LLM 在 alice_private 的回复"}),
-        "confirm": ("confirm_job", {"job_id": 7}),
-        None: ("claim_job", {}),  # 推不出动作时按 claim（行动开头总有可认领的 job）
+        "finish": ("finish_job", {"job_id": 7}),
+        None: ("list_jobs", {}),
     }
     for action, (expected_name, expected_args) in cases.items():
         tcs = _tool_calls(_default_openai_response("alice_private", action=action, job_id=7))
@@ -72,7 +71,7 @@ def test_openai_default_response_is_queue_driven_only():
         assert tcs[0]["function"]["name"] != "finish_action"
 
     with_need = _tool_calls(
-        _default_openai_response("alice_private", action="confirm", job_id=7, confirm_no_need_talk=True)
+        _default_openai_response("alice_private", action="finish", job_id=7, confirm_no_need_talk=True)
     )
     assert json.loads(with_need[0]["function"]["arguments"]) == {"job_id": 7, "confirm_no_need_talk": True}
 
@@ -98,44 +97,34 @@ def test_anthropic_default_response_ids_differ_across_rounds():
 # --------------------------------------------------------------------------- #
 
 _QUEUE_PROMPT = (
-    "当前轮到你行动。你名下的未完成 job 队列如下（按到达先后排列）：\n\n```yaml\n"
-    "jobs:\n  - id: 1\n    job_type: ROOM_MESSAGE\n    status: PENDING\n```\n"
+    "job #1：处理房间【alice_private】的消息，新消息如下：\n\n```yaml\n"
+    "roomName: alice_private\nmessages:\n  - sender: 操作者\n    content: hi\n```\n"
 )
 
 
-def _claim_result(payload: dict) -> list[dict]:
-    return [
+def test_queue_job_state_retries_finish_with_no_need_talk_when_failed():
+    """finish_job 失败 ⇒ 带 confirm_no_need_talk=True 重试。"""
+    messages = [
         {"role": "user", "content": _QUEUE_PROMPT},
         {
             "role": "assistant", "content": None,
-            "tool_calls": [{"id": "tc_claim", "function": {"name": "claim_job", "arguments": "{}"}}],
+            "tool_calls": [{"id": "tc_finish", "function": {"name": "finish_job", "arguments": '{"job_id": 1}'}}],
         },
-        {"role": "tool", "tool_call_id": "tc_claim", "content": json.dumps(payload, ensure_ascii=False)},
+        {
+            "role": "tool", "tool_call_id": "tc_finish",
+            "content": json.dumps({"success": False, "error_code": "invalid_state", "message": "未发言"}, ensure_ascii=False),
+        },
     ]
 
-
-def test_queue_job_state_confirms_running_job_when_claim_rejected():
-    """claim 被「已有一条 RUNNING」拒 ⇒ 转去 confirm 那条 job（带 confirm_no_need_talk）。
-
-    #661（T6）现场：mock 曾在这里回退到旧式 `send_chat_msg + finish_action`，而
-    `finish_action` 已不在工具表里 ⇒ 模型调了个不存在的工具。这条钉住新出口。
-    """
-    messages = _claim_result({
-        "success": False,
-        "error_code": "invalid_state",
-        "message": "你当前已有一条处理中（RUNNING）的 job #1（ROOM_MESSAGE），同一时刻只能处理一条。"
-                   "请先完成并调用 confirm_job(job_id=1)，再认领下一条。",
-    })
-
-    assert _queue_job_state(messages, with_send=True) == ("confirm", 1, True)
+    assert _queue_job_state(messages, with_send=True) == ("finish", 1, True)
 
 
-def test_queue_job_state_after_claim_success_speaks_or_confirms():
-    """claim 成功：`with_send=True` 时先发言，`with_send=False` 时直接确认（口径不变）。"""
-    messages = _claim_result({"success": True, "job_id": 1, "job_type": "ROOM_MESSAGE"})
+def test_queue_job_state_auto_claimed_speaks_or_finishes():
+    """系统自动推送 job 后：`with_send=True` 先发言，`with_send=False` 直接结束。"""
+    messages = [{"role": "user", "content": _QUEUE_PROMPT}]
 
     assert _queue_job_state(messages, with_send=True) == ("send", 1, False)
-    assert _queue_job_state(messages, with_send=False) == ("confirm", 1, True)
+    assert _queue_job_state(messages, with_send=False) == ("finish", 1, True)
 
 
 def test_queue_job_state_ignores_messages_without_queue_prompt():

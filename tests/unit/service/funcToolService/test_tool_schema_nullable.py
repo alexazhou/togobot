@@ -95,7 +95,7 @@ NON_OPTIONAL_BUT_DEFAULTED: list[tuple[str, str]] = [
     # #658：`confirm_job(confirm_no_need_talk: bool = False)` —— 有默认值且注解不含 None
     # （null 必须被 schema 拒绝：`confirm_no_need_talk=true` 是「本轮确实无需发言」的显式声明，
     #  传 null 不等于 false，会让调用方误以为已声明）。
-    ("confirm_job", "confirm_no_need_talk"),
+    ("finish_job", "confirm_no_need_talk"),
 ]
 
 #: 任务单 §4.2 的 41 个 `Optional` 字段 + #196 新增的 21 个 = 62 个，#198 再 +1
@@ -280,9 +280,6 @@ OPTIONAL_WITH_DEFAULT: list[tuple[str, str]] = [
     ("modify_task_folder", "parent_id"),
     # #665 console `config ls`：`--section` 是 `Optional[str] = None`（省略/null = 看全部分段）。
     ("config_ls", "section"),
-    # #658：`claim_job(job_id: Optional[int] = None)` —— 省略 = 认领最早一条未认领 job，
-    # 显式传则认领指定 job；`null` 与省略同义。
-    ("claim_job", "job_id"),
 ]
 
 
@@ -616,7 +613,8 @@ def test_field_lists_match_signatures() -> None:
     # #652：+3（`create_task_folder.parent_id` / `modify_task_folder.name` / `.parent_id`）⇒ 104 → 107。
     # #665：+1（`config_ls.section: Optional[str] = None`）⇒ 107 → 108。
     # #658：+1（`claim_job.job_id`）⇒ 108 → 109。
-    assert len(OPTIONAL_WITH_DEFAULT) == 109
+    # 下线 `claim_job`：−1（`claim_job.job_id`）⇒ 109 → 108。
+    assert len(OPTIONAL_WITH_DEFAULT) == 108
 
 
 def test_field_lists_cover_every_optional_param() -> None:
@@ -1090,7 +1088,8 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # `confirm_job.description/required/params.job_id/params.confirm_no_need_talk`、
 # `list_jobs.description/required`，`list_jobs` 无参数）/ 删除 `[]` / 内容变更 `[]`；
 # 工具数 61 → 64、参数数 186 → 189，其余 `required` 逐项不变。
-BASELINE_TEXT_DIGEST = "ebd8c48b38d870455afef14ed47a631aef59508cbd035c21a95827895fb0936e"
+# 下线 `claim_job` 并重命名 `confirm_job` → `finish_job`（工具数 63 → 62，参数数 188 → 187）。
+BASELINE_TEXT_DIGEST = "f76b9fa119c5852fc48a24aa0a0985045f4914d0da843125887e0bd966a6f87a"
 
 
 def _text_digest() -> tuple[str, int, int]:
@@ -1151,7 +1150,8 @@ def test_descriptions_and_required_do_not_drift() -> None:
     # #658：61 → 64 工具（`list_jobs` 0 参 / `claim_job` 1 参 / `confirm_job` 2 参）/ 186 → 189 参数。
     # #661（T6）：64 → 63 工具 / 189 → 188 参数（`finish_action` 兼容壳删除，含它唯一的
     #   `confirm_no_need_talk`）。
-    assert tools == 63, tools
+    # 下线 `claim_job`：63 → 62 工具 / 188 → 187 参数。
+    assert tools == 62, tools
     # #453：169 → 172（`room ls` 三个过滤参数；`match` 有枚举默认值，`required` 不在其中，
     # 所以本文件盯的 `BASELINE_TEXT_DIGEST` 不变 —— 变的是参数个数）。
     # #464：172 → 173（`get_room_info.tag`）。它带说明文案，故 digest 也变了（见下方常量）。
@@ -1160,7 +1160,7 @@ def test_descriptions_and_required_do_not_drift() -> None:
     # #665：182 → 186（config 四工具的 4 个参数说明），工具数 57 → 61，digest 变（见上方常量）。
     # #658：186 → 189（`claim_job.job_id` + `confirm_job.job_id` + `confirm_job.confirm_no_need_talk`）。
     # #661（T6）：189 → 188（`finish_action.confirm_no_need_talk` 随壳删除）。
-    assert params == 188, params
+    assert params == 187, params
     assert digest == BASELINE_TEXT_DIGEST, (
         "description 或 required 与基线不一致（摘要变化）。\n"
         "若确为有意变更，请先确认「模型看到的接口说明确实该变」，再更新本文件的 "

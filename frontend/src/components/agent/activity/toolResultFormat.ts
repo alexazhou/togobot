@@ -31,6 +31,7 @@ export const DEDICATED_TOOL_RESULT_TOOLS = [
   'list_tasks',
   'update_task',
   'create_task',
+  'finish_job',
   'confirm_job',
 ] as const;
 
@@ -630,6 +631,7 @@ export function formatDedicatedToolResult(
     case 'update_task':
     case 'create_task':
       return formatTaskMutation(t, payload);
+    case 'finish_job':
     case 'confirm_job':
       return formatConfirmJob(t, payload);
     default:

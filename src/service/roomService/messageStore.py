@@ -138,6 +138,10 @@ class RoomMessageStore:
         """
         return await self._collect_unread(agent_id, advance=True)
 
+    async def peek_unread(self, agent_id: int) -> List[GtRoomMessage]:
+        """只读预览 agent_id 未读的消息，不推进读游标。"""
+        return await self._collect_unread(agent_id, advance=False)
+
     async def has_unread_messages(self, agent_id: int) -> bool:
         """是否存在 agent_id 尚未读取的**他人**消息（只读，不推进游标）。
 

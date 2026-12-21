@@ -50,7 +50,8 @@ WARNING_KEYWORD = "已跳过校验"
 #   `config_validate` 0 参 / `config_test` 1 参）进默认组 ⇒ 55 / 55+6=61。
 # #658：`list_jobs` / `claim_job` / `confirm_job` 进默认组（0 / 1 / 2 个参数）⇒ 58 / 58+6=64。
 # #661（T6）：`finish_action` 兼容壳删除 ⇒ 57 / 57+6=63。
-DEFAULT_TOOL_COUNT = 57
+# 下线 `claim_job` ⇒ 56 / 56+6=62。
+DEFAULT_TOOL_COUNT = 56
 CONTAINER_TOOL_COUNT = 6
 
 
@@ -1032,7 +1033,8 @@ async def test_null_injection_exhaustive_table() -> None:
     #   `confirm_job.confirm_no_need_talk: bool = False` 进应拦侧 ⇒ 应拦 +2、应放行 +1）。
     # #661（T6）：189 → 188（`finish_action.confirm_no_need_talk: bool = False` 随壳删除
     #   ⇒ 应拦 −1）。
-    assert p1_required + p1_optional == 188, (p1_required, p1_optional)
+    # 下线 `claim_job`：188 → 187（`claim_job.job_id` 随工具移除 ⇒ 应放行 −1）。
+    assert p1_required + p1_optional == 187, (p1_required, p1_optional)
     # #315 P0：create_* 的必填项进签名（10 项）+ update_* 的 `*_id` 定位参数（4 项）
     #          − 删掉的 overwrite（各自有默认值，不计入 required）⇒ 55 → 64。
     # #417：64 → 63（−2 `list_tasks.mine` / `include_upcoming` 删除，+1
@@ -1061,7 +1063,8 @@ async def test_null_injection_exhaustive_table() -> None:
     #   `modify_task_folder.parent_id` 三个 `Optional[...] = None`）。
     # #665：107 → 108（`config_ls.section: Optional[str] = None`）。
     # #658：108 → 109（`claim_job.job_id: Optional[int] = None`）。
-    assert p1_optional == 109, p1_optional
+    # 下线 `claim_job`：109 → 108。
+    assert p1_optional == 108, p1_optional
     # #417：数组参数 20 → 19（`update_task.clear_fields` 删除）
     # #453：19 → 21（room ls 的两个数组参数）。
     assert p2 == 21, f"P2={p2}"
@@ -1100,7 +1103,8 @@ async def test_null_injection_exhaustive_table() -> None:
     #   `confirm_job`；p1_required +2 / p1_optional +1 见上面三条；新参数都是标量，P2 不变）。
     # #661（T6）重定基线：63 + 79 + 109 + 21 + 0 = **272**（`finish_action` 兼容壳删除：
     #   p0 −1、p1_required −1）。
-    assert total == 272, total
+    # 下线 `claim_job`：62 + 79 + 108 + 21 + 0 = 270（p0 −1、p1_optional −1）。
+    assert total == 270, total
     assert not mismatched, f"{len(mismatched)} 处不符预期：\n" + "\n".join(mismatched)
 
 

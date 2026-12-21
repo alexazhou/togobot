@@ -5,7 +5,7 @@
 """
 
 # 1. 房间普通轮次激活结束语 (被 promptBuilder / 模板作为兜底引用)
-TURN_CONTEXT_SUFFIX = "你现在可以开始发言（send_chat_msg）或调用工具。按队列处理 job：用 claim_job 认领一条（工具会返回它的内容），处理完后用 confirm_job 确认；队列中所有 job 都确认后行动自动结束。"
+TURN_CONTEXT_SUFFIX = "你现在可以开始发言（send_chat_msg）或调用工具。完成后请调用 finish_job 结束当前 job。"
 
 # 2. 协作任务处理 (TODO_TASK) 取消权限文案（仅 `tools.py` 使用）
 # #417：任务接口收敛为「动作动词」后，这两句不能再教模型传 `new_status`

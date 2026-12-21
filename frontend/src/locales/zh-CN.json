@@ -248,6 +248,7 @@
       "create_room": "创建房间",
       "get_task_detail": "查询任务信息",
       "get_task_event": "查询任务事件",
+      "finish_job": "完成工作",
       "confirm_job": "完成工作"
     },
     "tokenEstimate": "估算 {count}",

@@ -33,4 +33,4 @@
 {% else %}
 - 你无权自行取消任务：若确实无法继续，请先按上面 `action="hold"` 暂缓并在房间说明原因，请当前持棒人或创建人取消。
 {% endif %}
-- 无论成败，完成后必须调用 `confirm_job(job_id=...)`（`job_id` 见 `claim_job` 的返回）确认这条 job。
+- 无论成败，完成后必须调用 `finish_job(job_id={{ job_id if job_id is not none else "..." }})` 结束这条 job。

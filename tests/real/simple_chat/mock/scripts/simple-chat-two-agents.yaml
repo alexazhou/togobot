@@ -27,10 +27,6 @@ id: simple-chat-two-agents
 # rounds 只描述那一个 agent 的历史），而不是继续在 when 里堆角色名——不要把这里
 # 当成「多 agent 场景的通用做法」。
 rounds:
-  - output:
-      tool_calls:
-        - name: claim_job
-          arguments: {}
   - outputs:
       - when:
           - name: speaker_is_alice
@@ -62,7 +58,7 @@ rounds:
             op: contains
             expected: Alice
         tool_calls:
-          - name: confirm_job
+          - name: finish_job
             arguments:
               job_id: 1
       - when:
@@ -72,6 +68,6 @@ rounds:
             op: contains
             expected: Bob
         tool_calls:
-          - name: confirm_job
+          - name: finish_job
             arguments:
               job_id: 2

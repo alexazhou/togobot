@@ -233,15 +233,20 @@ async def transition_job_status(
     job_id: int,
     from_status: ScheduleJobStatus,
     to_status: ScheduleJobStatus,
+    *,
+    error_message: str | None = None,
 ) -> GtScheduleJob | None:
     """原子地迁移调度任务状态。
 
     仅当任务当前状态等于 ``from_status`` 时，才会更新为 ``to_status``。
     若任务状态已变化，则返回 None。
     """
+    update_fields: dict = {"status": to_status}
+    if error_message is not None:
+        update_fields["error_message"] = error_message
     result = await (
         GtScheduleJob
-        .update(status=to_status)
+        .update(**update_fields)
         .where(
             GtScheduleJob.id == job_id,
             GtScheduleJob.status == from_status,

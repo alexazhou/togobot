@@ -111,45 +111,33 @@ def _new_tool_call_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
-_QUEUE_JOB_ID_RE = re.compile(r"^\s*-\s*id:\s*(\d+)\s*$", flags=re.M)
-#  `claim_job` 被拒时的 RUNNING 提示：`jobInbox.claim_job_for_agent` 的文案
-#  「你当前已有一条处理中（RUNNING）的 job #1（ROOM_MESSAGE）…」——取它转去 confirm_job。
-_RUNNING_JOB_ID_RE = re.compile(r"RUNNING）的 job #(\d+)")
+_QUEUE_JOB_ID_RE = re.compile(r"job #(\d+)")
 
 
 def _queue_job_state(
     messages: list[Dict[str, Any]] | None, *, with_send: bool,
 ) -> tuple[str | None, int | None, bool]:
-    """从请求消息反推「队列驱动的下一步动作」：`(action, job_id, confirm_no_need_talk)`。
+    """从请求消息反推「自动推送模式下的下一步动作」：`(action, job_id, confirm_no_need_talk)`。
 
-    `action` ∈ {"claim", "send", "confirm"}，`action is None` 表示**没有队列提示**（旧式响应）。
-    T4 起的行动由队列驱动：`job_queue.j2` / `job_notification.j2` 把队列 yaml 写进 USER 消息，
-    模型按 `claim_job` → 干活 → `confirm_job(job_id=...)` 推进。mock 无状态，只能从消息序列反推。
-
-    **不能拿「最近一条队列提示里的第一个 id」当目标 job**（旧实现就是这么写的，实测会死循环）：
-    同一条行动历史里可能有**多条**队列提示（轮次提示 `job_queue` + 之后到达的 `job_notification`），
-    通知里的 id 是**尚未认领**的 job，拿去 `confirm_job` 必被判 INVALID_STATE（"尚未认领"），
-    重试 4 次后 job 直接 FAILED、房间永久停在 SCHEDULING。所以判据只看**工具结果**：
-      - 最近一条 `claim_job` 成功 ⇒ 用结果里的 `job_id`：之后还没发过 tool_call ⇒ 发言
-        （`with_send=False` 则直接确认）；之后已发过 ⇒ `confirm_job`；
-      - 最近一条 `confirm_job` 成功 ⇒ 接着认领下一条（`claim_job {}`）；
-      - 最近一条 `confirm_job` 失败 ⇒ 带 `confirm_no_need_talk=True` 再确认一次；
-      - 最近一条 `claim_job` 失败且文案里带「已有一条处理中（RUNNING）的 job #N」⇒ 直接
-        去确认它（`confirm_no_need_talk=True`：本轮还没发言）；其余失败仍按 `claim` 重试。
-
-    `finish_action` 兼容壳随 #661 T6 删除后，mock **不再产出**该工具调用（旧式回落分支
-    已删）；没有队列提示（`action is None`）时按 `claim` 处理。
+    `action` ∈ {"send", "finish"}，`action is None` 表示没有队列提示。
+    系统自动认领并推送 job（开头含 `job #<id>：`），模型只需：干活（`send_chat_msg`）→ `finish_job(job_id=...)`。
     """
     msgs = messages or []
-    if not any(
-        m.get("role") == "user" and isinstance(m.get("content"), str)
-        and _QUEUE_JOB_ID_RE.search(m["content"])
-        for m in msgs
-    ):
+    last_job_user_idx = -1
+    current_job_id: int | None = None
+    for idx in range(len(msgs) - 1, -1, -1):
+        m = msgs[idx]
+        if m.get("role") == "user" and isinstance(m.get("content"), str):
+            match = _QUEUE_JOB_ID_RE.search(m["content"])
+            if match:
+                last_job_user_idx = idx
+                current_job_id = int(match.group(1))
+                break
+    if current_job_id is None:
         return None, None, False
 
     called: dict[Any, tuple[str | None, dict]] = {}
-    for m in msgs:
+    for m in msgs[last_job_user_idx + 1:]:
         if m.get("role") != "assistant":
             continue
         for tc in (m.get("tool_calls") or []):
@@ -162,48 +150,33 @@ def _queue_job_state(
                     args = {}
             called[tc.get("id")] = (fn.get("name"), args if isinstance(args, dict) else {})
 
-    for idx in range(len(msgs) - 1, -1, -1):
-        msg = msgs[idx]
-        if msg.get("role") != "tool":
+    # 若最近一条 finish_job 失败，带 confirm_no_need_talk=True 重试一次
+    for m in reversed(msgs[last_job_user_idx + 1:]):
+        if m.get("role") != "tool":
             continue
-        name, args = called.get(msg.get("tool_call_id"), (None, {}))
-        if name not in ("claim_job", "confirm_job"):
-            continue
-        payload: dict = {}
-        content = msg.get("content")
-        if isinstance(content, str):
-            try:
-                loaded = json.loads(content)
-            except Exception:
-                loaded = None
-            if isinstance(loaded, dict):
-                payload = loaded
+        name, args = called.get(m.get("tool_call_id"), (None, {}))
+        if name == "finish_job":
+            payload: dict = {}
+            if isinstance(m.get("content"), str):
+                try:
+                    loaded = json.loads(m["content"])
+                    if isinstance(loaded, dict):
+                        payload = loaded
+                except Exception:
+                    pass
+            if payload.get("success") is False:
+                jid = args.get("job_id")
+                return "finish", jid if isinstance(jid, int) else current_job_id, True
+            break
 
-        if name == "claim_job":
-            job_id = payload.get("job_id")
-            if payload.get("success") is False or not isinstance(job_id, int):
-                # 已有一条 RUNNING 时 claim 必被拒：文案直接给出它的 job id ⇒ 转去确认它
-                # （本轮还没发言，故带 confirm_no_need_talk=True）。
-                running = _RUNNING_JOB_ID_RE.search(str(payload.get("message") or ""))
-                if running:
-                    return "confirm", int(running.group(1)), True
-                return None, None, False
-            steps = sum(
-                len(later.get("tool_calls") or [])
-                for later in msgs[idx + 1:]
-                if later.get("role") == "assistant"
-            )
-            if steps == 0 and with_send:
-                return "send", job_id, False
-            return "confirm", job_id, not with_send
-
-        # confirm_job 的结果
-        if payload.get("success") is True:
-            return "claim", None, False
-        job_id = args.get("job_id")
-        return "confirm", job_id if isinstance(job_id, int) else None, True
-
-    return "claim", None, False
+    steps_after = sum(
+        len(later.get("tool_calls") or [])
+        for later in msgs[last_job_user_idx + 1:]
+        if later.get("role") == "assistant"
+    )
+    if steps_after == 0 and with_send:
+        return "send", current_job_id, False
+    return "finish", current_job_id, not with_send
 
 
 def _default_openai_response(
@@ -212,28 +185,18 @@ def _default_openai_response(
     job_id: int | None = None,
     confirm_no_need_talk: bool = False,
 ) -> Dict[str, Any]:
-    """返回 OpenAI 格式的默认响应（**只有队列驱动这一种形态**）。
-
-    `action` 由 `_queue_job_state` 从工具结果反推，取值：
-      "claim"   → `claim_job {}`（认领最早一条未认领的 job）；
-      "send"    → `send_chat_msg` 到 `room_name`；
-      "confirm" → `confirm_job(job_id=..., confirm_no_need_talk=...)`。
-    推不出来（`action is None`）一律按 `claim`：行动开头队列提示里就写着可认领的 job。
-
-    旧式的「`send_chat_msg` + `finish_action`」回落已随 #661 T6 删除——`finish_action`
-    兼容壳已不在工具表里，再产出它只会让模型调用一个不存在的工具。
-    """
-    if action in (None, "claim"):
-        name = "claim_job"
-        args: Dict[str, Any] = {}
-    elif action == "send":
+    """返回 OpenAI 格式的默认响应（自动推送模式：`send_chat_msg` → `finish_job`）。"""
+    if action == "send":
         name = "send_chat_msg"
-        args = {"room_name": room_name, "msg": f"Mock LLM 在 {room_name} 的回复"}
-    else:
-        name = "confirm_job"
+        args: Dict[str, Any] = {"room_name": room_name, "msg": f"Mock LLM 在 {room_name} 的回复"}
+    elif action == "finish" and job_id is not None:
+        name = "finish_job"
         args = {"job_id": job_id}
         if confirm_no_need_talk:
             args["confirm_no_need_talk"] = True
+    else:
+        name = "list_jobs"
+        args = {}
     tool_calls: list[Dict[str, Any]] = [{
         "id": _new_tool_call_id("call_mock"),
         "type": "function",

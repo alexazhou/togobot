@@ -776,3 +776,65 @@ def test_messages_without_attachments_have_no_attachment_line():
     update = promptBuilder.build_turn_update_prompt("testRoom", msgs, exclude_agent_id=1)
 
     assert "[附件:" not in update
+
+
+# ─── build_room_messages_yaml / build_job_queue_prompt / build_job_notification_prompt ───
+
+
+def test_build_room_messages_yaml_has_no_private_supplement_header():
+    msgs = [
+        _msg(1, "Self", "我的消息", send_time=datetime(2026, 12, 21, 23, 37, 0)),
+        _msg(2, "操作者", "很好", send_time=datetime(2026, 12, 21, 23, 37, 9)),
+    ]
+    out = promptBuilder.build_room_messages_yaml("首席助手", msgs, exclude_agent_id=1)
+    assert "收到来自私聊房间" not in out
+    assert "roomName: 首席助手" in out
+    assert "sender: 操作者" in out
+    assert "content: 很好" in out
+    assert "我的消息" not in out
+
+
+def test_build_job_queue_prompt_single_room_job_is_minimal():
+    out = promptBuilder.build_job_queue_prompt(
+        [],
+        claimed_job={
+            "job_id": 31658,
+            "kind": "room_messages",
+            "room_name": "首席助手",
+            "body": "roomName: 首席助手\nmessages:\n  - sender: 操作者\n    content: 很好",
+        },
+    )
+    assert out.startswith("job #31658：处理房间【首席助手】的消息，新消息如下：")
+    assert "finish_job(job_id=31658)" in out
+    assert "confirm_no_need_talk=True" in out
+    assert "当前轮到你行动" not in out
+    assert "队列中还有" not in out
+    assert "claim_job" not in out
+
+
+def test_build_job_queue_prompt_with_remaining_jobs_renders_preview_lines():
+    remaining = [
+        {"id": 31659, "display_line": "job #31659：处理房间【研发群】的消息：后端工程师：接口已就绪"},
+        {"id": 31660, "display_line": "job #31660：处理新建任务事件：【修复登录超时】登录超时"},
+    ]
+    out = promptBuilder.build_job_queue_prompt(
+        remaining,
+        claimed_job={
+            "job_id": 31658,
+            "kind": "room_messages",
+            "room_name": "首席助手",
+            "body": "roomName: 首席助手\nmessages: []",
+        },
+    )
+    assert "队列中还有 2 条待处理 job（结束当前 job 后将自动推送）：" in out
+    assert "- job #31659：处理房间【研发群】的消息：后端工程师：接口已就绪" in out
+    assert "- job #31660：处理新建任务事件：【修复登录超时】登录超时" in out
+
+
+def test_build_job_notification_prompt_renders_compact_preview_lines():
+    out = promptBuilder.build_job_notification_prompt([
+        {"id": 31661, "display_line": "job #31661：处理房间【研发群】的消息：后端工程师：接口已就绪"},
+    ])
+    assert out.startswith("有新的 job 到达（结束当前 job 后将自动推送）：")
+    assert "- job #31661：处理房间【研发群】的消息：后端工程师：接口已就绪" in out
+    assert "claim_job" not in out

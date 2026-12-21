@@ -34,12 +34,12 @@ def _filter_category(allowed_tools: list[str] | None) -> list[str] | None:
     return filtered
 
 _HINT_PROMPT = (
-    "你必须通过调用工具来行动。请用 `list_jobs` 查看未完成的 job 队列，用 `claim_job` 认领一条 job"
-    "（工具会返回该 job 的内容），处理完后用 `confirm_job` 确认；队列中所有 job 都确认后行动自动结束。直接输出的文字不会出现在聊天室里。"
+    "你必须通过调用工具来行动。处理完当前推送的 job 后请调用 `finish_job(job_id=...)` 结束；"
+    "如无需发言，直接调用 `finish_job`（房间消息 job 传 `confirm_no_need_talk=True`）。直接输出的文字不会出现在聊天室里。"
 )
 _REMINDER_PROMPT = (
     "【提醒】检测到你直接输出了文字。这些文字不会出现在聊天室中！你必须使用 `send_chat_msg` 工具来发言。"
-    "处理完后请调用 `confirm_job` 确认你已认领的 job。"
+    "处理完后请调用 `finish_job` 结束当前 job。"
 )
 _RUN_CHAT_TURN_MAX_RETRIES = 3
 
@@ -205,9 +205,9 @@ class ClaudeSdkAgentDriver(AgentDriver):
             is_error = result_data.get("success", True) is not True
 
             if is_error is False:
-                # 退出判定：只有 `confirm_job` 成功、且队列里已无未完成 job 才算本轮行动结束
-                # （结束由「队列是否清空」驱动，不靠工具静态标记）。
-                if tool_name == "confirm_job" and await self.host.all_jobs_confirmed():
+                # 方式 A（1 job = 1 turn）：`finish_job` 成功即结束本轮行动，
+                # 若队列还有未完成 job，JobConsumer 消费循环会自动开启下一轮并推送下一条。
+                if tool_name == "finish_job":
                     self._turn_done = True
 
             return {"content": [{"type": "text", "text": result}], "isError": is_error}

@@ -57,10 +57,9 @@ EXPECTED_DECLARED: dict[str, ToolVisibility] = {
     "graphql_call": _CONSOLE_ONLY,    # 同上
     # --- 消息与回合 -------------------------------------------------------
     "send_chat_msg": _TOOL_ONLY,
-    # T3 新增三个 Job 收件箱工具（均为 TOOL_ONLY）；`finish_action` 兼容壳已于 T6 删除。
+    # Job 收件箱工具（均为 TOOL_ONLY）：`list_jobs` / `finish_job`（`claim_job` 已下线）。
     "list_jobs": _TOOL_ONLY,
-    "claim_job": _TOOL_ONLY,
-    "confirm_job": _TOOL_ONLY,
+    "finish_job": _TOOL_ONLY,
     "start_chat": _BOTH,
     "wake_up_agent": _BOTH,
     "reload_team": _BOTH,
@@ -202,7 +201,8 @@ def test_inventory_is_exactly_63_tools():
     # 57 → 61：#665 新增 `config_ls` / `config_get` / `config_validate` / `config_test`（`CONSOLE_ONLY`）。
     # 61 → 64：T3 新增 Job 收件箱三工具（`list_jobs` / `claim_job` / `confirm_job`，`TOOL_ONLY`）。
     # 64 → 63：T6 删除 `finish_action` 兼容壳。
-    assert len(declared) == 63, f"声明工具数 = {len(declared)}，P0 49 + #434 5 + #557 1 + 2 + #665 4 + T3 3 − T6 1 = 63"
+    # 63 → 62：下线 `claim_job`，`confirm_job` 重命名为 `finish_job`。
+    assert len(declared) == 62, f"声明工具数 = {len(declared)}，期望 62"
     assert declared == set(EXPECTED_DECLARED), (
         f"未登记的工具: {sorted(declared - set(EXPECTED_DECLARED))}；"
         f"表里已消失的工具: {sorted(set(EXPECTED_DECLARED) - declared)}"
@@ -221,10 +221,11 @@ def test_expected_table_distribution():
     # #665：新增 4 个 `config_*`（`CONSOLE_ONLY`）：5 → 9 ⇒ 57 → 61。
     # T3 新增 Job 收件箱三工具（`TOOL_ONLY`）：18 → 21 ⇒ 61 → 64。
     # T6 删除 `finish_action`（`TOOL_ONLY`）：21 → 20 ⇒ 64 → 63。
+    # 下线 `claim_job`（`TOOL_ONLY`）：20 → 19 ⇒ 63 → 62。
     assert counts[_BOTH] == 34
     assert counts[_CONSOLE_ONLY] == 9
-    assert counts[_TOOL_ONLY] == 20
-    assert sum(counts.values()) == 63
+    assert counts[_TOOL_ONLY] == 19
+    assert sum(counts.values()) == 62
 
 
 def test_container_group_is_exactly_the_6_known_tools():

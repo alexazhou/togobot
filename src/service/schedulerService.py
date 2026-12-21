@@ -254,7 +254,7 @@ async def ensure_job(
         if job is not None:
             patch = {
                 key: task_data[key]
-                for key in ("updated_at", "latest_event")
+                for key in ("updated_at", "latest_event", "event_action", "event_content")
                 if (task_data or {}).get(key)
             }
             if patch:
@@ -482,6 +482,8 @@ async def _schedule_for_task_change(
         {
             "agent_task_id": task.id,
             "updated_at": _now_text(),
+            "event_action": action_type or "",
+            "event_content": " ".join((content or "").split()),
             "latest_event": _build_latest_event_text(
                 action_type=action_type,
                 from_status=from_status,

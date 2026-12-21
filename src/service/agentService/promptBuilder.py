@@ -9,7 +9,7 @@ import service.skillService as skillService
 from constants import EVENT_CONTENT_MAX_CHARS, EVENT_TRUNCATED_SUFFIX, TaskStatus
 from dal.db import gtAgentManager
 from model.dbModel.gtRoomMessage import GtRoomMessage
-from service.agentService.promptRenderer import render_prompt
+from service.agentService.promptRenderer import render_prompt, to_yaml_filter
 from util import configUtil, sysInfoUtil
 
 logger = logging.getLogger(__name__)
@@ -41,6 +41,31 @@ def render_message_content(content: str, attachments: list[dict] | None) -> str:
     return "\n".join([body, *lines]) if body else "\n".join(lines)
 
 
+def _filter_room_messages(
+    messages: list[GtRoomMessage],
+    exclude_agent_id: int,
+) -> list[dict]:
+    return [
+        {
+            "sender": msg.sender_display_name,
+            "sendTime": _format_time(msg.send_time),
+            "content": render_message_content(msg.content, msg.attachments),
+        }
+        for msg in messages
+        if msg.sender_id != exclude_agent_id
+    ]
+
+
+def build_room_messages_yaml(
+    room_name: str,
+    messages: list[GtRoomMessage],
+    exclude_agent_id: int,
+) -> str:
+    """构建纯房间未读消息 YAML 块（不含任何外层提示语），自动过滤自身消息。"""
+    filtered = _filter_room_messages(messages, exclude_agent_id)
+    return to_yaml_filter({"roomName": room_name, "messages": filtered})
+
+
 def build_turn_update_prompt(
     room_name: str,
     messages: list[GtRoomMessage],
@@ -53,27 +78,22 @@ def build_turn_update_prompt(
         messages: 消息列表
         exclude_agent_id: 需要过滤掉的 agent_id（通常为当前 Agent 自己）
     """
-    filtered = [
-        {
-            "sender": msg.sender_display_name,
-            "sendTime": _format_time(msg.send_time),
-            "content": render_message_content(msg.content, msg.attachments),
-        }
-        for msg in messages
-        if msg.sender_id != exclude_agent_id
-    ]
+    filtered = _filter_room_messages(messages, exclude_agent_id)
     return render_prompt("turn_update.j2", room_name=room_name, messages=filtered)
 
 
-def build_job_queue_prompt(jobs: list[dict], auto_claimed_message: str = "") -> str:
-    """构建新行动开始时的队列概览（`job_queue.j2`，注入时带 `ROOM_TURN_BEGIN` 标签）。
+def build_job_queue_prompt(
+    jobs: list[dict],
+    *,
+    claimed_job: dict | None = None,
+) -> str:
+    """构建新行动开始时的推送提示（`job_queue.j2`，注入时带 `ROOM_TURN_BEGIN` 标签）。
 
     Args:
-        jobs: `jobInbox.describe_job` 产出的行（id / job_type / status / source / summary / created_at），
-            按 `id ASC`（到达先后）排列。
-        auto_claimed_message: 空闲唤醒时自动认领第一条 job 的结果说明；非空时会一并附在开场提示中。
+        jobs: 除当前已认领 job 外的其余待处理 job 列表（`claimed_job` 为 None 时为完整队列）。
+        claimed_job: 系统自动认领的当前 job 结构化信息（`job_id` / `kind` / `room_name` / `task_title` / `body`）。
     """
-    return render_prompt("job_queue.j2", jobs=jobs, auto_claimed_message=auto_claimed_message)
+    return render_prompt("job_queue.j2", jobs=jobs, claimed_job=claimed_job)
 
 
 def build_job_notification_prompt(jobs: list[dict]) -> str:
@@ -161,6 +181,7 @@ def build_task_turn_prompt(
     prev_stages: list[dict] | None = None,
     can_cancel: bool = False,
     latest_event: str | list[str] | None = None,
+    job_id: int | None = None,
 ) -> str:
     """构建协作任务（TODO_TASK）turn 的用户提示文本（单棒接力口径，单一模板）。
 
@@ -210,6 +231,7 @@ def build_task_turn_prompt(
         can_cancel=can_cancel,
         events=events,
         max_chars=EVENT_CONTENT_MAX_CHARS,
+        job_id=job_id,
     )
 
 

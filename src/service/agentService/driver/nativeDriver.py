@@ -4,9 +4,8 @@ from service.agentService import toolRegistry
 from .base import AgentDriver, AgentTurnSetup
 
 _RUN_CHAT_TURN_HINT = (
-    "你必须通过调用工具来行动。请用 list_jobs 查看未完成的 job 队列，用 claim_job 认领一条 job"
-    "（工具会返回该 job 的内容），处理完后用 confirm_job 确认；队列中所有 job 都确认后行动自动结束。"
-    "如无需发言，认领后直接调用 confirm_job（房间消息 job 传 confirm_no_need_talk=True）。"
+    "你必须通过调用工具来行动。处理完当前推送的 job 后请调用 finish_job(job_id=...) 结束；"
+    "如无需发言，直接调用 finish_job（房间消息 job 传 confirm_no_need_talk=True）。"
 )
 _RUN_CHAT_TURN_MAX_RETRIES = 3
 

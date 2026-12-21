@@ -166,7 +166,7 @@ def _make_tool() -> llmApiUtil.OpenAITool:
     return llmApiUtil.OpenAITool.model_validate({
         "type": "function",
         "function": {
-            "name": "confirm_job",
+            "name": "finish_job",
             "description": "确认一条已认领的 job 已处理完毕",
             "parameters": {
                 "type": "object",
@@ -233,7 +233,7 @@ async def test_compact_messages_tool_calls_in_response_treated_as_failure():
         llmApiUtil.OpenAIToolCall.model_validate({
             "id": "call_1",
             "type": "function",
-            "function": {"name": "confirm_job", "arguments": "{}"},
+            "function": {"name": "finish_job", "arguments": "{}"},
         })
     ]
 

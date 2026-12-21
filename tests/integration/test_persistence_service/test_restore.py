@@ -99,14 +99,12 @@ class TestPersistenceRestoreIntegration(ServiceTestCase):
 
         replies = {
             "alice": [
-                {"tool_calls": [{"name": "claim_job", "arguments": {}, "id": "a0"}]},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "from alice"}, "id": "a1"}]},
-                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}, "id": "a2"}]},
+                {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}, "id": "a2"}]},
             ],
             "bob": [
-                {"tool_calls": [{"name": "claim_job", "arguments": {}, "id": "b0"}]},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "from bob"}, "id": "b1"}]},
-                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}, "id": "b2"}]},
+                {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}, "id": "b2"}]},
             ],
         }
 
@@ -215,14 +213,12 @@ class TestPersistenceRestoreIntegration(ServiceTestCase):
 
         replies = {
             "alice": [
-                {"tool_calls": [{"name": "claim_job", "arguments": {}, "id": "a0"}]},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "from alice after restart"}, "id": "a1"}]},
-                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}, "id": "a2"}]},
+                {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}, "id": "a2"}]},
             ],
             "bob": [
-                {"tool_calls": [{"name": "claim_job", "arguments": {}, "id": "b0"}]},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "from bob after restart"}, "id": "b1"}]},
-                {"tool_calls": [{"name": "confirm_job", "arguments": {"job_id": 0}, "id": "b2"}]},
+                {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}, "id": "b2"}]},
             ],
         }
 

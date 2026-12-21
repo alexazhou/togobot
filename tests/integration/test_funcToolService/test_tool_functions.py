@@ -33,7 +33,7 @@ from service.funcToolService.tools import (
     start_chat,
     wake_up_agent,
     send_chat_msg,
-    confirm_job,
+    finish_job,
     create_dept,
 )
 from constants import AgentStatus, ScheduleJobStatus, ScheduleJobType
@@ -540,7 +540,7 @@ class TestToolFunctions(ServiceTestCase):
         job = await self._running_room_job(bob_id, room)
         ctx = ToolCallContext(agent_id=bob_id, team_id=room.team_id)
 
-        result = await confirm_job(job_id=job.id, confirm_no_need_talk=True, _context=ctx)
+        result = await finish_job(job_id=job.id, confirm_no_need_talk=True, _context=ctx)
 
         assert result["success"]
         assert gtAgentManager.get_agent_name(room.get_current_turn_agent_id()) == "alice"
@@ -553,7 +553,7 @@ class TestToolFunctions(ServiceTestCase):
         job = await self._running_room_job(alice_id, room)
         ctx = ToolCallContext(agent_id=alice_id, team_id=room.team_id)
 
-        result = await confirm_job(job_id=job.id, _context=ctx)
+        result = await finish_job(job_id=job.id, _context=ctx)
 
         assert not result["success"]
         assert "收到消息的房间【turn_room】" in result["message"]
