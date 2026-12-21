@@ -851,7 +851,7 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
     expect(v.toolResult).toBe('**状态**：验收中 → 已完成');
   });
 
-  it('finish_job：标题显示「完成工作」，不展示参数，内容只写「xxx处理完成」', () => {
+  it('finish_job：以加粗文字标题显示「完成行动」，不展示胶囊/参数和正文，第一行右侧显示「房间【xxx】」', () => {
     const v = dedicatedView('finish_job', {
       success: true,
       job_id: 31627,
@@ -861,13 +861,15 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
       message: '【小马哥】房间消息处理完成，房间轮次已推进。',
     }, { job_id: 31627 });
 
-    expect(v.displayToolName).toBe('完成工作');
+    expect(v.inlineTitle).toBe(true);
+    expect(v.title).toBe('完成行动');
+    expect(v.showToolName).toBe(false);
     expect(v.showToolArguments).toBe(false);
-    expect(v.toolResultDedicated).toBe(true);
-    expect(v.toolResult).toBe('【小马哥】房间消息处理完成');
+    expect(v.expandedToolResult).toBe(false);
+    expect(v.taskRoomLabel).toBe('房间【小马哥】');
   });
 
-  it('confirm_job：历史记录仍显示「完成工作」，不展示参数，内容只写「xxx处理完成」', () => {
+  it('confirm_job：历史记录同样以加粗文字标题显示「完成行动」，不展示胶囊/参数和正文，右侧显示「房间【xxx】」', () => {
     const v = dedicatedView('confirm_job', {
       success: true,
       job_id: 31627,
@@ -877,13 +879,15 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
       message: '【小马哥】房间消息处理完成，房间轮次已推进。',
     }, { job_id: 31627 });
 
-    expect(v.displayToolName).toBe('完成工作');
+    expect(v.inlineTitle).toBe(true);
+    expect(v.title).toBe('完成行动');
+    expect(v.showToolName).toBe(false);
     expect(v.showToolArguments).toBe(false);
-    expect(v.toolResultDedicated).toBe(true);
-    expect(v.toolResult).toBe('【小马哥】房间消息处理完成');
+    expect(v.expandedToolResult).toBe(false);
+    expect(v.taskRoomLabel).toBe('房间【小马哥】');
   });
 
-  it('confirm_job 历史记录仅带旧 message 时也能提取简介且不展示 list_jobs 提示', () => {
+  it('confirm_job 历史记录仅带旧 message 时也能格式化结果文本（失败态仍可展开报错）', () => {
     const v = dedicatedView('confirm_job', {
       success: true,
       job_id: 31627,
@@ -894,5 +898,6 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
 
     expect(v.toolResultDedicated).toBe(true);
     expect(v.toolResult).toBe('【小马哥】房间消息处理完成');
+    expect(v.expandedToolResult).toBe(false);
   });
 });

@@ -249,8 +249,8 @@
       "create_room": "创建房间",
       "get_task_detail": "查询任务信息",
       "get_task_event": "查询任务事件",
-      "finish_job": "完成工作",
-      "confirm_job": "完成工作"
+      "finish_job": "完成行动",
+      "confirm_job": "完成行动"
     },
     "tokenEstimate": "估算 {count}",
     "tokenCompactRange": "tokens {before} → {after}",

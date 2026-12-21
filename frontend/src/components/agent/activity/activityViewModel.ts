@@ -313,6 +313,8 @@ export function shouldShowToolName(activity: AgentActivity, toolName: string): b
     && toolName !== 'create_task'
     && toolName !== 'update_task'
     && toolName !== 'finish_action'
+    && toolName !== 'finish_job'
+    && toolName !== 'confirm_job'
     && toolName !== 'start_chat'
     && toolName.length > 0;
 }
@@ -350,6 +352,9 @@ export function activityTitle(t: Translate, activity: AgentActivity, toolName: s
     }
     if (toolName === 'finish_action') {
       return t('agent.activityType.finishAction');
+    }
+    if (toolName === 'finish_job' || toolName === 'confirm_job') {
+      return t('agent.toolNames.finish_job');
     }
     if (toolName === 'start_chat') {
       return t('agent.activityType.startChat');
@@ -537,21 +542,31 @@ export function getTaskRoomLabel(
   toolName: string,
   resolveTaskRoomName: ActivityViewInput['resolveTaskRoomName'],
 ): string {
-  if (
-    activity.activity_type !== 'message_received'
-    && !(activity.activity_type === 'tool_call' && toolName === 'finish_action')
-  ) {
+  const isFinishTool = activity.activity_type === 'tool_call'
+    && (toolName === 'finish_action' || toolName === 'finish_job' || toolName === 'confirm_job');
+  if (activity.activity_type !== 'message_received' && !isFinishTool) {
     return '';
   }
   const taskRoomId = activity.metadata?.task_room_id;
-  if (typeof taskRoomId !== 'number') {
-    return '';
+  if (typeof taskRoomId === 'number') {
+    const taskRoomName = resolveTaskRoomName(activity.team_id, taskRoomId);
+    if (taskRoomName) {
+      return t('agent.finishActionRoomLabel', { room: taskRoomName });
+    }
   }
-  const taskRoomName = resolveTaskRoomName(activity.team_id, taskRoomId);
-  if (!taskRoomName) {
-    return '';
+  if (toolName === 'finish_job' || toolName === 'confirm_job') {
+    const toolResult = activity.metadata?.tool_result;
+    if (toolResult && typeof toolResult === 'object' && !Array.isArray(toolResult)) {
+      const record = toolResult as { job_type?: unknown; summary?: unknown };
+      if (record.job_type === 'ROOM_MESSAGE' && typeof record.summary === 'string') {
+        const match = /^【([^】]+)】/.exec(record.summary.trim());
+        if (match?.[1]) {
+          return t('agent.finishActionRoomLabel', { room: match[1] });
+        }
+      }
+    }
   }
-  return t('agent.finishActionRoomLabel', { room: taskRoomName });
+  return '';
 }
 
 export function getExecuteBashStdout(activity: AgentActivity): string {
@@ -823,6 +838,8 @@ export function activitySummary(
       || summaryToolName === 'create_task'
       || summaryToolName === 'update_task'
       || summaryToolName === 'finish_action'
+      || summaryToolName === 'finish_job'
+      || summaryToolName === 'confirm_job'
       || summaryToolName === 'start_chat'
     ) {
       return '';
@@ -871,7 +888,8 @@ export function activitySummary(
 export function buildActivityView(input: ActivityViewInput): ActivityView {
   const { activity, t, resolveTaskRoomName } = input;
   const currentToolName = computeToolName(activity);
-  const isFinishTurnActivity = activity.activity_type === 'tool_call' && currentToolName === 'finish_action';
+  const isFinishTurnActivity = activity.activity_type === 'tool_call'
+    && (currentToolName === 'finish_action' || currentToolName === 'finish_job' || currentToolName === 'confirm_job');
   const currentTitle = activityTitle(t, activity, currentToolName);
   const currentToolCommand = getActivityToolCommand(activity);
   const currentToolArguments = truncatePreview(
