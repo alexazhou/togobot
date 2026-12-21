@@ -325,7 +325,7 @@ def test_build_task_event_line_time_uses_local_timezone():
 
 def test_task_collaboration_guide_lists_get_task_event():
     """协作指南需包含按事件 id 查单条事件的工具 get_task_event。"""
-    from service.agentService.promptRenderer import render_prompt
+    from service.agentService.promptBuilder import render_prompt
 
     out = render_prompt("system_prompt.j2")
     assert "`get_task_event`" in out
@@ -341,7 +341,7 @@ def test_task_collaboration_guide_does_not_promise_unsupported_status_forms():
     过滤参数的细节统一由**工具 schema/description** 承载（见 `tools.list_tasks` 的
     docstring 与 `test_task_tools.py`），提示词只写一句「按条件搜索」。
     """
-    from service.agentService.promptRenderer import render_prompt
+    from service.agentService.promptBuilder import render_prompt
 
     out = render_prompt("system_prompt.j2")
     assert "状态或状态数组" not in out
@@ -360,7 +360,7 @@ def test_task_collaboration_guide_does_not_enumerate_list_tasks_filters():
     所以这里钉住「不枚举」：一旦有人把参数名写回提示词，本用例必红，提醒他确认
     是否真的需要重复 schema 里的信息。
     """
-    from service.agentService.promptRenderer import render_prompt
+    from service.agentService.promptBuilder import render_prompt
 
     out = render_prompt("system_prompt.j2")
     line = next(l for l in out.splitlines() if "list_tasks" in l)
@@ -378,7 +378,7 @@ def test_task_collaboration_guide_referenced_tools_all_exist():
     """
     import re
 
-    from service.agentService.promptRenderer import render_prompt
+    from service.agentService.promptBuilder import render_prompt
     from service.funcToolService.core import load_func_tools
 
     registry = set(load_func_tools().keys())
@@ -413,7 +413,7 @@ def test_task_collaboration_guide_uses_action_verb_model():
     这三条是模型唯一的行为依据（工具 schema 只说明参数类型，不说明「什么时候用哪个动词」），
     缺一条模型就会回去传 `new_status` 或按「有验收人」猜流转。
     """
-    from service.agentService.promptRenderer import render_prompt
+    from service.agentService.promptBuilder import render_prompt
 
     out = render_prompt("system_prompt.j2")
     assert "stages=[首棒执行人ID" in out
@@ -703,7 +703,7 @@ async def test_build_agent_system_prompt_system_info_matches_current_runtime(mon
 
 def test_system_prompt_template_structure_and_placeholders():
     """system_prompt.j2 必须包含各关键职责与工具段落，以确保装配完整性。"""
-    from service.agentService.promptRenderer import render_prompt
+    from service.agentService.promptBuilder import render_prompt
 
     out = render_prompt("system_prompt.j2", is_leader=True, is_root_leader=True)
     expected_sections = [

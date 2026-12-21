@@ -1,18 +1,123 @@
+"""Agent Prompt 组装与 Jinja2 模板渲染。"""
 from __future__ import annotations
 
 import logging
+import os
 import re
 from datetime import datetime
+from typing import Any
+
+import jinja2
+import jinja2.runtime
+import yaml
 
 import service.deptService as deptService
 import service.skillService as skillService
 from constants import EVENT_CONTENT_MAX_CHARS, EVENT_TRUNCATED_SUFFIX, TaskStatus
 from dal.db import gtAgentManager
 from model.dbModel.gtRoomMessage import GtRoomMessage
-from service.agentService.promptRenderer import render_prompt, to_yaml_filter
 from util import configUtil, sysInfoUtil
 
 logger = logging.getLogger(__name__)
+
+_TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), "templates")
+
+# 协作任务处理 (TODO_TASK) 取消权限文案
+TODO_TASK_CANCEL_INSTRUCTION = '- 若需取消，请调用 `update_task` 并传 `action="cancel"`。'
+TODO_TASK_NO_CANCEL_INSTRUCTION = (
+    '- 你无权自行取消任务：若确实无法继续，请先调用 `update_task` 并传 `action="hold"` 暂缓，'
+    '并在房间说明原因，请创建人或当前持棒人取消。'
+)
+
+
+# ─── 1. Jinja2 / YAML 渲染引擎 ─────────────────────────────
+
+
+class _PromptYamlDumper(yaml.Dumper):
+    """YAML Dumper：多行字符串使用 literal block 样式（|），列表项保持缩进。"""
+
+    def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
+        return super().increase_indent(flow=flow, indentless=False)
+
+    def _str_representer(dumper: yaml.Dumper, data: str) -> yaml.ScalarNode:
+        if "\n" in data:
+            return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
+        return dumper.represent_scalar("tag:yaml.org,2002:str", data)
+
+    def _undefined_representer(dumper: yaml.Dumper, data: Any) -> yaml.ScalarNode:
+        return dumper.represent_scalar("tag:yaml.org,2002:null", "")
+
+    def _dict_representer(dumper: yaml.Dumper, data: dict) -> yaml.MappingNode:
+        cleaned = {
+            k: v
+            for k, v in data.items()
+            if v is not None and not isinstance(v, jinja2.runtime.Undefined)
+        }
+        return dumper.represent_dict(cleaned.items())
+
+
+_PromptYamlDumper.add_representer(str, _PromptYamlDumper._str_representer)
+_PromptYamlDumper.add_representer(dict, _PromptYamlDumper._dict_representer)
+_PromptYamlDumper.add_representer(jinja2.runtime.Undefined, _PromptYamlDumper._undefined_representer)
+
+
+def to_yaml_filter(val: Any) -> str:
+    """Jinja2 过滤器：将 Python 数据结构格式化为整洁的 YAML 字符串。"""
+    if val is None:
+        return ""
+    return yaml.dump(
+        val,
+        Dumper=_PromptYamlDumper,
+        allow_unicode=True,
+        sort_keys=False,
+        default_flow_style=False,
+    ).strip()
+
+
+_jinja_env = jinja2.Environment(
+    loader=jinja2.FileSystemLoader(_TEMPLATE_DIR),
+    autoescape=False,
+    trim_blocks=True,
+    lstrip_blocks=True,
+    keep_trailing_newline=False,
+)
+_jinja_env.filters["to_yaml"] = to_yaml_filter
+
+
+def render_prompt(__template_file: str, /, **context: Any) -> str:
+    """渲染指定的 Jinja2 提示词模板。"""
+    template = _jinja_env.get_template(__template_file)
+    return template.render(**context).strip()
+
+
+# ─── 2. 通用格式化辅助 ─────────────────────────────────────
+
+
+def format_time(value: datetime | None) -> str:
+    """时间（应用本地时区）格式化为 YYYY-MM-DD HH:MM:SS。"""
+    if value is None:
+        return ""
+    if value.tzinfo is not None:
+        value = value.astimezone()
+    return value.strftime("%Y-%m-%d %H:%M:%S")
+
+
+_format_time = format_time
+
+
+def format_task_event_content(content: str, max_chars: int = EVENT_CONTENT_MAX_CHARS) -> str:
+    """把事件内容压成单行并按共享上限截断（超出部分丢弃并加省略标记）。"""
+    text = re.sub(r"\s+", " ", content or "").strip()
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars] + EVENT_TRUNCATED_SUFFIX
+
+
+def _status_text(status: TaskStatus | str | None) -> str | None:
+    """状态枚举 / 字符串 → 展示用字符串（None 原样返回）。"""
+    if status is None:
+        return None
+    return status.value if isinstance(status, TaskStatus) else str(status)
 
 
 def _format_attachment_line(attachment: dict) -> str:
@@ -41,6 +146,9 @@ def render_message_content(content: str, attachments: list[dict] | None) -> str:
     return "\n".join([body, *lines]) if body else "\n".join(lines)
 
 
+# ─── 3. 房间消息与队列 Prompt ──────────────────────────────
+
+
 def _filter_room_messages(
     messages: list[GtRoomMessage],
     exclude_agent_id: int,
@@ -48,7 +156,7 @@ def _filter_room_messages(
     return [
         {
             "sender": msg.sender_display_name,
-            "sendTime": _format_time(msg.send_time),
+            "sendTime": format_time(msg.send_time),
             "content": render_message_content(msg.content, msg.attachments),
         }
         for msg in messages
@@ -101,39 +209,7 @@ def build_job_notification_prompt(jobs: list[dict]) -> str:
     return render_prompt("job_notification.j2", jobs=jobs)
 
 
-def build_compact_instruction(max_tokens: int) -> str:
-    return render_prompt("compact.j2", max_tokens=max_tokens)
-
-
-def build_compact_resume_prompt(summary: str) -> str:
-    return render_prompt("compact_resume.j2", summary=summary.strip())
-
-
-def format_task_event_content(content: str, max_chars: int = EVENT_CONTENT_MAX_CHARS) -> str:
-    """把事件内容压成单行并按共享上限截断（超出部分丢弃并加省略标记）。"""
-    text = re.sub(r"\s+", " ", content or "").strip()
-    if len(text) <= max_chars:
-        return text
-    return text[:max_chars] + EVENT_TRUNCATED_SUFFIX
-
-
-def _status_text(status: TaskStatus | str | None) -> str | None:
-    """状态枚举 / 字符串 → 展示用字符串（None 原样返回）。"""
-    if status is None:
-        return None
-    return status.value if isinstance(status, TaskStatus) else str(status)
-
-
-def format_time(value: datetime | None) -> str:
-    """时间（应用本地时区）格式化为 YYYY-MM-DD HH:MM:SS。"""
-    if value is None:
-        return ""
-    if value.tzinfo is not None:
-        value = value.astimezone()
-    return value.strftime("%Y-%m-%d %H:%M:%S")
-
-
-_format_time = format_time
+# ─── 4. 协作任务 Prompt ────────────────────────────────────
 
 
 def build_task_event_line(
@@ -164,7 +240,7 @@ def build_task_event_line(
 
     return render_prompt(
         "task_event_line.j2",
-        time_text=_format_time(created_at),
+        time_text=format_time(created_at),
         action=action,
         actor_name=actor_name,
         body=format_task_event_content(content),
@@ -236,6 +312,20 @@ def build_task_turn_prompt(
         max_chars=EVENT_CONTENT_MAX_CHARS,
         job_id=job_id,
     )
+
+
+# ─── 5. 上下文压缩 Prompt ──────────────────────────────────
+
+
+def build_compact_instruction(max_tokens: int) -> str:
+    return render_prompt("compact.j2", max_tokens=max_tokens)
+
+
+def build_compact_resume_prompt(summary: str) -> str:
+    return render_prompt("compact_resume.j2", summary=summary.strip())
+
+
+# ─── 6. System Prompt 组装 ─────────────────────────────────
 
 
 async def _build_dept_context(team_id: int, agent_name: str, agent_id: int | None = None) -> list[dict] | str:

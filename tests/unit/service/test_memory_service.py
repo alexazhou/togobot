@@ -387,7 +387,7 @@ async def test_tools_memory_create_rejects_summary_over_hard_limit(memory_db):
 
 def test_system_prompt_states_summary_target_is_100():
     """system prompt 里给模型看的概要上限必须是 100（不是 120）。"""
-    from service.agentService.promptRenderer import render_prompt
+    from service.agentService.promptBuilder import render_prompt
 
     out = render_prompt(
         "system_prompt.j2",

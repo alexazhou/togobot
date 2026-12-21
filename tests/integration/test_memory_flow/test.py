@@ -192,7 +192,7 @@ async def _create_memory(title: str, **kwargs) -> None:
 
 def _render_snapshot_prompt(starred: list[GtAgentMemory]) -> str:
     """模拟 promptBuilder 渲染出的 System Prompt（只保留快照区块，便于断言）。"""
-    from service.agentService.promptRenderer import render_prompt
+    from service.agentService.promptBuilder import render_prompt
 
     return render_prompt("system_prompt.j2", starred_memories=starred)
 

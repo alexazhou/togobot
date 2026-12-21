@@ -1,6 +1,6 @@
 import pytest
 
-from service.agentService.promptRenderer import render_prompt
+from service.agentService.promptBuilder import render_prompt
 
 
 def test_render_task_turn_single_stage():

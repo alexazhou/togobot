@@ -16,13 +16,13 @@ from constants import OpenaiApiRole
 from model.coreModel.gtCoreChatModel import GtCoreAgentDialogContext
 from model.dbModel.agentMessage import AgentMessage, MessageAttachment
 from service import llmService
-from service.agentService.prompts import VISION_RECOGNIZE_PROMPT
 from service.llmService.core import resolve_model
 
 logger = logging.getLogger(__name__)
 
 _VISION_CAPTION_MAX_CHARS = 500  # 识别结果截断，避免污染主模型上下文
 _VISION_SYSTEM_PROMPT = "你是一个图片识别助手，请根据图片内容回答。"
+VISION_RECOGNIZE_PROMPT = "请描述这张图片的内容，包括文字、图表、界面元素等关键信息，供 agent 后续决策使用。"
 
 
 def _truncate_caption(text: str) -> str:

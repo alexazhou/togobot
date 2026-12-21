@@ -51,10 +51,10 @@ from model.dbModel.gtScheduleJob import GtScheduleJob
 from service import agentActivityService, roomService
 from service.agentActivityService import AgentActivityMeta
 from service.agentService import promptBuilder
-from service.agentService.promptBuilder import format_time
-from service.agentService.prompts import (
+from service.agentService.promptBuilder import (
     TODO_TASK_CANCEL_INSTRUCTION,
     TODO_TASK_NO_CANCEL_INSTRUCTION,
+    format_time,
 )
 import toolResult
 
