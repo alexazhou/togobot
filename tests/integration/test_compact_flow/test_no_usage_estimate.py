@@ -45,8 +45,8 @@ from util.llmApiUtil import OpenAIMessage, OpenaiApiRole
 from tests.tokenSnapshotStub import snapshots
 
 _CONFIG_PATCH = "util.configUtil.get_app_config"
-_INFER_STREAM_PATCH = "service.agentService.agentTurnRunner.llmService.infer_stream"
-_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentTurnRunner.AgentTurnRunner._token_snapshot"
+_INFER_STREAM_PATCH = "service.agentService.agentInferEngine.llmService.infer_stream"
+_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentInferEngine.AgentInferEngine._token_snapshot"
 
 # 必须避开 10 的整数倍：见模块 docstring，10 的倍数会被节流中间值蒙对。
 _UNALIGNED_DELTA_COUNTS = [25, 37]

@@ -33,8 +33,8 @@ from tests.tokenSnapshotStub import snapshots
 from util.llmApiUtil import OpenAIMessage, OpenaiApiRole
 
 _CONFIG_PATCH = "util.configUtil.get_app_config"
-_INFER_STREAM_PATCH = "service.agentService.agentTurnRunner.llmService.infer_stream"
-_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentTurnRunner.AgentTurnRunner._token_snapshot"
+_INFER_STREAM_PATCH = "service.agentService.agentInferEngine.llmService.infer_stream"
+_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentInferEngine.AgentInferEngine._token_snapshot"
 
 #: agent 配置里写**系统槽位**，解析后才是真模型名 —— 这样「记的是解析后的值」才可观测。
 _AGENT_MODEL_SLOT = "primary@system"

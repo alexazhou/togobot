@@ -45,10 +45,6 @@ class AgentDriverHost(Protocol):
     async def execute_pending_tools(self) -> None:
         ...
 
-    async def all_jobs_confirmed(self) -> bool:
-        """队列是否已清空（无任何未完成 job）：自己跑 loop 的驱动（claudeSdk）据此判定本轮结束。"""
-        ...
-
 
 class AgentDriver:
     def __init__(self, host: AgentDriverHost, config: AgentDriverConfig):

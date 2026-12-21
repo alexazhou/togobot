@@ -29,7 +29,7 @@ _TEAM_ID = 1
 
 _CONFIG_PATCH = "util.configUtil.get_app_config"
 _COMPACT_LLM_PATCH = "service.agentService.compact.llmService"
-_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentTurnRunner.AgentTurnRunner._token_snapshot"
+_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentInferEngine.AgentInferEngine._token_snapshot"
 
 
 def _mock_config():
@@ -196,7 +196,7 @@ class TestCompactTokenRange(_DbCase):
             # 压缩后的估算值由这里定，用来验证「after 跟着估算走而不是写死」
             patch(_TOKEN_SNAPSHOT_PATCH, side_effect=snapshots(post_tokens)),
         ):
-            returned = await runner._execute_compact(pre_snapshot=make_snapshot(pre_tokens))
+            returned = await runner._infer_engine._execute_compact(pre_snapshot=make_snapshot(pre_tokens))
 
         # 压缩前后都从快照取，返回值也换成了快照本身。
         assert returned.current_tokens == post_tokens

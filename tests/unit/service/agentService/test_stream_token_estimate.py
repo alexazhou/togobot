@@ -265,18 +265,20 @@ class _ThrottleHarness:
             return await update(activity_id, metadata_patch=metadata_patch, persist=persist, **kwargs)
 
         monkeypatch.setattr(
-            "service.agentService.agentTurnRunner.agentActivityService.update_activity_progress",
+            "service.agentService.agentInferEngine.agentActivityService.update_activity_progress",
             _record,
         )
-        # 只替换 runner 模块看到的 time，避免动全局 time.monotonic（asyncio 事件循环也依赖它）
+        # 只替换 inferEngine 模块看到的 time，避免动全局 time.monotonic（asyncio 事件循环也依赖它）
         monkeypatch.setattr(
-            "service.agentService.agentTurnRunner.time",
+            "service.agentService.agentInferEngine.time",
             SimpleNamespace(monotonic=monotonic_fn),
         )
 
     def callback(self, activity_id: int = 1):
+        from service.agentService.agentInferEngine import AgentInferEngine
+
         # _make_progress_callback 只依赖模块级常量与模块级 agentActivityService，不使用 self
-        return AgentTurnRunner._make_progress_callback(None, activity_id)
+        return AgentInferEngine._make_progress_callback(None, activity_id)
 
 
 def _progress(value: int):

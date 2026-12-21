@@ -113,9 +113,9 @@ def _mock_activity_service():
 
 
 _CONFIG_PATCH = "util.configUtil.get_app_config"
-_INFER_STREAM_PATCH = "service.agentService.agentTurnRunner.llmService.infer_stream"
-_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentTurnRunner.AgentTurnRunner._token_snapshot"
-_ACTIVITY_PATCH = "service.agentService.agentTurnRunner.agentActivityService"
+_INFER_STREAM_PATCH = "service.agentService.agentInferEngine.llmService.infer_stream"
+_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentInferEngine.AgentInferEngine._token_snapshot"
+_ACTIVITY_PATCH = "service.agentService.agentInferEngine.agentActivityService"
 
 
 @pytest.mark.asyncio

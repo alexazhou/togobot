@@ -38,7 +38,7 @@ from util.llmApiUtil import OpenaiApiRole
 
 _AGENT_ID = 77
 _CONFIG_PATCH = "util.configUtil.get_app_config"
-_INFER_STREAM_PATCH = "service.agentService.agentTurnRunner.llmService.infer_stream"
+_INFER_STREAM_PATCH = "service.agentService.agentInferEngine.llmService.infer_stream"
 _COMPACT_LLM_PATCH = "service.agentService.compact.llmService"
 
 # context_window=300, reserve=0 → hard_limit=300, trigger=floor(300*0.85)=255
@@ -153,7 +153,7 @@ class TestCompactReachableWithoutPatchingSnapshot(ServiceTestCase):
         runner = self._make_runner(history)
 
         # 先确认前提成立：真实估算确实超过了触发线。
-        pre_snapshot = runner._token_snapshot()
+        pre_snapshot = runner._infer_engine._token_snapshot()
         assert pre_snapshot.current_tokens >= _TRIGGER, (
             f"前提不成立：历史只有 {pre_snapshot.current_tokens} token，未达 trigger {_TRIGGER}"
         )
@@ -219,7 +219,7 @@ class TestCompactReachableWithoutPatchingSnapshot(ServiceTestCase):
         ))
         runner = self._make_runner(history)
 
-        assert runner._token_snapshot().current_tokens < _TRIGGER
+        assert runner._infer_engine._token_snapshot().current_tokens < _TRIGGER
 
         with (
             mock.patch(_CONFIG_PATCH, return_value=_mock_config()),

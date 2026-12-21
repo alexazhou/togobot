@@ -27,7 +27,7 @@ from typing import Iterator
 from service.agentService.agentHistoryStore import HistoryTokenSnapshot
 
 #: 直接 patch 这个路径即可替换 runner 的 token 口径入口。
-TOKEN_SNAPSHOT_PATCH = "service.agentService.agentTurnRunner.AgentTurnRunner._token_snapshot"
+TOKEN_SNAPSHOT_PATCH = "service.agentService.agentInferEngine.AgentInferEngine._token_snapshot"
 
 
 def make_snapshot(current_tokens: int, *, estimated_tokens: int | None = None) -> HistoryTokenSnapshot:

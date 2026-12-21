@@ -50,7 +50,7 @@ HARD_LIMIT_TOKENS = 27904
 
 _CONFIG_PATCH = "util.configUtil.get_app_config"
 _COMPACT_LLM_PATCH = "service.agentService.compact.llmService"
-_INFER_STREAM_PATCH = "service.agentService.agentTurnRunner.llmService.infer_stream"
+_INFER_STREAM_PATCH = "service.agentService.agentInferEngine.llmService.infer_stream"
 
 
 def _patch_compact_infer(result):
@@ -60,8 +60,8 @@ def _patch_compact_infer(result):
     引用同一个模块对象，同时 patch 会互相覆盖。
     """
     return patch(_COMPACT_LLM_PATCH, MagicMock(infer_stream=AsyncMock(return_value=result)))
-_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentTurnRunner.AgentTurnRunner._token_snapshot"
-_ACTIVITY_PATCH = "service.agentService.agentTurnRunner.agentActivityService"
+_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentInferEngine.AgentInferEngine._token_snapshot"
+_ACTIVITY_PATCH = "service.agentService.agentInferEngine.agentActivityService"
 
 def _make_runner_and_history():
     gt_agent = GtAgent(id=1, team_id=1, name="TestBot", role_template_id=1, model="mock-model@svc")
@@ -401,7 +401,7 @@ async def test_execute_compact_skips_when_no_source():
         patch(_ACTIVITY_PATCH, _mock_activity_service()),
     ):
         with pytest.raises(RuntimeError, match="compact 跳过：无可压缩消息"):
-            await runner._execute_compact()
+            await runner._infer_engine._execute_compact()
 
     history.insert_compact_summary.assert_not_awaited()
 
@@ -416,7 +416,7 @@ async def test_execute_compact_inserts_summary_and_trims():
         _patch_compact_infer(llmService.InferResult.success(compact_resp)),
         patch(_ACTIVITY_PATCH, _mock_activity_service()),
     ):
-        await runner._execute_compact()
+        await runner._infer_engine._execute_compact()
 
     history.insert_compact_summary.assert_awaited_once()
 
@@ -436,6 +436,6 @@ async def test_execute_compact_failure_raises():
         patch(_ACTIVITY_PATCH, _mock_activity_service()),
     ):
         with pytest.raises(RuntimeError):
-            await runner._execute_compact()
+            await runner._infer_engine._execute_compact()
 
     history.insert_compact_summary.assert_not_awaited()

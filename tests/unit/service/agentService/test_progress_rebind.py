@@ -24,10 +24,10 @@ from util.llmApiUtil import OpenAIMessage, OpenaiApiRole
 from tests.tokenSnapshotStub import snapshots
 
 _CONFIG_PATCH = "util.configUtil.get_app_config"
-_INFER_STREAM_PATCH = "service.agentService.agentTurnRunner.llmService.infer_stream"
+_INFER_STREAM_PATCH = "service.agentService.agentInferEngine.llmService.infer_stream"
 _COMPACT_LLM_PATCH = "service.agentService.compact.llmService"
-_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentTurnRunner.AgentTurnRunner._token_snapshot"
-_ACTIVITY_PATCH = "service.agentService.agentTurnRunner.agentActivityService"
+_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentInferEngine.AgentInferEngine._token_snapshot"
+_ACTIVITY_PATCH = "service.agentService.agentInferEngine.agentActivityService"
 
 # context_window=32000, reserve=4096 -> hard=27904, trigger=floor(27904*0.85)=23718
 _TRIGGER_TOKENS = 23718

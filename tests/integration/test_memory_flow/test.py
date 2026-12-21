@@ -56,8 +56,8 @@ _AGENT_ID = 99
 
 _CONFIG_PATCH = "util.configUtil.get_app_config"
 _INFER_PATCH = "service.agentService.compact.llmService.infer_stream"
-_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentTurnRunner.AgentTurnRunner._token_snapshot"
-_ACTIVITY_PATCH = "service.agentService.agentTurnRunner.agentActivityService"
+_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentInferEngine.AgentInferEngine._token_snapshot"
+_ACTIVITY_PATCH = "service.agentService.agentInferEngine.agentActivityService"
 
 
 # ---------------------------------------------------------------------------
@@ -270,7 +270,7 @@ async def test_system_prompt_refreshed_after_compact(memory_db):
         )),
         patch(_ACTIVITY_PATCH, _mock_activity_service()),
     ):
-        await runner._execute_compact()
+        await runner._infer_engine._execute_compact()
 
     prompt = runner.system_prompt
     assert "过时规则" not in prompt, "归档记忆不应出现在刷新后的快照里"
@@ -308,7 +308,7 @@ async def test_refresh_happens_after_session_switch(memory_db):
         patch(_ACTIVITY_PATCH, _mock_activity_service()),
         patch.object(AgentHistoryStore, "insert_compact_summary", _tracked_insert),
     ):
-        await runner._execute_compact()
+        await runner._infer_engine._execute_compact()
 
     assert order[:2] == ["insert", "refresh"]
     assert runner.system_prompt == "刷新后的 prompt"
@@ -329,7 +329,7 @@ async def test_compact_without_refresh_fn_keeps_prompt_unchanged(memory_db):
     original_prompt = "构造时的 System Prompt（无快照）"
     runner = _make_runner(original_prompt)  # 不传 prompt_refresh_fn
     runner._history = history
-    assert runner._prompt_refresh_fn is None
+    assert runner._infer_engine._prompt_refresh_fn is None
 
     # 即使库里新增了星标记忆，也不应被刷进来
     await _create_memory("库里的新星标", star_level="summary")
@@ -341,7 +341,7 @@ async def test_compact_without_refresh_fn_keeps_prompt_unchanged(memory_db):
         )),
         patch(_ACTIVITY_PATCH, _mock_activity_service()),
     ):
-        await runner._execute_compact()
+        await runner._infer_engine._execute_compact()
 
     assert runner.system_prompt == original_prompt
 
@@ -364,7 +364,7 @@ async def test_refresh_failure_does_not_break_compact(memory_db):
         )),
         patch(_ACTIVITY_PATCH, _mock_activity_service()),
     ):
-        await runner._execute_compact()  # 不应抛
+        await runner._infer_engine._execute_compact()  # 不应抛
 
     assert runner.system_prompt == original_prompt
     assert any(AgentHistoryTag.COMPACT_SUMMARY in item.tags for item in history)

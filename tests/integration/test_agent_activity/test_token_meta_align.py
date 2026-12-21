@@ -46,8 +46,8 @@ from util.llmApiUtil import OpenAIMessage, OpenaiApiRole
 from tests.tokenSnapshotStub import snapshots
 
 _CONFIG_PATCH = "util.configUtil.get_app_config"
-_INFER_STREAM_PATCH = "service.agentService.agentTurnRunner.llmService.infer_stream"
-_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentTurnRunner.AgentTurnRunner._token_snapshot"
+_INFER_STREAM_PATCH = "service.agentService.agentInferEngine.llmService.infer_stream"
+_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentInferEngine.AgentInferEngine._token_snapshot"
 
 _AGENT_ID = 1
 _TEAM_ID = 1

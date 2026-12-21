@@ -826,7 +826,7 @@ def _patch_infer_env(turn_runner, *, supports_vision, vision_configured, auto_vi
     from constants import ModelInput
     from model.dbModel.agentMessage import MessageAttachment  # noqa: F401  (保持 import 可用)
     from service.llmService.core import InferResult
-    import service.agentService.agentTurnRunner as m
+    import service.agentService.agentInferEngine as m
 
     stack = ExitStack()
 
@@ -856,7 +856,7 @@ def _patch_infer_env(turn_runner, *, supports_vision, vision_configured, auto_vi
     stack.enter_context(patch.object(m.compact, "calc_compact_trigger_tokens", return_value=100000))
     stack.enter_context(patch.object(m.compact, "calc_hard_limit_tokens", return_value=200000))
     stack.enter_context(patch.object(
-        turn_runner, "_token_snapshot", MagicMock(return_value=make_snapshot(100)),
+        turn_runner._infer_engine, "_token_snapshot", MagicMock(return_value=make_snapshot(100)),
     ))
     stack.enter_context(patch.object(m.compact, "is_context_overflow_error", return_value=False))
 
@@ -873,11 +873,11 @@ def _patch_infer_env(turn_runner, *, supports_vision, vision_configured, auto_vi
     stack.enter_context(patch.object(m.gtAgentHistoryManager, "update_agent_history_by_id", update_history_mock))
 
     stack.enter_context(patch.object(
-        turn_runner, "_check_compact",
+        turn_runner._infer_engine, "_check_compact",
         new=AsyncMock(return_value=(make_snapshot(100), False)),
     ))
-    stack.enter_context(patch.object(turn_runner, "_finish_activity", new=AsyncMock()))
-    stack.enter_context(patch.object(turn_runner, "_build_usage", MagicMock(return_value=None)))
+    stack.enter_context(patch.object(turn_runner._infer_engine, "_finish_activity", new=AsyncMock()))
+    stack.enter_context(patch.object(turn_runner._infer_engine, "_build_usage", MagicMock(return_value=None)))
 
     return stack, infer_mock, recognize_mock, update_history_mock
 
@@ -1858,15 +1858,6 @@ async def test_finish_job_refreshes_task_room_id(turn_runner, mock_job_manager):
 
     mock_job_manager.get_running_jobs.assert_awaited()
     assert turn_runner._current_task_room_id == 22
-
-
-@pytest.mark.asyncio
-async def test_all_jobs_confirmed_delegates_to_has_unfinished_job(turn_runner, mock_job_manager):
-    mock_job_manager.has_unfinished_job = AsyncMock(return_value=True)
-    assert await turn_runner.all_jobs_confirmed() is False
-    mock_job_manager.has_unfinished_job = AsyncMock(return_value=False)
-    assert await turn_runner.all_jobs_confirmed() is True
-    mock_job_manager.has_unfinished_job.assert_awaited_once_with(turn_runner.gt_agent.id)
 
 
 @pytest.mark.asyncio

@@ -50,6 +50,7 @@ from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtAgentHistory import GtAgentHistory
 from service.agentService.agent import Agent
 from service.agentService.agentHistoryStore import AgentHistoryStore
+from service.agentService.agentInferEngine import AgentInferEngine
 from service.agentService.agentTurnRunner import AgentTurnRunner
 from service.agentService.driver import AgentDriverConfig
 from tests.base import ServiceTestCase
@@ -117,7 +118,7 @@ def _gated_finish(gate: _Gate, calls: dict):
     `calls["succeeded"]` 记录成功分支被调用次数：它必须恰为 1，否则「只挂一次」
     这个前提本身没被验证。
     """
-    real = AgentTurnRunner._finish_activity  # ⚠ 必须在 patch 之前取原函数
+    real = AgentInferEngine._finish_activity  # ⚠ 必须在 patch 之前取原函数
 
     async def _wrapper(self_runner, activity_id, *, status, **kwargs):
         if status == AgentActivityStatus.SUCCEEDED:
@@ -338,7 +339,7 @@ class TestManualCompactMutex(ServiceTestCase):
                 return_value=llmService.InferResult.success(_make_mock_response("这是压缩摘要：D 挂点。")),
             )),
             mock.patch(_ACTIVITY_PATCH, _mock_activity_service()),
-            mock.patch.object(AgentTurnRunner, "_finish_activity", _gated_finish(gate, calls)),
+            mock.patch.object(AgentInferEngine, "_finish_activity", _gated_finish(gate, calls)),
         ):
             first = asyncio.create_task(handler.post(str(_AGENT_ID)))
             await asyncio.wait_for(gate.entered.wait(), 5)

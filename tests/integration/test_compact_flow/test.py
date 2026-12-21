@@ -27,9 +27,9 @@ from tests.tokenSnapshotStub import snapshots
 
 _CONFIG_PATCH = "util.configUtil.get_app_config"
 _COMPACT_LLM_PATCH = "service.agentService.compact.llmService"
-_INFER_STREAM_PATCH = "service.agentService.agentTurnRunner.llmService.infer_stream"
-_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentTurnRunner.AgentTurnRunner._token_snapshot"
-_ACTIVITY_PATCH = "service.agentService.agentTurnRunner.agentActivityService"
+_INFER_STREAM_PATCH = "service.agentService.agentInferEngine.llmService.infer_stream"
+_TOKEN_SNAPSHOT_PATCH = "service.agentService.agentInferEngine.AgentInferEngine._token_snapshot"
+_ACTIVITY_PATCH = "service.agentService.agentInferEngine.agentActivityService"
 
 
 def _patch_compact_infer(infer_stream_mock):
@@ -219,7 +219,7 @@ class TestCompactFlow(ServiceTestCase):
             _patch_compact_infer(AsyncMock(return_value=llmService.InferResult.success(compact_resp))),
             mock.patch(_ACTIVITY_PATCH, _mock_activity_service()),
         ):
-            await runner._execute_compact()
+            await runner._infer_engine._execute_compact()
 
         # trim 后 history 中应有且仅有 1 条 COMPACT_SUMMARY 消息
         compact_items = [item for item in history if AgentHistoryTag.COMPACT_SUMMARY in item.tags]
@@ -245,7 +245,7 @@ class TestCompactFlow(ServiceTestCase):
             _patch_compact_infer(AsyncMock(return_value=llmService.InferResult.success(compact_resp))),
             mock.patch(_ACTIVITY_PATCH, _mock_activity_service()),
         ):
-            await runner._execute_compact()
+            await runner._infer_engine._execute_compact()
 
         # trim 后，history 长度应远小于原来的 11 条
         assert len(history) < 11, f"trim 后 history 应变短，实际: {len(history)}"
@@ -269,7 +269,7 @@ class TestCompactFlow(ServiceTestCase):
             _patch_compact_infer(AsyncMock(return_value=llmService.InferResult.success(compact_resp))),
             mock.patch(_ACTIVITY_PATCH, _mock_activity_service()),
         ):
-            await runner._execute_compact()
+            await runner._infer_engine._execute_compact()
 
         infer_messages = history.build_infer_messages()
 
