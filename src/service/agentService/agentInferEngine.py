@@ -9,7 +9,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field, replace
-from typing import Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 from constants import (
     AgentActivityStatus,
@@ -239,7 +239,7 @@ class AgentInferEngine:
     async def _run_single_infer_attempt(
         self,
         *,
-        messages: list[llmApiUtil.OpenAIMessage],
+        messages: list[AgentMessage],
         tools: list[llmApiUtil.OpenAITool],
         tool_choice: str | None,
         model_display: str,
