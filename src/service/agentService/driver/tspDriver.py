@@ -24,7 +24,6 @@ from service.agentService.driver.base import AgentDriverConfig
 from service import containerService, funcToolService, roomService, messageBus
 from service.funcToolService import toolArgsValidation
 from toolResult import error_result, invalid_json_args
-from service.agentService import toolRegistry
 from util import containerUtil, llmApiUtil
 
 from .base import AgentDriver, AgentTurnSetup
@@ -660,33 +659,13 @@ class TspAgentDriver(AgentDriver):
         if self._client is None:
             raise RuntimeError(f"TSP client 尚未初始化: agent_id={self.host.gt_agent.id}")
         self.host.tool_registry.clear()
-
-        for tool in self._local_tools:
-            function_name = tool.function.name
-            self.host.tool_registry.register(
-                tool,
-                funcToolService.run_tool_call,
-                self_interrupt=function_name == "reload_team",
-                # `console` 只有路由到 reload 子命令才自中断，靠参数判定（#154 D6）。
-                self_interrupt_predicate=funcToolService.get_self_interrupt_predicate(function_name),
-            )
-
+        self.host.tool_registry.register_standard_local_tools(tools=self._local_tools)
         for tool in self._tsp_tools.values():
             self.host.tool_registry.register(tool, self._execute_tsp_tool)
         self._apply_tool_policy()
 
     def _apply_tool_policy(self) -> None:
-        configured_names = self.config.options.get("local_tool_names")
-        if configured_names:
-            self.host.tool_registry._set_enabled_tool_names(list(configured_names))
-            return
-
-        effective_specs = toolRegistry.build_runtime_allow_specs(
-            self.config.options.get("tool_allow_specs"),
-            is_root_leader=bool(self.config.options.get("is_root_leader")),
-        )
-
-        self.host.tool_registry.apply_tool_allow_specs(effective_specs)
+        self.host.tool_registry.apply_runtime_tool_policy(self.config.options)
 
     @property
     def turn_setup(self) -> AgentTurnSetup:

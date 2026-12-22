@@ -342,7 +342,7 @@ class ServiceTestCase:
         running = await gtScheduleJobManager.get_running_jobs(agent_id)
         if running:
             job = running[0]
-            room_id = (job.task_data or {}).get("room_id")
+            room_id = job.job_data.room_id if job.job_data is not None else None
             room = roomService.get_room(room_id) if room_id is not None else None
             args: dict = {"job_id": job.id}
             if room is not None and room.has_spoken_in_turn(agent_id) is False:

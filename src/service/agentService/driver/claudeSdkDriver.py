@@ -10,7 +10,6 @@ from claude_agent_sdk import (
 )
 
 from service.funcToolService.funcToolType import get_function_metadata
-from service.agentService.toolRegistry import build_runtime_allow_specs
 from service import funcToolService
 from model.dbModel.agentMessage import AgentMessage
 from model.dbModel.gtAgentHistory import GtAgentHistory
@@ -90,25 +89,8 @@ class ClaudeSdkAgentDriver(AgentDriver):
     async def startup(self) -> None:
         await super().startup()
         self.host.tool_registry.clear()
-        # 注册面用全量工具（#166-A）；下方 MCP 工具列表按暴露面过滤。
-        for t in funcToolService.get_all_tools():
-            fn_name = t.function.name
-            self.host.tool_registry.register(
-                t,
-                funcToolService.run_tool_call,
-                self_interrupt=fn_name == "reload_team",
-                # `console` 只有路由到 reload 子命令才自中断，靠参数判定（#154 D6）。
-                self_interrupt_predicate=funcToolService.get_self_interrupt_predicate(fn_name),
-            )
-        configured_names = self.config.options.get("local_tool_names")
-        if configured_names:
-            self.host.tool_registry._set_enabled_tool_names(list(configured_names))
-        else:
-            effective_specs = build_runtime_allow_specs(
-                self.config.options.get("tool_allow_specs"),
-                is_root_leader=bool(self.config.options.get("is_root_leader")),
-            )
-            self.host.tool_registry.apply_tool_allow_specs(effective_specs)
+        self.host.tool_registry.register_standard_local_tools()
+        self.host.tool_registry.apply_runtime_tool_policy(self.config.options)
         # MCP 工具列表是模型暴露面：必须过滤 `tool_visible`，否则 CONSOLE_ONLY
         # 工具会出现在这里，模型一调就被第 1 跳可见性校验拒绝。
         local_tool_names = self.host.tool_registry.list_exposed_tool_names()

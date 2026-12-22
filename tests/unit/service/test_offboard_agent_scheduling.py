@@ -131,17 +131,18 @@ async def test_overwrite_employ_status_cancels_offboard_unfinished_jobs() -> Non
 
     with (
         patch.object(agent_core, "gtAgentManager") as agent_mgr,
-        patch.object(agent_core, "gtScheduleJobManager") as job_mgr,
+        patch.object(agent_core.scheduleJobService, "transition_agent_jobs_status", AsyncMock(return_value=2)) as mock_cancel,
     ):
         agent_mgr.get_team_all_agents = AsyncMock(return_value=all_agents)
         agent_mgr.batch_update_agent_status = AsyncMock()
-        job_mgr.cancel_unfinished_jobs_by_agents = AsyncMock(return_value=2)
 
         on_count, off_count = await agent_core.overwrite_team_agent_employ_status(1, [1])
 
     assert (on_count, off_count) == (1, 2)
-    job_mgr.cancel_unfinished_jobs_by_agents.assert_awaited_once_with(
+    mock_cancel.assert_awaited_once_with(
         [18, 19],
+        agent_core.scheduleJobService.UNFINISHED_JOB_STATUSES,
+        agent_core.ScheduleJobStatus.CANCELLED,
         error_message="agent off-boarded",
     )
 
@@ -159,11 +160,7 @@ async def test_schedule_for_task_change_skips_offboard_owner() -> None:
 
         await schedulerService._schedule_for_task_change(
             task,
-            actor_id=1,
-            action_type="comment",
-            from_status=None,
-            to_status=None,
-            content="请看一下",
+            SimpleNamespace(id=1, actor_id=1, action_type=None, from_status=None, to_status=None, content="请看一下"),
         )
 
     mock_ensure_job.assert_not_awaited()
@@ -182,11 +179,7 @@ async def test_schedule_for_task_change_still_dispatches_onboard_owner() -> None
 
         await schedulerService._schedule_for_task_change(
             task,
-            actor_id=2,
-            action_type="comment",
-            from_status=None,
-            to_status=None,
-            content="请看一下",
+            SimpleNamespace(id=2, actor_id=2, action_type=None, from_status=None, to_status=None, content="请看一下"),
         )
 
     mock_ensure_job.assert_awaited_once()

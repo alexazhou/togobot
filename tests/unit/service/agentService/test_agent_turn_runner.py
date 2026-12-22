@@ -31,16 +31,14 @@ def _schedule_job(
     status: ScheduleJobStatus = ScheduleJobStatus.PENDING,
 ) -> MagicMock:
     """构造一条最小 schedule job（只带队列逻辑用到的字段）。"""
+    from model.coreModel.jobModel import ScheduleJobData
+
     job = MagicMock(spec=GtScheduleJob)
     job.id = job_id
     job.status = status
-    task_data: dict = {}
-    if room_id is not None:
-        task_data["room_id"] = room_id
-    if agent_task_id is not None:
-        task_data["agent_task_id"] = agent_task_id
     job.job_type = ScheduleJobType.ROOM_MESSAGE if room_id is not None or agent_task_id is None else ScheduleJobType.TODO_TASK
-    job.task_data = task_data
+    job.ref_id = room_id if job.job_type == ScheduleJobType.ROOM_MESSAGE else agent_task_id
+    job.job_data = ScheduleJobData(room_id=room_id, agent_task_id=agent_task_id)
     return job
 
 
@@ -88,7 +86,8 @@ def mock_job_manager(monkeypatch):
     manager.transition_status_bulk = AsyncMock(return_value=0)
     manager.transition_job_status = AsyncMock(return_value=None)
     manager.update_job_status = AsyncMock()
-    monkeypatch.setattr("service.agentService.agentTurnRunner.gtScheduleJobManager", manager)
+    manager.transition_agent_jobs_status = AsyncMock(return_value=0)
+    monkeypatch.setattr("service.scheduleJobService.gtScheduleJobManager", manager)
     return manager
 
 
@@ -867,7 +866,7 @@ def _patch_infer_env(turn_runner, *, supports_vision, vision_configured, auto_vi
     stack.enter_context(patch.object(m.llmService, "infer_stream", infer_mock))
 
     recognize_mock = AsyncMock(return_value="视觉模型识别出的图片描述")
-    stack.enter_context(patch.object(m.visionFallback, "recognize", recognize_mock))
+    stack.enter_context(patch.object(m, "recognize_image", recognize_mock))
 
     update_history_mock = AsyncMock()
     stack.enter_context(patch.object(m.gtAgentHistoryManager, "update_agent_history_by_id", update_history_mock))
@@ -1552,11 +1551,38 @@ def _host_managed_driver(runner: AgentTurnRunner) -> MagicMock:
     return driver
 
 
+def _job_view(job_id: int):
+    from model.coreModel.jobModel import JobView
+    from constants import ScheduleJobType
+    return JobView(
+        id=job_id,
+        job_type=ScheduleJobType.ROOM_MESSAGE,
+        status=ScheduleJobStatus.PENDING,
+        created_at="2026-12-20 04:00:00",
+        target_id=11,
+        source="总部",
+    )
+
+
 def _job_row(job_id: int) -> dict:
     return {
         "id": job_id, "job_type": "ROOM_MESSAGE", "status": "PENDING",
         "created_at": "2026-12-20 04:00:00", "source": "总部", "summary": "房间有消息等待你处理",
+        "display_line": f"job #{job_id}：处理房间【总部】的消息",
     }
+
+
+def _claimed_room_job(job_id: int = 1):
+    from model.coreModel.jobModel import ClaimedJob, ClaimedJobKind
+    return ClaimedJob(
+        job_id=job_id,
+        job_type="ROOM_MESSAGE",
+        kind=ClaimedJobKind.ROOM_MESSAGES,
+        room_id=11,
+        room_name="总部",
+        messages=[],
+        agent_id=1,
+    )
 
 
 @pytest.mark.asyncio
@@ -1576,15 +1602,18 @@ async def test_run_queue_turn_injects_job_queue_with_turn_begin_and_notifies_pen
         seen_room_ids.append(turn_runner._current_task_room_id)
 
     turn_runner._run_turn_loop = _loop
+    claimed = _claimed_room_job(1)
     claimed_payload = {
         "job_id": 1, "job_type": "ROOM_MESSAGE", "kind": "room_messages",
         "room_name": "总部", "body": "roomName: 总部",
     }
 
-    with patch("service.agentService.agentTurnRunner.jobInbox.auto_claim_next_job_for_agent",
-               new=AsyncMock(return_value=claimed_payload)), \
-         patch("service.agentService.agentTurnRunner.jobInbox.describe_job",
+    with patch.object(turn_runner, "_claim_first_valid_job",
+               new=AsyncMock(return_value=claimed)), \
+         patch("service.agentService.agentTurnRunner.promptBuilder.build_job_row",
                new=AsyncMock(side_effect=[_job_row(2), _job_row(3)])), \
+         patch("service.agentService.agentTurnRunner.promptBuilder.build_claimed_job_payload",
+               return_value=claimed_payload), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_queue_prompt",
                return_value="QUEUE_PROMPT") as mock_build:
         await turn_runner.run_queue_turn()
@@ -1610,7 +1639,7 @@ async def test_run_queue_turn_skips_when_queue_empty(turn_runner, mock_job_manag
     driver.run_queue_turn = AsyncMock()
     mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[])
 
-    with patch("service.agentService.agentTurnRunner.jobInbox.auto_claim_next_job_for_agent",
+    with patch.object(turn_runner, "_claim_first_valid_job",
                new=AsyncMock(return_value=None)):
         await turn_runner.run_queue_turn()
 
@@ -1624,19 +1653,13 @@ async def test_run_queue_turn_resume_restores_failed_jobs_without_reinject(turn_
     """续跑（has_active_turn）：不重复注入队列概览，先把 FAILED 恢复回 RUNNING。"""
     _host_managed_driver(turn_runner)
     turn_runner._history.has_active_turn = MagicMock(return_value=True)
-    failed_job = _schedule_job(7, room_id=11, status=ScheduleJobStatus.FAILED)
-
-    async def _jobs(agent_id, statuses, **kwargs):
-        return [failed_job] if tuple(statuses) == (ScheduleJobStatus.FAILED,) else []
-
-    mock_job_manager.get_jobs_by_status = AsyncMock(side_effect=_jobs)
-    mock_job_manager.transition_job_status = AsyncMock(return_value=failed_job)
+    mock_job_manager.transition_agent_jobs_status = AsyncMock(return_value=1)
 
     await turn_runner.run_queue_turn()
 
     turn_runner._history.append_history_message.assert_not_awaited()
-    mock_job_manager.transition_job_status.assert_awaited_once_with(
-        7, ScheduleJobStatus.FAILED, ScheduleJobStatus.RUNNING,
+    mock_job_manager.transition_agent_jobs_status.assert_awaited_once_with(
+        [1], [ScheduleJobStatus.FAILED], ScheduleJobStatus.RUNNING, error_message=None,
     )
     turn_runner._run_turn_loop.assert_awaited_once()
 
@@ -1651,13 +1674,10 @@ async def test_run_queue_turn_delegates_to_driver_when_not_host_managed(turn_run
         return_value=[_schedule_job(1, room_id=11, status=ScheduleJobStatus.PENDING)]
     )
 
-    claimed_payload = {
-        "job_id": 1, "job_type": "ROOM_MESSAGE", "kind": "room_messages",
-        "room_name": "总部", "body": "roomName: 总部",
-    }
-    with patch("service.agentService.agentTurnRunner.jobInbox.auto_claim_next_job_for_agent",
-               new=AsyncMock(return_value=claimed_payload)), \
-         patch("service.agentService.agentTurnRunner.jobInbox.describe_job", new=AsyncMock(return_value=_job_row(1))), \
+    claimed = _claimed_room_job(1)
+    with patch.object(turn_runner, "_claim_first_valid_job",
+               new=AsyncMock(return_value=claimed)), \
+         patch("service.agentService.agentTurnRunner.promptBuilder.build_job_row", new=AsyncMock(return_value=_job_row(1))), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_queue_prompt", return_value="QUEUE_PROMPT"):
         await turn_runner.run_queue_turn()
 
@@ -1679,7 +1699,7 @@ async def test_run_turn_loop_notifies_pending_jobs_at_safe_boundary(turn_runner,
 
     mock_job_manager.get_jobs_by_status = AsyncMock(side_effect=_jobs)
 
-    with patch("service.agentService.agentTurnRunner.jobInbox.describe_job", new=AsyncMock(return_value=_job_row(9))), \
+    with patch("service.agentService.agentTurnRunner.promptBuilder.build_job_row", new=AsyncMock(return_value=_job_row(9))), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_notification_prompt",
                return_value="NEW_JOB_PROMPT") as mock_build, \
          patch.object(roomService, "get_private_rooms_for_agent", MagicMock(return_value=[])):
@@ -1720,7 +1740,7 @@ async def test_run_turn_loop_skips_job_notification_when_history_not_safe(turn_r
 
     mock_job_manager.get_jobs_by_status = AsyncMock(side_effect=_jobs)
 
-    with patch("service.agentService.agentTurnRunner.jobInbox.describe_job", new=AsyncMock(return_value=_job_row(9))), \
+    with patch("service.agentService.agentTurnRunner.promptBuilder.build_job_row", new=AsyncMock(return_value=_job_row(9))), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_notification_prompt",
                return_value="NEW_JOB_PROMPT") as mock_build, \
          patch.object(roomService, "get_private_rooms_for_agent", MagicMock(return_value=[])) as mock_priv_rooms:
@@ -1742,7 +1762,7 @@ async def test_notify_pending_jobs_is_idempotent_after_notified(turn_runner, moc
     pending_job = _schedule_job(9, room_id=11, status=ScheduleJobStatus.PENDING)
     mock_job_manager.get_jobs_by_status = AsyncMock(side_effect=[[pending_job], []])
 
-    with patch("service.agentService.agentTurnRunner.jobInbox.describe_job", new=AsyncMock(return_value=_job_row(9))), \
+    with patch("service.agentService.agentTurnRunner.promptBuilder.build_job_row", new=AsyncMock(return_value=_job_row(9))), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_notification_prompt", return_value="NEW_JOB_PROMPT"):
         await turn_runner._notify_pending_jobs()
         await turn_runner._notify_pending_jobs()

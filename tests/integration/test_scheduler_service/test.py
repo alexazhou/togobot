@@ -16,11 +16,12 @@ import service.presetService as presetService
 import service.funcToolService as funcToolService
 import service.schedulerService as scheduler
 import service.taskService as taskService
-from dal.db import gtAgentManager, gtScheduleJobManager, gtTaskFolderManager, gtTeamManager
+from dal.db import gtAgentManager, gtAgentTaskEventManager, gtScheduleJobManager, gtTaskFolderManager, gtTeamManager
 from model.dbModel.gtTaskFolder import GtTaskFolder
 from util import configUtil
 from service.agentService import Agent
 from service.messageBus import EventBusMessage
+from model.coreModel.jobModel import ScheduleJobData
 from model.dbModel.gtScheduleJob import GtScheduleJob
 from model.dbModel.gtRoom import GtRoom
 from model.dbModel.gtTeam import GtTeam
@@ -50,6 +51,7 @@ def _make_mock_agent(name: str, team_name: str = TEAM, agent_id: int = 1) -> Age
     agent.gt_agent = SimpleNamespace(id=agent_id, team_id=1, name=name, model="mock")
     agent.status = AgentStatus.IDLE
     agent.current_db_task = None
+    agent._aio_consumer_task = None
     agent.consume_task = AsyncMock()
     return agent
 
@@ -157,12 +159,12 @@ class TestSchedulerRun(ServiceTestCase):
         _force_schedule_running()
 
         with patch("service.schedulerService.agentService.get_agent", return_value=alice), \
-             patch("service.schedulerService.gtScheduleJobManager") as mock_task_manager:
+             patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             mock_task_manager.create_job = AsyncMock(return_value=GtScheduleJob(
                 id=1,
                 agent_id=1,
                 job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": room.room_id},
+                job_data={"room_id": room.room_id},
             ))
             mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[])
             msg = EventBusMessage(
@@ -192,20 +194,11 @@ class TestSchedulerRun(ServiceTestCase):
         """验证 Agent.job_consumer.consume 内部错误后进入 FAILED 状态。"""
         real_agent = Agent(GtAgent(id=1, team_id=1, name="test", role_template_id=1, model="model"), "prompt")
 
-        running_job = GtScheduleJob(
-            id=1,
-            agent_id=1,
-            job_type=ScheduleJobType.ROOM_MESSAGE,
-            task_data={"room_id": 1},
-            status=ScheduleJobStatus.RUNNING,
-        )
-
-        with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_task_manager, \
-             patch("service.agentService.jobConsumer.agentActivityService") as mock_activity_svc:
+        with patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager, \
+             patch("service.agentService.agent.agentActivityService") as mock_activity_svc:
             mock_activity_svc.add_activity = AsyncMock()
             mock_task_manager.has_unfinished_job = AsyncMock(return_value=True)
-            mock_task_manager.get_running_jobs = AsyncMock(return_value=[running_job])
-            mock_task_manager.update_job_status = AsyncMock()
+            mock_task_manager.transition_agent_jobs_status = AsyncMock(return_value=1)
 
             with patch.object(real_agent.job_consumer._turn_runner, "run_queue_turn", side_effect=RuntimeError("boom")):
                 await real_agent.job_consumer.consume()
@@ -216,20 +209,11 @@ class TestSchedulerRun(ServiceTestCase):
         """任务失败后，即使仍有 pending task，也不应自动续起消费。"""
         real_agent = Agent(GtAgent(id=1, team_id=1, name="test", role_template_id=1, model="model"), "prompt")
 
-        running_job = GtScheduleJob(
-            id=1,
-            agent_id=1,
-            job_type=ScheduleJobType.ROOM_MESSAGE,
-            task_data={"room_id": 1},
-            status=ScheduleJobStatus.RUNNING,
-        )
-
-        with patch("service.agentService.jobConsumer.gtScheduleJobManager") as mock_task_manager, \
-             patch("service.agentService.jobConsumer.agentActivityService") as mock_activity_svc:
+        with patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager, \
+             patch("service.agentService.agent.agentActivityService") as mock_activity_svc:
             mock_activity_svc.add_activity = AsyncMock()
             mock_task_manager.has_unfinished_job = AsyncMock(return_value=True)
-            mock_task_manager.get_running_jobs = AsyncMock(return_value=[running_job])
-            mock_task_manager.update_job_status = AsyncMock()
+            mock_task_manager.transition_agent_jobs_status = AsyncMock(return_value=1)
 
             with patch.object(real_agent.job_consumer._turn_runner, "run_queue_turn", side_effect=RuntimeError("boom")):
                 restart_spy = MagicMock()
@@ -262,12 +246,12 @@ class TestSchedulerRun(ServiceTestCase):
         _force_schedule_running()
 
         with patch("service.schedulerService.agentService.get_agent", return_value=alice), \
-             patch("service.schedulerService.gtScheduleJobManager") as mock_task_manager:
+             patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             mock_task_manager.create_job = AsyncMock(return_value=GtScheduleJob(
                 id=1,
                 agent_id=1,
                 job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": room.room_id},
+                job_data={"room_id": room.room_id},
             ))
             mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[])
             msg = EventBusMessage(
@@ -282,7 +266,7 @@ class TestSchedulerRun(ServiceTestCase):
         """need_scheduling=False 时不应创建任务（特殊成员、IDLE 等场景均由 roomService 设置该标志）。"""
         await scheduler.startup()
 
-        with patch("service.schedulerService.gtScheduleJobManager") as mock_task_manager:
+        with patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             msg = EventBusMessage(
                 topic=MessageBusTopic.ROOM_STATUS_CHANGED,
                 payload={"need_scheduling": False},
@@ -314,19 +298,19 @@ class TestSchedulerRun(ServiceTestCase):
         _force_schedule_running()
 
         with patch("service.schedulerService.agentService.get_agent", return_value=alice), \
-             patch("service.schedulerService.gtScheduleJobManager") as mock_task_manager:
+             patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             mock_task_manager.create_job = AsyncMock(return_value=GtScheduleJob(
                 id=1,
                 agent_id=1,
                 job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": room.room_id},
+                job_data={"room_id": room.room_id},
             ))
             # 已有同房未完成 job（NOTIFIED：已通知待认领）⇒ 去重命中，不新建、也不重复拉起/通知
             mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[GtScheduleJob(
                 id=7,
                 agent_id=1,
                 job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": room.room_id},
+                job_data={"room_id": room.room_id},
                 status=ScheduleJobStatus.NOTIFIED,
             )])
             msg = EventBusMessage(
@@ -340,8 +324,8 @@ class TestSchedulerRun(ServiceTestCase):
             await scheduler._on_room_status_changed(msg)
 
             assert mock_task_manager.create_job.call_count == create_call_count
-            # 房间来源没有 updated_at / latest_event 可刷新 ⇒ 不写 task_data，也不重复拉起
-            mock_task_manager.refresh_task_data.assert_not_called()
+            # 房间来源没有 updated_at / latest_event 可刷新 ⇒ 不写 job_data，也不重复拉起
+            mock_task_manager.update_job_data.assert_not_called()
             alice.start_consumer_task.assert_not_called()
 
     async def test_running_room_job_absorbs_new_room_event(self, monkeypatch):
@@ -368,7 +352,7 @@ class TestSchedulerRun(ServiceTestCase):
             id=31,
             agent_id=1,
             job_type=ScheduleJobType.ROOM_MESSAGE,
-            task_data={"room_id": 13},
+            job_data={"room_id": 13},
             status=ScheduleJobStatus.RUNNING,
         )
 
@@ -377,13 +361,13 @@ class TestSchedulerRun(ServiceTestCase):
             return [j for j in (running_job,) if j.status in statuses]
 
         with patch("service.schedulerService.agentService.get_agent", return_value=alice), \
-             patch("service.schedulerService.gtScheduleJobManager") as mock_task_manager:
+             patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             mock_task_manager.get_jobs_by_status = AsyncMock(side_effect=_jobs_by_status)
             mock_task_manager.create_job = AsyncMock(return_value=GtScheduleJob(
                 id=32,
                 agent_id=1,
                 job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": 13},
+                job_data={"room_id": 13},
             ))
             msg = EventBusMessage(
                 topic=MessageBusTopic.ROOM_STATUS_CHANGED,
@@ -404,7 +388,7 @@ class TestSchedulerRun(ServiceTestCase):
         )
         # 命中 RUNNING ⇒ 不新建、不刷新（房间来源没有 updated_at / latest_event）、不重复拉起
         mock_task_manager.create_job.assert_not_called()
-        mock_task_manager.refresh_task_data.assert_not_called()
+        mock_task_manager.update_job_data.assert_not_called()
         alice.start_consumer_task.assert_not_called()
 
     async def test_different_rooms_not_deduplicated(self, monkeypatch):
@@ -444,10 +428,10 @@ class TestSchedulerRun(ServiceTestCase):
         _force_schedule_running()
 
         with patch("service.schedulerService.agentService.get_agent", return_value=alice), \
-             patch("service.schedulerService.gtScheduleJobManager") as mock_task_manager:
+             patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             mock_task_manager.create_job = AsyncMock(side_effect=[
-                GtScheduleJob(id=1, agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, task_data={"room_id": r1.room_id}),
-                GtScheduleJob(id=2, agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, task_data={"room_id": r2.room_id}),
+                GtScheduleJob(id=1, agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": r1.room_id}),
+                GtScheduleJob(id=2, agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": r2.room_id}),
             ])
             mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[])
             msg_r1 = EventBusMessage(
@@ -598,7 +582,7 @@ class TestScheduleGate(ServiceTestCase):
         # startup 后状态为 STOPPED
         assert scheduler.get_schedule_state() == ScheduleState.STOPPED
 
-        with patch("service.schedulerService.gtScheduleJobManager") as mock_task_manager:
+        with patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             msg = EventBusMessage(
                 topic=MessageBusTopic.ROOM_STATUS_CHANGED,
                 payload={
@@ -648,14 +632,14 @@ class TestScheduleGate(ServiceTestCase):
         _force_schedule_running()
 
         with patch("service.schedulerService.agentService.get_agent", return_value=alice), \
-             patch("service.schedulerService.gtScheduleJobManager") as mock_task_manager:
+             patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             mock_task_manager.get_jobs_by_status = AsyncMock(side_effect=[
                 # 1) 已有同房 FAILED 任务（被打断待重跑）⇒ 去重命中
                 [GtScheduleJob(
                     id=9,
                     agent_id=1,
                     job_type=ScheduleJobType.ROOM_MESSAGE,
-                    task_data={"room_id": room.room_id},
+                    job_data={"room_id": room.room_id},
                     status=ScheduleJobStatus.FAILED,
                 )],
                 # 2) 其他房间新来的任务：未命中 ⇒ 新建 PENDING job
@@ -665,7 +649,7 @@ class TestScheduleGate(ServiceTestCase):
                 id=10,
                 agent_id=1,
                 job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": room.room_id},
+                job_data={"room_id": room.room_id},
             ))
             msg = EventBusMessage(
                 topic=MessageBusTopic.ROOM_STATUS_CHANGED,
@@ -701,7 +685,7 @@ class TestScheduleGate(ServiceTestCase):
              patch("service.schedulerService.chat_room.get_all_rooms", return_value=[]), \
              patch("service.schedulerService.agentService.get_all_agents", return_value=[alice, bob, charlie]), \
              patch(
-                 "service.schedulerService.gtScheduleJobManager.get_agent_ids_with_unfinished_jobs",
+                 "service.scheduleJobService.gtScheduleJobManager.get_agent_ids_with_unfinished_jobs",
                  new_callable=AsyncMock,
                  return_value={1, 2},
              ) as mock_unfinished:
@@ -725,7 +709,7 @@ class TestScheduleGate(ServiceTestCase):
         with patch("service.schedulerService.chat_room.activate_rooms", new_callable=AsyncMock), \
              patch("service.schedulerService.chat_room.get_all_rooms", return_value=[room]), \
              patch("service.schedulerService.agentService.get_all_agents", return_value=[alice]), \
-             patch("service.schedulerService.gtScheduleJobManager") as mock_task_manager:
+             patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[])
             mock_task_manager.create_job = AsyncMock()
             mock_task_manager.get_agent_ids_with_unfinished_jobs = AsyncMock(return_value={1})
@@ -736,7 +720,7 @@ class TestScheduleGate(ServiceTestCase):
             1, UNFINISHED_JOB_STATUSES, job_type=ScheduleJobType.ROOM_MESSAGE,
         )
         mock_task_manager.create_job.assert_awaited_once_with(
-            1, ScheduleJobType.ROOM_MESSAGE, {"room_id": 11},
+            1, ScheduleJobType.ROOM_MESSAGE, ScheduleJobData(room_id=11),
         )
         alice.start_consumer_task.assert_called_once_with()
 
@@ -747,12 +731,12 @@ class TestScheduleGate(ServiceTestCase):
         await scheduler.startup()
 
         with patch("service.schedulerService.chat_room.get_all_rooms", return_value=[room]), \
-             patch("service.schedulerService.gtScheduleJobManager") as mock_task_manager:
+             patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[GtScheduleJob(
                 id=21,
                 agent_id=1,
                 job_type=ScheduleJobType.ROOM_MESSAGE,
-                task_data={"room_id": 12},
+                job_data={"room_id": 12},
                 status=ScheduleJobStatus.RUNNING,
             )])
             mock_task_manager.create_job = AsyncMock()
@@ -775,7 +759,7 @@ class TestScheduleGate(ServiceTestCase):
         with patch(
             "service.schedulerService.chat_room.get_all_rooms",
             return_value=[idle_room, operator_room],
-        ), patch("service.schedulerService.gtScheduleJobManager") as mock_task_manager:
+        ), patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[])
             mock_task_manager.create_job = AsyncMock()
 
@@ -811,10 +795,10 @@ def _make_scripted_agent(agent_id: int) -> Agent:
     agent.gt_agent = SimpleNamespace(id=agent_id, team_id=1, name=f"agent{agent_id}", model="mock")
     agent.status = AgentStatus.IDLE
     agent.current_db_task = None
-    agent.job_consumer = SimpleNamespace(_aio_consumer_task=None)
+    agent._aio_consumer_task = None
 
     def _start() -> None:
-        agent.job_consumer._aio_consumer_task = _FakeRunningConsumerTask()
+        agent._aio_consumer_task = _FakeRunningConsumerTask()
 
     agent.start_consumer_task = MagicMock(side_effect=_start)
     return agent
@@ -887,7 +871,7 @@ class TestTaskEventScheduling(ServiceTestCase):
         """清空替身的拉起记录并回到「消费协程未运行」态（每步独立观察是否被拉起）。"""
         for agent in agents.values():
             agent.start_consumer_task.reset_mock()
-            agent.job_consumer._aio_consumer_task = None
+            agent._aio_consumer_task = None
 
     async def _drain_bus(self, rounds: int = 5) -> None:
         """让 messageBus 投递的回调 task 跑完（回调是 loop.call_soon + create_task 调度的）。"""
@@ -931,9 +915,8 @@ class TestTaskEventScheduling(ServiceTestCase):
         job = bob_jobs[0]
         assert job.job_type == ScheduleJobType.TODO_TASK
         assert job.status == ScheduleJobStatus.PENDING
-        assert job.task_data["agent_task_id"] == task_id
-        assert job.task_data["updated_at"]              # 「任务有更新」时间戳
-        assert job.task_data["latest_event"]            # 「任务有更新」摘要
+        assert job.job_data.agent_task_id == task_id
+        assert job.job_data.task_event_id is not None
         assert await self._unfinished_jobs(alice) == []
         agents[bob].start_consumer_task.assert_called_once_with()
         agents[alice].start_consumer_task.assert_not_called()
@@ -957,7 +940,7 @@ class TestTaskEventScheduling(ServiceTestCase):
         await self._drain_bus()
 
         alice_jobs = await self._unfinished_jobs(alice)
-        assert [j.task_data["agent_task_id"] for j in alice_jobs] == [task_id]
+        assert [j.job_data.agent_task_id for j in alice_jobs] == [task_id]
         assert await self._unfinished_jobs(bob) == []
         agents[alice].start_consumer_task.assert_called_once_with()
 
@@ -985,7 +968,7 @@ class TestTaskEventScheduling(ServiceTestCase):
         await self._drain_bus()
 
         bob_jobs = await self._unfinished_jobs(bob)
-        assert [j.task_data["agent_task_id"] for j in bob_jobs] == [task_id]
+        assert [j.job_data.agent_task_id for j in bob_jobs] == [task_id]
         assert await self._unfinished_jobs(alice) == []
         agents[bob].start_consumer_task.assert_called_once_with()
 
@@ -1005,8 +988,9 @@ class TestTaskEventScheduling(ServiceTestCase):
         await self._drain_bus()
 
         bob_jobs = await self._unfinished_jobs(bob)
-        assert [j.task_data["agent_task_id"] for j in bob_jobs] == [task_id]
-        assert "请补充复现步骤" in bob_jobs[0].task_data["latest_event"]
+        assert [j.job_data.agent_task_id for j in bob_jobs] == [task_id]
+        ev = await gtAgentTaskEventManager.get_event(bob_jobs[0].job_data.task_event_id)
+        assert ev is not None and "请补充复现步骤" in ev.content
         agents[bob].start_consumer_task.assert_called_once_with()
 
     async def test_hold_produces_job_for_owner(self, monkeypatch):
@@ -1025,8 +1009,9 @@ class TestTaskEventScheduling(ServiceTestCase):
         await self._drain_bus()
 
         bob_jobs = await self._unfinished_jobs(bob)
-        assert [j.task_data["agent_task_id"] for j in bob_jobs] == [task_id]
-        assert "等上游接口就绪" in bob_jobs[0].task_data["latest_event"]
+        assert [j.job_data.agent_task_id for j in bob_jobs] == [task_id]
+        ev = await gtAgentTaskEventManager.get_event(bob_jobs[0].job_data.task_event_id)
+        assert ev is not None and "等上游接口就绪" in ev.content
         agents[bob].start_consumer_task.assert_called_once_with()
 
     async def test_resume_produces_job_for_owner(self, monkeypatch):
@@ -1047,7 +1032,7 @@ class TestTaskEventScheduling(ServiceTestCase):
         await self._drain_bus()
 
         bob_jobs = await self._unfinished_jobs(bob)
-        assert [j.task_data["agent_task_id"] for j in bob_jobs] == [task_id]
+        assert [j.job_data.agent_task_id for j in bob_jobs] == [task_id]
         agents[bob].start_consumer_task.assert_called_once_with()
 
     async def test_dependency_fulfilled_produces_job_for_dependent_owner(self, monkeypatch):
@@ -1076,13 +1061,13 @@ class TestTaskEventScheduling(ServiceTestCase):
         await self._drain_bus()
 
         bob_jobs = await self._unfinished_jobs(bob)
-        assert [j.task_data["agent_task_id"] for j in bob_jobs] == [dependent_id]
+        assert [j.job_data.agent_task_id for j in bob_jobs] == [dependent_id]
         assert await self._unfinished_jobs(alice) == []
         agents[bob].start_consumer_task.assert_called_once_with()
 
     # ---- 不堆叠 / 过滤 / 终态 / 退订 ------------------------------------
 
-    async def test_repeated_changes_do_not_stack_and_only_refresh_task_data(self, monkeypatch):
+    async def test_repeated_changes_do_not_stack_and_only_update_job_data(self, monkeypatch):
         """同一任务连续变化不堆叠：仍是同一条 job，只刷新 updated_at / latest_event。"""
         agents = await self._enable_scheduler(monkeypatch)
         team_id, alice, bob = await self._agents_ids()
@@ -1093,7 +1078,7 @@ class TestTaskEventScheduling(ServiceTestCase):
         first_jobs = await self._unfinished_jobs(bob)
         assert len(first_jobs) == 1
         first = first_jobs[0]
-        first_event = first.task_data["latest_event"]
+        first_event_id = first.job_data.task_event_id
 
         for note in ("第一条评论", "第二条评论"):
             res = await taskService.update_task(
@@ -1109,10 +1094,10 @@ class TestTaskEventScheduling(ServiceTestCase):
         jobs = await self._all_jobs()
         assert [j.id for j in jobs] == [first.id]          # 同一条 job，没堆叠出新行
         refreshed = jobs[0]
-        assert refreshed.task_data["agent_task_id"] == task_id
-        assert refreshed.task_data["updated_at"] >= first.task_data["updated_at"]
-        assert refreshed.task_data["latest_event"] != first_event
-        assert "先搁置" in refreshed.task_data["latest_event"]
+        assert refreshed.job_data.agent_task_id == task_id
+        assert refreshed.job_data.task_event_id != first_event_id
+        ev = await gtAgentTaskEventManager.get_event(refreshed.job_data.task_event_id)
+        assert ev is not None and "先搁置" in ev.content
         # 消费协程已在运行（首次拉起后）⇒ 后续变化不再重复拉起
         agents[bob].start_consumer_task.assert_called_once_with()
 
@@ -1228,7 +1213,7 @@ class TestTaskEventScheduling(ServiceTestCase):
         b = await taskService.create_task(team_id=team_id, creator_id=alice, title="事件-终态取消B", stages=[bob])
         await self._drain_bus()
 
-        jobs_by_task = {j.task_data["agent_task_id"]: j for j in await self._unfinished_jobs(bob)}
+        jobs_by_task = {j.job_data.agent_task_id: j for j in await self._unfinished_jobs(bob)}
         assert set(jobs_by_task) == {a["task_id"], b["task_id"]}
         claimed = await gtScheduleJobManager.transition_job_status(
             jobs_by_task[b["task_id"]].id, ScheduleJobStatus.PENDING, ScheduleJobStatus.RUNNING,
@@ -1320,5 +1305,5 @@ class TestTaskEventScheduling(ServiceTestCase):
         assert result2["success"] is True, result2
         await self._drain_bus()
         bob_jobs = await self._unfinished_jobs(bob)
-        assert [j.task_data["agent_task_id"] for j in bob_jobs] == [result2["task_id"]]
+        assert [j.job_data.agent_task_id for j in bob_jobs] == [result2["task_id"]]
         agents[bob].start_consumer_task.assert_called_once_with()

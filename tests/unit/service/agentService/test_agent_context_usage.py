@@ -17,7 +17,8 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 from model.coreModel.agentModel import AgentContextUsage
-from service.agentService import compact, contextUsage
+from service.agentService import compact
+contextUsage = compact
 from util.configUtil.configTypes import LlmContextConfig, LlmModelConfig
 
 

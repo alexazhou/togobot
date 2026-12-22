@@ -93,6 +93,36 @@ class ChatRoom:
         """本 agent 自上一次换人以来，是否在本房间写过消息（#307 判定源）。"""
         return self._scheduler.has_spoken(agent_id)
 
+    async def wake_next_turn_if_unread(self, agent_id: int) -> bool:
+        """Turn 结束后，若私聊房间处于 IDLE 且该 agent 仍有未读消息，唤醒下一轮。"""
+        if (
+            self.room_type == RoomType.PRIVATE
+            and self.state == RoomState.IDLE
+            and await self.has_unread_messages(agent_id)
+        ):
+            other_id = next(
+                (aid for aid in self.get_agent_ids() if aid != agent_id),
+                self.OPERATOR_MEMBER_ID,
+            )
+            await self.handle_finish_request(other_id)
+            return True
+        return False
+
+    async def peek_latest_other_message(self, agent_id: int) -> tuple[str, str, bool]:
+        """只读预览本房间最新一条他人未读消息（不推进读游标），返回 `(sender, content, has_attachments)`。"""
+        try:
+            unread = await self.peek_unread_messages(agent_id)
+        except Exception:  # noqa: BLE001 —— 预览失败降级为空，不影响队列展示
+            return "", "", False
+        others = [m for m in (unread or []) if m.sender_id != agent_id]
+        if not others:
+            return "", "", False
+        latest = others[-1]
+        sender = getattr(latest, "sender_display_name", "") or ""
+        content = latest.content or ""
+        has_attachments = bool(getattr(latest, "attachments", None))
+        return sender, content, has_attachments
+
     @property
     def messages(self) -> List[GtRoomMessage]:
         return self._store.messages

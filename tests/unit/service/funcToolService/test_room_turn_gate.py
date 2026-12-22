@@ -21,7 +21,8 @@ import pytest
 from types import SimpleNamespace
 
 from constants import EmployStatus, RoomState, RoomType, ScheduleJobStatus, ScheduleJobType, SpecialAgent
-from service.agentService import jobInbox
+from service import scheduleJobService
+from service.funcToolService import tools as tools_mod
 from service.funcToolService.tools import finish_job
 from service.roomService import chatRoom as chat_room_mod
 from service.roomService import roomScheduler as rs_mod
@@ -93,8 +94,9 @@ def _room_job(*, agent_id: int, status: ScheduleJobStatus = ScheduleJobStatus.RU
         id=JOB_ID,
         agent_id=agent_id,
         job_type=ScheduleJobType.ROOM_MESSAGE,
+        ref_id=ROOM_ID,
         status=status,
-        task_data={"room_id": ROOM_ID},
+        job_data={"room_id": ROOM_ID},
         error_message=None,
     )
 
@@ -113,14 +115,14 @@ def _job_inbox_stubs(monkeypatch):
             )
         ),
     )
-    monkeypatch.setattr(jobInbox, "gtScheduleJobManager", jobs)
+    monkeypatch.setattr(scheduleJobService, "gtScheduleJobManager", jobs)
     monkeypatch.setattr(
-        jobInbox,
+        tools_mod,
         "roomService",
         SimpleNamespace(get_room=lambda room_id: _CALL["room"] if room_id == ROOM_ID else None),
     )
     # 私聊未读尾唤醒不属于本文件判据（由 test_job_inbox_tools 覆盖），避免真实 DB 依赖
-    monkeypatch.setattr(jobInbox, "wake_next_turn_if_unread", AsyncMock(return_value=False))
+    monkeypatch.setattr(ChatRoom, "wake_next_turn_if_unread", AsyncMock(return_value=False))
     yield
 
 

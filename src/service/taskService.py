@@ -28,6 +28,7 @@ from dal.db import (
     gtAgentTaskStageManager,
     gtTaskFolderManager,
 )
+from model.coreModel.jobModel import TaskEventSnapshot
 from model.dbModel.base import atomic
 from model.dbModel.gtAgentTask import GtAgentTask
 from model.dbModel.gtAgentTaskStage import GtAgentTaskStage
@@ -628,8 +629,6 @@ def _publish_event_appended(team_id: int, task: GtAgentTask, event) -> None:
 
     必须在 `atomic()` 事务块**之外**调用：回滚时任务与事件一起消失，
     不能出现「回滚了还推了一条」。
-
-    `content` 不截断——100 字符是面向 Agent 的摘要口径，UI 时间线需要完整原文。
     """
     from service import messageBus as _mb
     from constants import MessageBusTopic as _MBT
@@ -638,7 +637,7 @@ def _publish_event_appended(team_id: int, task: GtAgentTask, event) -> None:
         _MBT.TASK_EVENT_APPENDED,
         team_id=team_id,
         task=task,
-        task_event=_serialize_event(event, truncate_content=False),
+        task_event=event,
     )
 
 
@@ -2670,3 +2669,96 @@ async def list_tasks(
             "团队暂无部门层级数据，view=\"team\" 已降级为「只看与我相关的任务」，结果不代表全团队"
         )
     return result
+
+
+# ---------------------------------------------------------------------------
+# 调度与通知辅助查询（只读 / 纯判定，供 scheduleJobService 等调用）
+# ---------------------------------------------------------------------------
+
+
+def _stage_node_type_value(node_type: object) -> str:
+    """把节点类型统一成 `"EXECUTION"` / `"REVIEW"` 字符串（枚举 / 裸值都吃）。"""
+    value = getattr(node_type, "value", node_type)
+    return str(value)
+
+
+def needs_task_attention(agent_task: GtAgentTask, agent_id: int) -> bool:
+    """门禁：接力棒此刻是否停在 `agent_id` 手上、且任务未进入终态/未搁置。
+
+    唯一真值 = `current_owner_id == agent_id` **且** 状态在 `TODO / IN_PROGRESS / WAIT_REVIEW / REVIEWING`。
+    """
+    return (
+        agent_task.current_owner_id == agent_id
+        and agent_task.status in (
+            TaskStatus.TODO, TaskStatus.IN_PROGRESS,
+            TaskStatus.WAIT_REVIEW, TaskStatus.REVIEWING,
+        )
+    )
+
+
+async def build_task_stage_context(agent_task: GtAgentTask) -> dict:
+    """读取节点链，组装棒次结构化信息；**任何异常都降级为空上下文**，绝不阻断回合。"""
+    cursor = max(0, int(agent_task.current_stage or 0))
+    context: dict = {
+        "current_stage": cursor,
+        "total_stages": 0,
+        "stage_label": "",
+        "node_type": None,
+        "prev_stages": [],
+    }
+    try:
+        stages = await gtAgentTaskStageManager.get_stages_by_task(agent_task.id)
+        if not stages:
+            return context
+        context["total_stages"] = len(stages)
+        if cursor >= len(stages):
+            return context
+        current = stages[cursor]
+        context["stage_label"] = current.name or ""
+        context["node_type"] = _stage_node_type_value(current.node_type)
+        prev = stages[:cursor]
+        if not prev:
+            return context
+        prev_owners = await gtAgentManager.get_agents_by_ids([stage.owner_id for stage in prev])
+        owner_names = {agent.id: agent.name for agent in prev_owners}
+        context["prev_stages"] = [
+            {
+                "index": stage.stage_index,
+                "owner_name": owner_names.get(stage.owner_id, f"agent#{stage.owner_id}"),
+                "node_label": "审核" if _stage_node_type_value(stage.node_type) == "REVIEW" else "执行",
+            }
+            for stage in prev
+        ]
+        return context
+    except Exception:  # noqa: BLE001 —— 节点链只影响文案，任何异常都必须降级而非中断回合
+        logger.warning(
+            "读取任务节点链失败，通知里将不渲染棒次信息: agent_task_id=%s",
+            agent_task.id,
+            exc_info=True,
+        )
+        return context
+
+
+async def resolve_event_actor_name(actor_id: int) -> str:
+    """事件 actor 的展示名：系统 / Operator / agent 的 display_name。"""
+    if actor_id == SpecialAgent.SYSTEM.value:
+        return "系统"
+    if actor_id == SpecialAgent.OPERATOR.value:
+        return "Operator"
+    agent = await gtAgentManager.get_agent_by_id(actor_id)
+    return agent.display_name if agent is not None else f"Agent#{actor_id}"
+
+
+async def get_latest_non_claim_task_event(agent_task_id: int) -> TaskEventSnapshot | None:
+    """取该任务最后一条**非认领**事件的结构化快照（无则返回 None）。"""
+    events = await gtAgentTaskEventManager.list_events(agent_task_id, limit=1, exclude_claim=True)
+    if not events:
+        return None
+    event = events[0]
+    return TaskEventSnapshot(
+        actor_name=await resolve_event_actor_name(event.actor_id),
+        from_status=event.from_status,
+        to_status=event.to_status,
+        content=event.content,
+        created_at=event.created_at,
+    )

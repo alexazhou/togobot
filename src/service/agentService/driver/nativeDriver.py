@@ -1,6 +1,3 @@
-from service import funcToolService
-from service.agentService import toolRegistry
-
 from .base import AgentDriver, AgentTurnSetup
 
 _RUN_CHAT_TURN_HINT = (
@@ -18,22 +15,11 @@ class NativeAgentDriver(AgentDriver):
     async def startup(self) -> None:
         await super().startup()
         self.host.tool_registry.clear()
-        # 注册面用全量工具（#166-A）：暴露面由 registry 按 `tool_visible` 过滤。
-        tools = funcToolService.get_all_tools()
-        for tool in tools:
-            function_name = tool.function.name
-            self.host.tool_registry.register(
-                tool,
-                funcToolService.run_tool_call,
-                self_interrupt=function_name == "reload_team",
-                # `console` 只有路由到 reload 子命令才自中断，靠参数判定（#154 D6）。
-                self_interrupt_predicate=funcToolService.get_self_interrupt_predicate(function_name),
-            )
-        effective_specs = toolRegistry.build_runtime_allow_specs(
-            self.config.options.get("tool_allow_specs"),
-            is_root_leader=bool(self.config.options.get("is_root_leader")),
+        self.host.tool_registry.register_standard_local_tools()
+        self.host.tool_registry.apply_runtime_tool_policy(
+            self.config.options,
+            allow_local_tool_names=False,
         )
-        self.host.tool_registry.apply_tool_allow_specs(effective_specs)
 
     @property
     def turn_setup(self) -> AgentTurnSetup:

@@ -343,6 +343,47 @@ class AgentToolRegistry:
         enabled_names = self.resolve_enabled_tool_names(allow_specs)
         self._set_enabled_tool_names(enabled_names)
 
+    def apply_runtime_tool_policy(
+        self,
+        options: dict[str, Any],
+        *,
+        allow_local_tool_names: bool = True,
+    ) -> None:
+        """按驱动 options 启用工具：`allow_local_tool_names=True` 时 `local_tool_names` 优先，否则按 `tool_allow_specs` 解析。"""
+        configured_names = options.get("local_tool_names") if allow_local_tool_names else None
+        if configured_names:
+            self._set_enabled_tool_names(list(configured_names))
+            return
+        effective_specs = build_runtime_allow_specs(
+            options.get("tool_allow_specs"),
+            is_root_leader=bool(options.get("is_root_leader")),
+        )
+        self.apply_tool_allow_specs(effective_specs)
+
+    def register_standard_local_tools(
+        self,
+        *,
+        tools: Iterable[llmApiUtil.OpenAITool] | None = None,
+        include_container_tools: bool = False,
+    ) -> None:
+        """注册标准本地工具（全量注册面，暴露面由 `tool_visible` 过滤）。"""
+        from service import funcToolService
+
+        local_tools = (
+            tools
+            if tools is not None
+            else funcToolService.get_all_tools(include_container_tools=include_container_tools)
+        )
+        for tool in local_tools:
+            fn_name = tool.function.name
+            self.register(
+                tool,
+                funcToolService.run_tool_call,
+                self_interrupt=fn_name == "reload_team",
+                # `console` 只有路由到 reload 子命令才自中断，靠参数判定（#154 D6）。
+                self_interrupt_predicate=funcToolService.get_self_interrupt_predicate(fn_name),
+            )
+
     async def execute_tool_call(self, tool_call: llmApiUtil.OpenAIToolCall, context: ToolCallContext) -> ToolExecutionResult:
         """执行一次工具调用；工具可抛 `ForwardToolCall` 把调用转交给另一个工具（#160）。
 

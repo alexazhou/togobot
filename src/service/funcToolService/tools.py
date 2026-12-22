@@ -35,7 +35,11 @@ from service.funcToolService.configTool import (  # noqa: F401
 )
 from .toolSpec import Arg, ConsoleCommand, Target, tool
 from service.agentService.toolRegistry import validate_tool_allow_specs
-from service.agentService import jobInbox
+from constants import ScheduleJobStatus, ScheduleJobType
+from dal.db.gtScheduleJobManager import job_agent_task_id, job_room_id
+from model.coreModel.jobModel import FinishJobReason, FinishJobResult
+from service import scheduleJobService, taskService
+from service.agentService import promptBuilder
 from service.thirdPartyService.result import ThirdPartySearchResult
 from util import configUtil, i18nUtil, workspaceUtil
 import toolResult
@@ -3065,7 +3069,8 @@ async def list_jobs(_context: ToolCallContext = None) -> dict:
     """
     if _context is None:
         return toolResult.failure("当前没有可用的上下文。", toolResult.MISSING_CONTEXT)
-    return await jobInbox.list_jobs_for_agent(_context.agent_id)
+    jobs = await scheduleJobService.list_unfinished(_context.agent_id)
+    return await promptBuilder.build_list_jobs_result(jobs)
 
 
 @tool(visibility=ToolVisibility.TOOL_ONLY)
@@ -3082,7 +3087,116 @@ async def finish_job(job_id: int, confirm_no_need_talk: bool = False, _context: 
     """
     if _context is None:
         return toolResult.failure("当前没有可用的上下文。", toolResult.MISSING_CONTEXT)
-    return await jobInbox.finish_job_for_agent(_context.agent_id, job_id, confirm_no_need_talk)
+
+    agent_id = _context.agent_id
+    job = await scheduleJobService.get_job(job_id)
+    if job is None:
+        res = FinishJobResult(ok=False, reason=FinishJobReason.NOT_FOUND, job_id=job_id)
+        return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.NOT_FOUND)
+    if job.agent_id != agent_id:
+        res = FinishJobResult(ok=False, reason=FinishJobReason.NOT_OWNER, job_id=job_id, job_type=job.job_type)
+        return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.PERMISSION_DENIED)
+    if job.status != ScheduleJobStatus.RUNNING:
+        res = FinishJobResult(
+            ok=False,
+            reason=FinishJobReason.INVALID_STATUS,
+            job_id=job.id,
+            job_type=job.job_type,
+            job_status=job.status,
+            job_error_message=job.error_message,
+        )
+        return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.INVALID_STATE)
+
+    room = None
+    task = None
+    room_id: int | None = None
+    task_id: int | None = None
+
+    if job.job_type == ScheduleJobType.TODO_TASK:
+        task_id = job_agent_task_id(job)
+        task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
+        if task is not None and taskService.needs_task_attention(task, agent_id):
+            logger.warning(
+                "finish_job 被拒绝，接力棒仍在本 Agent 手上: agent_id=%s, job_id=%s, agent_task_id=%s, status=%s",
+                agent_id, job.id, task.id, task.status.value,
+            )
+            res = FinishJobResult(
+                ok=False,
+                reason=FinishJobReason.TASK_STILL_HOLDING,
+                job_id=job.id,
+                job_type=job.job_type,
+                task_id=task.id,
+                task_title=task.title,
+                task_status_value=task.status.value,
+                task_current_stage=task.current_stage or 0,
+                can_cancel=await taskService.can_cancel(task, agent_id),
+            )
+            return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.INVALID_STATE)
+    else:
+        room_id = job_room_id(job)
+        room = roomService.get_room(room_id) if room_id is not None else None
+        if room is None:
+            logger.warning(
+                "finish_job: 房间已不存在，跳过发言校验: agent_id=%s, job_id=%s, room_id=%s",
+                agent_id, job.id, room_id,
+            )
+        else:
+            has_spoken = room.has_spoken_in_turn(agent_id)
+            room_reject_reason = (
+                FinishJobReason.ROOM_SPOKEN_WITH_CONFIRM
+                if (confirm_no_need_talk and has_spoken)
+                else (FinishJobReason.ROOM_NOT_SPOKEN if (not confirm_no_need_talk and not has_spoken) else None)
+            )
+            if room_reject_reason is not None:
+                res = FinishJobResult(
+                    ok=False,
+                    reason=room_reject_reason,
+                    job_id=job.id,
+                    job_type=job.job_type,
+                    room_id=room_id,
+                    room_name=room.name,
+                )
+                return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.INVALID_STATE)
+
+    completed = await scheduleJobService.complete_job(job.id)
+    if completed is None:
+        latest = await scheduleJobService.get_job(job.id)
+        current = latest.status.name if latest is not None else "未知"
+        res = FinishJobResult(
+            ok=False,
+            reason=FinishJobReason.CAS_CONFLICT,
+            job_id=job.id,
+            job_type=job.job_type,
+            current_status_name=current,
+        )
+        return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.INVALID_STATE)
+
+    woken = False
+    if job.job_type == ScheduleJobType.ROOM_MESSAGE and room is not None:
+        ok = await room.handle_finish_request(agent_id)
+        if not ok:
+            current_id = room.get_current_turn_agent_id()
+            logger.warning(
+                "handle_finish_request 被房间拒绝（发言位不匹配），但仍视为行动结束: agent_id=%s, "
+                "current_turn_id=%s, room=%s",
+                agent_id, current_id, room.name,
+            )
+        woken = await room.wake_next_turn_if_unread(agent_id)
+
+    return promptBuilder.build_finish_job_success(
+        FinishJobResult(
+            ok=True,
+            reason=FinishJobReason.OK,
+            job_id=job.id,
+            job_type=job.job_type,
+            job_status=ScheduleJobStatus.COMPLETED,
+            task_id=task_id,
+            task_title=task.title if task is not None else "",
+            room_id=room_id,
+            room_name=room.name if room is not None else "",
+            woken_unread=woken,
+        )
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -366,7 +366,7 @@ class TestAgentStatus(_agentServiceCase):
         try:
             # 模拟有一条待处理 job 跑完一轮后队列清空，触发 ACTIVE -> IDLE 两次状态事件。
             with (
-                patch("service.agentService.jobConsumer.gtScheduleJobManager.has_unfinished_job", new=AsyncMock(side_effect=[True, False])),
+                patch("service.scheduleJobService.gtScheduleJobManager.has_unfinished_job", new=AsyncMock(side_effect=[True, False])),
                 patch.object(alice.job_consumer._turn_runner, "run_queue_turn", new=AsyncMock()),
                 patch.object(alice.job_consumer, "_check_and_schedule_collaboration_tasks", new=AsyncMock()),
             ):

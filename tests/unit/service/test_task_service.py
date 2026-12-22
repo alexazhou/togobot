@@ -1237,7 +1237,7 @@ async def test_create_task_publishes_task_created_and_event_appended(task_manage
     appended_call = publish_mock.call_args_list[1]
     assert appended_call.kwargs["team_id"] == 1
     # 创建事件：from=NULL、to=初始状态、actor=creator
-    assert appended_call.kwargs["task_event"]["from_status"] is None
+    assert appended_call.kwargs["task_event"].from_status is None
     assert appended_call.kwargs["task"] is not None
 
 

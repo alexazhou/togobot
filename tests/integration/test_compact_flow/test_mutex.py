@@ -442,7 +442,7 @@ class TestManualCompactMutex(ServiceTestCase):
             _patch_compact_infer(_gated_infer(gate, "这是压缩摘要：turn 互斥。")),
             mock.patch(_ACTIVITY_PATCH, _mock_activity_service()),
             mock.patch(
-                "service.agentService.jobConsumer.gtScheduleJobManager.has_unfinished_job",
+                "service.scheduleJobService.gtScheduleJobManager.has_unfinished_job",
                 _spy_has_unfinished,
             ),
         ):

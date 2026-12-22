@@ -33,10 +33,8 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[4] / "src"
 TASK_SERVICE = SRC / "service" / "taskService.py"
 TOOLS = SRC / "service" / "funcToolService" / "tools.py"
-#: #658（T3）：job 收件箱实现（`list_jobs` / `claim_job` / `confirm_job` 与 `finish_action`
-#: 兼容壳）独立成模块。扫描面必须含它，否则新工具里的失败出口全部落在判据视野之外
-#: ——「一张没被扫的表」比「没有这张表」更危险。
-JOB_INBOX = SRC / "service" / "agentService" / "jobInbox.py"
+#: 扫描面：taskService 与 tools（scheduleJobService 只返回结构化结果，错误码在 tools.py 统一组装）
+SCAN_PATHS = (TASK_SERVICE, TOOLS)
 
 #: 九类 70 处（#668：+1，「自己所在房间」过滤需要调用者身份）的最终码分布（4 处已有具体码的记在 `KEPT_SPECIFIC` 里）
 #: #467：删掉「`tag=CONTROL` 无身份」出口后总处数 70 → 69，`MISSING_CONTEXT` 25 → 24。
@@ -105,7 +103,7 @@ def _const_code(node: ast.AST) -> str | None:
 def _failure_calls() -> list[tuple[str, str, str]]:
     """收集 `toolResult.failure(<msg>, toolResult.<CONST>)`：(文件, 文案源码, 码常量)。"""
     calls: list[tuple[str, str, str]] = []
-    for path in (TASK_SERVICE, TOOLS, JOB_INBOX):
+    for path in SCAN_PATHS:
         tree = _parse(path)
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
@@ -125,7 +123,7 @@ def _failure_calls() -> list[tuple[str, str, str]]:
 def _bare_failure_dicts() -> list[tuple[str, str]]:
     """仍手写的 `{"success": False, "message": ...}`（不含 error_code）——即 backlog 读数。"""
     bare: list[tuple[str, str]] = []
-    for path in (TASK_SERVICE, TOOLS, JOB_INBOX):
+    for path in SCAN_PATHS:
         text = path.read_text(encoding="utf-8")
         for node in ast.walk(_parse(path)):
             if not isinstance(node, ast.Dict):

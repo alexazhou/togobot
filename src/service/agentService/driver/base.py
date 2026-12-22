@@ -22,13 +22,6 @@ class AgentDriverConfig:
 
 
 @dataclass
-class AgentTurnActionResult:
-    ok: bool
-    message: str
-    turn_finished: bool = False
-
-
-@dataclass
 class AgentTurnSetup:
     max_retries: int = 1
     hint_prompt: str = ""

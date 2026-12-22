@@ -8,15 +8,15 @@ from service.agentService.agent import Agent
 def test_agent_ignores_start_when_closed():
     # Create an agent mock
     agent = Agent(gt_agent=MagicMock(id=1, name="Test"), system_prompt="test")
-    agent.job_consumer = MagicMock()
+    agent.start = MagicMock()
 
     # Start when active
-    agent.job_consumer.status = AgentStatus.ACTIVE
+    agent.status = AgentStatus.ACTIVE
     agent.start_consumer_task()
-    agent.job_consumer.start.assert_called_once()
+    agent.start.assert_called_once()
 
     # Start when closed
-    agent.job_consumer.start.reset_mock()
-    agent.job_consumer.status = AgentStatus.CLOSED
+    agent.start.reset_mock()
+    agent.status = AgentStatus.CLOSED
     agent.start_consumer_task()
-    agent.job_consumer.start.assert_not_called()
+    agent.start.assert_not_called()

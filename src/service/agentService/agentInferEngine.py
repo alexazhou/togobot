@@ -21,13 +21,13 @@ from constants import (
 from dal.db import gtAgentHistoryManager
 from model.coreModel.agentModel import AgentContextUsage, ExecEnvState
 from model.coreModel.gtCoreChatModel import GtCoreAgentDialogContext
-from model.dbModel.agentMessage import AgentMessage
+from model.dbModel.agentMessage import AgentMessage, MessageAttachment
 from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtAgentHistory import GtAgentHistory
 from model.dbModel.historyUsage import CompactStage, HistoryUsage
 from service import agentActivityService, llmService
-from service.agentActivityService import AgentActivityMeta
-from service.agentService import activityRecorder, compact, contextUsage, visionFallback
+from service.agentActivityService import AgentActivityMeta, build_activity_metadata, finish_activity
+from service.agentService import compact
 from service.agentService.agentHistoryStore import AgentHistoryStore, HistoryTokenSnapshot
 from service.agentService.toolRegistry import AgentToolRegistry
 from service.llmService.core import resolve_model
@@ -39,6 +39,46 @@ logger = logging.getLogger(__name__)
 # 推理与上下文压缩共用同一套节流参数。
 _PROGRESS_THROTTLE_INTERVAL_SECONDS = 0.2
 _PROGRESS_THROTTLE_CHUNK_COUNT = 10
+
+
+_VISION_CAPTION_MAX_CHARS = 500  # 识别结果截断，避免污染主模型上下文
+_VISION_SYSTEM_PROMPT = "你是一个图片识别助手，请根据图片内容回答。"
+VISION_RECOGNIZE_PROMPT = "请描述这张图片的内容，包括文字、图表、界面元素等关键信息，供 agent 后续决策使用。"
+
+
+def _truncate_caption(text: str) -> str:
+    """截断识别结果到约 500 字摘要。"""
+    text = (text or "").strip()
+    if len(text) <= _VISION_CAPTION_MAX_CHARS:
+        return text
+    return text[:_VISION_CAPTION_MAX_CHARS].rstrip() + "...(已截断)"
+
+
+async def recognize_image(att: MessageAttachment, *, session_id: str) -> str:
+    """用视觉模型识别单张图片，返回纯文本描述。失败抛异常由调用方捕获降级。"""
+    resolve_model("vision@system")
+
+    recog_msg = AgentMessage(
+        role=OpenaiApiRole.USER,
+        content=VISION_RECOGNIZE_PROMPT,
+        attachments=[att],
+    )
+    ctx = GtCoreAgentDialogContext(
+        system_prompt=_VISION_SYSTEM_PROMPT,
+        messages=[recog_msg],
+        session_id=session_id,
+    )
+    result = await llmService.infer("vision@system", ctx)
+
+    if not result.ok or result.response is None:
+        raise RuntimeError(result.error_message or "vision recognize failed")
+
+    text = (result.response.choices[0].message.text_content() or "").strip()
+
+    if not text:
+        raise RuntimeError("vision recognize returned empty text")
+
+    return _truncate_caption(text)
 
 
 @dataclass(eq=False)
@@ -150,7 +190,7 @@ class AgentInferEngine:
         error_message: str | None = None,
         metadata_patch: AgentActivityMeta | None = None,
     ) -> None:
-        await activityRecorder.finish_activity(
+        await finish_activity(
             activity_id,
             status=status,
             exec_env=exec_env,
@@ -213,7 +253,7 @@ class AgentInferEngine:
                 if att.recognition and att.recognition.strip():
                     continue
                 try:
-                    att.recognition = await visionFallback.recognize(att, session_id=self._session_id)
+                    att.recognition = await recognize_image(att, session_id=self._session_id)
                 except Exception:
                     logger.exception("vision fallback recognize failed, 保持 recognition 为空（降级处理）")
                     continue
@@ -228,6 +268,118 @@ class AgentInferEngine:
             history.invalidate_token_cache()
 
     # ─── 单次 LLM 推理 ─────────────────────────────────────────
+
+    @staticmethod
+    def _build_retry_terminal_meta(retry_state: dict[str, bool | int | str | None]) -> AgentActivityMeta | None:
+        if retry_state["seen"] is not True:
+            return None
+        return AgentActivityMeta(
+            request_state="",
+            retry_delay_seconds=0,
+            retry_attempt=int(retry_state["attempt"]) if retry_state["attempt"] is not None else 0,
+            retry_max_attempts=int(retry_state["max_attempts"]) if retry_state["max_attempts"] is not None else 0,
+            last_retry_error=str(retry_state["last_retry_error"]) if retry_state["last_retry_error"] is not None else "",
+        )
+
+    @staticmethod
+    def _apply_retry_meta(target: AgentActivityMeta, retry_meta: AgentActivityMeta | None) -> None:
+        if retry_meta is None:
+            return
+        target.request_state = retry_meta.request_state
+        target.retry_attempt = retry_meta.retry_attempt
+        target.retry_max_attempts = retry_meta.retry_max_attempts
+        target.retry_delay_seconds = retry_meta.retry_delay_seconds
+        target.last_retry_error = retry_meta.last_retry_error
+
+    async def _run_single_infer_attempt(
+        self,
+        *,
+        messages: list[llmApiUtil.OpenAIMessage],
+        tools: list[llmApiUtil.OpenAITool],
+        tool_choice: str | None,
+        model_display: str,
+        estimated_tokens: int,
+        task_room_id: int | None,
+        exec_env: ExecEnvState | None,
+        overflow_retry: bool,
+        attempt_state: dict[str, Any],
+    ) -> tuple[llmService.InferResult, int, _ProgressTracker, dict[str, bool | int | str | None]]:
+        """执行单次流式 LLM 请求（新建独立活动 + 全新闭包绑定，满足 T1/T2 护栏）。"""
+        retry_state: dict[str, bool | int | str | None] = {
+            "seen": False,
+            "attempt": None,
+            "max_attempts": None,
+            "last_retry_error": None,
+        }
+        metadata = build_activity_metadata(
+            task_room_id=task_room_id,
+            exec_env=exec_env,
+            model=model_display,
+            estimated_prompt_tokens=estimated_tokens,
+            **({"overflow_retry": True} if overflow_retry else {}),
+        )
+        activity = await agentActivityService.add_activity(
+            gt_agent=self.gt_agent,
+            activity_type=AgentActivityType.LLM_INFER,
+            detail="overflow 重试" if overflow_retry else "",
+            metadata=metadata,
+        )
+        activity_id = activity.id
+        attempt_state["activity_id"] = activity_id
+        attempt_state["retry_state"] = retry_state
+
+        on_progress = self._make_progress_callback(activity_id)
+
+        async def _on_status_event(event: llmService.InferRequestStatusEvent) -> None:
+            retry_state["seen"] = True
+            retry_state["attempt"] = event.attempt
+            retry_state["max_attempts"] = event.max_attempts
+            retry_state["last_retry_error"] = event.error_message
+            patch = AgentActivityMeta()
+            patch.apply_request_status_event(event)
+            await agentActivityService.update_activity_progress(activity_id, metadata_patch=patch)
+
+        ctx = GtCoreAgentDialogContext(
+            system_prompt=self.system_prompt,
+            messages=messages,
+            tools=tools,
+            tool_choice=tool_choice,
+            session_id=self._session_id,
+        )
+        infer_result: llmService.InferResult = await llmService.infer_stream(
+            self.gt_agent.model, ctx, on_progress=on_progress, on_status_event=_on_status_event,
+        )
+        return infer_result, activity_id, on_progress, retry_state
+
+    async def _finalize_item(
+        self,
+        *,
+        output_item: GtAgentHistory,
+        message: AgentMessage | None,
+        status: AgentHistoryStatus,
+        estimated_prompt_tokens: int | None,
+        usage: llmApiUtil.OpenAIUsage | None,
+        compact_stage: CompactStage,
+        overflow_retry: bool,
+        model_display: str,
+        error_message: str | None = None,
+    ) -> None:
+        usage_data = self._build_usage(
+            estimated_prompt_tokens=estimated_prompt_tokens,
+            prompt_tokens=usage.prompt_tokens if usage else None,
+            completion_tokens=usage.completion_tokens if usage else None,
+            total_tokens=usage.total_tokens if usage else None,
+            compact_stage=compact_stage,
+            overflow_retry=overflow_retry,
+            model=model_display,
+        )
+        await self._history.finalize_history_item(
+            history_id=output_item.id,
+            message=message,
+            status=status,
+            error_message=error_message,
+            usage=usage_data,
+        )
 
     async def infer_to_item(
         self,
@@ -253,24 +405,7 @@ class AgentInferEngine:
         overflow_retry = False
         usage: llmApiUtil.OpenAIUsage | None = None
         assistant_committed = False
-        activity_id: int | None = None
-        request_retry_state: dict[str, bool | int | str | None] = {
-            "seen": False,
-            "attempt": None,
-            "max_attempts": None,
-            "last_retry_error": None,
-        }
-
-        def _build_request_retry_meta_for_terminal() -> AgentActivityMeta | None:
-            if request_retry_state["seen"] is not True:
-                return None
-            return AgentActivityMeta(
-                request_state="",
-                retry_delay_seconds=0,
-                retry_attempt=int(request_retry_state["attempt"]) if request_retry_state["attempt"] is not None else 0,
-                retry_max_attempts=int(request_retry_state["max_attempts"]) if request_retry_state["max_attempts"] is not None else 0,
-                last_retry_error=str(request_retry_state["last_retry_error"]) if request_retry_state["last_retry_error"] is not None else "",
-            )
+        attempt_state: dict[str, Any] = {"activity_id": None, "retry_state": {"seen": False}}
 
         model_display = f"{merged_llm_config.name}@{provider_config.name}"
         supports_vision = ModelInput.IMAGE in (merged_llm_config.input or [])
@@ -286,39 +421,16 @@ class AgentInferEngine:
 
             await self._vision_fallback_recognize(history, supports_vision=supports_vision)
 
-            activity = await agentActivityService.add_activity(
-                gt_agent=self.gt_agent,
-                activity_type=AgentActivityType.LLM_INFER,
-                metadata=activityRecorder.build_activity_metadata(
-                    task_room_id=task_room_id,
-                    exec_env=exec_env,
-                    model=model_display,
-                    estimated_prompt_tokens=estimated_tokens,
-                ),
-            )
-            activity_id = activity.id
-
-            ctx = GtCoreAgentDialogContext(
-                system_prompt=self.system_prompt,
+            infer_result, activity_id, on_progress, retry_state = await self._run_single_infer_attempt(
                 messages=messages,
                 tools=tools,
                 tool_choice=tool_choice,
-                session_id=self._session_id,
-            )
-
-            _on_progress = self._make_progress_callback(activity_id)
-
-            async def _on_status_event(event: llmService.InferRequestStatusEvent) -> None:
-                request_retry_state["seen"] = True
-                request_retry_state["attempt"] = event.attempt
-                request_retry_state["max_attempts"] = event.max_attempts
-                request_retry_state["last_retry_error"] = event.error_message
-                patch = AgentActivityMeta()
-                patch.apply_request_status_event(event)
-                await agentActivityService.update_activity_progress(activity_id, metadata_patch=patch)
-
-            infer_result: llmService.InferResult = await llmService.infer_stream(
-                self.gt_agent.model, ctx, on_progress=_on_progress, on_status_event=_on_status_event,
+                model_display=model_display,
+                estimated_tokens=estimated_tokens,
+                task_room_id=task_room_id,
+                exec_env=exec_env,
+                overflow_retry=False,
+                attempt_state=attempt_state,
             )
 
             if infer_result.ok is False or infer_result.response is None:
@@ -335,13 +447,7 @@ class AgentInferEngine:
                     overflow_retry = True
 
                     overflow_meta = AgentActivityMeta(error_kind="context_overflow")
-                    request_retry_meta = _build_request_retry_meta_for_terminal()
-                    if request_retry_meta is not None:
-                        overflow_meta.request_state = request_retry_meta.request_state
-                        overflow_meta.retry_attempt = request_retry_meta.retry_attempt
-                        overflow_meta.retry_max_attempts = request_retry_meta.retry_max_attempts
-                        overflow_meta.retry_delay_seconds = request_retry_meta.retry_delay_seconds
-                        overflow_meta.last_retry_error = request_retry_meta.last_retry_error
+                    self._apply_retry_meta(overflow_meta, self._build_retry_terminal_meta(retry_state))
                     await self._finish_activity(
                         activity_id,
                         status=AgentActivityStatus.FAILED,
@@ -349,6 +455,7 @@ class AgentInferEngine:
                         error_message=infer_result.error_message,
                         metadata_patch=overflow_meta,
                     )
+                    attempt_state["activity_id"] = None
 
                     snapshot = await self._execute_compact(
                         pre_snapshot=snapshot, task_room_id=task_room_id, exec_env=exec_env,
@@ -358,37 +465,16 @@ class AgentInferEngine:
                     if estimated_tokens >= hard_limit_tokens:
                         raise RuntimeError(f"overflow compact 后仍超限: agent_id={self.gt_agent.id}") from error
 
-                    retry_metadata = activityRecorder.build_activity_metadata(
-                        task_room_id=task_room_id,
-                        exec_env=exec_env,
-                        model=model_display,
-                        estimated_prompt_tokens=estimated_tokens,
-                        overflow_retry=True,
-                    )
-                    activity = await agentActivityService.add_activity(
-                        gt_agent=self.gt_agent,
-                        activity_type=AgentActivityType.LLM_INFER,
-                        detail="overflow 重试",
-                        metadata=retry_metadata,
-                    )
-                    activity_id = activity.id
-                    request_retry_state = {
-                        "seen": False,
-                        "attempt": None,
-                        "max_attempts": None,
-                        "last_retry_error": None,
-                    }
-                    _on_progress = self._make_progress_callback(activity_id)
-
-                    ctx = GtCoreAgentDialogContext(
-                        system_prompt=self.system_prompt,
+                    infer_result, activity_id, on_progress, retry_state = await self._run_single_infer_attempt(
                         messages=messages,
                         tools=tools,
                         tool_choice=tool_choice,
-                        session_id=self._session_id,
-                    )
-                    infer_result = await llmService.infer_stream(
-                        self.gt_agent.model, ctx, on_progress=_on_progress, on_status_event=_on_status_event,
+                        model_display=model_display,
+                        estimated_tokens=estimated_tokens,
+                        task_room_id=task_room_id,
+                        exec_env=exec_env,
+                        overflow_retry=True,
+                        attempt_state=attempt_state,
                     )
 
             if infer_result.ok is False or infer_result.response is None:
@@ -403,34 +489,23 @@ class AgentInferEngine:
                     f"agent_id={self.gt_agent.id}, completion_tokens={usage.completion_tokens if usage else '?'}"
                 )
             assistant_message = choice.message
-            usage_data = self._build_usage(
-                estimated_prompt_tokens=estimated_tokens,
-                prompt_tokens=usage.prompt_tokens if usage else None,
-                completion_tokens=usage.completion_tokens if usage else None,
-                total_tokens=usage.total_tokens if usage else None,
-                compact_stage=compact_stage,
-                overflow_retry=overflow_retry,
-                model=model_display,
-            )
-            await history.finalize_history_item(
-                history_id=output_item.id,
+            await self._finalize_item(
+                output_item=output_item,
                 message=AgentMessage.from_openai(assistant_message),
                 status=AgentHistoryStatus.SUCCESS,
-                usage=usage_data,
+                estimated_prompt_tokens=estimated_tokens,
+                usage=usage,
+                compact_stage=compact_stage,
+                overflow_retry=overflow_retry,
+                model_display=model_display,
             )
             assistant_committed = True
 
             final_meta = AgentActivityMeta()
             final_meta.apply_usage(usage)
-            if usage is None and _on_progress.last_completion_tokens is not None:
-                final_meta.estimated_completion_tokens = _on_progress.last_completion_tokens
-            request_retry_meta = _build_request_retry_meta_for_terminal()
-            if request_retry_meta is not None:
-                final_meta.request_state = request_retry_meta.request_state
-                final_meta.retry_attempt = request_retry_meta.retry_attempt
-                final_meta.retry_max_attempts = request_retry_meta.retry_max_attempts
-                final_meta.retry_delay_seconds = request_retry_meta.retry_delay_seconds
-                final_meta.last_retry_error = request_retry_meta.last_retry_error
+            if usage is None and on_progress.last_completion_tokens is not None:
+                final_meta.estimated_completion_tokens = on_progress.last_completion_tokens
+            self._apply_retry_meta(final_meta, self._build_retry_terminal_meta(retry_state))
             await self._finish_activity(
                 activity_id,
                 status=AgentActivityStatus.SUCCEEDED,
@@ -446,7 +521,7 @@ class AgentInferEngine:
                     activity_type=AgentActivityType.REASONING,
                     status=AgentActivityStatus.SUCCEEDED,
                     detail=assistant_message.reasoning_content,
-                    metadata=activityRecorder.build_activity_metadata(
+                    metadata=build_activity_metadata(
                         task_room_id=task_room_id, exec_env=exec_env,
                     ),
                 )
@@ -457,7 +532,7 @@ class AgentInferEngine:
                     activity_type=AgentActivityType.CHAT_REPLY,
                     status=AgentActivityStatus.SUCCEEDED,
                     detail=assistant_text,
-                    metadata=activityRecorder.build_activity_metadata(
+                    metadata=build_activity_metadata(
                         task_room_id=task_room_id, exec_env=exec_env,
                     ),
                 )
@@ -467,64 +542,52 @@ class AgentInferEngine:
             )
             if post_check_triggered and compact_stage == "none":
                 compact_stage = "post"
-                await history.finalize_history_item(
-                    history_id=output_item.id,
+                await self._finalize_item(
+                    output_item=output_item,
                     message=None,
                     status=AgentHistoryStatus.SUCCESS,
-                    usage=self._build_usage(
-                        estimated_prompt_tokens=estimated_tokens,
-                        prompt_tokens=usage.prompt_tokens if usage else None,
-                        completion_tokens=usage.completion_tokens if usage else None,
-                        total_tokens=usage.total_tokens if usage else None,
-                        compact_stage=compact_stage,
-                        overflow_retry=overflow_retry,
-                        model=model_display,
-                    ),
+                    estimated_prompt_tokens=estimated_tokens,
+                    usage=usage,
+                    compact_stage=compact_stage,
+                    overflow_retry=overflow_retry,
+                    model_display=model_display,
                 )
             return assistant_message
         except Exception as e:
             if assistant_committed:
                 if compact_stage == "none" and usage and usage.prompt_tokens is not None and usage.prompt_tokens >= trigger_tokens:
                     compact_stage = "post"
-                    await history.finalize_history_item(
-                        history_id=output_item.id,
+                    await self._finalize_item(
+                        output_item=output_item,
                         message=None,
                         status=AgentHistoryStatus.SUCCESS,
-                        usage=self._build_usage(
-                            estimated_prompt_tokens=estimated_tokens,
-                            prompt_tokens=usage.prompt_tokens,
-                            completion_tokens=usage.completion_tokens,
-                            total_tokens=usage.total_tokens,
-                            compact_stage=compact_stage,
-                            overflow_retry=overflow_retry,
-                            model=model_display,
-                        ),
+                        estimated_prompt_tokens=estimated_tokens,
+                        usage=usage,
+                        compact_stage=compact_stage,
+                        overflow_retry=overflow_retry,
+                        model_display=model_display,
                     )
                 raise
 
-            usage_data = self._build_usage(
-                estimated_prompt_tokens=estimated_tokens or None,
-                prompt_tokens=usage.prompt_tokens if usage else None,
-                completion_tokens=usage.completion_tokens if usage else None,
-                total_tokens=usage.total_tokens if usage else None,
-                compact_stage=compact_stage,
-                overflow_retry=overflow_retry,
-                model=model_display,
-            )
-            await history.finalize_history_item(
-                history_id=output_item.id,
+            await self._finalize_item(
+                output_item=output_item,
                 message=None,
                 status=AgentHistoryStatus.FAILED,
+                estimated_prompt_tokens=estimated_tokens or None,
+                usage=usage,
+                compact_stage=compact_stage,
+                overflow_retry=overflow_retry,
+                model_display=model_display,
                 error_message=str(e),
-                usage=usage_data,
             )
-            if activity_id is not None:
+            active_activity_id = attempt_state["activity_id"]
+            if active_activity_id is not None:
                 await self._finish_activity(
-                    activity_id,
+                    active_activity_id,
                     status=AgentActivityStatus.FAILED,
                     exec_env=exec_env,
                     error_message=str(e),
-                    metadata_patch=_build_request_retry_meta_for_terminal(),
+                    metadata_patch=self._build_retry_terminal_meta(attempt_state["retry_state"]),
                 )
             raise
 
@@ -585,7 +648,7 @@ class AgentInferEngine:
         compact_activity = await agentActivityService.add_activity(
             gt_agent=self.gt_agent,
             activity_type=AgentActivityType.COMPACT,
-            metadata=activityRecorder.build_activity_metadata(
+            metadata=build_activity_metadata(
                 task_room_id=task_room_id,
                 exec_env=exec_env,
                 context_tokens_before=pre_compact_tokens,
@@ -647,7 +710,7 @@ class AgentInferEngine:
 
     def snapshot_context_usage(self) -> AgentContextUsage | None:
         """按内存态未压缩历史算一份占用快照；算不出来时 `None`。"""
-        return contextUsage.calc_context_usage(
+        return compact.calc_context_usage(
             model_name=self.gt_agent.model,
             used_tokens=self._token_snapshot().current_tokens,
         )
@@ -656,11 +719,11 @@ class AgentInferEngine:
         """算一次并广播；`snapshot` 给定时跳过重算直接用它。"""
         try:
             snapshot = snapshot or self._token_snapshot()
-            usage = contextUsage.calc_context_usage(
+            usage = compact.calc_context_usage(
                 model_name=self.gt_agent.model,
                 used_tokens=snapshot.current_tokens,
             )
-            contextUsage.publish_context_usage(
+            compact.publish_context_usage(
                 team_id=self.gt_agent.team_id,
                 agent_id=self.gt_agent.id,
                 usage=usage,
@@ -684,11 +747,11 @@ class AgentInferEngine:
         await self._history.reload_from_db()
         post_snapshot = await self._execute_compact(task_room_id=task_room_id, exec_env=exec_env)
 
-        usage = contextUsage.calc_context_usage(
+        usage = compact.calc_context_usage(
             model_name=self.gt_agent.model,
             used_tokens=post_snapshot.current_tokens,
         )
-        contextUsage.publish_context_usage(
+        compact.publish_context_usage(
             team_id=self.gt_agent.team_id,
             agent_id=self.gt_agent.id,
             usage=usage,

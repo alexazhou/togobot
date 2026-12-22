@@ -5,11 +5,13 @@ import logging
 import math
 from collections.abc import Awaitable, Callable
 
-from constants import OpenaiApiRole
+from constants import MessageBusTopic, OpenaiApiRole
+from model.coreModel.agentModel import AgentContextUsage
 from model.coreModel.gtCoreChatModel import GtCoreAgentDialogContext
 from model.dbModel.agentMessage import AgentMessage
-from service import llmService
+from service import llmService, messageBus
 from service.agentService import promptBuilder
+from service.llmService.core import resolve_model
 from util import llmApiUtil, configUtil
 from util.configUtil.configTypes import LlmModelConfig
 
@@ -152,3 +154,54 @@ async def compact_messages(
         raise RuntimeError("Model returned tool_calls instead of summary during compact")
     summary = response_message.text_content() or ""
     return promptBuilder.build_compact_resume_prompt(summary)
+
+
+# ─── 上下文占用率计算与广播（原 contextUsage.py） ───────────
+
+
+def calc_context_usage(
+    *,
+    model_name: str,
+    used_tokens: int,
+) -> AgentContextUsage | None:
+    """按当前模型配置算一份占用快照；模型配置解析失败或 limit_tokens <= 0 时返回 `None`。"""
+    try:
+        _, merged_llm_config = resolve_model(model_name)
+    except ValueError as e:
+        logger.warning("[context-usage] 模型配置解析失败，用量置 None: error=%s", e)
+        return None
+
+    limit_tokens = calc_hard_limit_tokens(merged_llm_config)
+    if limit_tokens <= 0:
+        logger.warning(
+            "[context-usage] limit_tokens 非正，用量置 None: limit=%d, model=%s",
+            limit_tokens, merged_llm_config.name,
+        )
+        return None
+
+    return AgentContextUsage(
+        used_tokens=used_tokens,
+        limit_tokens=limit_tokens,
+        compact_trigger_tokens=calc_compact_trigger_tokens(merged_llm_config),
+        context_window_tokens=resolve_context_window_tokens(merged_llm_config),
+        # 不 clamp：超限是真实可发生的诊断信息，压掉就看不见了。
+        ratio=used_tokens / limit_tokens,
+    )
+
+
+def publish_context_usage(
+    *,
+    team_id: int,
+    agent_id: int,
+    usage: AgentContextUsage | None,
+) -> None:
+    """广播用量变化；负 id（Operator / SYSTEM）或 usage 为 None 时跳过。"""
+    if agent_id <= 0 or team_id <= 0 or usage is None:
+        return
+
+    messageBus.publish(
+        MessageBusTopic.AGENT_CONTEXT_USAGE_CHANGED,
+        team_id=team_id,
+        agent_id=agent_id,
+        context_usage=usage.model_dump(mode="json"),
+    )

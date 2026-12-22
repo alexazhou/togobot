@@ -20,6 +20,7 @@ import pytest
 
 from constants import ScheduleJobStatus, ScheduleJobType
 from dal.db import gtScheduleJobManager
+from model.coreModel.jobModel import ScheduleJobData
 from model.dbModel.base import bind_database, unbind_database
 from model.dbModel.gtScheduleJob import GtScheduleJob
 from service.ormService import AioSqliteDatabase
@@ -49,7 +50,7 @@ async def _seed(rows: list[tuple[int, ScheduleJobStatus]]) -> None:
         await GtScheduleJob.aio_create(
             agent_id=agent_id,
             job_type=ScheduleJobType.ROOM_MESSAGE,
-            task_data={"room_id": 1},
+            job_data={"room_id": 1},
             status=status,
         )
 
@@ -122,11 +123,11 @@ async def test_empty_input_returns_empty_set_without_query(job_db):
 async def test_room_job_detected_for_int_and_string_room_id(job_db):
     """int 与字符串两种写法都必须命中：`"7"` 漏判就是假 idle。"""
     await GtScheduleJob.aio_create(
-        agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, task_data={"room_id": 7},
+        agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": 7},
         status=ScheduleJobStatus.PENDING,
     )
     await GtScheduleJob.aio_create(
-        agent_id=2, job_type=ScheduleJobType.ROOM_MESSAGE, task_data={"room_id": "8"},
+        agent_id=2, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": "8"},
         status=ScheduleJobStatus.RUNNING,
     )
 
@@ -137,7 +138,7 @@ async def test_room_job_detected_for_int_and_string_room_id(job_db):
 async def test_room_job_not_detected_for_other_room(job_db):
     """别的房间的任务不得算到本房间头上。"""
     await GtScheduleJob.aio_create(
-        agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, task_data={"room_id": 11},
+        agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": 11},
         status=ScheduleJobStatus.PENDING,
     )
 
@@ -149,12 +150,12 @@ async def test_room_scoped_job_without_room_id_is_treated_as_busy(job_db):
     """**fail-safe**：房间类任务取不到 `room_id` ⇒ 按「无法证明空闲」处理，不得返回空闲。
 
     退化方向必须是「宁可超时，不可假 idle」：`schedule_jobs` 没有 room_id 列，房间信息
-    在 `task_data["room_id"]`；哪天这个字段改名/写脏，若这里判成「没有本房间的 job」，
+    在 `job_data["room_id"]`；哪天这个字段改名/写脏，若这里判成「没有本房间的 job」，
     `wait_idle` 会静默退化成「永远 idle」，把 flaky 藏回去而不是暴露出来。
     """
     await GtScheduleJob.aio_create(
         agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE,
-        task_data={"roomId": 7},   # 故意写错字段名
+        job_data={"roomId": 7},   # 故意写错字段名
         status=ScheduleJobStatus.PENDING,
     )
 
@@ -165,7 +166,7 @@ async def test_room_scoped_job_without_room_id_is_treated_as_busy(job_db):
 async def test_non_room_scoped_job_is_ignored(job_db):
     """`TODO_TASK` 天生不含 room_id（只有 `agent_task_id`）⇒ 与房间判定无关，不算误判。"""
     await GtScheduleJob.aio_create(
-        agent_id=1, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": 99},
+        agent_id=1, job_type=ScheduleJobType.TODO_TASK, job_data={"agent_task_id": 99},
         status=ScheduleJobStatus.PENDING,
     )
 
@@ -181,16 +182,16 @@ async def test_room_job_ignores_finished_statuses(job_db):
     ):
         await GtScheduleJob.aio_create(
             agent_id=agent_id, job_type=ScheduleJobType.ROOM_MESSAGE,
-            task_data={"room_id": 21}, status=status,
+            job_data={"room_id": 21}, status=status,
         )
 
     assert await gtScheduleJobManager.has_unfinished_room_job(21) is False
 
 
-def test_job_room_id_tolerates_dirty_task_data():
+def test_job_room_id_tolerates_dirty_job_data():
     """`job_room_id` 对脏数据只返回 None，不抛异常（它跑在每次轮询的热路径上）。"""
-    def _job(task_data):  # 只用到 `task_data` 字段
-        return GtScheduleJob(agent_id=1, task_data=task_data)
+    def _job(job_data):  # 只用到 `job_data` 字段
+        return GtScheduleJob(agent_id=1, job_data=job_data)
 
     assert gtScheduleJobManager.job_room_id(_job({"room_id": 5})) == 5
     assert gtScheduleJobManager.job_room_id(_job({"room_id": "5"})) == 5
@@ -211,13 +212,21 @@ async def _seed_job(
     *,
     agent_id: int = 1,
     job_type: ScheduleJobType = ScheduleJobType.ROOM_MESSAGE,
-    task_data: dict | None = None,
+    job_data: ScheduleJobData | dict | None = None,
     status: ScheduleJobStatus = ScheduleJobStatus.PENDING,
 ) -> GtScheduleJob:
+    data = job_data if job_data is not None else {"room_id": 1}
+    raw_ref = (
+        (data.room_id if job_type == ScheduleJobType.ROOM_MESSAGE else data.agent_task_id)
+        if isinstance(data, ScheduleJobData)
+        else data.get("room_id" if job_type == ScheduleJobType.ROOM_MESSAGE else "agent_task_id")
+    )
+    ref_id = int(raw_ref) if raw_ref is not None else None
     return await GtScheduleJob.aio_create(
         agent_id=agent_id,
         job_type=job_type,
-        task_data=task_data if task_data is not None else {"room_id": 1},
+        ref_id=ref_id,
+        job_data=data,
         status=status,
     )
 
@@ -237,7 +246,7 @@ async def test_notified_counts_as_unfinished_for_agent_level_queries(job_db):
 async def test_notified_room_job_counts_for_room_level_queries(job_db):
     """NOTIFIED 的房间 job 算房间仍忙碌（防假 idle）。"""
     await _seed_job(
-        agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, task_data={"room_id": 7},
+        agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": 7},
         status=ScheduleJobStatus.NOTIFIED,
     )
 
@@ -249,11 +258,11 @@ async def test_get_first_unfinished_job_orders_purely_by_id(job_db):
     """按纯 `id ASC` 混排（不再 job_type 优先）：先到的 TODO_TASK 必须早于后到的 ROOM_MESSAGE。"""
     todo = await _seed_job(
         agent_id=1, job_type=ScheduleJobType.TODO_TASK,
-        task_data={"agent_task_id": 5}, status=ScheduleJobStatus.NOTIFIED,
+        job_data={"agent_task_id": 5}, status=ScheduleJobStatus.NOTIFIED,
     )
     room = await _seed_job(
         agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE,
-        task_data={"room_id": 3}, status=ScheduleJobStatus.PENDING,
+        job_data={"room_id": 3}, status=ScheduleJobStatus.PENDING,
     )
     assert room.id > todo.id
 
@@ -270,9 +279,9 @@ async def test_get_first_unfinished_job_orders_purely_by_id(job_db):
 
 async def test_get_first_unclaimed_job_skips_claimed_ones(job_db):
     """`get_first_unclaimed_job` 跳过 RUNNING / COMPLETED / CANCELLED，取最早一条 PENDING/NOTIFIED/FAILED。"""
-    running = await _seed_job(agent_id=1, task_data={"room_id": 1}, status=ScheduleJobStatus.RUNNING)
-    notified = await _seed_job(agent_id=1, task_data={"room_id": 2}, status=ScheduleJobStatus.NOTIFIED)
-    pending = await _seed_job(agent_id=1, task_data={"room_id": 3}, status=ScheduleJobStatus.PENDING)
+    running = await _seed_job(agent_id=1, job_data={"room_id": 1}, status=ScheduleJobStatus.RUNNING)
+    notified = await _seed_job(agent_id=1, job_data={"room_id": 2}, status=ScheduleJobStatus.NOTIFIED)
+    pending = await _seed_job(agent_id=1, job_data={"room_id": 3}, status=ScheduleJobStatus.PENDING)
     assert running.id < notified.id < pending.id
 
     first = await gtScheduleJobManager.get_first_unclaimed_job(1)
@@ -289,14 +298,14 @@ async def test_get_first_unclaimed_job_skips_claimed_ones(job_db):
 
 async def test_get_jobs_by_status_filters_and_orders(job_db):
     """按状态 + 可选 job_type 过滤，结果按 `id ASC`；空状态列表不得发 `IN ()`。"""
-    p1 = await _seed_job(agent_id=1, task_data={"room_id": 1}, status=ScheduleJobStatus.PENDING)
-    n1 = await _seed_job(agent_id=1, task_data={"room_id": 2}, status=ScheduleJobStatus.NOTIFIED)
-    await _seed_job(agent_id=1, task_data={"room_id": 3}, status=ScheduleJobStatus.COMPLETED)
+    p1 = await _seed_job(agent_id=1, job_data={"room_id": 1}, status=ScheduleJobStatus.PENDING)
+    n1 = await _seed_job(agent_id=1, job_data={"room_id": 2}, status=ScheduleJobStatus.NOTIFIED)
+    await _seed_job(agent_id=1, job_data={"room_id": 3}, status=ScheduleJobStatus.COMPLETED)
     t1 = await _seed_job(
-        agent_id=1, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": 7},
+        agent_id=1, job_type=ScheduleJobType.TODO_TASK, job_data={"agent_task_id": 7},
         status=ScheduleJobStatus.NOTIFIED,
     )
-    await _seed_job(agent_id=2, task_data={"room_id": 1}, status=ScheduleJobStatus.PENDING)
+    await _seed_job(agent_id=2, job_data={"room_id": 1}, status=ScheduleJobStatus.PENDING)
 
     unfinished = await gtScheduleJobManager.get_jobs_by_status(
         1, gtScheduleJobManager.UNFINISHED_JOB_STATUSES,
@@ -354,47 +363,48 @@ async def test_transition_status_bulk_cas_semantics(job_db):
     assert (await gtScheduleJobManager.get_job(a.id)).status == ScheduleJobStatus.RUNNING
 
 
-async def test_refresh_task_data_merges_patch_and_keeps_locator_keys(job_db):
-    """刷新 task_data 是**合并**：只更新补丁里的键，`room_id` 这类定位键不得被抹掉。"""
+async def test_update_job_data_merges_patch_and_keeps_locator_keys(job_db):
+    """更新 job_data 按字段合并：只覆盖非空字段，`agent_task_id` 这类定位键不得被抹掉。"""
     job = await _seed_job(
-        agent_id=1, task_data={"room_id": 7, "updated_at": "t0"}, status=ScheduleJobStatus.NOTIFIED,
+        agent_id=1,
+        job_type=ScheduleJobType.TODO_TASK,
+        job_data=ScheduleJobData(agent_task_id=7, task_event_id=10),
+        status=ScheduleJobStatus.NOTIFIED,
     )
 
-    updated = await gtScheduleJobManager.refresh_task_data(
-        job.id, {"updated_at": "t1", "latest_event": "任务有更新"},
-    )
+    updated = await gtScheduleJobManager.update_job_data(job.id, ScheduleJobData(task_event_id=20))
     assert updated is not None
-    assert updated.task_data == {"room_id": 7, "updated_at": "t1", "latest_event": "任务有更新"}
+    assert updated.job_data.to_json() == {"agent_task_id": 7, "task_event_id": 20}
 
     # 落库（不是只改了内存对象）
     reloaded = await gtScheduleJobManager.get_job(job.id)
-    assert reloaded is not None and reloaded.task_data["room_id"] == 7
-    assert reloaded.task_data["latest_event"] == "任务有更新"
+    assert reloaded is not None and reloaded.job_data.agent_task_id == 7
+    assert reloaded.job_data.task_event_id == 20
 
-    assert await gtScheduleJobManager.refresh_task_data(99999, {"x": 1}) is None
+    assert await gtScheduleJobManager.update_job_data(99999, ScheduleJobData(task_event_id=1)) is None
 
 
 async def test_cancel_unclaimed_jobs_for_task_only_touches_unclaimed_of_that_task(job_db):
     """任务终态：只取消该任务名下未认领（PENDING/NOTIFIED）的 job；RUNNING/别的任务/别的类型不动。"""
     pending = await _seed_job(
-        agent_id=1, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": 99},
+        agent_id=1, job_type=ScheduleJobType.TODO_TASK, job_data={"agent_task_id": 99},
         status=ScheduleJobStatus.PENDING,
     )
     notified = await _seed_job(
-        agent_id=2, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": "99"},
+        agent_id=2, job_type=ScheduleJobType.TODO_TASK, job_data={"agent_task_id": "99"},
         status=ScheduleJobStatus.NOTIFIED,
     )
     running = await _seed_job(
-        agent_id=3, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": 99},
+        agent_id=3, job_type=ScheduleJobType.TODO_TASK, job_data={"agent_task_id": 99},
         status=ScheduleJobStatus.RUNNING,
     )
     other_task = await _seed_job(
-        agent_id=4, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": 100},
+        agent_id=4, job_type=ScheduleJobType.TODO_TASK, job_data={"agent_task_id": 100},
         status=ScheduleJobStatus.PENDING,
     )
     room_job = await _seed_job(
         agent_id=5, job_type=ScheduleJobType.ROOM_MESSAGE,
-        task_data={"room_id": 1, "agent_task_id": 99}, status=ScheduleJobStatus.PENDING,
+        job_data={"room_id": 1, "agent_task_id": 99}, status=ScheduleJobStatus.PENDING,
     )
 
     assert await gtScheduleJobManager.cancel_unclaimed_jobs_for_task(999) == 0
@@ -415,3 +425,21 @@ async def test_cancel_unclaimed_jobs_for_task_only_touches_unclaimed_of_that_tas
 
     # 幂等：再取消一次没有可取消的行
     assert await gtScheduleJobManager.cancel_unclaimed_jobs_for_task(99) == 0
+
+
+async def test_transition_agent_jobs_status_updates_only_matching_agent_and_status(job_db):
+    """按 agent_id + from_status 批量原子迁移，不误伤其他 agent 或其他状态。"""
+    target1 = await _seed_job(agent_id=1, status=ScheduleJobStatus.FAILED)
+    target2 = await _seed_job(agent_id=1, status=ScheduleJobStatus.FAILED)
+    pending_same_agent = await _seed_job(agent_id=1, status=ScheduleJobStatus.PENDING)
+    other_agent = await _seed_job(agent_id=2, status=ScheduleJobStatus.FAILED)
+
+    moved = await gtScheduleJobManager.transition_agent_jobs_status(
+        [1], [ScheduleJobStatus.FAILED], ScheduleJobStatus.RUNNING, error_message="resumed",
+    )
+
+    assert moved == 2
+    assert (await gtScheduleJobManager.get_job(target1.id)).status == ScheduleJobStatus.RUNNING
+    assert (await gtScheduleJobManager.get_job(target2.id)).status == ScheduleJobStatus.RUNNING
+    assert (await gtScheduleJobManager.get_job(pending_same_agent.id)).status == ScheduleJobStatus.PENDING
+    assert (await gtScheduleJobManager.get_job(other_agent.id)).status == ScheduleJobStatus.FAILED

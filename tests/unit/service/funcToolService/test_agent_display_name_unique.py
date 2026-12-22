@@ -207,3 +207,52 @@ async def test_create_agent_allows_distinct_display_name(monkeypatch) -> None:
     )
 
     assert result["success"] is True, result
+
+
+@pytest.mark.asyncio
+async def test_create_agent_ignores_offboard_peer_display_name(monkeypatch) -> None:
+    """判重只比在职成员：离职成员的显示名不占位（存量离职同名不再阻塞新建）。"""
+    offboard = _agent(44, "首席工程师")
+    offboard.employ_status = EmployStatus.OFF_BOARD
+    current = _agent(46, "首席工程师")
+    world = _patch_world(monkeypatch, None, [offboard, current])
+
+    async def _get_team_all_agents(team_id, status=None):
+        agents = [offboard, current]
+        if status is not None:
+            agents = [agent for agent in agents if agent.employ_status == status]
+        return agents
+
+    monkeypatch.setattr(tools.gtAgentManager, "get_team_all_agents", _get_team_all_agents)
+
+    result = await tools.create_agent(
+        name="开发工程师甲",
+        role_template_name="worker",
+        i18n={"display_name": {"zh-CN": "开发工程师甲"}},
+        _context=_ctx(),
+    )
+
+    assert result["success"] is True, result
+    world["save"].assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_agent_collision_reports_conflicting_agent(monkeypatch) -> None:
+    """撞名时告知具体是哪个在职成员（name + id），不只是显示名列表。"""
+    peer = _agent(12, "bob", i18n={"display_name": {"zh-CN": "张三"}})
+    world = _patch_world(monkeypatch, None, [peer])
+
+    result = await tools.create_agent(
+        name="carol",
+        role_template_name="worker",
+        i18n={"display_name": {"zh-CN": "张三"}},
+        _context=_ctx(),
+    )
+
+    assert result["success"] is False, result
+    assert result["error_code"] == "duplicate_agent_display_name"
+    assert "张三" in result["message"]
+    assert "bob" in result["message"]
+    assert "12" in result["message"]
+    assert result["conflicts"] == [{"id": 12, "name": "bob", "display_name": "张三"}]
+    world["save"].assert_not_awaited()

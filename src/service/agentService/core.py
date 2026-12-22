@@ -17,7 +17,7 @@ from model.dbModel.gtAgent import GtAgent
 from service.agentService.agent import Agent
 from service.agentService.driver import normalize_driver_config
 from service.agentService.promptBuilder import build_agent_system_prompt
-from service import llmService, roomService, persistenceService, deptService, agentActivityService, serviceUtil, containerService
+from service import llmService, roomService, persistenceService, deptService, agentActivityService, scheduleJobService, serviceUtil, containerService
 from service import mcpSessionService
 from dal.db import gtTeamManager, gtAgentManager, gtRoleTemplateManager, gtScheduleJobManager
 from peewee import IntegrityError
@@ -264,6 +264,23 @@ async def _init_and_start_agent(
     return agent
 
 
+async def _prepare_team_runtime_env(
+    gt_team,
+    workspace_root: str | None = None,
+) -> tuple[int | None, str | None, str, str]:
+    """准备团队运行期公共上下文：`(top_manager_id, default_model, team_workdir, shared_workdir)`。"""
+    dept_root: GtDept = await deptService.get_dept_tree(gt_team.id)
+    top_manager_id = dept_root.manager_id if dept_root is not None else None
+    app_config = configUtil.get_app_config()
+    default_model = llmService.get_default_model_or_none()
+    resolved_workspace_root = workspace_root or app_config.setting.workspace_root
+    team_workdir = workspaceUtil.resolve_team_workdir(gt_team.name, gt_team.config, resolved_workspace_root)
+    os.makedirs(team_workdir, exist_ok=True)
+    shared_workdir = workspaceUtil.resolve_shared_workdir(team_workdir)
+    os.makedirs(shared_workdir, exist_ok=True)
+    return top_manager_id, default_model, team_workdir, shared_workdir
+
+
 async def _load_team_agents(team_id: int, workspace_root: str | None = None) -> None:
     gt_team = await gtTeamManager.get_team_by_id(team_id)
     if gt_team is None:
@@ -276,18 +293,10 @@ async def _load_team_agents(team_id: int, workspace_root: str | None = None) -> 
         [agent.role_template_id for agent in gt_agents]
     )
     templates_by_id = {template.id: template for template in gt_role_templates}
-    dept_root:GtDept = await deptService.get_dept_tree(team_id)
-    top_manager_id = dept_root.manager_id if dept_root is not None else None
-
-    app_config = configUtil.get_app_config()
-    default_model = llmService.get_default_model_or_none()
-    resolved_workspace_root = workspace_root or app_config.setting.workspace_root
-
+    top_manager_id, default_model, team_workdir, shared_workdir = await _prepare_team_runtime_env(
+        gt_team, workspace_root=workspace_root,
+    )
     team_name = gt_team.name
-    team_workdir = workspaceUtil.resolve_team_workdir(gt_team.name, gt_team.config, resolved_workspace_root)
-    os.makedirs(team_workdir, exist_ok=True)
-    shared_workdir = workspaceUtil.resolve_shared_workdir(team_workdir)
-    os.makedirs(shared_workdir, exist_ok=True)
     team_id = gt_team.id
 
     if default_model is None:
@@ -371,16 +380,8 @@ async def hot_reload_agent(agent_id: int) -> None:
         error_code="template_not_found"
     )
 
-    dept_root = await deptService.get_dept_tree(team_id)
-    top_manager_id = dept_root.manager_id if dept_root is not None else None
+    top_manager_id, default_model, team_workdir, shared_workdir = await _prepare_team_runtime_env(gt_team)
     is_root_leader = top_manager_id is not None and gt_agent.id == top_manager_id
-
-    app_config = configUtil.get_app_config()
-    default_model = llmService.get_default_model_or_none()
-    team_workdir = workspaceUtil.resolve_team_workdir(gt_team.name, gt_team.config, app_config.setting.workspace_root)
-    os.makedirs(team_workdir, exist_ok=True)
-    shared_workdir = workspaceUtil.resolve_shared_workdir(team_workdir)
-    os.makedirs(shared_workdir, exist_ok=True)
 
     # 1. 构建新 Agent（不影响旧的运行）
     new_agent = await _init_and_start_agent(
@@ -834,8 +835,10 @@ async def overwrite_team_agent_employ_status(team_id: int, on_board_agent_ids: l
     await gtAgentManager.batch_update_agent_status(on_board_ids, EmployStatus.ON_BOARD)
     await gtAgentManager.batch_update_agent_status(off_board_ids, EmployStatus.OFF_BOARD)
     if off_board_ids:
-        cancelled = await gtScheduleJobManager.cancel_unfinished_jobs_by_agents(
+        cancelled = await scheduleJobService.transition_agent_jobs_status(
             off_board_ids,
+            scheduleJobService.UNFINISHED_JOB_STATUSES,
+            ScheduleJobStatus.CANCELLED,
             error_message="agent off-boarded",
         )
         if cancelled:

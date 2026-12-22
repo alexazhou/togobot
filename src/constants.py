@@ -122,7 +122,7 @@ class MessageBusTopic(EnhanceEnum):
     TEAM_RELOADED = auto()             # Team 热更新完成；payload: team_id(int)
     TASK_CREATED = auto()              # 协作任务创建；payload: task(GtAgentTask)
     TASK_CHANGED = auto()              # 协作任务状态变更；payload: task(GtAgentTask), old_status(str)
-    TASK_EVENT_APPENDED = auto()       # 任务事件追加（创建/流转/评论/系统推进）；payload: team_id(int), task(GtAgentTask), task_event(dict)
+    TASK_EVENT_APPENDED = auto()       # 任务事件追加（创建/流转/评论/系统推进）；payload: team_id(int), task(GtAgentTask), task_event(GtAgentTaskEvent)
     TASK_FOLDER_CHANGED = auto()       # 任务目录树变动（#557）；payload: team_id(int), action(str: created|updated|deleted), folder(dict|None), deleted_folder_ids(list[int]), deleted_task_ids(list[int])
 
 

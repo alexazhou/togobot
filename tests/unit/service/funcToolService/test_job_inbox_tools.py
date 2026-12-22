@@ -31,9 +31,13 @@ from constants import (
     TaskStatus,
 )
 import toolResult
-from service.agentService import jobInbox
+from model.coreModel.jobModel import ClaimedJobKind
+from service import scheduleJobService, taskService
+from service.agentService import agentTurnRunner as runner_mod, promptBuilder
+from service.agentService.agentTurnRunner import AgentTurnRunner
 from service.funcToolService import tools
 from service.funcToolService.tools import finish_job, list_jobs
+from service.roomService.chatRoom import ChatRoom
 from service.roomService.core import ToolCallContext
 
 AGENT_ID = 7
@@ -76,24 +80,35 @@ def inbox(monkeypatch):
     m.can_cancel = AsyncMock(return_value=False)
     m.claim_task = AsyncMock(return_value={"success": True})
 
+    monkeypatch.setattr(scheduleJobService, "gtScheduleJobManager", m.jobs)
+    room_stub = SimpleNamespace(get_room=lambda room_id: m.room_map.get(room_id))
+
+    for target_mod in (tools, promptBuilder, runner_mod):
+        monkeypatch.setattr(target_mod, "gtAgentTaskManager", m.tasks)
+        monkeypatch.setattr(target_mod, "roomService", room_stub)
+
     for name, stub in (
-        ("gtScheduleJobManager", m.jobs),
-        ("gtAgentTaskManager", m.tasks),
         ("gtAgentTaskStageManager", m.stages),
         ("gtAgentTaskEventManager", m.events),
         ("gtAgentManager", m.agents),
-        ("agentActivityService", SimpleNamespace(add_activity=m.activity)),
-        ("promptBuilder", m.prompts),
-        ("roomService", SimpleNamespace(get_room=lambda room_id: m.room_map.get(room_id))),
+        ("can_cancel", m.can_cancel),
+        ("claim_task", m.claim_task),
     ):
-        monkeypatch.setattr(jobInbox, name, stub)
+        monkeypatch.setattr(taskService, name, stub)
 
-    import service.taskService as taskService
-
-    monkeypatch.setattr(taskService, "can_cancel", m.can_cancel)
-    monkeypatch.setattr(taskService, "claim_task", m.claim_task)
+    monkeypatch.setattr(promptBuilder, "build_task_turn_prompt", m.prompts.build_task_turn_prompt)
+    monkeypatch.setattr(promptBuilder, "build_task_event_line", m.prompts.build_task_event_line)
+    monkeypatch.setattr(promptBuilder, "build_room_messages_yaml", m.prompts.build_room_messages_yaml)
+    monkeypatch.setattr(promptBuilder, "gtAgentTaskEventManager", m.events)
     # `wake_up_agent` 的队列门禁读 tools 模块里的 manager
     monkeypatch.setattr(tools, "gtScheduleJobManager", m.jobs)
+
+    async def _claim_for_agent(agent_id: int):
+        runner = object.__new__(AgentTurnRunner)
+        runner.gt_agent = SimpleNamespace(id=agent_id)
+        return await runner._claim_first_valid_job()
+
+    m.claim_first_valid = _claim_for_agent
     return m
 
 
@@ -107,16 +122,20 @@ def _job(
     job_type: ScheduleJobType = ScheduleJobType.ROOM_MESSAGE,
     status: ScheduleJobStatus = ScheduleJobStatus.PENDING,
     agent_id: int = AGENT_ID,
-    task_data: dict | None = None,
+    job_data: dict | None = None,
     error_message: str | None = None,
     created_at: datetime | None = None,
 ) -> SimpleNamespace:
+    from model.coreModel.jobModel import ScheduleJobData
+    from util import jsonUtil
+
     return SimpleNamespace(
         id=job_id,
         agent_id=agent_id,
         job_type=job_type,
+        ref_id=None,
         status=status,
-        task_data=dict(task_data or {}),
+        job_data=jsonUtil.json_data_to_object(job_data or {}, ScheduleJobData),
         error_message=error_message,
         created_at=created_at or CREATED_AT,
     )
@@ -146,6 +165,16 @@ def _room(
     room.get_agent_ids = MagicMock(return_value=list(members))
     room.get_current_turn_agent_id = MagicMock(return_value=AGENT_ID)
     room.handle_finish_request = AsyncMock(return_value=finish_ok)
+    room.peek_unread_messages = AsyncMock(return_value=list(unread or []))
+
+    async def _wake(aid: int) -> bool:
+        return await ChatRoom.wake_next_turn_if_unread(room, aid)
+
+    async def _peek_latest(aid: int) -> tuple[str, str, bool]:
+        return await ChatRoom.peek_latest_other_message(room, aid)
+
+    room.wake_next_turn_if_unread = AsyncMock(side_effect=_wake)
+    room.peek_latest_other_message = AsyncMock(side_effect=_peek_latest)
     return room
 
 
@@ -201,7 +230,7 @@ def _task(
     ],
 )
 def test_needs_task_attention_truth_table(status, owner_id, expected):
-    assert jobInbox.needs_task_attention(_task(status=status, owner_id=owner_id), AGENT_ID) is expected
+    assert taskService.needs_task_attention(_task(status=status, owner_id=owner_id), AGENT_ID) is expected
 
 
 # ---------------------------------------------------------------------------
@@ -210,21 +239,24 @@ def test_needs_task_attention_truth_table(status, owner_id, expected):
 
 async def test_list_jobs_queries_unfinished_and_describes_rows(inbox):
     inbox.jobs.get_jobs_by_status = AsyncMock(return_value=[
-        _job(11, status=ScheduleJobStatus.NOTIFIED, task_data={"room_id": 11}, created_at=CREATED_AT),
+        _job(11, status=ScheduleJobStatus.NOTIFIED, job_data={"room_id": 11}, created_at=CREATED_AT),
         _job(
             12,
             job_type=ScheduleJobType.TODO_TASK,
-            task_data={"agent_task_id": 42, "latest_event": "- 评论（Operator）：先跑回归"},
+            job_data={"agent_task_id": 42, "task_event_id": 901},
         ),
-        _job(13, status=ScheduleJobStatus.FAILED, task_data={"room_id": "12"}),
+        _job(13, status=ScheduleJobStatus.FAILED, job_data={"room_id": "12"}),
     ])
     inbox.room_map[11] = _room(11, name="总部")
     inbox.room_map[12] = _room(12, name="ToGo开发部")
     inbox.tasks.get_task = AsyncMock(return_value=_task(42, title="修复 T3 的收件箱"))
+    inbox.events.get_event = AsyncMock(
+        return_value=SimpleNamespace(action_type="COMMENT", from_status=None, to_status=None, content="先跑回归")
+    )
 
     result = await list_jobs(_context=_ctx())
 
-    inbox.jobs.get_jobs_by_status.assert_awaited_once_with(AGENT_ID, jobInbox.UNFINISHED_JOB_STATUSES)
+    inbox.jobs.get_jobs_by_status.assert_awaited_once_with(AGENT_ID, scheduleJobService.UNFINISHED_JOB_STATUSES)
     assert result["success"] is True
     assert result["total"] == 3
     # 顺序即 DAL 返回顺序（id ASC 由 DAL 负责），这里不得重排
@@ -240,8 +272,8 @@ async def test_list_jobs_queries_unfinished_and_describes_rows(inbox):
     }
     assert result["jobs"][1]["job_type"] == "TODO_TASK"
     assert result["jobs"][1]["source"] == "修复 T3 的收件箱"
-    # latest_event 优先于静态摘要
-    assert result["jobs"][1]["summary"] == "- 评论（Operator）：先跑回归"
+    # 触发事件摘要优先于静态摘要
+    assert result["jobs"][1]["summary"] == "COMMENT: 先跑回归"
     assert result["jobs"][2]["source"] == "ToGo开发部"
     assert result["jobs"][2]["status"] == "FAILED"
     assert "3 条未完成 job" in result["message"]
@@ -260,15 +292,15 @@ async def test_list_jobs_empty_queue_is_success(inbox):
 async def test_list_jobs_excludes_terminal_and_degrades_when_entity_gone(inbox):
     """已完成 / 已取消不进队列；来源实体已删时降级显示 id，不抛异常。"""
     pool = [
-        _job(21, status=ScheduleJobStatus.COMPLETED, task_data={"room_id": 11}),
-        _job(22, status=ScheduleJobStatus.CANCELLED, task_data={"room_id": 11}),
+        _job(21, status=ScheduleJobStatus.COMPLETED, job_data={"room_id": 11}),
+        _job(22, status=ScheduleJobStatus.CANCELLED, job_data={"room_id": 11}),
         _job(
             23,
             job_type=ScheduleJobType.TODO_TASK,
             status=ScheduleJobStatus.FAILED,
-            task_data={"agent_task_id": 77},
+            job_data={"agent_task_id": 77},
         ),
-        _job(24, status=ScheduleJobStatus.PENDING, task_data={"room_id": 55}),
+        _job(24, status=ScheduleJobStatus.PENDING, job_data={"room_id": 55}),
     ]
     # 模拟 DAL 的 status 过滤语义（真 SQL 由 tests/unit/dal 覆盖）
     inbox.jobs.get_jobs_by_status = AsyncMock(
@@ -285,7 +317,7 @@ async def test_list_jobs_excludes_terminal_and_degrades_when_entity_gone(inbox):
 
 async def test_list_jobs_summary_falls_back_to_task_status(inbox):
     inbox.jobs.get_jobs_by_status = AsyncMock(return_value=[
-        _job(31, job_type=ScheduleJobType.TODO_TASK, task_data={"agent_task_id": 42}),
+        _job(31, job_type=ScheduleJobType.TODO_TASK, job_data={"agent_task_id": 42}),
     ])
     inbox.tasks.get_task = AsyncMock(return_value=_task(42, status=TaskStatus.IN_PROGRESS))
 
@@ -299,10 +331,10 @@ async def test_list_jobs_summary_falls_back_to_task_status(inbox):
 # ---------------------------------------------------------------------------
 
 async def test_auto_claim_takes_earliest_unclaimed_and_returns_room_messages(inbox):
-    pending = _job(41, status=ScheduleJobStatus.NOTIFIED, task_data={"room_id": 11})
+    pending = _job(41, status=ScheduleJobStatus.NOTIFIED, job_data={"room_id": 11})
     inbox.jobs.get_jobs_by_status = AsyncMock(return_value=[pending])
     inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(41, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11})
+        return_value=_job(41, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
     )
     room = _room(
         11,
@@ -311,50 +343,48 @@ async def test_auto_claim_takes_earliest_unclaimed_and_returns_room_messages(inb
     )
     inbox.room_map[11] = room
 
-    result = await jobInbox.auto_claim_next_job_for_agent(AGENT_ID)
+    result = await inbox.claim_first_valid(AGENT_ID)
 
     inbox.jobs.transition_job_status.assert_awaited_once_with(
         41, ScheduleJobStatus.NOTIFIED, ScheduleJobStatus.RUNNING,
     )
     assert result is not None
-    assert (result["job_id"], result["job_type"], result["kind"]) == (41, "ROOM_MESSAGE", "room_messages")
-    assert result["room_name"] == "总部"
-    assert result["body"] == "roomName: 总部\nmessages: []"
+    assert (result.job_id, result.job_type, result.kind) == (41, "ROOM_MESSAGE", ClaimedJobKind.ROOM_MESSAGES)
+    assert result.room_name == "总部"
+    payload = promptBuilder.build_claimed_job_payload(result)
+    assert payload["body"] == "roomName: 总部\nmessages: []"
     room.publish_read_status.assert_called_once_with()
     inbox.prompts.build_room_messages_yaml.assert_called_once_with(
         "总部", room.get_unread_messages.return_value, AGENT_ID,
     )
-    inbox.activity.assert_awaited_once()
-    assert inbox.activity.await_args.kwargs["activity_type"] == AgentActivityType.MESSAGE_RECEIVED
-    meta = inbox.activity.await_args.kwargs["metadata"]
-    assert meta.task_room_id == 11
-    assert meta.messages == [{"sender": "Operator", "content": "在吗？"}]
 
 
 async def test_auto_claim_room_message_without_new_unread_returns_room_empty(inbox):
-    pending = _job(61, status=ScheduleJobStatus.NOTIFIED, task_data={"room_id": 11})
+    pending = _job(61, status=ScheduleJobStatus.NOTIFIED, job_data={"room_id": 11})
     inbox.jobs.get_jobs_by_status = AsyncMock(return_value=[pending])
     inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(61, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11})
+        return_value=_job(61, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
     )
     inbox.room_map[11] = _room(11, name="总部", unread=[_msg(AGENT_ID, "阿张", "我自己发的")])
 
-    result = await jobInbox.auto_claim_next_job_for_agent(AGENT_ID)
+    result = await inbox.claim_first_valid(AGENT_ID)
 
     assert result is not None
-    assert (result["job_id"], result["kind"], result["room_name"]) == (61, "room_empty", "总部")
+    assert (result.job_id, result.kind, result.room_name) == (61, ClaimedJobKind.ROOM_EMPTY, "总部")
+    payload = promptBuilder.build_claimed_job_payload(result)
+    assert payload["kind"] == "room_empty"
     inbox.prompts.build_room_messages_yaml.assert_not_called()
     inbox.activity.assert_not_awaited()
 
 
 async def test_auto_claim_skips_deleted_room_and_marks_cancelled(inbox):
-    stale = _job(71, status=ScheduleJobStatus.PENDING, task_data={"room_id": 11})
+    stale = _job(71, status=ScheduleJobStatus.PENDING, job_data={"room_id": 11})
     inbox.jobs.get_jobs_by_status = AsyncMock(side_effect=[[stale], []])
     inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(71, status=ScheduleJobStatus.CANCELLED, task_data={"room_id": 11})
+        return_value=_job(71, status=ScheduleJobStatus.CANCELLED, job_data={"room_id": 11})
     )
 
-    result = await jobInbox.auto_claim_next_job_for_agent(AGENT_ID)
+    result = await inbox.claim_first_valid(AGENT_ID)
 
     assert result is None
     inbox.jobs.transition_job_status.assert_awaited_once_with(
@@ -367,42 +397,41 @@ async def test_auto_claim_skips_deleted_room_and_marks_cancelled(inbox):
 async def test_auto_claim_todo_task_claims_and_returns_detail_prompt(inbox):
     pending = _job(
         81, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.PENDING,
-        task_data={"agent_task_id": 42},
+        job_data={"agent_task_id": 42},
     )
     inbox.jobs.get_jobs_by_status = AsyncMock(return_value=[pending])
     inbox.jobs.transition_job_status = AsyncMock(
         return_value=_job(
             81, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
-            task_data={"agent_task_id": 42},
+            job_data={"agent_task_id": 42},
         )
     )
     inbox.tasks.get_task = AsyncMock(return_value=_task(42, status=TaskStatus.TODO))
     inbox.can_cancel.return_value = True
 
-    result = await jobInbox.auto_claim_next_job_for_agent(AGENT_ID)
+    result = await inbox.claim_first_valid(AGENT_ID)
 
     inbox.claim_task.assert_awaited_once_with(AGENT_ID, 42)
     assert result is not None
-    assert (result["job_id"], result["kind"], result["agent_task_id"]) == (81, "task_detail", 42)
-    assert result["body"] == "【任务详情 PROMPT】"
+    assert (result.job_id, result.kind, result.agent_task_id) == (81, ClaimedJobKind.TASK_DETAIL, 42)
+    payload = promptBuilder.build_claimed_job_payload(result)
+    assert payload["body"] == "【任务详情 PROMPT】"
     prompt_kwargs = inbox.prompts.build_task_turn_prompt.call_args.kwargs
     assert prompt_kwargs["task_id"] == 42
     assert prompt_kwargs["job_id"] == 81
     assert prompt_kwargs["status_value"] == "TODO"
     assert prompt_kwargs["can_cancel"] is True
     assert prompt_kwargs["total_stages"] == 0
-    assert inbox.activity.await_args.kwargs["activity_type"] == AgentActivityType.TASK_RECEIVED
-    assert inbox.activity.await_args.kwargs["detail"] == "修复 T3 的收件箱"
 
 
 async def test_auto_claim_skips_rotated_or_deleted_todo_task_and_marks_cancelled(inbox):
     rotated = _job(
         82, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.PENDING,
-        task_data={"agent_task_id": 43},
+        job_data={"agent_task_id": 43},
     )
     gone = _job(
         83, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.PENDING,
-        task_data={"agent_task_id": 44},
+        job_data={"agent_task_id": 44},
     )
     inbox.jobs.get_jobs_by_status = AsyncMock(side_effect=[[rotated, gone], [gone], []])
     inbox.jobs.transition_job_status = AsyncMock(
@@ -415,7 +444,7 @@ async def test_auto_claim_skips_rotated_or_deleted_todo_task_and_marks_cancelled
         side_effect=[_task(43, status=TaskStatus.IN_PROGRESS, owner_id=OTHER_AGENT_ID), None]
     )
 
-    result = await jobInbox.auto_claim_next_job_for_agent(AGENT_ID)
+    result = await inbox.claim_first_valid(AGENT_ID)
 
     assert result is None
     assert inbox.jobs.transition_job_status.await_count == 2
@@ -465,7 +494,7 @@ async def test_finish_job_todo_task_still_holding_rejected_with_four_exits(inbox
     inbox.jobs.get_job = AsyncMock(
         return_value=_job(
             111, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
-            task_data={"agent_task_id": 42},
+            job_data={"agent_task_id": 42},
         )
     )
     inbox.tasks.get_task = AsyncMock(
@@ -493,7 +522,7 @@ async def test_finish_job_todo_task_still_holding_no_cancel_permission_says_ask_
     inbox.jobs.get_job = AsyncMock(
         return_value=_job(
             112, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
-            task_data={"agent_task_id": 42},
+            job_data={"agent_task_id": 42},
         )
     )
     inbox.tasks.get_task = AsyncMock(return_value=_task(42, status=TaskStatus.IN_PROGRESS, owner_id=AGENT_ID))
@@ -511,14 +540,14 @@ async def test_finish_job_todo_task_succeeds_once_task_handled(inbox):
     inbox.jobs.get_job = AsyncMock(
         return_value=_job(
             113, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
-            task_data={"agent_task_id": 42},
+            job_data={"agent_task_id": 42},
         )
     )
     inbox.tasks.get_task = AsyncMock(return_value=_task(42, status=TaskStatus.DONE))
     inbox.jobs.transition_job_status = AsyncMock(
         return_value=_job(
             113, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.COMPLETED,
-            task_data={"agent_task_id": 42},
+            job_data={"agent_task_id": 42},
         )
     )
 
@@ -537,7 +566,7 @@ async def test_finish_job_todo_task_reviewing_owned_by_reviewer_completes(inbox)
     inbox.jobs.get_job = AsyncMock(
         return_value=_job(
             115, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
-            task_data={"agent_task_id": 42},
+            job_data={"agent_task_id": 42},
         )
     )
     inbox.tasks.get_task = AsyncMock(
@@ -546,7 +575,7 @@ async def test_finish_job_todo_task_reviewing_owned_by_reviewer_completes(inbox)
     inbox.jobs.transition_job_status = AsyncMock(
         return_value=_job(
             115, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.COMPLETED,
-            task_data={"agent_task_id": 42},
+            job_data={"agent_task_id": 42},
         )
     )
 
@@ -563,7 +592,7 @@ async def test_finish_job_todo_task_gone_completes(inbox):
     inbox.jobs.get_job = AsyncMock(
         return_value=_job(
             114, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
-            task_data={"agent_task_id": 42},
+            job_data={"agent_task_id": 42},
         )
     )
     inbox.tasks.get_task = AsyncMock(return_value=None)
@@ -578,7 +607,7 @@ async def test_finish_job_todo_task_gone_completes(inbox):
 
 async def test_finish_job_room_message_rejects_silent_turn_with_both_ways_out(inbox):
     inbox.jobs.get_job = AsyncMock(
-        return_value=_job(121, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11})
+        return_value=_job(121, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
     )
     room = _room(11, name="总部", spoken=False)
     inbox.room_map[11] = room
@@ -597,7 +626,7 @@ async def test_finish_job_room_message_rejects_silent_turn_with_both_ways_out(in
 
 async def test_finish_job_room_message_rejects_flag_when_already_spoken(inbox):
     inbox.jobs.get_job = AsyncMock(
-        return_value=_job(122, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11})
+        return_value=_job(122, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
     )
     inbox.room_map[11] = _room(11, name="总部", spoken=True)
 
@@ -611,10 +640,10 @@ async def test_finish_job_room_message_rejects_flag_when_already_spoken(inbox):
 
 async def test_finish_job_room_message_accepts_flag_when_silent(inbox):
     inbox.jobs.get_job = AsyncMock(
-        return_value=_job(123, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11})
+        return_value=_job(123, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
     )
     inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(123, status=ScheduleJobStatus.COMPLETED, task_data={"room_id": 11})
+        return_value=_job(123, status=ScheduleJobStatus.COMPLETED, job_data={"room_id": 11})
     )
     inbox.room_map[11] = _room(11, name="总部", spoken=False)
 
@@ -625,10 +654,10 @@ async def test_finish_job_room_message_accepts_flag_when_silent(inbox):
 
 async def test_finish_job_room_message_completes_and_advances_room_turn(inbox):
     inbox.jobs.get_job = AsyncMock(
-        return_value=_job(131, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11})
+        return_value=_job(131, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
     )
     inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(131, status=ScheduleJobStatus.COMPLETED, task_data={"room_id": 11})
+        return_value=_job(131, status=ScheduleJobStatus.COMPLETED, job_data={"room_id": 11})
     )
     room = _room(11, name="总部", spoken=True, room_type=RoomType.PRIVATE, state=RoomState.SCHEDULING)
     inbox.room_map[11] = room
@@ -647,10 +676,10 @@ async def test_finish_job_room_message_completes_and_advances_room_turn(inbox):
 
 async def test_finish_job_room_message_finish_refused_still_completes(inbox):
     inbox.jobs.get_job = AsyncMock(
-        return_value=_job(132, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11})
+        return_value=_job(132, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
     )
     inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(132, status=ScheduleJobStatus.COMPLETED, task_data={"room_id": 11})
+        return_value=_job(132, status=ScheduleJobStatus.COMPLETED, job_data={"room_id": 11})
     )
     room = _room(11, name="总部", spoken=True, finish_ok=False)
     inbox.room_map[11] = room
@@ -663,10 +692,10 @@ async def test_finish_job_room_message_finish_refused_still_completes(inbox):
 
 async def test_finish_job_room_message_wakes_next_turn_on_private_unread(inbox):
     inbox.jobs.get_job = AsyncMock(
-        return_value=_job(133, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11})
+        return_value=_job(133, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
     )
     inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(133, status=ScheduleJobStatus.COMPLETED, task_data={"room_id": 11})
+        return_value=_job(133, status=ScheduleJobStatus.COMPLETED, job_data={"room_id": 11})
     )
     room = _room(
         11, name="私聊", spoken=True, room_type=RoomType.PRIVATE, state=RoomState.IDLE,
@@ -683,10 +712,10 @@ async def test_finish_job_room_message_wakes_next_turn_on_private_unread(inbox):
 
 async def test_finish_job_room_message_room_gone_skips_talk_gate(inbox):
     inbox.jobs.get_job = AsyncMock(
-        return_value=_job(141, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11})
+        return_value=_job(141, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
     )
     inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(141, status=ScheduleJobStatus.COMPLETED, task_data={"room_id": 11})
+        return_value=_job(141, status=ScheduleJobStatus.COMPLETED, job_data={"room_id": 11})
     )
 
     result = await finish_job(job_id=141, _context=_ctx())
@@ -700,10 +729,10 @@ async def test_finish_job_room_message_room_gone_skips_talk_gate(inbox):
 
 async def test_finish_job_room_message_without_room_id_completes(inbox):
     inbox.jobs.get_job = AsyncMock(
-        return_value=_job(142, status=ScheduleJobStatus.RUNNING, task_data={})
+        return_value=_job(142, status=ScheduleJobStatus.RUNNING, job_data={})
     )
     inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(142, status=ScheduleJobStatus.COMPLETED, task_data={})
+        return_value=_job(142, status=ScheduleJobStatus.COMPLETED, job_data={})
     )
 
     result = await finish_job(job_id=142, _context=_ctx())
@@ -713,8 +742,8 @@ async def test_finish_job_room_message_without_room_id_completes(inbox):
 
 async def test_finish_job_cas_lost_reports_current_status(inbox):
     inbox.jobs.get_job = AsyncMock(side_effect=[
-        _job(151, status=ScheduleJobStatus.RUNNING, task_data={"room_id": 11}),
-        _job(151, status=ScheduleJobStatus.CANCELLED, task_data={"room_id": 11}),
+        _job(151, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11}),
+        _job(151, status=ScheduleJobStatus.CANCELLED, job_data={"room_id": 11}),
     ])
     inbox.jobs.transition_job_status = AsyncMock(return_value=None)
     room = _room(11, name="总部", spoken=True)

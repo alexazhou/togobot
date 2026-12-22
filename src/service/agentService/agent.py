@@ -1,37 +1,46 @@
+"""AI Team Agent — 装配根（Composition Root）、生命周期与后台消费循环。"""
+from __future__ import annotations
+
+import asyncio
 import logging
 from typing import Awaitable, Callable, List, Optional
 
-from constants import AgentStatus, ContainerState
+from constants import (
+    AgentActivityStatus,
+    AgentActivityType,
+    AgentStatus,
+    ContainerState,
+    MessageBusTopic,
+    ScheduleJobStatus,
+)
+from dal.db import gtAgentTaskManager
 from model.coreModel.agentModel import AgentContextUsage, ExecEnvState
 from model.coreModel.containerModel import ContainerTarget
 from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtAgentHistory import GtAgentHistory
+from service import agentActivityService, scheduleJobService, messageBus
+from service.agentService.agentTurnRunner import AgentTurnRunner
 from service.agentService.compact import CompactInProgressError
-from service.agentService.jobConsumer import JobConsumer
-from service.agentService.driver import (
-    AgentDriver,
-    AgentDriverConfig,
-)
+from service.agentService.driver import AgentDriver, AgentDriverConfig
+from util import asyncUtil
 
 logger = logging.getLogger(__name__)
 
 
 class Agent:
-    """AI Team Agent — facade 角色。
+    """AI Team Agent — 装配根、状态机与后台消费循环。
 
-    Agent 本身负责：
-    - 生命周期管理（startup / close）
-    - 组件装配（job_consumer）
-    - 执行环境接口转发（enter_container / exit_to_host 委托给 Driver）
-    - 对外 API 入口（start_consumer_task 等）的一层转发
+    职责：
+    - 生命周期管理（`startup` / `close`）与组件装配（`_turn_runner`）
+    - Agent 运行状态机（`IDLE` / `ACTIVE` / `FAILED` / `CLOSED`）与消费循环（`consume`）
+    - 执行环境接口转发（`enter_container` / `exit_to_host` 委托给 Driver）
+    - 手动上下文压缩互斥入口（`compact_context`）
 
-    Turn 级资源（driver, tool_registry, history）在 AgentTurnRunner 中，
-    任务运行时状态与消费逻辑在 JobConsumer 中。
-    AgentTurnRunner 由 JobConsumer 内部创建和持有。
+    为兼容既有调用方与测试，`self.job_consumer = self` 保留自引用别名（`start` / `stop` /
+    `_turn_runner` / `_aio_consumer_task` / `status`）。
     """
 
-
-    # ─── 生命周期 ──────────────────────────────────────────────
+    # ─── 生命周期与装配 ────────────────────────────────────────
 
     def __init__(
         self,
@@ -45,31 +54,32 @@ class Agent:
         self.gt_agent: GtAgent = gt_agent
         self.system_prompt: str = system_prompt
         self.is_root_leader: bool = is_root_leader
-        self.job_consumer: JobConsumer = JobConsumer(
+        self._turn_runner: AgentTurnRunner = AgentTurnRunner(
             gt_agent=gt_agent,
             system_prompt=system_prompt,
             agent_workdir=agent_workdir,
             driver_config=driver_config,
             prompt_refresh_fn=prompt_refresh_fn,
         )
+        self.status: AgentStatus = AgentStatus.IDLE
+        self._aio_consumer_task: asyncio.Task | None = None
+        self._cancel_requested: bool = False
+        # 兼容别名：既有调用方与测试通过 agent.job_consumer 访问消费状态与 _turn_runner
+        self.job_consumer: Agent = self
 
     @property
     def driver(self) -> AgentDriver:
-        return self.job_consumer._turn_runner.driver
-
-    @property
-    def status(self) -> AgentStatus:
-        return self.job_consumer.status
+        return self._turn_runner.driver
 
     @property
     def agent_workdir(self) -> str:
         """Agent 在宿主上的私有工作目录（容器内对应 `/workspace/self`）。"""
-        return self.job_consumer.agent_workdir
+        return self._turn_runner.agent_workdir
 
     @property
     def is_active(self) -> bool:
         """检查 Agent 是否活跃。"""
-        return self.job_consumer.status == AgentStatus.ACTIVE
+        return self.status == AgentStatus.ACTIVE
 
     @property
     def host_managed_turn_loop(self) -> bool:
@@ -80,45 +90,37 @@ class Agent:
         await self.driver.startup()
 
     async def close(self) -> None:
-        self.job_consumer.status = AgentStatus.CLOSED
+        # 并发不变式 1：先置 CLOSED 再停消费协程，防止 consume() finally 把状态写回 IDLE
+        self.status = AgentStatus.CLOSED
         self.stop_consumer_task()
         await self.driver.shutdown()
-        self.job_consumer._turn_runner.tool_registry.clear()
+        self._turn_runner.tool_registry.clear()
 
     def inject_history_messages(self, items: List[GtAgentHistory]) -> None:
-        self.job_consumer._turn_runner._history.replace(items)
+        self._turn_runner._history.replace(items)
 
-    # ─── 上下文用量 ────────────────────────────────────────────
+    # ─── 上下文用量与手动压缩 ──────────────────────────────────
 
     def snapshot_context_usage(self) -> AgentContextUsage | None:
-        """当前上下文占用快照；算不出来时 `None`（前端整条不渲染）。
-
-        走内存态 history 而不是另读一次 DB：内存与库在同一时刻可能不一致
-        （推理刚追加、尚未落盘），面板要反映的是「此刻这一轮实际在用的上下文」。
-        """
-        return self.job_consumer._turn_runner.snapshot_context_usage()
+        """当前上下文占用快照；算不出来时 `None`（前端整条不渲染）。"""
+        return self._turn_runner.snapshot_context_usage()
 
     @property
     def is_compacting(self) -> bool:
         """是否正在执行手动 compact（接口层据此拒绝重复请求）。"""
-        return self.job_consumer._turn_runner.is_compacting
+        return self._turn_runner.is_compacting
 
     async def compact_context(self) -> AgentContextUsage | None:
         """手动压缩：执行 compact 并返回压缩后的新用量。
 
-        从「检查」到「占用」之间不许插 await：两个并发请求会双双通过检查、一起进入 compact，并发防护静默失效，而这只在并发用例里才会红。`try_acquire_manual_compact()` 是同步的「检查并占用」，必须和接口层的前置检查落在同一个不让出事件循环的同步段里；占用失败直接抛 `CompactInProgressError`，不排队（排队会把连点两次变成压了两次）。
-
-        这行之前、以及 await `execute_manual_compact()` 之前的任何位置都不许加 await；`NoCompactableHistoryError` 原样上抛，由接口层翻成 400。
-
-        压缩期间不可取消，这是有意的：全程不碰 `status`（保持 IDLE），所以 `cancel_current_turn()` 会如实返回 False、接口层报 `agent_not_active`——**这不是缺陷也不是遗漏**。压缩的耗时主体是一次 LLM 摘要调用，中途打断会留下「摘要已插库但内存未裁剪」的半成品，比让它跑完更危险；本单不提供取消能力，前端按钮在压缩期间禁用。
+        并发不变式 3：从 `try_acquire_manual_compact()` 到 `execute_manual_compact()` 之间零 await。
         """
-        if not self.job_consumer._turn_runner.try_acquire_manual_compact():
+        if not self._turn_runner.try_acquire_manual_compact():
             raise CompactInProgressError("另一个手动压缩正在进行")
         try:
-            # 纯转发，无本层 await——见上面对「禁止插入 await」的说明。
-            return await self.job_consumer._turn_runner.execute_manual_compact()
+            return await self._turn_runner.execute_manual_compact()
         finally:
-            self.job_consumer._turn_runner.release_manual_compact()
+            self._turn_runner.release_manual_compact()
 
     # ─── 执行环境 ──────────────────────────────────────────────
 
@@ -127,34 +129,147 @@ class Agent:
         return self.driver.get_exec_env()
 
     async def enter_container(self, container_id: str) -> tuple[ContainerTarget, ContainerState]:
-        """把 Agent 的执行环境切换到指定容器，返回 `(目标, 进入前状态)`。
-
-        环境切换由 Driver 负责；基类对不支持容器的驱动显式报错，
-        TSP Driver 负责解析目标、校验状态、注入 gtsp 与连接切换。
-        """
+        """把 Agent 的执行环境切换到指定容器，返回 `(目标, 进入前状态)`。"""
         return await self.driver.enter_container(container_id)
 
     async def exit_to_host(self, keep_alive: bool = False) -> bool:
-        """把 Agent 的执行环境切回宿主（§5.2）；具体切换由 Driver 负责。
-
-        `keep_alive=True` 表示保活挂起（容器与会话继续存活，供下次进入复用），
-        由 TSP Driver 决定怎么实现；不支持容器的驱动忽略该参数。
-        """
+        """把 Agent 的执行环境切回宿主（§5.2）；具体切换由 Driver 负责。"""
         return await self.driver.exit_to_host(keep_alive=keep_alive)
 
-    # ─── 任务管理 ──────────────────────────────────────────────
+    # ─── 后台消费协程管理 ──────────────────────────────────────
+
+    async def _set_status(self, status: AgentStatus, error_message: str | None = None) -> None:
+        """统一处理 Agent 状态切换：更新运行时状态、广播事件并记录活动。"""
+        if self.status == status:
+            return
+        self.status = status
+        messageBus.publish(MessageBusTopic.AGENT_STATUS_CHANGED, gt_agent=self.gt_agent, status=status)
+        await agentActivityService.add_activity(
+            gt_agent=self.gt_agent,
+            activity_type=AgentActivityType.AGENT_STATE,
+            status=AgentActivityStatus.SUCCEEDED,
+            detail=status.name,
+            error_message=error_message,
+        )
+
+    def start(self) -> None:
+        """如果没有消费协程在运行，则启动一个。"""
+        existing = self._aio_consumer_task
+        if existing is not None and not existing.done():
+            logger.debug(f"消费协程已在运行，跳过启动: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+            return
+        logger.info(f"启动消费协程: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+        self._aio_consumer_task = asyncio.create_task(self.consume())
+
+    def stop(self) -> None:
+        """停止消费协程。"""
+        task = self._aio_consumer_task
+        self._aio_consumer_task = None
+        if task is not None:
+            logger.info(f"停止消费协程: {self.gt_agent.name}(agent_id={self.gt_agent.id}), task_done={task.done()}")
+        asyncUtil.cancel_task_safely(task)
 
     def start_consumer_task(self) -> None:
-        """如果没有消费协程在运行，则启动一个。"""
+        """如果没有消费协程在运行，则启动一个（已关闭的 Agent 忽略唤醒）。"""
         if self.status == AgentStatus.CLOSED:
             logger.info(f"Agent {self.gt_agent.name}(agent_id={self.gt_agent.id}) 已经被关闭，忽略调度唤醒")
             return
-        self.job_consumer.start()
+        self.start()
 
     def stop_consumer_task(self) -> None:
         """停止当前 Agent 的消费协程。"""
-        self.job_consumer.stop()
+        self.stop()
 
     def cancel_current_turn(self) -> bool:
-        """人工停止当前 turn。返回 True 表示已发出取消信号。"""
-        return self.job_consumer.cancel_current_turn()
+        """人工停止当前 turn。返回 True 表示已发出取消信号，False 表示当前不可取消。"""
+        if self.status != AgentStatus.ACTIVE:
+            logger.info(
+                f"取消请求被忽略（非 ACTIVE 状态）: {self.gt_agent.name}(agent_id={self.gt_agent.id}), "
+                f"status={self.status.name}"
+            )
+            return False
+        task = self._aio_consumer_task
+        if task is None or task.done():
+            logger.info(f"取消请求被忽略（消费协程不存在或已结束）: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+            return False
+        self._cancel_requested = True
+        task.cancel()
+        logger.info(f"已发出取消信号: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+        return True
+
+    async def _check_and_schedule_collaboration_tasks(self) -> None:
+        """兜底扫描：本人有活跃协作任务时经 `scheduleJobService.enqueue_task_job` 补建 job。
+
+        本方法只在 `consume()` 运行中调用，消费协程已在运行，无需拉起协程；下一轮 `while True` 会立即消费新 job。
+        """
+        agent_task = await gtAgentTaskManager.get_first_active_task(self.gt_agent.id)
+        if agent_task is None:
+            return
+
+        await scheduleJobService.enqueue_task_job(self.gt_agent.id, agent_task.id)
+
+    async def _handle_user_cancel(self) -> None:
+        """人工停止当前 turn：回滚未完成态并取消当前 RUNNING job。"""
+        logger.info(f"Agent 任务被人工停止: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+        await self._turn_runner.handle_cancel_turn()
+        await scheduleJobService.transition_agent_jobs_status(
+            [self.gt_agent.id], [ScheduleJobStatus.RUNNING], ScheduleJobStatus.CANCELLED,
+            error_message="cancelled by user",
+        )
+        await agentActivityService.add_activity(
+            gt_agent=self.gt_agent,
+            activity_type=AgentActivityType.AGENT_STATE,
+            status=AgentActivityStatus.CANCELLED,
+            detail="Turn 被操作者停止",
+        )
+
+    async def _handle_turn_failure(self, error: Exception) -> None:
+        """turn 执行异常：将当前 RUNNING job 置 FAILED 并切换 Agent 状态。"""
+        logger.error(f"Agent 队列行动执行失败: {self.gt_agent.name}(agent_id={self.gt_agent.id}), error={error}")
+        await scheduleJobService.transition_agent_jobs_status(
+            [self.gt_agent.id], [ScheduleJobStatus.RUNNING], ScheduleJobStatus.FAILED,
+            error_message=str(error),
+        )
+        await self._set_status(AgentStatus.FAILED, str(error))
+
+    async def consume(self) -> None:
+        """队列非空就开一轮行动（`run_queue_turn`），直到队列清空 / 人工停止 / 异常。"""
+        self._cancel_requested = False  # 防御性重置
+
+        current_consumer = asyncio.current_task()
+        if current_consumer is not None and self._aio_consumer_task not in (None, current_consumer):
+            existing = self._aio_consumer_task
+            assert existing is None or existing.done(), (
+                f"消费协程重入: {self.gt_agent.name}(agent_id={self.gt_agent.id}), "
+                f"existing_task={id(existing)}, current_task={id(current_consumer)}"
+            )
+
+        try:
+            while True:
+                # 并发不变式 3：等待手动 compact 完成放在 `_set_status(ACTIVE)` 之前
+                await self._turn_runner.wait_compact_idle()
+
+                if not await scheduleJobService.has_unfinished(self.gt_agent.id):
+                    logger.info(f"无未完成任务，退出消费循环: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+                    break
+
+                await self._set_status(AgentStatus.ACTIVE)
+                logger.info(f"开始队列行动: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+                await self._turn_runner.run_queue_turn()
+                logger.info(f"队列行动结束: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+                await self._check_and_schedule_collaboration_tasks()
+        except asyncio.CancelledError:
+            if not self._cancel_requested:
+                raise  # 非人工停止（hot reload / 服务关闭），保持原有穿透行为
+            self._cancel_requested = False
+            await self._handle_user_cancel()
+        except Exception as e:
+            await self._handle_turn_failure(e)
+        finally:
+            # 并发不变式 2：必须在 `_set_status(IDLE)` 之前置 None
+            if self._aio_consumer_task is current_consumer:
+                self._aio_consumer_task = None
+            # 并发不变式 1：FAILED / CLOSED 不回写 IDLE
+            if self.status not in (AgentStatus.FAILED, AgentStatus.CLOSED):
+                await self._set_status(AgentStatus.IDLE)
+                logger.info(f"消费循环结束，状态回到 IDLE: {self.gt_agent.name}(agent_id={self.gt_agent.id})")

@@ -3,8 +3,10 @@ from __future__ import annotations
 from typing import Sequence
 
 from constants import ScheduleJobStatus, ScheduleJobType
+from model.coreModel.jobModel import ScheduleJobData
 from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtScheduleJob import GtScheduleJob
+from util import jsonUtil
 
 #: 「未完成 job」的统一定义（step2_technical.md §2）：PENDING（已创建未通知）、
 #: NOTIFIED（已通知待认领）、RUNNING（已认领处理中）、FAILED（被打断待重跑）。
@@ -35,50 +37,55 @@ CLAIMABLE_JOB_STATUSES: tuple[ScheduleJobStatus, ...] = (
 async def create_job(
     agent_id: int,
     job_type: ScheduleJobType,
-    task_data: dict,
+    job_data: ScheduleJobData | dict,
+    *,
+    ref_id: int | None = None,
 ) -> GtScheduleJob:
     """创建 Agent 调度任务记录。"""
+    data = (
+        job_data
+        if isinstance(job_data, ScheduleJobData)
+        else jsonUtil.json_data_to_object(job_data, ScheduleJobData)
+    )
+    resolved_ref_id = ref_id
+    if resolved_ref_id is None:
+        resolved_ref_id = data.room_id if job_type == ScheduleJobType.ROOM_MESSAGE else data.agent_task_id
     job = GtScheduleJob(
         agent_id=agent_id,
         job_type=job_type,
-        task_data=task_data,
+        ref_id=resolved_ref_id,
+        job_data=data,
         status=ScheduleJobStatus.PENDING,
     )
     await job.aio_save()
     return job
 
 
-def job_room_id(job: GtScheduleJob) -> int | None:
-    """从 `task_data` 里取出该 job 所属的房间 id；不含房间信息时返回 None。
-
-    房间信息在 JSON 的 `task_data["room_id"]`（`schedule_jobs` 没有 room_id 列）。
-    取值做 **int 容错**：历史数据 / 手工写入可能是字符串 `"12"`，直接与 int 比较会漏判，
-    而「漏判」在这里等价于「假 idle」，正是这个函数最不能犯的错。
-    非数字或缺失一律视为「与任何房间无关」，不参与房间维度判定（如 `TODO_TASK`
-    只有 `agent_task_id`）。
-    """
-    raw = (job.task_data or {}).get("room_id")
+def _parse_int(raw) -> int | None:
     if raw is None:
         return None
     try:
         return int(raw)
     except (TypeError, ValueError):
         return None
+
+
+def job_room_id(job: GtScheduleJob) -> int | None:
+    """取出该 job 所属的房间 id；优先读 `ref_id`，兼容从 `job_data` 读取。"""
+    if job.job_type == ScheduleJobType.ROOM_MESSAGE and job.ref_id is not None:
+        return _parse_int(job.ref_id)
+    data = job.job_data
+    raw = data.room_id if isinstance(data, ScheduleJobData) else (data or {}).get("room_id")
+    return _parse_int(raw)
 
 
 def job_agent_task_id(job: GtScheduleJob) -> int | None:
-    """从 `task_data` 里取出该 job 对应的协作任务 id；不含时返回 None。
-
-    与 `job_room_id` 同款 **int 容错**：JSON 里历史/手工写入可能是字符串 `"12"`，
-    直接与 int 比较会漏判，而漏判在这里等价于「任务终态时该取消的 job 没取消」。
-    """
-    raw = (job.task_data or {}).get("agent_task_id")
-    if raw is None:
-        return None
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
+    """取出该 job 对应的协作任务 id；优先读 `ref_id`，兼容从 `job_data` 读取。"""
+    if job.job_type == ScheduleJobType.TODO_TASK and job.ref_id is not None:
+        return _parse_int(job.ref_id)
+    data = job.job_data
+    raw = data.agent_task_id if isinstance(data, ScheduleJobData) else (data or {}).get("agent_task_id")
+    return _parse_int(raw)
 
 
 #: 「按房间归属」的任务类型。只有这类任务的 `task_data` 里**必须**带 `room_id`；
@@ -282,19 +289,40 @@ async def transition_status_bulk(
     )
 
 
-async def refresh_task_data(job_id: int, patch: dict) -> GtScheduleJob | None:
-    """把 `patch` **合并**进 job 的 `task_data` 并落库，返回更新后的行；job 不存在返回 None。
+async def transition_agent_jobs_status(
+    agent_ids: Sequence[int],
+    from_statuses: Sequence[ScheduleJobStatus],
+    to_status: ScheduleJobStatus,
+    *,
+    error_message: str | None = None,
+) -> int:
+    """按 Agent 列表与源状态列表批量原子迁移 job 到目标状态，返回迁移条数。"""
+    if not agent_ids or not from_statuses:
+        return 0
+    update_fields: dict = {"status": to_status}
+    if error_message is not None:
+        update_fields["error_message"] = error_message
+    return await (
+        GtScheduleJob
+        .update(**update_fields)
+        .where(
+            GtScheduleJob.agent_id.in_(list(agent_ids)),  # type: ignore[attr-defined]
+            GtScheduleJob.status.in_(list(from_statuses)),  # type: ignore[attr-defined]
+        )
+        .aio_execute()
+    )
 
-    合并而非整份覆盖：`ensure_job` 去重命中时只刷新 `updated_at` / `latest_event`，
-    整份替换会把 `room_id` / `agent_task_id` 这类定位键抹掉，后面的去重与收件箱就全失灵了。
-    """
+
+async def update_job_data(job_id: int, patch: ScheduleJobData) -> GtScheduleJob | None:
+    """把 `patch` 中非空字段合并进 job 的 `job_data` 并落库，返回更新后的行；job 不存在返回 None。"""
     job = await GtScheduleJob.aio_get_or_none(GtScheduleJob.id == job_id)
     if job is None:
         return None
-    merged = {**(job.task_data or {}), **(patch or {})}
+    current = job.job_data if job.job_data is not None else ScheduleJobData()
+    merged = current.merge(patch)
     await (
         GtScheduleJob
-        .update(task_data=merged)
+        .update(job_data=merged)
         .where(GtScheduleJob.id == job_id)
         .aio_execute()
     )
@@ -306,51 +334,14 @@ async def cancel_unclaimed_jobs_for_task(
     *,
     error_message: str = "task reached terminal state",
 ) -> int:
-    """协作任务进入终态（DONE / CANCELLED）时，取消该任务名下尚未被认领的 job，返回取消条数。
-
-    只取消 **未认领**（PENDING / NOTIFIED）：已认领（RUNNING）的留给 Agent 自己
-    `confirm_job` 收尾——在 Agent 手上的 job 被凭空置 CANCELLED，它接着调 `confirm_job`
-    就会因「状态不是 RUNNING」被永久拒绝。
-    `schedule_jobs` 没有 agent_task_id 列：先取 TODO_TASK + 未认领的候选行在内存按
-    `task_data` 过滤，更新语句再带一次状态条件做 CAS，防查询与更新之间被认领。
-    """
-    candidates = await (
+    """协作任务进入终态（DONE / CANCELLED）时，取消该任务名下尚未被认领的 job，返回取消条数。"""
+    return await (
         GtScheduleJob
-        .select()
+        .update(status=ScheduleJobStatus.CANCELLED, error_message=error_message)
         .where(
             GtScheduleJob.job_type == ScheduleJobType.TODO_TASK,
+            GtScheduleJob.ref_id == agent_task_id,
             GtScheduleJob.status.in_(UNCLAIMED_JOB_STATUSES),  # type: ignore[attr-defined]
-        )
-        .aio_execute()
-    )
-    job_ids = [job.id for job in candidates if job_agent_task_id(job) == agent_task_id]
-    if not job_ids:
-        return 0
-    return await (
-        GtScheduleJob
-        .update(status=ScheduleJobStatus.CANCELLED, error_message=error_message)
-        .where(
-            GtScheduleJob.id.in_(job_ids),  # type: ignore[attr-defined]
-            GtScheduleJob.status.in_(UNCLAIMED_JOB_STATUSES),  # type: ignore[attr-defined]
-        )
-        .aio_execute()
-    )
-
-
-async def cancel_unfinished_jobs_by_agents(
-    agent_ids: Sequence[int],
-    *,
-    error_message: str = "agent off-boarded",
-) -> int:
-    """批量取消指定 Agent 名下所有未完成调度任务，返回实际取消条数。"""
-    if not agent_ids:
-        return 0
-    return await (
-        GtScheduleJob
-        .update(status=ScheduleJobStatus.CANCELLED, error_message=error_message)
-        .where(
-            GtScheduleJob.agent_id.in_(list(agent_ids)),  # type: ignore[attr-defined]
-            GtScheduleJob.status.in_(UNFINISHED_JOB_STATUSES),  # type: ignore[attr-defined]
         )
         .aio_execute()
     )

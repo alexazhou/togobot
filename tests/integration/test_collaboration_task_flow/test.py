@@ -287,7 +287,7 @@ class TestAutoSchedule(_CollabTaskCase):
             GtScheduleJob.agent_id == alice_db.id,
             GtScheduleJob.job_type == ScheduleJobType.TODO_TASK,
         ).aio_execute())
-        matched = [t for t in all_scheds if t.task_data.get("agent_task_id") == agent_task.id]
+        matched = [t for t in all_scheds if t.job_data.agent_task_id == agent_task.id]
         assert matched, "ROOM_MESSAGE turn 完成后，应自动创建协作任务调度"
         assert all(t.status == ScheduleJobStatus.COMPLETED for t in matched), (
             f"自动补建的协作任务调度应被第二个行动处理完成: {[(t.id, t.status.name) for t in matched]}"
@@ -330,7 +330,7 @@ class TestAutoSchedule(_CollabTaskCase):
             GtScheduleJob.job_type == ScheduleJobType.TODO_TASK,
         ).aio_execute())
         assert any(
-            t.task_data.get("agent_task_id") == review_task.id and t.status == ScheduleJobStatus.COMPLETED
+            t.job_data.agent_task_id == review_task.id and t.status == ScheduleJobStatus.COMPLETED
             for t in all_scheds
         ), "ROOM_MESSAGE turn 完成后，应自动创建并完成待自己验收任务的协作调度"
 
@@ -361,7 +361,7 @@ class TestAutoSchedule(_CollabTaskCase):
             )
             .aio_execute()
         )
-        matching = [t for t in all_tasks if t.task_data.get("agent_task_id") == agent_task.id]
+        matching = [t for t in all_tasks if t.job_data.agent_task_id == agent_task.id]
         assert len(matching) == 1, f"期望 1 条 PENDING TODO_TASK，实际 {len(matching)} 条"
 
         # 清理
@@ -401,7 +401,7 @@ class TestAutoSchedule(_CollabTaskCase):
         )
 
         assert len(after_scheds) == len(before_scheds), "别人的 REVIEWING 任务不应为当前 agent 创建调度"
-        assert not any(t.task_data.get("agent_task_id") == review_task.id for t in after_scheds)
+        assert not any(t.job_data.agent_task_id == review_task.id for t in after_scheds)
 
     async def test_no_schedule_when_no_active_collab_task(self):
         """无 TODO/IN_PROGRESS 协作任务时，_check_and_schedule_collaboration_tasks 不应创建调度。"""
@@ -533,7 +533,7 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
             GtScheduleJob.agent_id == alice_db.id,
             GtScheduleJob.job_type == ScheduleJobType.TODO_TASK,
         ).aio_execute())
-        rewake_scheds = [s for s in all_todo_scheds if s.task_data.get("agent_task_id") == agent_task.id]
+        rewake_scheds = [s for s in all_todo_scheds if s.job_data.agent_task_id == agent_task.id]
         assert len(rewake_scheds) >= 1, "协作任务未完成时，应自动创建新的唤醒调度（重唤醒）"
         assert all(s.status == ScheduleJobStatus.COMPLETED for s in rewake_scheds), (
             f"重唤醒调度应被第二个行动处理完成: {[(s.id, s.status.name) for s in rewake_scheds]}"

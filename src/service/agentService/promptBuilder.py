@@ -12,10 +12,25 @@ import jinja2.runtime
 import yaml
 
 import service.deptService as deptService
+import service.roomService as roomService
 import service.skillService as skillService
-from constants import EVENT_CONTENT_MAX_CHARS, EVENT_TRUNCATED_SUFFIX, TaskStatus
-from dal.db import gtAgentManager
+from constants import (
+    EVENT_CONTENT_MAX_CHARS,
+    EVENT_TRUNCATED_SUFFIX,
+    ScheduleJobStatus,
+    ScheduleJobType,
+    TaskStatus,
+)
+from dal.db import gtAgentManager, gtAgentTaskEventManager, gtAgentTaskManager
+from dal.db.gtScheduleJobManager import job_agent_task_id, job_room_id
+from model.coreModel.jobModel import (
+    ClaimedJob,
+    ClaimedJobKind,
+    FinishJobReason,
+    FinishJobResult,
+)
 from model.dbModel.gtRoomMessage import GtRoomMessage
+from model.dbModel.gtScheduleJob import GtScheduleJob
 from util import configUtil, sysInfoUtil
 
 logger = logging.getLogger(__name__)
@@ -207,6 +222,277 @@ def build_job_queue_prompt(
 def build_job_notification_prompt(jobs: list[dict]) -> str:
     """构建运行中安全边界的新 job 提示（`job_notification.j2`，不带 turn 标签）。"""
     return render_prompt("job_notification.j2", jobs=jobs)
+
+
+_PREVIEW_MAX_CHARS = 50
+
+_TASK_EVENT_ACTION_LABELS: dict[str, str] = {
+    "CREATE": "新建任务事件",
+    "ADVANCE": "任务交棒事件",
+    "REJECT": "任务打回事件",
+    "COMMENT": "任务评论事件",
+    "HOLD": "任务暂缓事件",
+    "RESUME": "任务恢复事件",
+}
+
+
+def _truncate_preview(text: str | None, max_chars: int = _PREVIEW_MAX_CHARS) -> str:
+    collapsed = " ".join((text or "").split())
+    if len(collapsed) <= max_chars:
+        return collapsed
+    return collapsed[:max_chars] + "..."
+
+
+def _task_event_action_label(action_type: str | None) -> str:
+    if not action_type:
+        return "任务事件"
+    return _TASK_EVENT_ACTION_LABELS.get(str(action_type).upper(), "任务事件")
+
+
+def _format_task_event_summary(event) -> str:
+    """把 `GtAgentTaskEvent` 压成单行摘要（`ACTION FROM→TO: content`）。"""
+    action_text = _status_text(event.action_type)
+    from_text = _status_text(event.from_status)
+    to_text = _status_text(event.to_status)
+    transition_parts: list[str] = []
+    if action_text:
+        transition_parts.append(action_text)
+    if from_text or to_text:
+        transition_parts.append(f"{from_text or '-'}→{to_text or '-'}")
+    transition = " ".join(transition_parts)
+    text = format_task_event_content(event.content or "")
+    if transition and text:
+        return f"{transition}: {text}"
+    return transition or text or "任务有更新"
+
+
+async def build_job_row(job: GtScheduleJob) -> dict:
+    """将一条 `GtScheduleJob` 补全来源信息并渲染为收件箱行（`source` / `summary` / `display_line`）。"""
+    created_at_text = (
+        format_time(job.created_at)
+        if isinstance(job.created_at, datetime)
+        else ("" if job.created_at is None else str(job.created_at))
+    )
+    row: dict = {
+        "id": job.id,
+        "job_type": job.job_type.name,
+        "status": job.status.name,
+        "created_at": created_at_text,
+        "source": "",
+        "summary": "",
+        "display_line": "",
+    }
+    if job.job_type == ScheduleJobType.TODO_TASK:
+        task_id = job_agent_task_id(job)
+        task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
+        task_event_id = job.job_data.task_event_id
+        event = await gtAgentTaskEventManager.get_event(task_event_id) if task_event_id is not None else None
+        action_text = _status_text(event.action_type) if event is not None else None
+        action_label = _task_event_action_label(action_text)
+        if task is None:
+            row["source"] = f"任务#{task_id}"
+            row["summary"] = "任务不存在（可能已被删除）"
+            row["display_line"] = f"job #{job.id}：处理{action_label}：{row['source']}"
+        else:
+            event_summary = _format_task_event_summary(event) if event is not None else None
+            event_content = (event.content or "") if event is not None else None
+            row["source"] = task.title
+            row["summary"] = event_summary or f"任务状态 {task.status.value}"
+            preview_source = event_content or event_summary or task.description
+            preview = _truncate_preview(preview_source)
+            detail = f"【{task.title}】{preview}" if preview else f"【{task.title}】"
+            row["display_line"] = f"job #{job.id}：处理{action_label}：{detail}"
+    else:
+        room_id = job_room_id(job)
+        room = roomService.get_room(room_id) if room_id is not None else None
+        if room is None:
+            row["source"] = f"房间#{room_id}"
+            row["summary"] = "房间不存在（可能已被删除）"
+            row["display_line"] = f"job #{job.id}：处理{row['source']}的消息"
+        else:
+            row["source"] = room.name
+            sender, content, has_attachments = await room.peek_latest_other_message(job.agent_id)
+            body = _truncate_preview(content)
+            if not body and has_attachments:
+                body = "[附件]"
+            if sender and body:
+                preview = f"{sender}：{body}"
+            else:
+                preview = body or sender
+            row["summary"] = preview or "房间有消息等待你处理"
+            row["display_line"] = (
+                f"job #{job.id}：处理房间【{room.name}】的消息：{preview}"
+                if preview
+                else f"job #{job.id}：处理房间【{room.name}】的消息"
+            )
+    return row
+
+
+async def build_list_jobs_result(jobs: list[GtScheduleJob]) -> dict:
+    """将未完成 job 列表渲染为 `list_jobs` 工具返回值（保持 C3 客户端契约）。"""
+    rows = [await build_job_row(job) for job in jobs]
+    if not rows:
+        return {
+            "success": True,
+            "jobs": [],
+            "total": 0,
+            "message": "你当前没有未完成的 job（收件箱为空）。",
+        }
+    return {
+        "success": True,
+        "jobs": rows,
+        "total": len(rows),
+        "message": (
+            f"你有 {len(rows)} 条未完成 job（按到达先后排列，id 升序）。"
+            "系统会自动按顺序为你推送待处理 job；处理完当前 job 后请调用 finish_job(job_id=...) 结束。"
+        ),
+    }
+
+
+def build_claimed_job_payload(claimed: ClaimedJob) -> dict:
+    """将结构化 `ClaimedJob` 渲染为 `job_queue.j2` 消费的字典载荷。"""
+    if claimed.kind == ClaimedJobKind.ROOM_EMPTY:
+        return {
+            "job_id": claimed.job_id,
+            "job_type": claimed.job_type,
+            "kind": ClaimedJobKind.ROOM_EMPTY.value,
+            "room_name": claimed.room_name,
+            "body": "",
+        }
+    if claimed.kind == ClaimedJobKind.ROOM_MESSAGES:
+        yaml_body = build_room_messages_yaml(
+            claimed.room_name,
+            claimed.messages,
+            claimed.agent_id if claimed.agent_id is not None else 0,
+        )
+        return {
+            "job_id": claimed.job_id,
+            "job_type": claimed.job_type,
+            "kind": ClaimedJobKind.ROOM_MESSAGES.value,
+            "room_name": claimed.room_name,
+            "body": yaml_body,
+        }
+    latest_event_line = (
+        build_task_event_line(
+            actor_name=claimed.latest_event.actor_name,
+            from_status=claimed.latest_event.from_status,
+            to_status=claimed.latest_event.to_status,
+            content=claimed.latest_event.content,
+            created_at=claimed.latest_event.created_at,
+        )
+        if claimed.latest_event is not None
+        else None
+    )
+    stage_context = claimed.stage_context or {}
+    prompt_text = build_task_turn_prompt(
+        task_id=claimed.agent_task_id if claimed.agent_task_id is not None else 0,
+        title=claimed.task_title,
+        description=claimed.task_description,
+        status_value=claimed.task_status_value,
+        current_stage=stage_context.get("current_stage", 0),
+        total_stages=stage_context.get("total_stages", 0),
+        stage_label=stage_context.get("stage_label", ""),
+        node_type=stage_context.get("node_type"),
+        prev_stages=stage_context.get("prev_stages"),
+        can_cancel=claimed.can_cancel,
+        latest_event=latest_event_line,
+        job_id=claimed.job_id,
+    )
+    return {
+        "job_id": claimed.job_id,
+        "job_type": claimed.job_type,
+        "kind": ClaimedJobKind.TASK_DETAIL.value,
+        "agent_task_id": claimed.agent_task_id,
+        "task_title": claimed.task_title,
+        "body": prompt_text,
+    }
+
+
+def build_finish_job_rejection(res: FinishJobResult) -> str:
+    """根据结构化 `FinishJobResult` 渲染 `finish_job` 拒绝文案。"""
+    if res.reason == FinishJobReason.NOT_FOUND:
+        return f"job #{res.job_id} 不存在。可调用 list_jobs 查看你的队列。"
+    if res.reason == FinishJobReason.NOT_OWNER:
+        return f"job #{res.job_id} 不属于你，无法结束。"
+    if res.reason == FinishJobReason.INVALID_STATUS:
+        if res.job_status == ScheduleJobStatus.COMPLETED:
+            return f"job #{res.job_id} 已完成（COMPLETED），无需重复结束。"
+        if res.job_status == ScheduleJobStatus.CANCELLED:
+            reason = f"：{res.job_error_message}" if res.job_error_message else ""
+            return f"job #{res.job_id} 已被取消（CANCELLED{reason}），无法结束。"
+        if res.job_status == ScheduleJobStatus.FAILED:
+            return f"job #{res.job_id} 当前是 FAILED（上次处理被中断），无法直接结束。"
+        status_name = res.job_status.name if res.job_status is not None else "未知"
+        return (
+            f"job #{res.job_id} 尚未开始处理（当前状态 {status_name}）。"
+            "只有正在处理中（RUNNING）的 job 才能调用 finish_job。"
+        )
+    if res.reason == FinishJobReason.TASK_STILL_HOLDING:
+        cancel_instruction = (
+            TODO_TASK_CANCEL_INSTRUCTION if res.can_cancel else TODO_TASK_NO_CANCEL_INSTRUCTION
+        )
+        current_stage = res.task_current_stage or 0
+        reject_hint = ""
+        if current_stage > 0:
+            reject_hint = (
+                f"- 审核不通过 / 需要前序返工：调用 `update_task(task_id={res.task_id}, "
+                f'action="reject", target_stage=0, note="打回原因")`'
+                f"（target_stage 可选范围 0 .. {current_stage - 1}）。\n"
+            )
+        header = "finish_job 失败，接力棒当前仍在你手上"
+        retry_call = f"完成后再调用 finish_job(job_id={res.job_id})。"
+        return f"""\
+{header}：任务【{res.task_title}】状态为 {res.task_status_value}，尚未处理完毕。
+
+请先处理本棒：
+- 完成本棒产出 / 审核通过：调用 `update_task(task_id={res.task_id}, action="advance", note="结果说明")`；若当前已是最后一个节点，这一步会直接完成整单。
+{reject_hint}- 若需暂缓（外部阻塞，本轮无法完成）：调用 `update_task(task_id={res.task_id}, action="hold", note="阻塞原因")`。
+{cancel_instruction}
+{retry_call}"""
+    if res.reason == FinishJobReason.ROOM_SPOKEN_WITH_CONFIRM:
+        retry_plain = f"请直接调用 finish_job(job_id={res.job_id})。"
+        return (
+            f"finish_job 失败：你本轮在房间【{res.room_name}】已经通过 send_chat_msg 发过消息了，"
+            f"不需要设置 confirm_no_need_talk=true。{retry_plain}"
+        )
+    if res.reason == FinishJobReason.ROOM_NOT_SPOKEN:
+        retry_no_need_talk = (
+            f"请设置 confirm_no_need_talk=true 重新调用 finish_job(job_id={res.job_id}, confirm_no_need_talk=True)。"
+        )
+        return f"""\
+finish_job 失败，你本次行动中，未在收到消息的房间【{res.room_name}】发言。
+
+1. 如果你忘记发言（或者是不小心用直接输出替代了向房间发言），那么请调用 send_chat_msg 发送消息。
+2. 如果你确认不需要发言，{retry_no_need_talk}"""
+    current = res.current_status_name or "未知"
+    return f"结束 job #{res.job_id} 失败：状态已被改变（当前 {current}）。"
+
+
+def build_finish_job_success(res: FinishJobResult) -> dict:
+    """根据成功的 `FinishJobResult` 渲染 `finish_job` 工具返回值（保持 C3 客户端契约）。"""
+    job_type_name = res.job_type.name if res.job_type is not None else ""
+    if res.job_type == ScheduleJobType.TODO_TASK:
+        target = res.task_title if res.task_title else f"任务#{res.task_id}"
+        summary = f"{target} 任务变更"
+        message = f"{summary}处理完成。"
+    else:
+        target = f"【{res.room_name}】" if res.room_name else f"【房间#{res.room_id}】"
+        summary = f"{target}房间消息"
+        if res.room_name:
+            message = (
+                f"{summary}处理完成，房间轮次已推进"
+                f"{'（私聊未读消息已触发下一轮）' if res.woken_unread else ''}。"
+            )
+        else:
+            message = f"{summary}处理完成。"
+    return {
+        "success": True,
+        "job_id": res.job_id,
+        "job_type": job_type_name,
+        "status": ScheduleJobStatus.COMPLETED.name,
+        "summary": summary,
+        "message": message,
+    }
 
 
 # ─── 4. 协作任务 Prompt ────────────────────────────────────

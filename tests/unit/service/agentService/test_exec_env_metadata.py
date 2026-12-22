@@ -230,7 +230,7 @@ async def test_finish_activity_reports_current_env_at_finish_time(monkeypatch):
         )
 
     monkeypatch.setattr(
-        "service.agentService.activityRecorder.agentActivityService.update_activity_progress", _update
+        "service.agentActivityService.update_activity_progress", _update
     )
 
     from constants import AgentActivityStatus

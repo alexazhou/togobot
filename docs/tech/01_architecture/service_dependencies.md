@@ -16,10 +16,12 @@ graph TD
 
     schedulerService --> agentService
     schedulerService --> roomService
+    schedulerService --> scheduleJobService
     schedulerService --> messageBus
 
     agentService --> llmService
     agentService --> roomService
+    agentService --> scheduleJobService
     agentService --> funcToolService
     agentService --> persistenceService
     agentService --> messageBus
@@ -57,7 +59,8 @@ graph TD
 | 模块 | 角色 | 依赖 |
 |------|------|------|
 | `main` | 程序入口，按序初始化所有服务，启动 Tornado 与全局调度器 | roleTemplateService / presetService / agentService / roomService / schedulerService / llmService / funcToolService / messageBus / persistenceService / ormService / teamService |
-| `schedulerService` | 任务生命周期管理，监听轮次事件并激活 Agent 内部任务协程 | agentService / roomService / messageBus |
+| `schedulerService` | 调度闸门与事件编排，监听轮次/任务事件并通过 `scheduleJobService` 落库、拉起 Agent 消费协程 | agentService / roomService / scheduleJobService / messageBus |
+| `scheduleJobService` | 纯持久化工作队列状态机（`schedule_jobs` 入队去重、单条/批量状态迁移、只读查询）；不依赖其他业务 Service | 无 |
 | `presetService` | 预置配置导入服务，负责初始化 RoleTemplate 与 Team 默认数据 | agentService / deptService / roleTemplateService / roomService / teamService |
 | `roleTemplateService` | 角色模板基础服务 | 无 |
 | `agentService` | **[自治核心]** 维护 Agent 实例及其任务队列，执行对话轮次与 Tool 调用，**负责 Agent 配置的持久化编排与对象转换** | llmService / roomService / funcToolService / persistenceService / messageBus / deptService / agentActivityService |
