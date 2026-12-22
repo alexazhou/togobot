@@ -365,8 +365,9 @@ class TestAgentStatus(_agentServiceCase):
         messageBus.subscribe(MessageBusTopic.AGENT_STATUS_CHANGED, _on_agent_status)
         try:
             # 模拟有一条待处理 job 跑完一轮后队列清空，触发 ACTIVE -> IDLE 两次状态事件。
+            # 第 3 个返回值是收尾复查（队列仍为空 → 不续起）。
             with (
-                patch("service.scheduleJobService.gtScheduleJobManager.has_unfinished_job", new=AsyncMock(side_effect=[True, False])),
+                patch("service.scheduleJobService.gtScheduleJobManager.has_unfinished_job", new=AsyncMock(side_effect=[True, False, False])),
                 patch.object(alice.job_consumer._turn_runner, "run_queue_turn", new=AsyncMock()),
             ):
                 await alice.job_consumer.consume()

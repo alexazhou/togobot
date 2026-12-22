@@ -56,7 +56,9 @@ async def test_consume_exits_when_queue_empty(consumer, mock_gt_agent, mock_turn
 
         await consumer.consume()
 
-    mock_manager.has_unfinished_job.assert_awaited_once_with(mock_gt_agent.id)
+    mock_manager.has_unfinished_job.assert_awaited_with(mock_gt_agent.id)
+    # 两次：循环判空 + 收尾复查（复查仍为空 → 不续起）
+    assert mock_manager.has_unfinished_job.await_count == 2
     mock_turn_runner.run_queue_turn.assert_not_awaited()
     assert consumer.status == AgentStatus.IDLE
 
@@ -65,7 +67,8 @@ async def test_consume_exits_when_queue_empty(consumer, mock_gt_agent, mock_turn
 async def test_consume_loops_until_queue_empty(consumer, mock_gt_agent, mock_turn_runner):
     """队列非空 → 调 run_queue_turn；队列清空即退出。"""
     with patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
-        mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, True, False])
+        # 第 4 次是收尾复查（队列仍为空）
+        mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, True, False, False])
         await consumer.consume()
 
     assert mock_turn_runner.run_queue_turn.await_count == 2
@@ -120,7 +123,7 @@ async def test_consume_passes_error_to_job_without_touching_other_jobs(consumer,
 
 @pytest.mark.asyncio
 async def test_consume_failure_does_not_auto_restart(consumer, mock_turn_runner):
-    """FAILED 收尾后不自动续起（队列里还有 job 也不原地重启）。"""
+    """FAILED 收尾后不自动续起（队列里还有 job 也不原地重启，且不做收尾复查）。"""
     mock_turn_runner.run_queue_turn = AsyncMock(side_effect=RuntimeError("boom"))
     consumer._aio_consumer_task = asyncio.current_task()
 
@@ -131,13 +134,14 @@ async def test_consume_failure_does_not_auto_restart(consumer, mock_turn_runner)
             await consumer.consume()
 
     mock_start.assert_not_called()
+    assert mock_manager.has_unfinished_job.await_count == 1  # 只有循环判空，没走收尾复查
     assert consumer._aio_consumer_task is None
     assert consumer.status == AgentStatus.FAILED
 
 
 @pytest.mark.asyncio
 async def test_consume_clears_task_before_setting_idle(consumer, mock_turn_runner):
-    """退出时先清 `_aio_consumer_task` 再置 IDLE，且不再尾部递归调用 `self.start()`。"""
+    """退出时先清 `_aio_consumer_task` 再置 IDLE；复查无新 job 时不续起（`start` 不被调用）。"""
     consumer._aio_consumer_task = asyncio.current_task()
     observed_task_during_idle = "unset"
 
@@ -148,13 +152,89 @@ async def test_consume_clears_task_before_setting_idle(consumer, mock_turn_runne
         consumer.status = status
 
     with patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
-        mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, False])
+        # 第 3 次是收尾复查（队列仍为空）
+        mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, False, False])
         with patch.object(consumer, "_set_status", side_effect=_record_idle):
             with patch.object(consumer, "start") as mock_start:
                 await consumer.consume()
 
     mock_start.assert_not_called()
     assert observed_task_during_idle is None
+    assert consumer._aio_consumer_task is None
+    assert consumer.status == AgentStatus.IDLE
+
+
+# ─── 收尾复查（自动续起）────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_consume_restarts_when_job_arrives_during_drain(consumer, mock_gt_agent, mock_turn_runner):
+    """窄窗口：判空为 False 之后又落库了新 job → 收尾复查发现并自动续起。
+
+    复查必须发生在「清空 `_aio_consumer_task` + 置回 IDLE」之后：那样新协程才能正常接棒。
+    """
+    consumer._aio_consumer_task = asyncio.current_task()
+    answers = [True, False, True]  # 循环判空 → 清空 → 收尾复查（新 job 已落库）
+    calls: list[int] = []
+    at_recheck: dict[str, object] = {}
+
+    async def _has_unfinished(agent_id: int) -> bool:
+        calls.append(agent_id)
+        if len(calls) == len(answers):  # 最后一次 = 收尾复查
+            at_recheck["task"] = consumer._aio_consumer_task
+            at_recheck["status"] = consumer.status
+        return answers[len(calls) - 1]
+
+    with patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
+        mock_manager.has_unfinished_job = _has_unfinished
+        with patch.object(consumer, "start") as mock_start:
+            await consumer.consume()
+
+    assert calls == [mock_gt_agent.id] * 3
+    assert mock_turn_runner.run_queue_turn.await_count == 1
+    assert at_recheck == {"task": None, "status": AgentStatus.IDLE}
+    mock_start.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+async def test_consume_drained_exit_does_not_restart_when_recheck_is_empty(consumer, mock_turn_runner):
+    """正常收尾复查仍无未完成 job → 不续起（`start` 不被调用）。"""
+    consumer._aio_consumer_task = asyncio.current_task()
+
+    with patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
+        mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, False, False])
+        with patch.object(consumer, "start") as mock_start:
+            await consumer.consume()
+
+    mock_start.assert_not_called()
+    assert mock_manager.has_unfinished_job.await_count == 3
+    assert consumer._aio_consumer_task is None
+    assert consumer.status == AgentStatus.IDLE
+
+
+@pytest.mark.asyncio
+async def test_consume_recheck_restart_really_runs_new_consumer_task(consumer, mock_turn_runner):
+    """复查为真时真的起了新消费协程把剩下的 job 跑掉（不是只调了个替身）。"""
+    consumer._aio_consumer_task = asyncio.current_task()
+    # 外层：True→跑一轮 / False→清空 / 复查 True；新协程：True→跑一轮 / False→清空 / 复查 False
+    answers = [True, False, True, True, False, False]
+    served = {"n": 0}
+
+    async def _has_unfinished(agent_id: int) -> bool:
+        value = answers[served["n"]]
+        served["n"] += 1
+        return value
+
+    with patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
+        mock_manager.has_unfinished_job = _has_unfinished
+        await consumer.consume()
+        new_task = consumer._aio_consumer_task
+        assert new_task is not None
+        assert new_task is not asyncio.current_task()
+        await asyncio.wait_for(new_task, 5)
+
+    assert served["n"] == 6
+    assert mock_turn_runner.run_queue_turn.await_count == 2
     assert consumer._aio_consumer_task is None
     assert consumer.status == AgentStatus.IDLE
 
@@ -257,6 +337,7 @@ async def test_consume_human_cancel_skips_auto_restart(consumer, mock_turn_runne
             await consumer.consume()
 
     mock_start.assert_not_called()
+    assert mock_manager.has_unfinished_job.await_count == 1  # 只有循环判空，没走收尾复查
     assert consumer._aio_consumer_task is None
     assert consumer.status == AgentStatus.IDLE
 
@@ -277,6 +358,7 @@ async def test_consume_reraises_cancelled_error_when_not_human_stop(consumer, mo
 
     mock_turn_runner.handle_cancel_turn.assert_not_awaited()
     mock_manager.transition_agent_jobs_status.assert_not_called()
+    assert mock_manager.has_unfinished_job.await_count == 1  # 非人工取消也不走收尾复查
 
 
 @pytest.mark.asyncio
