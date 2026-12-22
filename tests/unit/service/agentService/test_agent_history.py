@@ -484,7 +484,7 @@ class TestBuildInferMessages:
 
 
 class TestCompact:
-    """insert_compact_summary, append_history_message 指定 seq 等 compact 相关操作。"""
+    """insert_compact_summary 与 append_history_message（末尾追加）等 compact 相关操作。"""
 
     @pytest.mark.asyncio
     async def test_insert_compact_summary_trims_old_messages(self):
@@ -540,24 +540,34 @@ class TestCompact:
         assert contents == ["summary2"], f"旧消息未清除: {contents}"
 
     @pytest.mark.asyncio
-    async def test_append_history_message_with_seq_inserts_at_position(self):
+    async def test_insert_compact_summary_shifts_kept_tail_seq(self):
+        """插入摘要后保留尾部的 seq 整体后移一位、紧跟摘要之后（顺序不变、seq 连续）。
+
+        原 `test_append_history_message_with_seq_inserts_at_position` 钉的是
+        `append_history_message(seq=...)` 的「按 seq 插入并后移后续」分支；该分支在
+        314dbf68 随「无人调用的 seq 插入」一起删除（`append_history_message` 现在只做末尾追加，
+        见下一条 `uses_last_seq_after_compact_trim`）。「插入点之后 seq 后移」这件事仍然存在，
+        但只走 `insert_compact_summary`（`src/service/agentService/agentHistoryStore.py`），
+        所以判据改钉在这里：内容顺序 `[summary, 保留尾部…]` 且 seq 依次 [1, 2, 3]。
+        """
         history = AgentHistoryStore(
             agent_id=1,
             items=[
                 _make_item(llmApiUtil.OpenAIMessage.text(OpenaiApiRole.USER, "u1"), seq=0),
                 _make_item(llmApiUtil.OpenAIMessage.text(OpenaiApiRole.USER, "u2"), seq=1),
+                _make_item(llmApiUtil.OpenAIMessage.text(OpenaiApiRole.USER, "u3"), seq=2),
             ],
         )
 
         with patch(_MOCK_INSERT_AT_SEQ, AsyncMock(side_effect=lambda item: item)):
-            inserted = await history.append_history_message(
-                GtAgentHistory.build(AgentMessage.from_openai(llmApiUtil.OpenAIMessage.text(OpenaiApiRole.USER, "mid"))),
+            inserted = await history.insert_compact_summary(
+                AgentMessage(role=OpenaiApiRole.USER, content="mid"),
                 seq=1,
             )
 
         assert inserted.seq == 1
-        assert [item.seq for item in history] == [0, 1, 2]
-        assert [item.content for item in history] == ["u1", "mid", "u2"]
+        assert [item.seq for item in history] == [1, 2, 3]
+        assert [item.content for item in history] == ["mid", "u2", "u3"]
 
     @pytest.mark.asyncio
     async def test_append_history_message_uses_last_seq_after_compact_trim(self):

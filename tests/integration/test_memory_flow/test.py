@@ -98,6 +98,9 @@ def _mock_activity_service():
     module = MagicMock()
     module.add_activity = AsyncMock(return_value=activity)
     module.update_activity_progress = AsyncMock(return_value=activity)
+    # `_execute_compact` 对开始/结束各记一次活动（`add_activity` → `finish_activity`），
+    # 成功与两种失败出口都会 await `finish_activity`；替身缺它会在 await 处 TypeError。
+    module.finish_activity = AsyncMock(return_value=activity)
     return module
 
 
