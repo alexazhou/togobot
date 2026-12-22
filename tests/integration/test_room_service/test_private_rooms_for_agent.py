@@ -199,8 +199,7 @@ class TestDoubleAiTailWake(ServiceTestCase):
             return original_publish(topic, **kwargs)
 
         with patch.object(_mb, "publish", side_effect=capture_publish):
-            # 等价于 _wake_next_turn_if_unread(room)：触发者传房间内「另一成员」A
-            await room.handle_finish_request(alice_id)
+            await room._scheduler.wake_for_unread(bob_id)
 
         status_events = [kw for topic, kw in published if topic == MessageBusTopic.ROOM_STATUS_CHANGED]
         assert status_events, "尾唤醒应发布 ROOM_STATUS_CHANGED"
@@ -222,7 +221,7 @@ class TestDoubleAiTailWake(ServiceTestCase):
             return original_publish(topic, **kwargs)
 
         with patch.object(_mb, "publish", side_effect=capture_publish):
-            await room.handle_finish_request(room.OPERATOR_MEMBER_ID)
+            await room._scheduler.wake_for_unread(alice_id)
 
         status_events = [kw for topic, kw in published if topic == MessageBusTopic.ROOM_STATUS_CHANGED]
         assert status_events

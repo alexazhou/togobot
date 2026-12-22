@@ -232,7 +232,7 @@ class TestTurnScheduling(ServiceTestCase):
         assert room.state == RoomState.IDLE
         assert (await gtRoomManager.get_room_state(room.room_id))[1] is None
 
-        await room.handle_finish_request(room.OPERATOR_MEMBER_ID)
+        await room._scheduler.wake_for_unread(alice_id)
         assert room.state == RoomState.SCHEDULING
         assert (await gtRoomManager.get_room_state(room.room_id))[1] == 1
 

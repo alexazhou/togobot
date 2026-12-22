@@ -122,7 +122,7 @@ def _job_inbox_stubs(monkeypatch):
         SimpleNamespace(get_room=lambda room_id: _CALL["room"] if room_id == ROOM_ID else None),
     )
     # 私聊未读尾唤醒不属于本文件判据（由 test_job_inbox_tools 覆盖），避免真实 DB 依赖
-    monkeypatch.setattr(ChatRoom, "wake_next_turn_if_unread", AsyncMock(return_value=False))
+    monkeypatch.setattr(ChatRoom, "wake_for_unread", AsyncMock(return_value=False))
     yield
 
 
@@ -397,10 +397,10 @@ async def test_finish_on_idle_room_clears_stale_record() -> None:
     assert room.state == RoomState.IDLE
     assert room.has_spoken_in_turn(2) is True, "前提：IDLE 停止路径不清集合，2 的旧记录仍在"
 
-    first = await _confirm(2, room)
-    assert first["success"] is True, "刚发过言 ⇒ 这一次应当放行（#307 的语义）"
-    assert room.has_spoken_in_turn(2) is False, "进了「IDLE 唤醒」分支 ⇒ 新一轮开始，旧记录必须失效"
+    await room._scheduler.wake_for_unread(1)
+    assert room.state == RoomState.SCHEDULING
+    assert room.has_spoken_in_turn(2) is False, "进了 wake_for_unread ⇒ 新一轮开始，旧记录必须失效"
 
     second = await _confirm(2, room)
-    assert second["success"] is False, "同一条记录不能被用来连续放行两次"
+    assert second["success"] is False, "旧记录失效后不能放行"
     assert "未在收到消息的房间" in second["message"]

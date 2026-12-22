@@ -196,9 +196,8 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
                 res = call_seq[name].pop(0) if call_seq[name] else await self._auto_queue_step(name)
                 return self.normalize_to_mock(await self._bind_running_job_id(name, res))
 
-            job = await gtScheduleJobManager.create_job(
-                alice.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
-            )
+            from service import scheduleJobService
+            job = await scheduleJobService.enqueue_room_job(alice.gt_agent.id, room.room_id)
             with self.patch_infer(handler=fake_infer):
                 await alice.job_consumer._turn_runner.run_queue_turn()
 
@@ -225,9 +224,8 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
                 AgentMessage.from_openai(OpenAIMessage.text(OpenaiApiRole.SYSTEM, "reset turn checker history")),
             )
             await _seed_history(alice, reset_item)
-            job = await gtScheduleJobManager.create_job(
-                alice.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
-            )
+            from service import scheduleJobService
+            job = await scheduleJobService.enqueue_room_job(alice.gt_agent.id, room.room_id)
             resps = [
                 {"content": "我直接回复"},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "turn_checker_room", "msg": "最终消息"}}]},
@@ -332,9 +330,8 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             assert pending.id == "call_pending"
 
             # 续跑场景：被打断前已认领的 job 处于 RUNNING（T4 续跑分支不重复注入队列）
-            job = await gtScheduleJobManager.create_job(
-                alice.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
-            )
+            from service import scheduleJobService
+            job = await scheduleJobService.enqueue_room_job(alice.gt_agent.id, room.room_id)
             await gtScheduleJobManager.transition_job_status(job.id, ScheduleJobStatus.PENDING, ScheduleJobStatus.RUNNING)
 
             # 待执行的 call_2 会把 "pending msg" 发出去（本轮已发言 → confirm_job 可过发言门禁）
@@ -373,9 +370,8 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             )
             await _seed_history(alice, reset_item)
 
-            job = await gtScheduleJobManager.create_job(
-                alice.gt_agent.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
-            )
+            from service import scheduleJobService
+            job = await scheduleJobService.enqueue_room_job(alice.gt_agent.id, room.room_id)
             # LLM 先幻觉调用不存在的工具，再改用正确工具（本轮无发言 → confirm_no_need_talk=True）
             responses = [
                 {"tool_calls": [{"name": "finish_chat_turn", "arguments": {}}]},                              # 幻觉工具

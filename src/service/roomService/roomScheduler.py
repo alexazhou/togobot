@@ -52,6 +52,11 @@ class RoomScheduler:
     # ─── 外部可读属性 ──────────────────────────────────────
 
     @property
+    def _ai_agent_ids(self) -> list[int]:
+        """可参与发言轮转的 AI Agent 列表（仅正整数 ID）。"""
+        return [aid for aid in self._gt_room.agent_ids if aid > 0]
+
+    @property
     def state(self) -> RoomState:
         return self._state
 
@@ -83,27 +88,8 @@ class RoomScheduler:
         """处理 Agent 的结束发言请求：校验 → 记录跳过 → 推进 → 持久化 + 发布。"""
         if self._state == RoomState.INIT:
             logger.warning("房间 %s 仍处于 INIT，收到结束行动请求", self._key)
-
-        # IDLE 唤醒：重置轮次状态后直接调度
-        if self._state == RoomState.IDLE:
-            logger.info("房间 %s 由 agent=%s 从 IDLE 唤醒调度",
-                        self._key, gtAgentManager.get_agent_name(caller_agent_id))
-            # 唤醒触发者记为「上一位发言方」，与 on_message(sender_id) 的语义保持一致：
-            # 跳过触发者自身后自然落到另一位成员。双 AI 单聊（[A, B]）里若这里恒置 None，
-            # _advance_to_first_dispatchable 会从 index=0 开始，误唤醒发送方 A。
-            self._last_speaker_id = (
-                caller_agent_id if caller_agent_id != self.OPERATOR_MEMBER_ID else None
-            )
-            self._round_count = 0
-            self._current_round_skipped_set = set()
-            self.current_turn_has_content = False
-            self._turn_speakers.clear()
-            self._state = RoomState.SCHEDULING
-            next_id = await self._advance_to_first_dispatchable()
-            await self.persist_state()
-            if next_id is not None:
-                self.publish_status(next_id, need_scheduling=True)
-            return True
+        if self._state != RoomState.SCHEDULING:
+            return False
 
         current_id = self.get_current_turn_agent_id()
         current_name = gtAgentManager.get_agent_name(current_id)
@@ -168,14 +154,28 @@ class RoomScheduler:
         logger.info("房间 %s 当前 turn 被人工停止，切回 IDLE 等待新消息唤醒", self._key)
         self.publish_status(current_turn_agent_id=None)
 
+    async def wake_for_unread(self, agent_id: int) -> None:
+        """从 IDLE 显式唤醒指定 AI Agent 处理未读消息。"""
+        logger.info("房间 %s 从 IDLE 显式唤醒 agent=%s 处理未读消息",
+                    self._key, gtAgentManager.get_agent_name(agent_id))
+        self._last_speaker_id = None
+        self._round_count = 0
+        self._current_round_skipped_set = set()
+        self.current_turn_has_content = False
+        self._turn_speakers.clear()
+        self._state = RoomState.SCHEDULING
+        self._current_speaker_index = self._gt_room.agent_ids.index(agent_id)
+        next_id = await self._advance_to_first_dispatchable()
+        await self.persist_state()
+        if next_id is not None:
+            self.publish_status(next_id, need_scheduling=True)
+
     async def on_message(self, sender_id: int) -> Optional[int]:
         """收到消息时更新调度状态，必要时返回下一位待调度 Agent。"""
         if self._state != RoomState.SCHEDULING:
             logger.info("检测到房间 %s 的活动 (agent=%s)，重置轮次计数器并唤醒房间",
                         self._key, gtAgentManager.get_agent_name(sender_id))
-            self._last_speaker_id = (
-                sender_id if sender_id not in (self.OPERATOR_MEMBER_ID, self.SYSTEM_MEMBER_ID) else None
-            )
+            self._last_speaker_id = sender_id if sender_id > 0 else None
             self._round_count = 0
             self._current_round_skipped_set = set()
             self.current_turn_has_content = False
@@ -221,7 +221,7 @@ class RoomScheduler:
           若成员不存在则返回 False，交由后续调度路径 Fail-fast 暴露数据问题）
         """
         current = self.get_current_turn_agent_id()
-        if current == self.OPERATOR_MEMBER_ID:
+        if current <= 0:
             return True
         if self._last_speaker_id is not None and current == self._last_speaker_id:
             return True
@@ -232,7 +232,7 @@ class RoomScheduler:
 
     def _should_stop(self) -> bool:
         """当前是否已达到停止调度的条件。"""
-        ai_ids = {aid for aid in self._gt_room.agent_ids if aid != self.OPERATOR_MEMBER_ID}
+        ai_ids = set(self._ai_agent_ids)
         all_skipped = bool(ai_ids and ai_ids.issubset(self._current_round_skipped_set))
         if self._gt_room.type == RoomType.PRIVATE:
             # 私聊停止条件 1：所有 AI 成员均已跳过发言

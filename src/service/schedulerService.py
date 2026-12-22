@@ -77,15 +77,7 @@ def _unsubscribe() -> None:
 @serviceUtil.service_start_wrapper(s_status, on_error=_unsubscribe)
 async def startup() -> None:
     """初始化调度器，订阅事件。需在 team 恢复完成后手动调用 start_schedule() 开启调度。"""
-    # 幂等订阅：先退订再订阅，确保每个主题的回调只注册一次（热重载/测试复用同一进程）。
-    # 三个主题都要订：
-    #   - ROOM_STATUS_CHANGED：房间轮次需要 Agent 发言（沿用既有路径）；
-    #   - TASK_CHANGED：任务主表/节点链变化（含无事件伴随的兜底信号）；
-    #   - TASK_EVENT_APPENDED：任务事件追加——**评论（action="comment"）只发这一条，
-    #     不发 TASK_CHANGED**（taskService.py），漏订它「收到评论」类变化就整体收不到。
-    messageBus.unsubscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _on_room_status_changed)
     messageBus.subscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _on_room_status_changed)
-    messageBus.unsubscribe(MessageBusTopic.TASK_EVENT_APPENDED, _on_task_event_appended)
     messageBus.subscribe(MessageBusTopic.TASK_EVENT_APPENDED, _on_task_event_appended)
 
 

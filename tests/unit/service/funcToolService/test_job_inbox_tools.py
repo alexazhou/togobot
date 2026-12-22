@@ -167,17 +167,20 @@ def _room(
     room.get_unread_messages = AsyncMock(return_value=list(unread or []))
     room.has_unread_messages = AsyncMock(return_value=unread_any)
     room.get_agent_ids = MagicMock(return_value=list(members))
+    room._agent_ids = list(members)
+    room._scheduler = MagicMock()
+    room._scheduler.wake_for_unread = AsyncMock()
     room.get_current_turn_agent_id = MagicMock(return_value=AGENT_ID)
     room.handle_finish_request = AsyncMock(return_value=finish_ok)
     room.peek_unread_messages = AsyncMock(return_value=list(unread or []))
 
     async def _wake(aid: int) -> bool:
-        return await ChatRoom.wake_next_turn_if_unread(room, aid)
+        return await ChatRoom.wake_for_unread(room, aid)
 
     async def _peek_latest(aid: int) -> tuple[str, str, bool]:
         return await ChatRoom.peek_latest_other_message(room, aid)
 
-    room.wake_next_turn_if_unread = AsyncMock(side_effect=_wake)
+    room.wake_for_unread = AsyncMock(side_effect=_wake)
     room.peek_latest_other_message = AsyncMock(side_effect=_peek_latest)
     return room
 
@@ -710,7 +713,8 @@ async def test_finish_job_room_message_wakes_next_turn_on_private_unread(inbox):
     result = await finish_job(job_id=133, _context=_ctx())
 
     assert result["success"] is True
-    assert room.handle_finish_request.await_args_list == [call(AGENT_ID), call(OPERATOR_ID)]
+    assert room.handle_finish_request.await_args_list == [call(AGENT_ID)]
+    room._scheduler.wake_for_unread.assert_awaited_once_with(AGENT_ID)
     assert "私聊未读消息已触发下一轮" in result["message"]
 
 

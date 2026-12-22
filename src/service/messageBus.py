@@ -33,8 +33,10 @@ def _next_event_id() -> int:
 
 
 def subscribe(topic: MessageBusTopic, callback: Callable[[EventBusMessage], None]) -> None:
-    """订阅指定主题，callback 接收 EventBusMessage 对象。"""
-    _subscribers.setdefault(topic, []).append(callback)
+    """订阅指定主题（幂等去重），callback 接收 EventBusMessage 对象。"""
+    callbacks = _subscribers.setdefault(topic, [])
+    if callback not in callbacks:
+        callbacks.append(callback)
 
 
 def subscribe_many(topics: list[MessageBusTopic], callback: Callable[[EventBusMessage], None]) -> None:

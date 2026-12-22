@@ -3181,7 +3181,7 @@ async def finish_job(job_id: int, confirm_no_need_talk: bool = False, _context: 
                 "current_turn_id=%s, room=%s",
                 agent_id, current_id, room.name,
             )
-        woken = await room.wake_next_turn_if_unread(agent_id)
+        woken = await room.wake_for_unread(agent_id)
 
     return promptBuilder.build_finish_job_success(
         FinishJobResult(
