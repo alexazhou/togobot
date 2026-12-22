@@ -625,27 +625,19 @@ class AgentInferEngine:
             used_tokens=self._token_snapshot().current_tokens,
         )
 
-    def _publish_context_usage_value(self, usage: AgentContextUsage | None) -> None:
-        try:
-            compact.publish_context_usage(
-                team_id=self.gt_agent.team_id,
-                agent_id=self.gt_agent.id,
-                usage=usage,
-            )
-        except Exception as e:
-            logger.warning("[context-usage] 广播失败（不影响主流程）: agent_id=%s, error=%s", self.gt_agent.id, e)
-
-    def publish_context_usage(self, snapshot: HistoryTokenSnapshot | None = None) -> None:
-        """算一次并广播；`snapshot` 给定时跳过重算直接用它。"""
-        try:
-            snapshot = snapshot or self._token_snapshot()
-            usage = compact.calc_context_usage(
-                model_name=self.gt_agent.model,
-                used_tokens=snapshot.current_tokens,
-            )
-            self._publish_context_usage_value(usage)
-        except Exception as e:
-            logger.warning("[context-usage] 广播失败（不影响主流程）: agent_id=%s, error=%s", self.gt_agent.id, e)
+    def publish_context_usage(self, snapshot: HistoryTokenSnapshot | None = None) -> AgentContextUsage | None:
+        """算一次并广播；`snapshot` 给定时跳过重算直接用它，并返回计算出的用量。"""
+        snapshot = snapshot or self._token_snapshot()
+        usage = compact.calc_context_usage(
+            model_name=self.gt_agent.model,
+            used_tokens=snapshot.current_tokens,
+        )
+        compact.publish_context_usage(
+            team_id=self.gt_agent.team_id,
+            agent_id=self.gt_agent.id,
+            usage=usage,
+        )
+        return usage
 
     async def compact_context(
         self,
@@ -660,11 +652,6 @@ class AgentInferEngine:
         try:
             await self._history.reload_from_db()
             post_snapshot = await self._execute_compact(task_room_id=task_room_id, exec_env=exec_env)
-            usage = compact.calc_context_usage(
-                model_name=self.gt_agent.model,
-                used_tokens=post_snapshot.current_tokens,
-            )
-            self._publish_context_usage_value(usage)
-            return usage
+            return self.publish_context_usage(post_snapshot)
         finally:
             self._compact_idle_event.set()
