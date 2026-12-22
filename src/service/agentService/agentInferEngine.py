@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Awaitable, Callable
 
 from constants import (
@@ -296,36 +296,6 @@ class AgentInferEngine:
         )
         return infer_result, activity_id, on_progress, retry_state
 
-    async def _finalize_item(
-        self,
-        *,
-        output_item: GtAgentHistory,
-        message: AgentMessage | None,
-        status: AgentHistoryStatus,
-        estimated_prompt_tokens: int | None,
-        usage: llmApiUtil.OpenAIUsage | None,
-        compact_stage: CompactStage,
-        overflow_retry: bool,
-        model_display: str,
-        error_message: str | None = None,
-    ) -> None:
-        usage_data = HistoryUsage(
-            estimated_prompt_tokens=estimated_prompt_tokens,
-            prompt_tokens=usage.prompt_tokens if usage else None,
-            completion_tokens=usage.completion_tokens if usage else None,
-            total_tokens=usage.total_tokens if usage else None,
-            compact_stage=compact_stage,
-            overflow_retry=overflow_retry,
-            model=model_display or None,
-        )
-        await self._history.finalize_history_item(
-            history_id=output_item.id,
-            message=message,
-            status=status,
-            error_message=error_message,
-            usage=usage_data,
-        )
-
     async def infer_to_item(
         self,
         output_item: GtAgentHistory,
@@ -434,15 +404,18 @@ class AgentInferEngine:
                     f"agent_id={self.gt_agent.id}, completion_tokens={usage.completion_tokens if usage else '?'}"
                 )
             assistant_message = choice.message
-            await self._finalize_item(
-                output_item=output_item,
-                message=AgentMessage.from_openai(assistant_message),
-                status=AgentHistoryStatus.SUCCESS,
-                estimated_prompt_tokens=estimated_tokens,
+            usage_data = HistoryUsage(
                 usage=usage,
+                estimated_prompt_tokens=estimated_tokens,
                 compact_stage=compact_stage,
                 overflow_retry=overflow_retry,
-                model_display=model_display,
+                model=model_display or None,
+            )
+            await self._history.finalize_history_item(
+                history_id=output_item.id,
+                message=AgentMessage.from_openai(assistant_message),
+                status=AgentHistoryStatus.SUCCESS,
+                usage=usage_data,
             )
             assistant_committed = True
 
@@ -486,44 +459,36 @@ class AgentInferEngine:
                 check_stage="post-check", task_room_id=task_room_id, exec_env=exec_env,
             )
             if post_check_triggered and compact_stage == "none":
-                compact_stage = "post"
-                await self._finalize_item(
-                    output_item=output_item,
+                await self._history.finalize_history_item(
+                    history_id=output_item.id,
                     message=None,
                     status=AgentHistoryStatus.SUCCESS,
-                    estimated_prompt_tokens=estimated_tokens,
-                    usage=usage,
-                    compact_stage=compact_stage,
-                    overflow_retry=overflow_retry,
-                    model_display=model_display,
+                    usage=replace(usage_data, compact_stage="post"),
                 )
             return assistant_message
         except Exception as e:
             if assistant_committed:
                 if compact_stage == "none" and usage and usage.prompt_tokens is not None and usage.prompt_tokens >= trigger_tokens:
-                    compact_stage = "post"
-                    await self._finalize_item(
-                        output_item=output_item,
+                    await self._history.finalize_history_item(
+                        history_id=output_item.id,
                         message=None,
                         status=AgentHistoryStatus.SUCCESS,
-                        estimated_prompt_tokens=estimated_tokens,
-                        usage=usage,
-                        compact_stage=compact_stage,
-                        overflow_retry=overflow_retry,
-                        model_display=model_display,
+                        usage=replace(usage_data, compact_stage="post"),
                     )
                 raise
 
-            await self._finalize_item(
-                output_item=output_item,
+            await self._history.finalize_history_item(
+                history_id=output_item.id,
                 message=None,
                 status=AgentHistoryStatus.FAILED,
-                estimated_prompt_tokens=estimated_tokens or None,
-                usage=usage,
-                compact_stage=compact_stage,
-                overflow_retry=overflow_retry,
-                model_display=model_display,
                 error_message=str(e),
+                usage=HistoryUsage(
+                    usage=usage,
+                    estimated_prompt_tokens=estimated_tokens or None,
+                    compact_stage=compact_stage,
+                    overflow_retry=overflow_retry,
+                    model=model_display or None,
+                ),
             )
             active_activity_id = attempt_state["activity_id"]
             if active_activity_id is not None:
