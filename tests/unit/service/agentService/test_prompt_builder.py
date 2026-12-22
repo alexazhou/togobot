@@ -1,9 +1,18 @@
 import pytest
 
 from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
 
-from constants import EVENT_CONTENT_MAX_CHARS, EVENT_TRUNCATED_SUFFIX, TaskStatus
+from constants import (
+    EVENT_CONTENT_MAX_CHARS,
+    EVENT_TRUNCATED_SUFFIX,
+    ScheduleJobStatus,
+    ScheduleJobType,
+    TaskEventAction,
+    TaskStatus,
+)
 from model.dbModel.gtRoomMessage import GtRoomMessage
+from model.dbModel.gtScheduleJob import GtScheduleJob, ScheduleJobData
 from service.agentService import promptBuilder
 
 
@@ -838,3 +847,95 @@ def test_build_job_notification_prompt_renders_compact_preview_lines():
     assert out.startswith("有新的 job 到达（结束当前 job 后将自动推送）：")
     assert "- job #31661：处理房间【研发群】的消息：后端工程师：接口已就绪" in out
     assert "claim_job" not in out
+
+
+# ─── 任务事件 action_type：标签表 / 摘要 / 收件箱行（#690）──────────
+
+
+def test_task_event_action_label_covers_every_enum_member():
+    """枚举里每个值都必须有自己的中文标签，不许落回兜底「任务事件」。"""
+    labels = {m: promptBuilder._task_event_action_label(m) for m in TaskEventAction}
+    fallback = promptBuilder._TASK_EVENT_ACTION_FALLBACK_LABEL
+    assert [m.value for m, label in labels.items() if label == fallback] == []
+    assert all(label.strip() for label in labels.values())
+    # 各不相同：两个动作共用一个文案等于谁都没说清
+    assert len(set(labels.values())) == len(labels)
+
+
+@pytest.mark.parametrize(
+    ("action_type", "expected"),
+    [
+        (TaskEventAction.CREATED, "新建任务事件"),
+        (TaskEventAction.CLAIM, "认领任务事件"),
+        (TaskEventAction.ADVANCE, "任务交棒事件"),
+        (TaskEventAction.STAGE_ADD, "节点加签事件"),
+        (TaskEventAction.STAGE_REASSIGN, "节点换人事件"),
+    ],
+)
+def test_task_event_action_label_reads_as_words(action_type, expected):
+    assert promptBuilder._task_event_action_label(action_type) == expected
+
+
+def test_task_event_action_label_accepts_str_and_keeps_none_fallback():
+    """字符串入参照旧可解析（含大小写）；None / 未知值回落兜底文案。"""
+    assert promptBuilder._task_event_action_label("ADVANCE") == "任务交棒事件"
+    assert promptBuilder._task_event_action_label("advance") == "任务交棒事件"
+    assert promptBuilder._task_event_action_label(None) == "任务事件"
+    assert promptBuilder._task_event_action_label("不是动作") == "任务事件"
+
+
+def _task_event(action_type, from_status=None, to_status=None, content=""):
+    event = MagicMock()
+    event.action_type = action_type
+    event.from_status = from_status
+    event.to_status = to_status
+    event.content = content
+    return event
+
+
+def test_format_task_event_summary_uses_action_value_not_enum_repr():
+    event = _task_event(TaskEventAction.ADVANCE, TaskStatus.IN_PROGRESS, TaskStatus.WAIT_REVIEW, "交棒给小马哥")
+    summary = promptBuilder._format_task_event_summary(event)
+    assert summary == "ADVANCE IN_PROGRESS→WAIT_REVIEW: 交棒给小马哥"
+    assert "TaskEventAction." not in summary
+
+
+def test_format_task_event_summary_keeps_plain_string_action():
+    """字符串入参原样进摘要（`test_job_inbox_tools` 钉着的 `COMMENT: …` 形状不得变）。"""
+    event = _task_event("COMMENT", None, None, "先跑回归")
+    assert promptBuilder._format_task_event_summary(event) == "COMMENT: 先跑回归"
+
+
+def test_format_task_event_summary_historical_event_has_no_action_prefix():
+    """历史事件 action_type 为 None：摘要只剩 FROM→TO，不凭空造动作、也不写兜底文案。"""
+    event = _task_event(None, TaskStatus.PENDING, TaskStatus.TODO, "前置依赖已全部完成")
+    summary = promptBuilder._format_task_event_summary(event)
+    assert summary == "PENDING→TODO: 前置依赖已全部完成"
+    assert "任务事件" not in summary
+
+
+@pytest.mark.asyncio
+async def test_build_job_row_renders_action_label_for_todo_task():
+    """收件箱行的 display_line / summary 用中文动作标签，不再出 `TaskEventAction.` 前缀。"""
+    job = GtScheduleJob(
+        id=31, agent_id=1, job_type=ScheduleJobType.TODO_TASK, ref_id=_TASK_ID,
+        job_data=ScheduleJobData(task_event_id=99), status=ScheduleJobStatus.RUNNING,
+    )
+    task = MagicMock()
+    task.title = "修复登录超时"
+    task.description = "描述"
+    task.status = TaskStatus.IN_PROGRESS
+    event = _task_event(
+        TaskEventAction.STAGE_REASSIGN, TaskStatus.IN_PROGRESS, TaskStatus.IN_PROGRESS,
+        "节点 1 换人：38 → 34",
+    )
+
+    with (
+        patch.object(promptBuilder.gtAgentTaskManager, "get_task", new=AsyncMock(return_value=task)),
+        patch.object(promptBuilder.gtAgentTaskEventManager, "get_event", new=AsyncMock(return_value=event)),
+    ):
+        row = await promptBuilder.build_job_row(job)
+
+    assert row["display_line"].startswith("job #31：处理节点换人事件：")
+    assert "TaskEventAction." not in row["display_line"]
+    assert row["summary"] == "STAGE_REASSIGN IN_PROGRESS→IN_PROGRESS: 节点 1 换人：38 → 34"

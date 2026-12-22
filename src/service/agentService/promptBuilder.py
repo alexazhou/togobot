@@ -19,6 +19,7 @@ from constants import (
     EVENT_TRUNCATED_SUFFIX,
     ScheduleJobStatus,
     ScheduleJobType,
+    TaskEventAction,
     TaskStatus,
 )
 from dal.db import gtAgentManager, gtAgentTaskEventManager, gtAgentTaskManager
@@ -226,14 +227,23 @@ def build_job_notification_prompt(jobs: list[dict]) -> str:
 
 _PREVIEW_MAX_CHARS = 50
 
-_TASK_EVENT_ACTION_LABELS: dict[str, str] = {
-    "CREATE": "新建任务事件",
-    "ADVANCE": "任务交棒事件",
-    "REJECT": "任务打回事件",
-    "COMMENT": "任务评论事件",
-    "HOLD": "任务暂缓事件",
-    "RESUME": "任务恢复事件",
+_TASK_EVENT_ACTION_LABELS: dict[TaskEventAction, str] = {
+    TaskEventAction.CREATED: "新建任务事件",
+    TaskEventAction.CLAIM: "认领任务事件",
+    TaskEventAction.ADVANCE: "任务交棒事件",
+    TaskEventAction.REJECT: "任务打回事件",
+    TaskEventAction.HOLD: "任务暂缓事件",
+    TaskEventAction.RESUME: "任务恢复事件",
+    TaskEventAction.CANCEL: "任务取消事件",
+    TaskEventAction.COMMENT: "任务评论事件",
+    TaskEventAction.AUTO_TODO: "任务自动推进事件",
+    TaskEventAction.STAGE_ADD: "节点加签事件",
+    TaskEventAction.STAGE_REMOVE: "节点撤销事件",
+    TaskEventAction.STAGE_REASSIGN: "节点换人事件",
 }
+
+#: 动作标签的兜底文案：`action_type is None`（历史事件）或无法识别的值。
+_TASK_EVENT_ACTION_FALLBACK_LABEL = "任务事件"
 
 
 def _truncate_preview(text: str | None, max_chars: int = _PREVIEW_MAX_CHARS) -> str:
@@ -243,15 +253,39 @@ def _truncate_preview(text: str | None, max_chars: int = _PREVIEW_MAX_CHARS) -> 
     return collapsed[:max_chars] + "..."
 
 
-def _task_event_action_label(action_type: str | None) -> str:
-    if not action_type:
-        return "任务事件"
-    return _TASK_EVENT_ACTION_LABELS.get(str(action_type).upper(), "任务事件")
+def _task_event_action_label(action_type: TaskEventAction | str | None) -> str:
+    """任务事件动作 → 展示用中文标签（`None` / 未知值回落「任务事件」）。
+
+    键直接用枚举成员：`GtAgentTaskEvent.action_type` 是 `EnumField(TaskEventAction)`，
+    读回来就是枚举实例；老实现拿 `str(action_type).upper()` 去查表，枚举被 `str()` 成
+    `TaskEventAction.ADVANCE` 必查不中，表里的键还漂成了 `CREATE`（枚举值是 `CREATED`）
+    并缺了六项 —— 结果所有值都退化成兜底文案。
+    """
+    if action_type is None:
+        return _TASK_EVENT_ACTION_FALLBACK_LABEL
+    action = action_type if isinstance(action_type, TaskEventAction) else TaskEventAction.value_of(action_type)
+    if action is None:
+        return _TASK_EVENT_ACTION_FALLBACK_LABEL
+    return _TASK_EVENT_ACTION_LABELS.get(action, _TASK_EVENT_ACTION_FALLBACK_LABEL)
+
+
+def _action_text(action_type: TaskEventAction | str | None) -> str | None:
+    """摘要前缀用的动作名：枚举取 `.value`（`ADVANCE`），字符串原样，`None` 原样返回。
+
+    摘要的既定格式是「`ACTION FROM→TO: content`」，其中 from/to 用状态 `value`
+    （`IN_PROGRESS`），既有用例（`test_job_inbox_tools`）也钉着 `COMMENT: …` 这个形状 ——
+    所以这里给机器可读的动作名，中文标签只用在收件箱行的 `处理{label}：` 上。
+    老实现让 `action_type` 走 `_status_text`（对 `TaskStatus` 取 value、其它枚举 `str()`），
+    于是摘要里出现 `TaskEventAction.ADVANCE` 这种带类名的串。
+    """
+    if action_type is None:
+        return None
+    return action_type.value if isinstance(action_type, TaskEventAction) else str(action_type)
 
 
 def _format_task_event_summary(event) -> str:
-    """把 `GtAgentTaskEvent` 压成单行摘要（`ACTION FROM→TO: content`）。"""
-    action_text = _status_text(event.action_type)
+    """把 `GtAgentTaskEvent` 压成单行摘要（`动作标签 FROM→TO: content`）。"""
+    action_text = _action_text(event.action_type)
     from_text = _status_text(event.from_status)
     to_text = _status_text(event.to_status)
     transition_parts: list[str] = []
@@ -287,8 +321,7 @@ async def build_job_row(job: GtScheduleJob) -> dict:
         task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
         task_event_id = job.job_data.task_event_id
         event = await gtAgentTaskEventManager.get_event(task_event_id) if task_event_id is not None else None
-        action_text = _status_text(event.action_type) if event is not None else None
-        action_label = _task_event_action_label(action_text)
+        action_label = _task_event_action_label(event.action_type if event is not None else None)
         if task is None:
             row["source"] = f"任务#{task_id}"
             row["summary"] = "任务不存在（可能已被删除）"
