@@ -107,8 +107,22 @@ def _mock_activity_service():
     mock_svc = MagicMock()
     mock_activity = MagicMock()
     mock_activity.id = 1
+    from service.agentActivityService import AgentActivityMeta
+
     mock_svc.add_activity = AsyncMock(return_value=mock_activity)
     mock_svc.update_activity_progress = AsyncMock(return_value=mock_activity)
+
+    async def _finish(activity_id, *, status, exec_env=None, detail=None, error_message=None, metadata_patch=None):
+        if activity_id is None:
+            return
+        patch_meta = metadata_patch if metadata_patch is not None else AgentActivityMeta()
+        if exec_env is not None:
+            patch_meta.merge_exec_env(exec_env)
+        await mock_svc.update_activity_progress(
+            activity_id, status=status, detail=detail, error_message=error_message, metadata_patch=patch_meta,
+        )
+
+    mock_svc.finish_activity = AsyncMock(side_effect=_finish)
     return mock_svc
 
 

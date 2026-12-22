@@ -18,12 +18,7 @@ from typing import Sequence
 
 from constants import ScheduleJobStatus, ScheduleJobType
 from dal.db import gtScheduleJobManager
-from dal.db.gtScheduleJobManager import (
-    CLAIMABLE_JOB_STATUSES,
-    UNFINISHED_JOB_STATUSES,
-    job_agent_task_id,
-    job_room_id,
-)
+from dal.db.gtScheduleJobManager import UNFINISHED_JOB_STATUSES
 from model.coreModel.jobModel import ScheduleJobData
 from model.dbModel.gtAgentTaskEvent import GtAgentTaskEvent
 from model.dbModel.gtScheduleJob import GtScheduleJob
@@ -51,33 +46,18 @@ def _job_upsert_lock() -> asyncio.Lock:
 # ---------------------------------------------------------------------------
 
 
-async def _find_unfinished_job(
-    agent_id: int,
-    job_type: ScheduleJobType,
-    job_data: ScheduleJobData,
-) -> GtScheduleJob | None:
-    candidates = await gtScheduleJobManager.get_jobs_by_status(
-        agent_id, UNFINISHED_JOB_STATUSES, job_type=job_type,
-    )
-    for job in candidates:
-        if job.job_type != job_type:
-            continue
-        if job_type == ScheduleJobType.ROOM_MESSAGE:
-            if job_data.room_id is not None and job_room_id(job) == job_data.room_id:
-                return job
-        elif job_type == ScheduleJobType.TODO_TASK:
-            if job_data.agent_task_id is not None and job_agent_task_id(job) == job_data.agent_task_id:
-                return job
-    return None
-
-
 async def _enqueue_job(
     agent_id: int,
     job_type: ScheduleJobType,
     job_data: ScheduleJobData,
 ) -> GtScheduleJob | None:
+    ref_id = job_data.room_id if job_type == ScheduleJobType.ROOM_MESSAGE else job_data.agent_task_id
     async with _job_upsert_lock():
-        job: GtScheduleJob | None = await _find_unfinished_job(agent_id, job_type, job_data)
+        job: GtScheduleJob | None = (
+            await gtScheduleJobManager.find_unfinished_job(agent_id, job_type, ref_id)
+            if ref_id is not None
+            else None
+        )
 
         if job is None:
             job = await gtScheduleJobManager.create_job(agent_id, job_type, job_data)
@@ -216,13 +196,7 @@ async def list_unfinished(agent_id: int) -> list[GtScheduleJob]:
 
 async def pick_next_claimable(agent_id: int) -> GtScheduleJob | None:
     """取队首应处理的 job：优先已有 `RUNNING`，否则最早的可认领 job（`PENDING/NOTIFIED/FAILED`）。"""
-    jobs = await gtScheduleJobManager.get_jobs_by_status(agent_id, UNFINISHED_JOB_STATUSES)
-    if not jobs:
-        return None
-    running = [j for j in jobs if j.status == ScheduleJobStatus.RUNNING]
-    if running:
-        return running[0]
-    return next((j for j in jobs if j.status in CLAIMABLE_JOB_STATUSES), None)
+    return await gtScheduleJobManager.get_next_claimable_job(agent_id)
 
 
 async def has_unfinished(agent_id: int) -> bool:
@@ -237,19 +211,9 @@ async def get_active_agent_ids(agent_ids: list[int]) -> set[int]:
 
 async def get_running_room_id(agent_id: int) -> int | None:
     """取 Agent 当前 RUNNING job 关联的第一个房间 id（无则返回 None）。"""
-    for job in await gtScheduleJobManager.get_running_jobs(agent_id):
-        rid = job_room_id(job)
-        if rid is not None:
-            return rid
-    return None
+    return await gtScheduleJobManager.get_running_room_id(agent_id)
 
 
 async def list_unfinished_room_ids(agent_id: int) -> list[int]:
     """取 Agent 全部未完成 job 涉及的房间 id 列表（保序去重）。"""
-    jobs = await gtScheduleJobManager.get_jobs_by_status(agent_id, UNFINISHED_JOB_STATUSES)
-    room_ids: list[int] = []
-    for job in jobs:
-        rid = job_room_id(job)
-        if rid is not None and rid not in room_ids:
-            room_ids.append(rid)
-    return room_ids
+    return await gtScheduleJobManager.list_unfinished_room_ids(agent_id)

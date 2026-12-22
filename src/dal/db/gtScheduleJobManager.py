@@ -214,6 +214,81 @@ async def get_first_unclaimed_job(agent_id: int) -> GtScheduleJob | None:
     )
 
 
+async def find_unfinished_job(
+    agent_id: int,
+    job_type: ScheduleJobType,
+    ref_id: int,
+) -> GtScheduleJob | None:
+    """按 `(agent_id, job_type, ref_id)` 查找最早一条未完成 job，无则返回 None。"""
+    return await (
+        GtScheduleJob
+        .select()
+        .where(
+            GtScheduleJob.agent_id == agent_id,
+            GtScheduleJob.job_type == job_type,
+            GtScheduleJob.ref_id == ref_id,
+            GtScheduleJob.status.in_(UNFINISHED_JOB_STATUSES),  # type: ignore[attr-defined]
+        )
+        .order_by(GtScheduleJob.id.asc())  # type: ignore[attr-defined]
+        .aio_first()
+    )
+
+
+async def get_next_claimable_job(agent_id: int) -> GtScheduleJob | None:
+    """取队首应处理的 job：优先已有 `RUNNING`，否则最早的可认领 job（`PENDING/NOTIFIED/FAILED`）。"""
+    running = await (
+        GtScheduleJob
+        .select()
+        .where(
+            GtScheduleJob.agent_id == agent_id,
+            GtScheduleJob.status == ScheduleJobStatus.RUNNING,
+        )
+        .order_by(GtScheduleJob.id.asc())  # type: ignore[attr-defined]
+        .aio_first()
+    )
+    if running is not None:
+        return running
+    return await get_first_unclaimed_job(agent_id)
+
+
+async def get_running_room_id(agent_id: int) -> int | None:
+    """取 Agent 当前 `RUNNING` 房间 job 关联的第一个房间 id（无则返回 None）。"""
+    job = await (
+        GtScheduleJob
+        .select(GtScheduleJob.ref_id)
+        .where(
+            GtScheduleJob.agent_id == agent_id,
+            GtScheduleJob.job_type == ScheduleJobType.ROOM_MESSAGE,
+            GtScheduleJob.status == ScheduleJobStatus.RUNNING,
+            GtScheduleJob.ref_id.is_null(False),  # type: ignore[attr-defined]
+        )
+        .order_by(GtScheduleJob.id.asc())  # type: ignore[attr-defined]
+        .aio_first()
+    )
+    return job.ref_id if job is not None else None
+
+
+async def list_unfinished_room_ids(agent_id: int) -> list[int]:
+    """取 Agent 全部未完成房间 job 涉及的房间 id 列表（按 `id ASC` 保序去重）。"""
+    rows = await (
+        GtScheduleJob
+        .select(GtScheduleJob.ref_id)
+        .where(
+            GtScheduleJob.agent_id == agent_id,
+            GtScheduleJob.job_type == ScheduleJobType.ROOM_MESSAGE,
+            GtScheduleJob.status.in_(UNFINISHED_JOB_STATUSES),  # type: ignore[attr-defined]
+            GtScheduleJob.ref_id.is_null(False),  # type: ignore[attr-defined]
+        )
+        .order_by(GtScheduleJob.id.asc())  # type: ignore[attr-defined]
+        .aio_execute()
+    )
+    room_ids: list[int] = []
+    for row in rows:
+        if row.ref_id is not None and row.ref_id not in room_ids:
+            room_ids.append(row.ref_id)
+    return room_ids
+
+
 async def get_agent_ids_with_unfinished_jobs(agent_ids: list[int]) -> set[int]:
     """批量返回存在未完成调度任务（PENDING / NOTIFIED / RUNNING / FAILED）的 agent_id 集合。
 

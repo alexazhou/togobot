@@ -24,7 +24,7 @@ from model.dbModel.gtAgentHistory import GtAgentHistory
 from model.dbModel.gtScheduleJob import GtScheduleJob
 from model.dbModel.agentMessage import AgentMessage
 from service import agentActivityService, roomService, scheduleJobService, taskService
-from service.agentActivityService import AgentActivityMeta, build_activity_metadata, finish_activity
+from service.agentActivityService import AgentActivityMeta, build_activity_metadata
 from service.agentService.agentHistoryStore import AgentHistoryStore, HistoryTokenSnapshot
 from service.agentService.agentInferEngine import AgentInferEngine
 from service.agentService import promptBuilder
@@ -105,20 +105,11 @@ class AgentTurnRunner:
     async def wait_compact_idle(self) -> None:
         await self._infer_engine.wait_compact_idle()
 
-    def try_acquire_manual_compact(self) -> bool:
-        return self._infer_engine.try_acquire_manual_compact()
-
-    def release_manual_compact(self) -> None:
-        self._infer_engine.release_manual_compact()
-
     def snapshot_context_usage(self) -> AgentContextUsage | None:
         return self._infer_engine.snapshot_context_usage()
 
-    def _publish_context_usage(self, snapshot: HistoryTokenSnapshot | None = None) -> None:
-        self._infer_engine.publish_context_usage(snapshot)
-
-    async def execute_manual_compact(self) -> AgentContextUsage | None:
-        return await self._infer_engine.execute_manual_compact(
+    async def compact_context(self) -> AgentContextUsage | None:
+        return await self._infer_engine.compact_context(
             task_room_id=self._current_task_room_id,
             exec_env=self.driver.get_exec_env(),
         )
@@ -165,14 +156,13 @@ class AgentTurnRunner:
         error_message: str | None = None,
         metadata_patch: AgentActivityMeta | None = None,
     ) -> None:
-        await finish_activity(
+        await agentActivityService.finish_activity(
             activity_id,
             status=status,
             exec_env=self.driver.get_exec_env(),
             detail=detail,
             error_message=error_message,
             metadata_patch=metadata_patch,
-            activity_service=agentActivityService,
         )
 
     # ─── Turn 运行方法 ──────────────────────────────────────
@@ -209,7 +199,10 @@ class AgentTurnRunner:
         """
         try:
             if self._history.has_active_turn():
-                await self._restore_failed_jobs_to_running()
+                await scheduleJobService.transition_agent_jobs_status(
+                    [self.gt_agent.id], [ScheduleJobStatus.FAILED], ScheduleJobStatus.RUNNING,
+                )
+                await self._refresh_current_task_room_id()
                 turn_prompt = ""
             else:
                 turn_prompt = await self._inject_job_queue()
@@ -222,7 +215,7 @@ class AgentTurnRunner:
                 assert self.driver.started is True, f"driver 尚未启动: agent_id={self.gt_agent.id}"
                 # 本轮消息已注入 history、尚未开始推理：此刻广播一次，
                 # 让面板在「推理前的等待时间」里就能看到上下文涨了。
-                self._publish_context_usage()
+                self._infer_engine.publish_context_usage()
                 await self._run_turn_loop()
             else:
                 await self.driver.run_queue_turn(turn_prompt)
@@ -364,13 +357,6 @@ class AgentTurnRunner:
                 "写入收取任务活动记录失败（不影响回合）: agent_id=%s, job_id=%s, kind=%s",
                 self.gt_agent.id, claimed.job_id, claimed.kind, exc_info=True,
             )
-
-    async def _restore_failed_jobs_to_running(self) -> None:
-        """续跑分支：把被打断置为 `FAILED` 的 job 恢复回 `RUNNING`。"""
-        await scheduleJobService.transition_agent_jobs_status(
-            [self.gt_agent.id], [ScheduleJobStatus.FAILED], ScheduleJobStatus.RUNNING,
-        )
-        await self._refresh_current_task_room_id()
 
     async def _notify_pending_jobs(self) -> None:
         """安全边界：拉取运行中新增的 `PENDING` job 并以 `job_notification.j2` 告知 Agent。"""

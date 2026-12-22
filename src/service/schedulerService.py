@@ -303,12 +303,6 @@ def stop_scheduler_team(team_id: int) -> None:
 # ─── 协作任务事件源（TASK_CHANGED / TASK_EVENT_APPENDED）───────────
 
 
-async def _get_latest_task_event(task_id: int) -> GtAgentTaskEvent | None:
-    """取该任务最新一条事件（含认领事件）；无事件返回 None。"""
-    events = await gtAgentTaskEventManager.list_events(task_id, limit=1)
-    return events[0] if events else None
-
-
 async def _schedule_for_task_change(
     task: GtAgentTask,
     event: GtAgentTaskEvent | None = None,
@@ -382,5 +376,5 @@ async def _on_task_changed(msg: EventBusMessage) -> None:
         return
     if msg.payload.get("old_status") == task.status.value:
         return
-    latest = await _get_latest_task_event(task.id)
+    latest = await gtAgentTaskEventManager.get_latest_event(task.id)
     await _schedule_for_task_change(task, latest)

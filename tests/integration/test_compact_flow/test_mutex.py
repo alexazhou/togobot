@@ -111,21 +111,18 @@ def _gated_refresh_fn(gate: _Gate):
 
 
 def _gated_finish(gate: _Gate, calls: dict):
-    """D 挂点：卡在 `_finish_activity(SUCCEEDED)`——`_execute_compact` 的最后一个 await。
+    """D 挂点：卡在 `agentActivityService.finish_activity(SUCCEEDED)`——`_execute_compact` 的最后一个 await。
 
-    只在 `status == SUCCEEDED` 那一次挂住（FAILED 分支也会走 `_finish_activity`，
+    只在 `status == SUCCEEDED` 那一次挂住（FAILED 分支也会走 `finish_activity`，
     若不区分，`compact_messages` 失败路径会先触发挂点，用例就测不到正常收尾）。
     `calls["succeeded"]` 记录成功分支被调用次数：它必须恰为 1，否则「只挂一次」
     这个前提本身没被验证。
     """
-    real = AgentInferEngine._finish_activity  # ⚠ 必须在 patch 之前取原函数
-
-    async def _wrapper(self_runner, activity_id, *, status, **kwargs):
+    async def _wrapper(activity_id, *, status, **kwargs):
         if status == AgentActivityStatus.SUCCEEDED:
             calls["succeeded"] = calls.get("succeeded", 0) + 1
             gate.entered.set()
             await gate.release.wait()
-        return await real(self_runner, activity_id, status=status, **kwargs)
 
     return _wrapper
 
@@ -333,13 +330,14 @@ class TestManualCompactMutex(ServiceTestCase):
         calls: dict = {}
         handler, captured = _build_handler()
 
+        activity_mock = _mock_activity_service()
+        activity_mock.finish_activity = _gated_finish(gate, calls)
         with (
             mock.patch(_CONFIG_PATCH, return_value=_mock_config()),
             _patch_compact_infer(AsyncMock(
                 return_value=llmService.InferResult.success(_make_mock_response("这是压缩摘要：D 挂点。")),
             )),
-            mock.patch(_ACTIVITY_PATCH, _mock_activity_service()),
-            mock.patch.object(AgentInferEngine, "_finish_activity", _gated_finish(gate, calls)),
+            mock.patch(_ACTIVITY_PATCH, activity_mock),
         ):
             first = asyncio.create_task(handler.post(str(_AGENT_ID)))
             await asyncio.wait_for(gate.entered.wait(), 5)

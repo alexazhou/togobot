@@ -166,7 +166,7 @@ class TestSchedulerRun(ServiceTestCase):
                 job_type=ScheduleJobType.ROOM_MESSAGE,
                 job_data={"room_id": room.room_id},
             ))
-            mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[])
+            mock_task_manager.find_unfinished_job = AsyncMock(return_value=None)
             msg = EventBusMessage(
                 topic=MessageBusTopic.ROOM_STATUS_CHANGED,
                 payload=_make_scheduling_payload(room, alice.gt_agent.id),
@@ -253,7 +253,7 @@ class TestSchedulerRun(ServiceTestCase):
                 job_type=ScheduleJobType.ROOM_MESSAGE,
                 job_data={"room_id": room.room_id},
             ))
-            mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[])
+            mock_task_manager.find_unfinished_job = AsyncMock(return_value=None)
             msg = EventBusMessage(
                 topic=MessageBusTopic.ROOM_STATUS_CHANGED,
                 payload=_make_scheduling_payload(room, alice.gt_agent.id),
@@ -306,13 +306,13 @@ class TestSchedulerRun(ServiceTestCase):
                 job_data={"room_id": room.room_id},
             ))
             # 已有同房未完成 job（NOTIFIED：已通知待认领）⇒ 去重命中，不新建、也不重复拉起/通知
-            mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[GtScheduleJob(
+            mock_task_manager.find_unfinished_job = AsyncMock(return_value=GtScheduleJob(
                 id=7,
                 agent_id=1,
                 job_type=ScheduleJobType.ROOM_MESSAGE,
                 job_data={"room_id": room.room_id},
                 status=ScheduleJobStatus.NOTIFIED,
-            )])
+            ))
             msg = EventBusMessage(
                 topic=MessageBusTopic.ROOM_STATUS_CHANGED,
                 payload=_make_scheduling_payload(room, alice.gt_agent.id),
@@ -356,13 +356,9 @@ class TestSchedulerRun(ServiceTestCase):
             status=ScheduleJobStatus.RUNNING,
         )
 
-        async def _jobs_by_status(agent_id, statuses, *, job_type=None):
-            # 忠实按 DAL 口径过滤：传入的 statuses 不含 RUNNING 时就查不到那条 RUNNING job
-            return [j for j in (running_job,) if j.status in statuses]
-
         with patch("service.schedulerService.agentService.get_agent", return_value=alice), \
              patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
-            mock_task_manager.get_jobs_by_status = AsyncMock(side_effect=_jobs_by_status)
+            mock_task_manager.find_unfinished_job = AsyncMock(return_value=running_job)
             mock_task_manager.create_job = AsyncMock(return_value=GtScheduleJob(
                 id=32,
                 agent_id=1,
@@ -375,16 +371,8 @@ class TestSchedulerRun(ServiceTestCase):
             )
             await scheduler._on_room_status_changed(msg)
 
-        # 去重查的就是四态（含 RUNNING）——钉住口径本身，不只钉结果
-        mock_task_manager.get_jobs_by_status.assert_awaited_once_with(
-            1,
-            (
-                ScheduleJobStatus.PENDING,
-                ScheduleJobStatus.NOTIFIED,
-                ScheduleJobStatus.RUNNING,
-                ScheduleJobStatus.FAILED,
-            ),
-            job_type=ScheduleJobType.ROOM_MESSAGE,
+        mock_task_manager.find_unfinished_job.assert_awaited_once_with(
+            1, ScheduleJobType.ROOM_MESSAGE, 13,
         )
         # 命中 RUNNING ⇒ 不新建、不刷新（房间来源没有 updated_at / latest_event）、不重复拉起
         mock_task_manager.create_job.assert_not_called()
@@ -433,7 +421,7 @@ class TestSchedulerRun(ServiceTestCase):
                 GtScheduleJob(id=1, agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": r1.room_id}),
                 GtScheduleJob(id=2, agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": r2.room_id}),
             ])
-            mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[])
+            mock_task_manager.find_unfinished_job = AsyncMock(return_value=None)
             msg_r1 = EventBusMessage(
                 topic=MessageBusTopic.ROOM_STATUS_CHANGED,
                 payload=_make_scheduling_payload(r1, alice.gt_agent.id),
@@ -633,17 +621,17 @@ class TestScheduleGate(ServiceTestCase):
 
         with patch("service.schedulerService.agentService.get_agent", return_value=alice), \
              patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
-            mock_task_manager.get_jobs_by_status = AsyncMock(side_effect=[
+            mock_task_manager.find_unfinished_job = AsyncMock(side_effect=[
                 # 1) 已有同房 FAILED 任务（被打断待重跑）⇒ 去重命中
-                [GtScheduleJob(
+                GtScheduleJob(
                     id=9,
                     agent_id=1,
                     job_type=ScheduleJobType.ROOM_MESSAGE,
                     job_data={"room_id": room.room_id},
                     status=ScheduleJobStatus.FAILED,
-                )],
+                ),
                 # 2) 其他房间新来的任务：未命中 ⇒ 新建 PENDING job
-                [],
+                None,
             ])
             mock_task_manager.create_job = AsyncMock(return_value=GtScheduleJob(
                 id=10,
@@ -710,14 +698,14 @@ class TestScheduleGate(ServiceTestCase):
              patch("service.schedulerService.chat_room.get_all_rooms", return_value=[room]), \
              patch("service.schedulerService.agentService.get_all_agents", return_value=[alice]), \
              patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
-            mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[])
+            mock_task_manager.find_unfinished_job = AsyncMock(return_value=None)
             mock_task_manager.create_job = AsyncMock()
             mock_task_manager.get_agent_ids_with_unfinished_jobs = AsyncMock(return_value={1})
 
             await scheduler.start_scheduling(team_name=None)
 
-        mock_task_manager.get_jobs_by_status.assert_awaited_once_with(
-            1, UNFINISHED_JOB_STATUSES, job_type=ScheduleJobType.ROOM_MESSAGE,
+        mock_task_manager.find_unfinished_job.assert_awaited_once_with(
+            1, ScheduleJobType.ROOM_MESSAGE, 11,
         )
         mock_task_manager.create_job.assert_awaited_once_with(
             1, ScheduleJobType.ROOM_MESSAGE, ScheduleJobData(room_id=11),
@@ -732,19 +720,19 @@ class TestScheduleGate(ServiceTestCase):
 
         with patch("service.schedulerService.chat_room.get_all_rooms", return_value=[room]), \
              patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
-            mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[GtScheduleJob(
+            mock_task_manager.find_unfinished_job = AsyncMock(return_value=GtScheduleJob(
                 id=21,
                 agent_id=1,
                 job_type=ScheduleJobType.ROOM_MESSAGE,
                 job_data={"room_id": 12},
                 status=ScheduleJobStatus.RUNNING,
-            )])
+            ))
             mock_task_manager.create_job = AsyncMock()
 
             await scheduler._ensure_scheduling_room_jobs(team_name=None)
 
-        mock_task_manager.get_jobs_by_status.assert_awaited_once_with(
-            1, UNFINISHED_JOB_STATUSES, job_type=ScheduleJobType.ROOM_MESSAGE,
+        mock_task_manager.find_unfinished_job.assert_awaited_once_with(
+            1, ScheduleJobType.ROOM_MESSAGE, 12,
         )
         mock_task_manager.create_job.assert_not_called()
 
@@ -760,12 +748,12 @@ class TestScheduleGate(ServiceTestCase):
             "service.schedulerService.chat_room.get_all_rooms",
             return_value=[idle_room, operator_room],
         ), patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
-            mock_task_manager.get_jobs_by_status = AsyncMock(return_value=[])
+            mock_task_manager.find_unfinished_job = AsyncMock(return_value=None)
             mock_task_manager.create_job = AsyncMock()
 
             await scheduler._ensure_scheduling_room_jobs(team_name=None)
 
-        mock_task_manager.get_jobs_by_status.assert_not_called()
+        mock_task_manager.find_unfinished_job.assert_not_called()
         mock_task_manager.create_job.assert_not_called()
 
 

@@ -287,11 +287,10 @@ async def finish_activity(
     activity_id: int | None,
     *,
     status: AgentActivityStatus,
-    exec_env: ExecEnvState | None,
+    exec_env: ExecEnvState | None = None,
     detail: str | None = None,
     error_message: str | None = None,
     metadata_patch: AgentActivityMeta | None = None,
-    activity_service=None,
 ) -> None:
     """更新 activity 终态，并把执行环境 patch 为结束时的真实环境。"""
     if activity_id is None:
@@ -299,19 +298,10 @@ async def finish_activity(
     patch = metadata_patch if metadata_patch is not None else AgentActivityMeta()
     if exec_env is not None:
         patch.merge_exec_env(exec_env)
-    if activity_service is not None:
-        await activity_service.update_activity_progress(
-            activity_id,
-            status=status,
-            detail=detail,
-            error_message=error_message,
-            metadata_patch=patch,
-        )
-    else:
-        await update_activity_progress(
-            activity_id,
-            status=status,
-            detail=detail,
-            error_message=error_message,
-            metadata_patch=patch,
-        )
+    await update_activity_progress(
+        activity_id,
+        status=status,
+        detail=detail,
+        error_message=error_message,
+        metadata_patch=patch,
+    )

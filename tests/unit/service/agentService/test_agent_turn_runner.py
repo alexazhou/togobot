@@ -82,6 +82,10 @@ def mock_job_manager(monkeypatch):
     manager = MagicMock()
     manager.get_jobs_by_status = AsyncMock(return_value=[])
     manager.get_running_jobs = AsyncMock(return_value=[])
+    manager.get_running_room_id = AsyncMock(return_value=None)
+    manager.list_unfinished_room_ids = AsyncMock(return_value=[])
+    manager.get_next_claimable_job = AsyncMock(return_value=None)
+    manager.find_unfinished_job = AsyncMock(return_value=None)
     manager.has_unfinished_job = AsyncMock(return_value=False)
     manager.transition_status_bulk = AsyncMock(return_value=0)
     manager.transition_job_status = AsyncMock(return_value=None)
@@ -522,7 +526,7 @@ async def test_handle_cancel_turn_calls_driver_then_history(turn_runner, mock_jo
     turn_runner.driver.cancel_turn = AsyncMock()
     turn_runner._history.finalize_cancel_turn = AsyncMock()
     room = MagicMock(spec=ChatRoom)
-    mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[_schedule_job(1, room_id=11)])
+    mock_job_manager.list_unfinished_room_ids = AsyncMock(return_value=[11])
 
     call_order = []
     turn_runner.driver.cancel_turn.side_effect = lambda: call_order.append("driver")
@@ -550,13 +554,7 @@ async def test_handle_cancel_turn_cancels_each_unfinished_room_once(turn_runner,
     turn_runner.driver.cancel_turn = AsyncMock()
     turn_runner._history.finalize_cancel_turn = AsyncMock()
 
-    mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[
-        _schedule_job(1, room_id=11),
-        _schedule_job(2, room_id=11),   # 同一房间的重复未完成 job → 只收尾一次
-        _schedule_job(3, room_id=None), # TODO_TASK（无房间）→ 跳过
-        _schedule_job(4, room_id=22),
-        _schedule_job(5, room_id=33),   # 房间已不存在 → 跳过
-    ])
+    mock_job_manager.list_unfinished_room_ids = AsyncMock(return_value=[11, 22, 33])
     room_a, room_b = MagicMock(spec=ChatRoom), MagicMock(spec=ChatRoom)
     room_a.persist_state = AsyncMock()
     room_b.persist_state = AsyncMock()
@@ -875,8 +873,7 @@ def _patch_infer_env(turn_runner, *, supports_vision, vision_configured, auto_vi
         turn_runner._infer_engine, "_check_compact",
         new=AsyncMock(return_value=(make_snapshot(100), False)),
     ))
-    stack.enter_context(patch.object(turn_runner._infer_engine, "_finish_activity", new=AsyncMock()))
-    stack.enter_context(patch.object(turn_runner._infer_engine, "_build_usage", MagicMock(return_value=None)))
+    stack.enter_context(patch.object(m.agentActivityService, "finish_activity", new=AsyncMock()))
 
     return stack, infer_mock, recognize_mock, update_history_mock
 
@@ -1546,7 +1543,7 @@ def _host_managed_driver(runner: AgentTurnRunner) -> MagicMock:
     driver.host_managed_turn_loop = True
     driver.started = True
     runner.driver = driver
-    runner._publish_context_usage = MagicMock()
+    runner._infer_engine.publish_context_usage = MagicMock()
     runner._run_turn_loop = AsyncMock()
     return driver
 
@@ -1594,7 +1591,7 @@ async def test_run_queue_turn_injects_job_queue_with_turn_begin_and_notifies_pen
     pending_job = _schedule_job(2, agent_task_id=5, status=ScheduleJobStatus.PENDING)
     notified_job = _schedule_job(3, room_id=12, status=ScheduleJobStatus.NOTIFIED)
     mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[running_job, pending_job, notified_job])
-    mock_job_manager.get_running_jobs = AsyncMock(return_value=[running_job])
+    mock_job_manager.get_running_room_id = AsyncMock(return_value=11)
 
     seen_room_ids: list[int | None] = []
 
@@ -1868,28 +1865,24 @@ async def test_finish_job_refreshes_task_room_id(turn_runner, mock_job_manager):
     )
     turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
     turn_runner._history.add_history_tag = AsyncMock()
-    mock_job_manager.get_running_jobs = AsyncMock(
-        return_value=[_schedule_job(1, room_id=22, status=ScheduleJobStatus.RUNNING)]
-    )
+    mock_job_manager.get_running_room_id = AsyncMock(return_value=22)
     turn_runner._current_task_room_id = None
 
     with _patched_activity():
         await turn_runner._run_tool_to_item(tool_call, output_item)
 
-    mock_job_manager.get_running_jobs.assert_awaited()
+    mock_job_manager.get_running_room_id.assert_awaited()
     assert turn_runner._current_task_room_id == 22
 
 
 @pytest.mark.asyncio
 async def test_refresh_current_task_room_id_takes_first_running_room(turn_runner, mock_job_manager):
     """task_room_id 现算：取当前 RUNNING job 的房间；无房间 / 无 RUNNING job → None。"""
-    mock_job_manager.get_running_jobs = AsyncMock(return_value=[_schedule_job(2, agent_task_id=8)])
+    mock_job_manager.get_running_room_id = AsyncMock(return_value=None)
     await turn_runner._refresh_current_task_room_id()
     assert turn_runner._current_task_room_id is None
 
-    mock_job_manager.get_running_jobs = AsyncMock(return_value=[
-        _schedule_job(2, agent_task_id=8), _schedule_job(3, room_id=31),
-    ])
+    mock_job_manager.get_running_room_id = AsyncMock(return_value=31)
     await turn_runner._refresh_current_task_room_id()
     assert turn_runner._current_task_room_id == 31
     assert turn_runner._base_metadata().task_room_id == 31

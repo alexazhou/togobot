@@ -443,3 +443,30 @@ async def test_transition_agent_jobs_status_updates_only_matching_agent_and_stat
     assert (await gtScheduleJobManager.get_job(target2.id)).status == ScheduleJobStatus.RUNNING
     assert (await gtScheduleJobManager.get_job(pending_same_agent.id)).status == ScheduleJobStatus.PENDING
     assert (await gtScheduleJobManager.get_job(other_agent.id)).status == ScheduleJobStatus.FAILED
+
+
+async def test_find_unfinished_and_next_claimable_job(job_db):
+    """`find_unfinished_job` 按 (agent_id, job_type, ref_id) 命中未完成态；`get_next_claimable_job` 优先 RUNNING。"""
+    completed = await _seed_job(agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": 10}, status=ScheduleJobStatus.COMPLETED)
+    pending = await _seed_job(agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": 11}, status=ScheduleJobStatus.PENDING)
+    running = await _seed_job(agent_id=1, job_type=ScheduleJobType.TODO_TASK, job_data={"agent_task_id": 22}, status=ScheduleJobStatus.RUNNING)
+
+    assert await gtScheduleJobManager.find_unfinished_job(1, ScheduleJobType.ROOM_MESSAGE, 10) is None
+    assert (await gtScheduleJobManager.find_unfinished_job(1, ScheduleJobType.ROOM_MESSAGE, 11)).id == pending.id
+    assert (await gtScheduleJobManager.find_unfinished_job(1, ScheduleJobType.TODO_TASK, 22)).id == running.id
+    assert completed.id != pending.id
+
+    assert (await gtScheduleJobManager.get_next_claimable_job(1)).id == running.id
+    assert await gtScheduleJobManager.get_next_claimable_job(99) is None
+
+
+async def test_room_id_queries_with_ref_id(job_db):
+    """`get_running_room_id` 取 RUNNING 房间，`list_unfinished_room_ids` 按 id ASC 保序去重。"""
+    await _seed_job(agent_id=1, job_type=ScheduleJobType.TODO_TASK, job_data={"agent_task_id": 5}, status=ScheduleJobStatus.RUNNING)
+    await _seed_job(agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": 11}, status=ScheduleJobStatus.PENDING)
+    await _seed_job(agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": 11}, status=ScheduleJobStatus.NOTIFIED)
+    await _seed_job(agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": 22}, status=ScheduleJobStatus.RUNNING)
+    await _seed_job(agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": 33}, status=ScheduleJobStatus.COMPLETED)
+
+    assert await gtScheduleJobManager.get_running_room_id(1) == 22
+    assert await gtScheduleJobManager.list_unfinished_room_ids(1) == [11, 22]

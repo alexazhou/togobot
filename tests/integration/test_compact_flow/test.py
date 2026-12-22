@@ -47,6 +47,7 @@ def _mock_activity_service():
     act.id = 1
     m.add_activity = AsyncMock(return_value=act)
     m.update_activity_progress = AsyncMock(return_value=act)
+    m.finish_activity = AsyncMock()
     return m
 
 # context_window=500, reserve=100 → hard_limit=400, trigger=floor(400*0.85)=340

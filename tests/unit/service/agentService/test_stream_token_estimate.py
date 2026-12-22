@@ -275,10 +275,9 @@ class _ThrottleHarness:
         )
 
     def callback(self, activity_id: int = 1):
-        from service.agentService.agentInferEngine import AgentInferEngine
+        from service.agentService.agentInferEngine import _ProgressTracker
 
-        # _make_progress_callback 只依赖模块级常量与模块级 agentActivityService，不使用 self
-        return AgentInferEngine._make_progress_callback(None, activity_id)
+        return _ProgressTracker(activity_id=activity_id)
 
 
 def _progress(value: int):

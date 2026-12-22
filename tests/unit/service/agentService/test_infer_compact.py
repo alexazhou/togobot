@@ -127,6 +127,7 @@ def _mock_activity_service():
     mock_activity.id = 1
     mock_svc.add_activity = AsyncMock(return_value=mock_activity)
     mock_svc.update_activity_progress = AsyncMock(return_value=mock_activity)
+    mock_svc.finish_activity = AsyncMock()
     return mock_svc
 
 

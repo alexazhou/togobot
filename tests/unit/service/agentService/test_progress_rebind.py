@@ -92,8 +92,22 @@ def _activity_service():
         created.append((act.id, kwargs.get("activity_type")))
         return act
 
+    from service.agentActivityService import AgentActivityMeta
+
     svc.add_activity = AsyncMock(side_effect=_add)
     svc.update_activity_progress = AsyncMock(return_value=MagicMock())
+
+    async def _finish(activity_id, *, status, exec_env=None, detail=None, error_message=None, metadata_patch=None):
+        if activity_id is None:
+            return
+        patch_meta = metadata_patch if metadata_patch is not None else AgentActivityMeta()
+        if exec_env is not None:
+            patch_meta.merge_exec_env(exec_env)
+        await svc.update_activity_progress(
+            activity_id, status=status, detail=detail, error_message=error_message, metadata_patch=patch_meta,
+        )
+
+    svc.finish_activity = AsyncMock(side_effect=_finish)
     svc.created = created
     return svc
 

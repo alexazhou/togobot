@@ -26,7 +26,7 @@ from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtAgentHistory import GtAgentHistory
 from model.dbModel.historyUsage import CompactStage, HistoryUsage
 from service import agentActivityService, llmService
-from service.agentActivityService import AgentActivityMeta, build_activity_metadata, finish_activity
+from service.agentActivityService import AgentActivityMeta, build_activity_metadata
 from service.agentService import compact
 from service.agentService.agentHistoryStore import AgentHistoryStore, HistoryTokenSnapshot
 from service.agentService.toolRegistry import AgentToolRegistry
@@ -138,17 +138,6 @@ class AgentInferEngine:
         """等待手动 compact 结束（未在压缩时立即返回）。"""
         await self._compact_idle_event.wait()
 
-    def try_acquire_manual_compact(self) -> bool:
-        """同步检查并占用「手动 compact」临界区；已被占用返回 False。"""
-        if not self._compact_idle_event.is_set():
-            return False
-        self._compact_idle_event.clear()
-        return True
-
-    def release_manual_compact(self) -> None:
-        """释放临界区（幂等）。"""
-        self._compact_idle_event.set()
-
     # ─── 内部状态与活动打点 ─────────────────────────────────────
 
     @property
@@ -177,56 +166,12 @@ class AgentInferEngine:
                 self.gt_agent.id, len(refreshed),
             )
 
-    def _make_progress_callback(self, activity_id: int) -> _ProgressTracker:
-        return _ProgressTracker(activity_id=activity_id)
-
-    async def _finish_activity(
-        self,
-        activity_id: int | None,
-        *,
-        status: AgentActivityStatus,
-        exec_env: ExecEnvState | None = None,
-        detail: str | None = None,
-        error_message: str | None = None,
-        metadata_patch: AgentActivityMeta | None = None,
-    ) -> None:
-        await finish_activity(
-            activity_id,
-            status=status,
-            exec_env=exec_env,
-            detail=detail,
-            error_message=error_message,
-            metadata_patch=metadata_patch,
-            activity_service=agentActivityService,
-        )
-
     def _token_snapshot(self) -> HistoryTokenSnapshot:
         """当前 history 的 token 口径（估算 + 真值锚点 + 缓存）。"""
         return self._history.token_snapshot(
             self.gt_agent.model,
             self.system_prompt,
             tools=self.tool_registry.export_openai_tools(),
-        )
-
-    @staticmethod
-    def _build_usage(
-        *,
-        estimated_prompt_tokens: int | None = None,
-        prompt_tokens: int | None = None,
-        completion_tokens: int | None = None,
-        total_tokens: int | None = None,
-        compact_stage: CompactStage = "none",
-        overflow_retry: bool = False,
-        model: str = "",
-    ) -> HistoryUsage:
-        return HistoryUsage(
-            estimated_prompt_tokens=estimated_prompt_tokens,
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            total_tokens=total_tokens,
-            compact_stage=compact_stage,
-            overflow_retry=overflow_retry,
-            model=model or None,
         )
 
     # ─── 视觉回填 ─────────────────────────────────────────────
@@ -328,7 +273,7 @@ class AgentInferEngine:
         attempt_state["activity_id"] = activity_id
         attempt_state["retry_state"] = retry_state
 
-        on_progress = self._make_progress_callback(activity_id)
+        on_progress = _ProgressTracker(activity_id=activity_id)
 
         async def _on_status_event(event: llmService.InferRequestStatusEvent) -> None:
             retry_state["seen"] = True
@@ -364,14 +309,14 @@ class AgentInferEngine:
         model_display: str,
         error_message: str | None = None,
     ) -> None:
-        usage_data = self._build_usage(
+        usage_data = HistoryUsage(
             estimated_prompt_tokens=estimated_prompt_tokens,
             prompt_tokens=usage.prompt_tokens if usage else None,
             completion_tokens=usage.completion_tokens if usage else None,
             total_tokens=usage.total_tokens if usage else None,
             compact_stage=compact_stage,
             overflow_retry=overflow_retry,
-            model=model_display,
+            model=model_display or None,
         )
         await self._history.finalize_history_item(
             history_id=output_item.id,
@@ -448,7 +393,7 @@ class AgentInferEngine:
 
                     overflow_meta = AgentActivityMeta(error_kind="context_overflow")
                     self._apply_retry_meta(overflow_meta, self._build_retry_terminal_meta(retry_state))
-                    await self._finish_activity(
+                    await agentActivityService.finish_activity(
                         activity_id,
                         status=AgentActivityStatus.FAILED,
                         exec_env=exec_env,
@@ -506,7 +451,7 @@ class AgentInferEngine:
             if usage is None and on_progress.last_completion_tokens is not None:
                 final_meta.estimated_completion_tokens = on_progress.last_completion_tokens
             self._apply_retry_meta(final_meta, self._build_retry_terminal_meta(retry_state))
-            await self._finish_activity(
+            await agentActivityService.finish_activity(
                 activity_id,
                 status=AgentActivityStatus.SUCCEEDED,
                 exec_env=exec_env,
@@ -582,7 +527,7 @@ class AgentInferEngine:
             )
             active_activity_id = attempt_state["activity_id"]
             if active_activity_id is not None:
-                await self._finish_activity(
+                await agentActivityService.finish_activity(
                     active_activity_id,
                     status=AgentActivityStatus.FAILED,
                     exec_env=exec_env,
@@ -658,7 +603,7 @@ class AgentInferEngine:
         compact_plan = self._history.build_compact_plan()
         if compact_plan is None:
             logger.warning("compact 跳过：无可压缩消息, agent_id=%d", self.gt_agent.id)
-            await self._finish_activity(
+            await agentActivityService.finish_activity(
                 compact_activity.id,
                 status=AgentActivityStatus.FAILED,
                 exec_env=exec_env,
@@ -675,12 +620,12 @@ class AgentInferEngine:
                 tools=self.tool_registry.export_openai_tools(),
                 max_tokens=compact_max_tokens,
                 session_id=self._session_id,
-                on_progress=self._make_progress_callback(compact_activity.id),
+                on_progress=_ProgressTracker(activity_id=compact_activity.id),
             )
         except Exception as e:
             error_detail = str(e)
             logger.warning("compact 失败: %s, agent_id=%d", error_detail, self.gt_agent.id)
-            await self._finish_activity(
+            await agentActivityService.finish_activity(
                 compact_activity.id,
                 status=AgentActivityStatus.FAILED,
                 exec_env=exec_env,
@@ -698,7 +643,7 @@ class AgentInferEngine:
         post_snapshot = self._token_snapshot()
         post_compact_tokens = post_snapshot.current_tokens
 
-        await self._finish_activity(
+        await agentActivityService.finish_activity(
             compact_activity.id,
             status=AgentActivityStatus.SUCCEEDED,
             exec_env=exec_env,
@@ -715,14 +660,8 @@ class AgentInferEngine:
             used_tokens=self._token_snapshot().current_tokens,
         )
 
-    def publish_context_usage(self, snapshot: HistoryTokenSnapshot | None = None) -> None:
-        """算一次并广播；`snapshot` 给定时跳过重算直接用它。"""
+    def _publish_context_usage_value(self, usage: AgentContextUsage | None) -> None:
         try:
-            snapshot = snapshot or self._token_snapshot()
-            usage = compact.calc_context_usage(
-                model_name=self.gt_agent.model,
-                used_tokens=snapshot.current_tokens,
-            )
             compact.publish_context_usage(
                 team_id=self.gt_agent.team_id,
                 agent_id=self.gt_agent.id,
@@ -731,29 +670,36 @@ class AgentInferEngine:
         except Exception as e:
             logger.warning("[context-usage] 广播失败（不影响主流程）: agent_id=%s, error=%s", self.gt_agent.id, e)
 
-    async def execute_manual_compact(
+    def publish_context_usage(self, snapshot: HistoryTokenSnapshot | None = None) -> None:
+        """算一次并广播；`snapshot` 给定时跳过重算直接用它。"""
+        try:
+            snapshot = snapshot or self._token_snapshot()
+            usage = compact.calc_context_usage(
+                model_name=self.gt_agent.model,
+                used_tokens=snapshot.current_tokens,
+            )
+            self._publish_context_usage_value(usage)
+        except Exception as e:
+            logger.warning("[context-usage] 广播失败（不影响主流程）: agent_id=%s, error=%s", self.gt_agent.id, e)
+
+    async def compact_context(
         self,
         *,
         task_room_id: int | None = None,
         exec_env: ExecEnvState | None = None,
     ) -> AgentContextUsage | None:
-        """手动压缩入口：执行 compact 并返回压缩后的新用量；临界区由 `Agent.compact_context()` 占。"""
-        if not self.is_compacting:
-            raise RuntimeError(
-                f"execute_manual_compact 必须在 _compact_idle_event 临界区内调用: agent_id={self.gt_agent.id}。"
-                "绕过临界区会与 turn / 另一次 compact 争抢同一份 _history"
-                "（reload_from_db 整体覆盖 _items）。"
+        """手动压缩入口：原子占用临界区并执行 compact，返回压缩后的新用量。"""
+        if not self._compact_idle_event.is_set():
+            raise compact.CompactInProgressError("另一个手动压缩正在进行")
+        self._compact_idle_event.clear()
+        try:
+            await self._history.reload_from_db()
+            post_snapshot = await self._execute_compact(task_room_id=task_room_id, exec_env=exec_env)
+            usage = compact.calc_context_usage(
+                model_name=self.gt_agent.model,
+                used_tokens=post_snapshot.current_tokens,
             )
-        await self._history.reload_from_db()
-        post_snapshot = await self._execute_compact(task_room_id=task_room_id, exec_env=exec_env)
-
-        usage = compact.calc_context_usage(
-            model_name=self.gt_agent.model,
-            used_tokens=post_snapshot.current_tokens,
-        )
-        compact.publish_context_usage(
-            team_id=self.gt_agent.team_id,
-            agent_id=self.gt_agent.id,
-            usage=usage,
-        )
-        return usage
+            self._publish_context_usage_value(usage)
+            return usage
+        finally:
+            self._compact_idle_event.set()

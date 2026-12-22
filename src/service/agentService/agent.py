@@ -20,7 +20,6 @@ from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtAgentHistory import GtAgentHistory
 from service import agentActivityService, scheduleJobService, messageBus
 from service.agentService.agentTurnRunner import AgentTurnRunner
-from service.agentService.compact import CompactInProgressError
 from service.agentService.driver import AgentDriver, AgentDriverConfig
 from util import asyncUtil
 
@@ -111,16 +110,8 @@ class Agent:
         return self._turn_runner.is_compacting
 
     async def compact_context(self) -> AgentContextUsage | None:
-        """手动压缩：执行 compact 并返回压缩后的新用量。
-
-        并发不变式 3：从 `try_acquire_manual_compact()` 到 `execute_manual_compact()` 之间零 await。
-        """
-        if not self._turn_runner.try_acquire_manual_compact():
-            raise CompactInProgressError("另一个手动压缩正在进行")
-        try:
-            return await self._turn_runner.execute_manual_compact()
-        finally:
-            self._turn_runner.release_manual_compact()
+        """手动压缩：执行 compact 并返回压缩后的新用量。"""
+        return await self._turn_runner.compact_context()
 
     # ─── 执行环境 ──────────────────────────────────────────────
 

@@ -90,6 +90,16 @@ async def list_events(
     return list(await query.aio_execute())
 
 
+async def get_latest_event(
+    task_id: int,
+    *,
+    exclude_claim: bool = False,
+) -> GtAgentTaskEvent | None:
+    """取任务最新一条事件；`exclude_claim=True` 时跳过认领事件，无事件返回 None。"""
+    events = await list_events(task_id, limit=1, exclude_claim=exclude_claim)
+    return events[0] if events else None
+
+
 async def get_event(event_id: int) -> GtAgentTaskEvent | None:
     """按主键查询单条事件（append-only 表，只读）。"""
     return await GtAgentTaskEvent.aio_get_or_none(GtAgentTaskEvent.id == event_id)

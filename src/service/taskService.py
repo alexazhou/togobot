@@ -2751,10 +2751,9 @@ async def resolve_event_actor_name(actor_id: int) -> str:
 
 async def get_latest_non_claim_task_event(agent_task_id: int) -> TaskEventSnapshot | None:
     """取该任务最后一条**非认领**事件的结构化快照（无则返回 None）。"""
-    events = await gtAgentTaskEventManager.list_events(agent_task_id, limit=1, exclude_claim=True)
-    if not events:
+    event = await gtAgentTaskEventManager.get_latest_event(agent_task_id, exclude_claim=True)
+    if event is None:
         return None
-    event = events[0]
     return TaskEventSnapshot(
         actor_name=await resolve_event_actor_name(event.actor_id),
         from_status=event.from_status,

@@ -56,6 +56,7 @@ def inbox(monkeypatch):
     m = SimpleNamespace(room_map={})
     m.jobs = SimpleNamespace(
         get_jobs_by_status=AsyncMock(return_value=[]),
+        get_next_claimable_job=AsyncMock(return_value=None),
         get_running_jobs=AsyncMock(return_value=[]),
         get_first_unclaimed_job=AsyncMock(return_value=None),
         get_job=AsyncMock(return_value=None),
@@ -64,7 +65,10 @@ def inbox(monkeypatch):
     )
     m.tasks = SimpleNamespace(get_task=AsyncMock(return_value=None))
     m.stages = SimpleNamespace(get_stages_by_task=AsyncMock(return_value=[]))
-    m.events = SimpleNamespace(list_events=AsyncMock(return_value=[]))
+    m.events = SimpleNamespace(
+        list_events=AsyncMock(return_value=[]),
+        get_latest_event=AsyncMock(return_value=None),
+    )
     m.agents = SimpleNamespace(
         get_agent_by_id=AsyncMock(
             return_value=SimpleNamespace(id=AGENT_ID, name="阿张", display_name="阿张")
@@ -332,7 +336,7 @@ async def test_list_jobs_summary_falls_back_to_task_status(inbox):
 
 async def test_auto_claim_takes_earliest_unclaimed_and_returns_room_messages(inbox):
     pending = _job(41, status=ScheduleJobStatus.NOTIFIED, job_data={"room_id": 11})
-    inbox.jobs.get_jobs_by_status = AsyncMock(return_value=[pending])
+    inbox.jobs.get_next_claimable_job = AsyncMock(return_value=pending)
     inbox.jobs.transition_job_status = AsyncMock(
         return_value=_job(41, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
     )
@@ -361,7 +365,7 @@ async def test_auto_claim_takes_earliest_unclaimed_and_returns_room_messages(inb
 
 async def test_auto_claim_room_message_without_new_unread_returns_room_empty(inbox):
     pending = _job(61, status=ScheduleJobStatus.NOTIFIED, job_data={"room_id": 11})
-    inbox.jobs.get_jobs_by_status = AsyncMock(return_value=[pending])
+    inbox.jobs.get_next_claimable_job = AsyncMock(return_value=pending)
     inbox.jobs.transition_job_status = AsyncMock(
         return_value=_job(61, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
     )
@@ -379,7 +383,7 @@ async def test_auto_claim_room_message_without_new_unread_returns_room_empty(inb
 
 async def test_auto_claim_skips_deleted_room_and_marks_cancelled(inbox):
     stale = _job(71, status=ScheduleJobStatus.PENDING, job_data={"room_id": 11})
-    inbox.jobs.get_jobs_by_status = AsyncMock(side_effect=[[stale], []])
+    inbox.jobs.get_next_claimable_job = AsyncMock(side_effect=[stale, None])
     inbox.jobs.transition_job_status = AsyncMock(
         return_value=_job(71, status=ScheduleJobStatus.CANCELLED, job_data={"room_id": 11})
     )
@@ -399,7 +403,7 @@ async def test_auto_claim_todo_task_claims_and_returns_detail_prompt(inbox):
         81, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.PENDING,
         job_data={"agent_task_id": 42},
     )
-    inbox.jobs.get_jobs_by_status = AsyncMock(return_value=[pending])
+    inbox.jobs.get_next_claimable_job = AsyncMock(return_value=pending)
     inbox.jobs.transition_job_status = AsyncMock(
         return_value=_job(
             81, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
@@ -433,7 +437,7 @@ async def test_auto_claim_skips_rotated_or_deleted_todo_task_and_marks_cancelled
         83, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.PENDING,
         job_data={"agent_task_id": 44},
     )
-    inbox.jobs.get_jobs_by_status = AsyncMock(side_effect=[[rotated, gone], [gone], []])
+    inbox.jobs.get_next_claimable_job = AsyncMock(side_effect=[rotated, gone, None])
     inbox.jobs.transition_job_status = AsyncMock(
         side_effect=[
             _job(82, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.CANCELLED),
