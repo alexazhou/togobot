@@ -130,7 +130,7 @@ def _job(
     error_message: str | None = None,
     created_at: datetime | None = None,
 ) -> SimpleNamespace:
-    from model.coreModel.jobModel import ScheduleJobData
+    from model.dbModel.gtScheduleJob import ScheduleJobData
     from util import jsonUtil
 
     return SimpleNamespace(

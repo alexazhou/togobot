@@ -3,9 +3,8 @@ from __future__ import annotations
 from typing import Sequence
 
 from constants import ScheduleJobStatus, ScheduleJobType
-from model.coreModel.jobModel import ScheduleJobData
 from model.dbModel.gtAgent import GtAgent
-from model.dbModel.gtScheduleJob import GtScheduleJob
+from model.dbModel.gtScheduleJob import GtScheduleJob, ScheduleJobData
 from util import jsonUtil
 
 #: 「未完成 job」的统一定义（step2_technical.md §2）：PENDING（已创建未通知）、
@@ -101,19 +100,14 @@ async def has_unfinished_room_job(room_id: int) -> bool:
     消息入库到 job 被消费之间存在「状态已回 IDLE、job 还在队列里」的空隙。
 
     **退化方向必须是「宁可超时，不可假 idle」**：房间类任务（`ROOM_MESSAGE`）如果
-    `task_data` 里取不到 `room_id`（字段改名、脏数据），一律按**无法证明空闲**返回
-    True。否则哪天字段改名，本函数会静默退化成「永远空闲」，把 flaky 藏回去而不是
-    暴露出来。反过来，与房间无关的任务类型（`TODO_TASK` 等）按定义被排除，
-    不算误判——它们本来就不描述房间回合。
-
-    成本：取回 PENDING/NOTIFIED/RUNNING 候选行后在内存按房间过滤（`schedule_jobs` 无 room_id 列，
-    与既有实现同款）。实测最坏（全扫、未命中）5k/20k/50k 候选行 ≈ 0.7 / 2.7 / 7.0 ms
-    （sqlite+json 代理测量，不含 ORM 开销）。
+    `ref_id` 与 `job_data` 都取不到 `room_id`（字段改名、脏数据），一律按**无法证明空闲**
+    返回 True；与房间无关的任务类型（`TODO_TASK` 等）直接在 SQL 排除。
     """
     jobs = await (
         GtScheduleJob
         .select()
         .where(
+            GtScheduleJob.job_type.in_(_ROOM_SCOPED_JOB_TYPES),  # type: ignore[attr-defined]
             GtScheduleJob.status.in_(  # type: ignore[attr-defined]
                 [
                     ScheduleJobStatus.PENDING,
@@ -121,15 +115,14 @@ async def has_unfinished_room_job(room_id: int) -> bool:
                     ScheduleJobStatus.RUNNING,
                 ]
             ),
+            (GtScheduleJob.ref_id == room_id) | (GtScheduleJob.ref_id.is_null(True)),  # type: ignore[attr-defined]
         )
         .aio_execute()
     )
     for job in jobs:
-        if job.job_type not in _ROOM_SCOPED_JOB_TYPES:
-            continue
         parsed_room_id = job_room_id(job)
         if parsed_room_id is None or parsed_room_id == room_id:
-            return True   # 取不出房间 ⇒ 无法证明本房间空闲，按忙碌处理
+            return True
     return False
 
 

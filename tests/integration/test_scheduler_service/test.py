@@ -21,8 +21,7 @@ from model.dbModel.gtTaskFolder import GtTaskFolder
 from util import configUtil
 from service.agentService import Agent
 from service.messageBus import EventBusMessage
-from model.coreModel.jobModel import ScheduleJobData
-from model.dbModel.gtScheduleJob import GtScheduleJob
+from model.dbModel.gtScheduleJob import GtScheduleJob, ScheduleJobData
 from model.dbModel.gtRoom import GtRoom
 from model.dbModel.gtTeam import GtTeam
 from model.dbModel.gtAgent import GtAgent
@@ -1241,11 +1240,11 @@ class TestTaskEventScheduling(ServiceTestCase):
         """同一来源两路并发调 `ensure_job`（TASK_EVENT_APPENDED 与 TASK_CHANGED 同时到达）只落一条 job。"""
         agents = await self._enable_scheduler(monkeypatch)
         team_id, alice, bob = await self._agents_ids()
-        payload = {"agent_task_id": 424242, "updated_at": "2026-12-20 00:00:00", "latest_event": "并发"}
+        payload = ScheduleJobData(agent_task_id=424242)
 
         results = await asyncio.gather(
-            scheduler.ensure_job(bob, ScheduleJobType.TODO_TASK, dict(payload)),
-            scheduler.ensure_job(bob, ScheduleJobType.TODO_TASK, dict(payload)),
+            scheduler.ensure_job(bob, ScheduleJobType.TODO_TASK, payload),
+            scheduler.ensure_job(bob, ScheduleJobType.TODO_TASK, payload),
         )
 
         assert all(r is not None for r in results)

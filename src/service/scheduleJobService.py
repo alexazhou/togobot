@@ -19,9 +19,8 @@ from typing import Sequence
 from constants import ScheduleJobStatus, ScheduleJobType
 from dal.db import gtScheduleJobManager
 from dal.db.gtScheduleJobManager import UNFINISHED_JOB_STATUSES
-from model.coreModel.jobModel import ScheduleJobData
 from model.dbModel.gtAgentTaskEvent import GtAgentTaskEvent
-from model.dbModel.gtScheduleJob import GtScheduleJob
+from model.dbModel.gtScheduleJob import GtScheduleJob, ScheduleJobData
 
 logger = logging.getLogger(__name__)
 

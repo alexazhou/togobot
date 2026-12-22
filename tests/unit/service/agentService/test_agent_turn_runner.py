@@ -31,7 +31,7 @@ def _schedule_job(
     status: ScheduleJobStatus = ScheduleJobStatus.PENDING,
 ) -> MagicMock:
     """构造一条最小 schedule job（只带队列逻辑用到的字段）。"""
-    from model.coreModel.jobModel import ScheduleJobData
+    from model.dbModel.gtScheduleJob import ScheduleJobData
 
     job = MagicMock(spec=GtScheduleJob)
     job.id = job_id

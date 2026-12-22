@@ -20,9 +20,8 @@ import pytest
 
 from constants import ScheduleJobStatus, ScheduleJobType
 from dal.db import gtScheduleJobManager
-from model.coreModel.jobModel import ScheduleJobData
 from model.dbModel.base import bind_database, unbind_database
-from model.dbModel.gtScheduleJob import GtScheduleJob
+from model.dbModel.gtScheduleJob import GtScheduleJob, ScheduleJobData
 from service.ormService import AioSqliteDatabase
 
 from container_db_schema import migrate_all

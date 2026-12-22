@@ -1,11 +1,33 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import peewee
 
 from constants import ScheduleJobStatus, ScheduleJobType
-from model.coreModel.jobModel import ScheduleJobData
 
 from .base import DbModelBase, EnumField, JsonFieldWithClass
+
+
+@dataclass
+class ScheduleJobData:
+    """`schedule_jobs.job_data` JSON 载荷的结构化模型（由 `JsonFieldWithClass` 自动序列化）。"""
+
+    room_id: int | None = None
+    agent_task_id: int | None = None
+    task_event_id: int | None = None
+
+    def merge(self, other: ScheduleJobData | None) -> ScheduleJobData:
+        if other is None:
+            return self
+        return ScheduleJobData(
+            room_id=other.room_id if other.room_id is not None else self.room_id,
+            agent_task_id=other.agent_task_id if other.agent_task_id is not None else self.agent_task_id,
+            task_event_id=other.task_event_id if other.task_event_id is not None else self.task_event_id,
+        )
+
+    def to_json(self) -> dict[str, int]:
+        return {k: v for k, v in self.__dict__.items() if v is not None}
 
 
 class GtScheduleJob(DbModelBase):

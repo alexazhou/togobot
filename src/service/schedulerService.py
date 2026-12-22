@@ -19,7 +19,7 @@ from constants import (
 from model.coreModel.serviceStatus import ServiceStatusInfo
 from model.dbModel.gtAgentTask import GtAgentTask
 from model.dbModel.gtAgentTaskEvent import GtAgentTaskEvent
-from model.dbModel.gtScheduleJob import GtScheduleJob
+from model.dbModel.gtScheduleJob import GtScheduleJob, ScheduleJobData
 from util import configUtil
 
 logger = logging.getLogger(__name__)
@@ -157,17 +157,19 @@ def _start_consumer_if_needed(agent_id: int) -> None:
 async def ensure_job(
     agent_id: int,
     job_type: ScheduleJobType,
-    job_data: dict,
+    job_data: ScheduleJobData,
     *,
     task_event: GtAgentTaskEvent | None = None,
 ) -> GtScheduleJob | None:
     """调度入口：委托 `scheduleJobService` 入队去重，必要时拉起 Agent 消费协程。"""
     if job_type == ScheduleJobType.ROOM_MESSAGE:
-        job = await scheduleJobService.enqueue_room_job(agent_id, job_data["room_id"])
+        assert job_data.room_id is not None
+        job = await scheduleJobService.enqueue_room_job(agent_id, job_data.room_id)
     else:
+        assert job_data.agent_task_id is not None
         job = await scheduleJobService.enqueue_task_job(
             agent_id,
-            job_data["agent_task_id"],
+            job_data.agent_task_id,
             event=task_event,
         )
     if job is not None and job.status == ScheduleJobStatus.PENDING:
@@ -211,7 +213,7 @@ async def _on_room_status_changed(msg: EventBusMessage) -> None:
     await ensure_job(
         agent_id,
         ScheduleJobType.ROOM_MESSAGE,
-        {"room_id": room_id},
+        ScheduleJobData(room_id=room_id),
     )
 
 
@@ -233,7 +235,7 @@ async def _ensure_scheduling_room_jobs(team_name: str | None = None) -> None:
         turn_agent_id = room.get_current_turn_agent_id()
         if SpecialAgent.value_of(turn_agent_id) is not None:
             continue
-        await ensure_job(turn_agent_id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id})
+        await ensure_job(turn_agent_id, ScheduleJobType.ROOM_MESSAGE, ScheduleJobData(room_id=room.room_id))
 
 
 async def _start_agents_with_unfinished_jobs(team_name: str | None = None) -> None:
@@ -359,7 +361,7 @@ async def _schedule_for_task_change(
     await ensure_job(
         owner_id,
         ScheduleJobType.TODO_TASK,
-        {"agent_task_id": task.id},
+        ScheduleJobData(agent_task_id=task.id),
         task_event=event,
     )
 
