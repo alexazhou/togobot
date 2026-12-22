@@ -178,7 +178,7 @@ class ChatRoom:
             content = await self.build_initial_system_message()
             await self.add_message(self.SYSTEM_MEMBER_ID, content)
         else:
-            self._scheduler.activate()
+            await self._scheduler.activate()
 
         logger.info("[%s] 房间激活: INIT -> %s (agents=%d, max_rounds=%d)",
                      self.key, self._scheduler.state.name, len(self._agent_ids), self._max_rounds)
@@ -269,7 +269,7 @@ class ChatRoom:
         # - 房间已在 SCHEDULING 且当前发言人是 AI 时，sender 是 OPERATOR，
         #   on_message 天然返回 None，不会打断当前 Turn。
         if state != RoomState.INIT and update_turn_state and self._agent_ids:
-            next_agent_id = self._scheduler.on_message(sender_id)
+            next_agent_id = await self._scheduler.on_message(sender_id)
 
         # #307：消息一旦落地就记「该 agent 本轮在本房间发过言」——**必须在 on_message 之后**，
         # 因为 on_message 在「非 SCHEDULING / IDLE 唤醒」分支会清空本轮记录；否则此处会被它擦掉。

@@ -833,6 +833,16 @@ async def overwrite_team_agent_employ_status(team_id: int, on_board_agent_ids: l
 
     await gtAgentManager.batch_update_agent_status(on_board_ids, EmployStatus.ON_BOARD)
     await gtAgentManager.batch_update_agent_status(off_board_ids, EmployStatus.OFF_BOARD)
+    if off_board_ids:
+        cancelled = await gtScheduleJobManager.cancel_unfinished_jobs_by_agents(
+            off_board_ids,
+            error_message="agent off-boarded",
+        )
+        if cancelled:
+            logger.info(
+                "已取消离职成员未完成调度任务: team_id=%s, off_board_ids=%s, cancelled=%s",
+                team_id, off_board_ids, cancelled,
+            )
 
     return len(on_board_ids), len(off_board_ids)
 

@@ -20,7 +20,7 @@ import pytest
 
 from types import SimpleNamespace
 
-from constants import RoomState, RoomType, ScheduleJobStatus, ScheduleJobType, SpecialAgent
+from constants import EmployStatus, RoomState, RoomType, ScheduleJobStatus, ScheduleJobType, SpecialAgent
 from service.agentService import jobInbox
 from service.funcToolService.tools import finish_job
 from service.roomService import chatRoom as chat_room_mod
@@ -59,12 +59,14 @@ def _stubbed_infra():
     ) as cfg:
         agent = MagicMock()
         agent.display_name = "李哥"
+        agent.employ_status = EmployStatus.ON_BOARD
         chat_agents.get_agent_by_id = AsyncMock(return_value=agent)
         room_mgr.update_room_state = AsyncMock()
         # #633：`_append_message` 落库后会调 `clear_room_hidden_on_new_message`
         # （新消息自动清 hidden）。本文件测的是调度/交棒判定，不是 DB，故打桩成「没清到」。
         chat_room_mgr.clear_room_hidden_on_new_message = AsyncMock(return_value=False)
         sched_agents.get_agent_name = MagicMock(side_effect=lambda aid: f"agent{aid}")
+        sched_agents.get_agent_by_id = AsyncMock(return_value=agent)
         cfg.get_app_config.return_value.setting.default_room_max_rounds = 10
         yield
 
@@ -143,7 +145,7 @@ async def test_post_in_idle_room_counts_as_speaking() -> None:
     把标志清零 ⇒ 旧判定读到 False ⇒ 误报「未在收到消息的房间发言」。
     """
     room = _chat_room([1, OP])
-    room._scheduler.activate()
+    await room._scheduler.activate()
     await room.add_message(1, "第一轮发言")
     assert room.current_turn_has_content is True, "SCHEDULING 且 sender==当前发言人应置 True"
 
@@ -163,7 +165,7 @@ async def test_post_in_idle_room_counts_as_speaking() -> None:
 async def test_post_in_scheduling_turn_still_counts() -> None:
     """回归：正常 turn 内发言仍然通过（不能为了修误报把判定做废）。"""
     room = _chat_room([1, OP])
-    room._scheduler.activate()
+    await room._scheduler.activate()
     await room.add_message(1, "正常发言")
     result = await _confirm(1, room)
     assert result["success"] is True, result["message"]
@@ -173,7 +175,7 @@ async def test_post_in_scheduling_turn_still_counts() -> None:
 async def test_finish_without_posting_still_reports() -> None:
     """反方向格：本轮真的没在这个房间发过言 ⇒ 仍必须报错（判定不能被修成恒真）。"""
     room = _chat_room([1, OP])
-    room._scheduler.activate()
+    await room._scheduler.activate()
     result = await _confirm(1, room)
     assert result["success"] is False
     assert "未在收到消息的房间" in result["message"]
@@ -183,7 +185,7 @@ async def test_finish_without_posting_still_reports() -> None:
 async def test_other_agent_message_does_not_count_as_mine() -> None:
     """反方向格：别人在本房间发消息，不能算「我发过言」。"""
     room = _chat_room([1, 2, OP], RoomType.GROUP)
-    room._scheduler.activate()  # 当前发言人 = 1
+    await room._scheduler.activate()  # 当前发言人 = 1
     await room.add_message(2, "2 插话")
     result = await _confirm(1, room)
     assert result["success"] is False, "agent 2 的发言不能被记到 agent 1 头上"
@@ -204,7 +206,7 @@ async def test_same_agent_not_scheduled_twice_in_a_row() -> None:
     旧用例正是被这个退化值骗过（#311 缺口 1）。这里改成断言 `state` 与 `current_speaker_index`。
     """
     room = _chat_room([1])
-    room._scheduler.activate()
+    await room._scheduler.activate()
     assert room.state == RoomState.SCHEDULING
     assert room._scheduler.get_current_turn_agent_id() == 1
 
@@ -224,7 +226,7 @@ async def test_operator_never_scheduled_as_speaker() -> None:
     - OPERATOR 未被跳过 ⇒ 下一位会是 OP，断言立刻红。
     """
     room = _chat_room([1, 2, OP], RoomType.GROUP)
-    room._scheduler.activate()
+    await room._scheduler.activate()
     assert room.state == RoomState.SCHEDULING
     assert room._scheduler.get_current_turn_agent_id() == 1
 
@@ -248,7 +250,7 @@ async def test_previous_speaker_must_speak_again_after_turn_advance() -> None:
     方向与 #307 修的误报相反（假绿放行），比误报更危险。
     """
     room = _chat_room([1, 2])
-    room._scheduler.activate()
+    await room._scheduler.activate()
     await room.add_message(1, "A 在第一轮发言")
     assert room.has_spoken_in_turn(1) is True
     assert await room.handle_finish_request(1) is True
@@ -264,7 +266,7 @@ async def test_previous_speaker_must_speak_again_after_turn_advance() -> None:
 async def test_previous_speaker_must_speak_again_after_cancel() -> None:
     """人工停止后同样要清（钉 `cancel_current_turn` 里的 `_turn_speakers.clear()`）。"""
     room = _chat_room([1, OP])
-    room._scheduler.activate()
+    await room._scheduler.activate()
     await room.add_message(1, "A 在被停止前发言")
     assert room.has_spoken_in_turn(1) is True
 
@@ -281,7 +283,7 @@ async def test_previous_speaker_must_speak_again_after_cancel() -> None:
 async def test_confirm_no_need_talk_still_rejected_after_speaking() -> None:
     """对外契约不变：发过言还显式传 `confirm_no_need_talk=true` 仍被拒绝。"""
     room = _chat_room([1, OP])
-    room._scheduler.activate()
+    await room._scheduler.activate()
     await room.add_message(1, "正常发言")
     result = await _confirm(1, room, confirm_no_need_talk=True)
     assert result["success"] is False
@@ -305,7 +307,7 @@ async def _idle_room_with_stale_record() -> ChatRoom:
       （**这条路径不经过 `_go_next_agent`**，所以 `_turn_speakers` 仍是 `{1}`）。
     """
     room = _chat_room([1, 2])
-    room._scheduler.activate()
+    await room._scheduler.activate()
     assert room._scheduler.get_current_turn_agent_id() == 1
     # 1 未发言就结束 ⇒ 记入本轮跳过集，推进到 2
     assert await room.handle_finish_request(1) is True
@@ -326,7 +328,7 @@ async def test_set_current_speaker_index_clears_stale_record() -> None:
     重建后上一轮的发言记录必须失效，否则重建完就能白嫖通过 `confirm_job`。
     """
     room = _chat_room([1, 2])
-    room._scheduler.activate()
+    await room._scheduler.activate()
     await room.add_message(1, "重建前发过言")
     assert room.has_spoken_in_turn(1) is True
 
@@ -374,7 +376,7 @@ async def test_finish_on_idle_room_clears_stale_record() -> None:
     ⇒ 只有这处 clear 能生效，判据才有牙。
     """
     room = _chat_room([1, 2, 3], RoomType.GROUP)
-    room._scheduler.activate()
+    await room._scheduler.activate()
     assert room._scheduler.get_current_turn_agent_id() == 1
 
     # 1、2 依次未发言就结束（各自记入本轮跳过集），轮次推进到 3

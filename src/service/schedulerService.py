@@ -6,12 +6,13 @@ from datetime import datetime
 from service import messageBus
 from service.messageBus import EventBusMessage
 from service import agentService, roomService as chat_room, serviceUtil
-from dal.db import gtAgentTaskEventManager, gtScheduleJobManager, gtTeamManager
+from dal.db import gtAgentManager, gtAgentTaskEventManager, gtScheduleJobManager, gtTeamManager
 from dal.db.gtScheduleJobManager import UNFINISHED_JOB_STATUSES, job_agent_task_id, job_room_id
 from constants import (
     EVENT_CONTENT_MAX_CHARS,
     EVENT_TRUNCATED_SUFFIX,
     AgentStatus,
+    EmployStatus,
     MessageBusTopic,
     RoomState,
     ScheduleJobStatus,
@@ -471,6 +472,16 @@ async def _schedule_for_task_change(
         logger.debug(
             "跳过自操作任务事件: task_id=%s, actor_id=%s, action_type=%s",
             task.id, actor_id, action_type,
+        )
+        return
+
+    # 4b) 过滤：已离职（OFF_BOARD）的持棒人不派发任务。
+    #     仅在明确查到 OFF_BOARD 时跳过；在职却未加载或不存在的 ID 仍交由 ensure_job -> get_agent 报错暴露。
+    gt_owner = await gtAgentManager.get_agent_by_id(owner_id)
+    if gt_owner is not None and gt_owner.employ_status == EmployStatus.OFF_BOARD:
+        logger.info(
+            "跳过已离职持棒人的任务调度: task_id=%s, owner_id=%s, action_type=%s",
+            task.id, owner_id, action_type,
         )
         return
 

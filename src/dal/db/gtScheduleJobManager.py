@@ -337,6 +337,25 @@ async def cancel_unclaimed_jobs_for_task(
     )
 
 
+async def cancel_unfinished_jobs_by_agents(
+    agent_ids: Sequence[int],
+    *,
+    error_message: str = "agent off-boarded",
+) -> int:
+    """批量取消指定 Agent 名下所有未完成调度任务，返回实际取消条数。"""
+    if not agent_ids:
+        return 0
+    return await (
+        GtScheduleJob
+        .update(status=ScheduleJobStatus.CANCELLED, error_message=error_message)
+        .where(
+            GtScheduleJob.agent_id.in_(list(agent_ids)),  # type: ignore[attr-defined]
+            GtScheduleJob.status.in_(UNFINISHED_JOB_STATUSES),  # type: ignore[attr-defined]
+        )
+        .aio_execute()
+    )
+
+
 async def get_running_jobs(agent_id: int) -> list[GtScheduleJob]:
     """获取 Agent 的 RUNNING 调度任务（用于启动恢复）。"""
     return await (

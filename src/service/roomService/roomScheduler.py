@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Callable, Dict, Optional
 
-from constants import RoomState, RoomType, SpecialAgent
+from constants import EmployStatus, RoomState, RoomType, SpecialAgent
 from dal.db import gtAgentManager, gtRoomManager
 from model.dbModel.gtRoom import GtRoom
 from service import messageBus
@@ -99,7 +99,7 @@ class RoomScheduler:
             self.current_turn_has_content = False
             self._turn_speakers.clear()
             self._state = RoomState.SCHEDULING
-            next_id = self._advance_to_first_dispatchable()
+            next_id = await self._advance_to_first_dispatchable()
             await self.persist_state()
             if next_id is not None:
                 self.publish_status(next_id, need_scheduling=True)
@@ -127,7 +127,7 @@ class RoomScheduler:
 
         self._last_speaker_id = caller_agent_id
         self._go_next_agent()
-        next_id = self._advance_to_first_dispatchable()
+        next_id = await self._advance_to_first_dispatchable()
         await self.persist_state()
         if next_id is not None:
             self.publish_status(next_id, need_scheduling=True)
@@ -138,7 +138,7 @@ class RoomScheduler:
         if self._state == RoomState.INIT:
             self._state = RoomState.IDLE
 
-    def activate(self) -> None:
+    async def activate(self) -> None:
         """激活：退出 INIT 冻结态，按持久化的 speaker_index 还原为 IDLE 或 SCHEDULING。
 
         只还原房间自身状态并广播状态同步（``need_scheduling=False``），**不经消息总线
@@ -153,7 +153,7 @@ class RoomScheduler:
             return
 
         self._state = RoomState.SCHEDULING
-        next_id = self._advance_to_first_dispatchable()
+        next_id = await self._advance_to_first_dispatchable()
         if next_id is not None:
             self.publish_status(current_turn_agent_id=next_id, need_scheduling=False)
 
@@ -168,7 +168,7 @@ class RoomScheduler:
         logger.info("房间 %s 当前 turn 被人工停止，切回 IDLE 等待新消息唤醒", self._key)
         self.publish_status(current_turn_agent_id=None)
 
-    def on_message(self, sender_id: int) -> Optional[int]:
+    async def on_message(self, sender_id: int) -> Optional[int]:
         """收到消息时更新调度状态，必要时返回下一位待调度 Agent。"""
         if self._state != RoomState.SCHEDULING:
             logger.info("检测到房间 %s 的活动 (agent=%s)，重置轮次计数器并唤醒房间",
@@ -182,7 +182,7 @@ class RoomScheduler:
             self._turn_speakers.clear()
             self._state = RoomState.SCHEDULING
             self._current_speaker_index = None
-            return self._advance_to_first_dispatchable()
+            return await self._advance_to_first_dispatchable()
 
         current_id = self.get_current_turn_agent_id()
         if sender_id == current_id:
@@ -213,15 +213,20 @@ class RoomScheduler:
         """该 agent 自上一次换人以来，是否在本房间写过消息。"""
         return agent_id in self._turn_speakers
 
-    def _should_skip(self) -> bool:
+    async def _should_skip(self) -> bool:
         """当前发言人是否应被自动跳过并继续推进。
         - OPERATOR 始终跳过
         - 与上一位发言人相同时跳过（避免同一人连续发言，含唤醒者在首位的情况）
+        - 明确已离职（OFF_BOARD）的成员跳过（非部门房保留历史成员快照，不参与调度；
+          若成员不存在则返回 False，交由后续调度路径 Fail-fast 暴露数据问题）
         """
         current = self.get_current_turn_agent_id()
         if current == self.OPERATOR_MEMBER_ID:
             return True
         if self._last_speaker_id is not None and current == self._last_speaker_id:
+            return True
+        gt_agent = await gtAgentManager.get_agent_by_id(current)
+        if gt_agent is not None and gt_agent.employ_status == EmployStatus.OFF_BOARD:
             return True
         return False
 
@@ -243,7 +248,7 @@ class RoomScheduler:
             return all_skipped
         return False
 
-    def _advance_to_first_dispatchable(self) -> Optional[int]:
+    async def _advance_to_first_dispatchable(self) -> Optional[int]:
         """从当前发言位向前推进，找到下一个可调度的 Agent。"""
         if self._current_speaker_index is None:
             self._current_speaker_index = 0
@@ -253,7 +258,7 @@ class RoomScheduler:
 
             agent_id = self.get_current_turn_agent_id()
 
-            if self._should_skip():
+            if await self._should_skip():
                 self._current_round_skipped_set.add(agent_id)
                 self._go_next_agent()
                 continue
