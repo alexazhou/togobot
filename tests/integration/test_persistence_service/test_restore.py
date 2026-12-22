@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from constants import AgentStatus, OpenaiApiRole, SpecialAgent, ScheduleJobStatus, ScheduleJobType, ScheduleState
+from constants import AgentStatus, OpenaiApiRole, SpecialAgent, ScheduleJobStatus, ScheduleState
 from dal.db import gtAgentManager, gtScheduleJobManager
 from tests.base import ServiceTestCase
 from util import configUtil
@@ -187,11 +187,29 @@ class TestPersistenceRestoreIntegration(ServiceTestCase):
         assert room.get_current_turn_agent_id() == alice_id
         await room.persist_state()
 
-        # 在一次未完成的 Turn 中途落一条 RUNNING 任务（正常链路是 consume 认领后置 RUNNING）
-        job = await gtScheduleJobManager.create_job(
-            alice_id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
-        )
+        # 在一次未完成的 Turn 中途落一条 RUNNING 任务（正常链路是 consume 认领后置 RUNNING）。
+        # 必须走 `enqueue_room_job` 这个去重入口，不能用裸 `gtScheduleJobManager.create_job`：
+        # 上面的 `activate_scheduling()` 已通过异步 ROOM_STATUS_CHANGED 事件走到
+        # `schedulerService._on_room_status_changed` → `ensure_job` → `enqueue_room_job`，
+        # 为同 (agent, room) 建了 PENDING job。两条路互不知情时会留下 PENDING + RUNNING
+        # 两条未完成 job；重启恢复时 `get_first_unfinished_job` 按 id ASC 取到那条 PENDING，
+        # `_restore_agent_runtime_state` 便判 agent 为 IDLE 而非 FAILED（偶发）。
+        # 走同一个去重入口后，无论事件处理器先跑还是后跑，都只会有这一条 job。
+        from service import scheduleJobService
+        job = await scheduleJobService.enqueue_room_job(alice_id, room.room_id)
         await gtScheduleJobManager.update_job_status(job.id, ScheduleJobStatus.RUNNING)
+        unfinished = await gtScheduleJobManager.get_jobs_by_status(
+            alice_id,
+            (
+                ScheduleJobStatus.PENDING,
+                ScheduleJobStatus.NOTIFIED,
+                ScheduleJobStatus.RUNNING,
+                ScheduleJobStatus.FAILED,
+            ),
+        )
+        assert [j.id for j in unfinished] == [job.id], (
+            f"alice 名下应只有这一条未完成 job，实际={[(j.id, j.status.name) for j in unfinished]}"
+        )
 
         # ── 模拟 kill -9：直接关服务，不走任何优雅停止 ──
         scheduler.shutdown()

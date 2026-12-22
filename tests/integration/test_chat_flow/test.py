@@ -1,5 +1,6 @@
 """integration tests — 验证多 Agent 完整对话流程（mock LLM，真实 service 层）"""
 import asyncio
+import copy
 import json
 import os
 import sys
@@ -43,15 +44,16 @@ async def _seed_history(agent, *items: GtAgentHistory) -> None:
 
 class TestIntegrationMultiAgentChat(ServiceTestCase):
     @pytest.fixture(autouse=True)
-    def assert_case_quiescent(self):
+    async def assert_case_quiescent(self):
         """每条用例结束后统一检查调度器与 agent 状态，避免测试间串扰。
 
         只检查、不补救：状态不干净说明用例没走到确定的结束点，应当直接失败并指出是谁。
         """
         yield
-        self.assert_quiescent()
+        await self.assert_quiescent()
 
-    def assert_quiescent(self) -> None:
+    async def assert_quiescent(self) -> None:
+        from service import scheduleJobService
         assert scheduler._schedule_state == ScheduleState.RUNNING, (
             f"用例结束未恢复调度器状态: {scheduler._schedule_state}"
         )
@@ -62,6 +64,13 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             )
             assert agent.status == AgentStatus.IDLE, (
                 f"用例结束遗留运行中的 consumer: {name}, status={agent.status}"
+            )
+            # 未完成 job 会遗留到后续用例被别的 consumer 认领（跨用例污染），
+            # 这里钉死「每条用例收尾时队列是干净的」这一前置条件。
+            leftovers = await scheduleJobService.list_unfinished(agent.gt_agent.id)
+            assert not leftovers, (
+                f"用例结束遗留未完成调度任务: {name}, "
+                f"jobs={[(j.id, j.status.name) for j in leftovers]}"
             )
 
     async def wait_agents_settled(self, timeout: float = 3.0) -> None:
@@ -173,8 +182,10 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
         """验证 tool_call 结果被正确追加到 agent history。"""
         await self.create_room(TEAM, "manual_turn", ["alice", "bob"])
         room = roomService.get_room_by_key(f"manual_turn@{TEAM}")
-        # 暂停调度器，本测试走手动任务流程，不依赖自动调度
-        scheduler._schedule_state = ScheduleState.STOPPED
+        # 停掉调度器（退订事件 + 停消费协程），本测试走手动任务流程，不依赖自动调度。
+        # 只改闸门状态位不够：轮次推进仍会经 ROOM_STATUS_CHANGED 事件异步为下一位 Agent
+        # 建出 PENDING job，它会遗留到后续用例并被其 consumer 认领（跨用例污染）。
+        scheduler.shutdown()
         try:
             await room.activate_scheduling()
 
@@ -208,14 +219,17 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             assert tool_results[0].error_message is None
             assert any(AgentHistoryTag.ROOM_TURN_FINISH in msg.tags for msg in tool_results)
         finally:
+            await scheduler.startup()
             scheduler._schedule_state = ScheduleState.RUNNING
 
     async def test_turn_checker_forces_send_chat_msg(self):
         """直接输出文字时 turn_checker 应注入 hint，迫使 agent 改用工具。"""
         await self.create_room(TEAM, "turn_checker_room", ["alice", "bob"])
         room = roomService.get_room_by_key(f"turn_checker_room@{TEAM}")
-        # 暂停调度器，本测试走手动任务流程，不依赖自动调度
-        scheduler._schedule_state = ScheduleState.STOPPED
+        # 停掉调度器（退订事件 + 停消费协程），本测试走手动任务流程，不依赖自动调度。
+        # 只改闸门状态位不够：轮次推进仍会经 ROOM_STATUS_CHANGED 事件异步为下一位 Agent
+        # 建出 PENDING job，它会遗留到后续用例并被其 consumer 认领（跨用例污染）。
+        scheduler.shutdown()
         try:
             await room.activate_scheduling()
 
@@ -236,6 +250,7 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
 
             assert any(m.content == "最终消息" for m in room.messages)
         finally:
+            await scheduler.startup()
             scheduler._schedule_state = ScheduleState.RUNNING
 
     async def test_scheduler_terminates_after_max_rounds(self):
@@ -256,7 +271,14 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "general", "msg": "a message"}}]},
             {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ]
-        call_seq = {"alice": list(turn) * 2, "bob": list(turn) * 2}
+        # 每个 agent、每一轮的脚本必须是**独立副本**：`bind_running_job_id` 会把 `job_id=0`
+        # 占位原地改写成当时那条 RUNNING job 的 id；共享同一个 dict 会让后续轮次跳过绑定、
+        # 复用第一次绑定出的 job_id（落成「job #x 不属于你 / 已完成」→ 触发 finish 重试 →
+        # 重复发言、轮次错位，且耗时被拖长）。
+        call_seq = {
+            name: [copy.deepcopy(step) for _ in range(2) for step in turn]
+            for name in ("alice", "bob")
+        }
 
         async def fake_infer(model, ctx):
             name = "alice" if "你当前的名字：alice" in ctx.system_prompt else "bob"
@@ -275,8 +297,14 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             # 房间 IDLE ≠ agent 收尾：consumer 协程可能仍在跑最后一个 turn
             await self.wait_agents_settled()
 
-        # 1 条公告 + 2轮×2人 = 5 条消息
+        # 1 条公告 + 2轮×2人 = 5 条消息，且严格按房间成员顺序轮转两轮
         assert len(room.messages) == 5
+        agent_messages = [m for m in room.messages if m.sender_id != room.SYSTEM_MEMBER_ID]
+        first_id, second_id = room.gt_room.agent_ids[0], room.gt_room.agent_ids[1]
+        assert [m.sender_id for m in agent_messages] == [first_id, second_id, first_id, second_id], (
+            f"两轮发言顺序不是房间成员顺序轮转: "
+            f"{[(m.sender_display_name, m.content) for m in agent_messages]}"
+        )
 
     async def test_cancelled_tool_result_is_skipped(self):
         """CANCELLED 状态的 TOOL 记录应被跳过，而不是抛出 RuntimeError。
@@ -286,8 +314,10 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
         """
         await self.create_room(TEAM, "cancelled_tool_room", ["alice", "bob"])
         room = roomService.get_room_by_key(f"cancelled_tool_room@{TEAM}")
-        # 暂停调度器，本测试走手动任务流程，不依赖自动调度
-        scheduler._schedule_state = ScheduleState.STOPPED
+        # 停掉调度器（退订事件 + 停消费协程），本测试走手动任务流程，不依赖自动调度。
+        # 只改闸门状态位不够：轮次推进仍会经 ROOM_STATUS_CHANGED 事件异步为下一位 Agent
+        # 建出 PENDING job，它会遗留到后续用例并被其 consumer 认领（跨用例污染）。
+        scheduler.shutdown()
         try:
             await room.activate_scheduling()
 
@@ -347,6 +377,7 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             # 验证：turn 正常完成，没有抛出异常
             assert any(AgentHistoryTag.ROOM_TURN_FINISH in msg.tags for msg in alice.job_consumer._turn_runner._history)
         finally:
+            await scheduler.startup()
             scheduler._schedule_state = ScheduleState.RUNNING
 
     async def test_unregistered_tool_fails_gracefully_and_recovers(self):
@@ -360,7 +391,10 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
         """
         await self.create_room(TEAM, "unregistered_tool_room", ["alice", "bob"])
         room = roomService.get_room_by_key(f"unregistered_tool_room@{TEAM}")
-        scheduler._schedule_state = ScheduleState.STOPPED
+        # 停掉调度器（退订事件 + 停消费协程），本测试走手动任务流程，不依赖自动调度。
+        # 只改闸门状态位不够：轮次推进仍会经 ROOM_STATUS_CHANGED 事件异步为下一位 Agent
+        # 建出 PENDING job，它会遗留到后续用例并被其 consumer 认领（跨用例污染）。
+        scheduler.shutdown()
         try:
             await room.activate_scheduling()
 
@@ -390,6 +424,7 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             # turn 应正常完成
             assert any(AgentHistoryTag.ROOM_TURN_FINISH in msg.tags for msg in history), "turn 未正常完成"
         finally:
+            await scheduler.startup()
             scheduler._schedule_state = ScheduleState.RUNNING
 
     async def test_invalid_tool_call_arguments_sanitized_on_serialize(self):
