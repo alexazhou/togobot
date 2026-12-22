@@ -143,17 +143,13 @@ class AgentHistoryStore:
     def __getitem__(self, index):
         return self._items[index]
 
-    def _bump_revision(self) -> None:
+    def invalidate_token_cache(self) -> None:
         """标记消息体已变化，令 token 快照缓存失效。"""
         self._revision += 1
 
-    def invalidate_token_cache(self) -> None:
-        """消息体被原地修改（如视觉兜底回填 recognition）后调用。"""
-        self._bump_revision()
-
     def replace(self, items: Iterable[GtAgentHistory]) -> None:
         self._items = list(items)
-        self._bump_revision()
+        self.invalidate_token_cache()
 
     async def reload_from_db(self) -> None:
         """从数据库重新加载历史消息，覆盖内存状态。
@@ -163,7 +159,7 @@ class AgentHistoryStore:
         """
         items = await gtAgentHistoryManager.get_agent_history_after_compact(self._agent_id)
         self._items = list(items)
-        self._bump_revision()
+        self.invalidate_token_cache()
         logger.info("[reload] agent_id=%d, loaded %d items from db (after compact)", self._agent_id, len(self._items))
 
     @property
@@ -222,39 +218,15 @@ class AgentHistoryStore:
             return last_item
         return None
 
-    async def append_history_message(
-        self,
-        item: GtAgentHistory,
-        *,
-        seq: int | None = None,
-    ) -> GtAgentHistory:
-        """追加或插入消息到历史并持久化。
-
-        若 seq 为 None，追加到末尾；若 seq 有值，按 seq 插入并后移后续消息。
-        """
-        target_seq = self._next_seq() if seq is None else seq
+    async def append_history_message(self, item: GtAgentHistory) -> GtAgentHistory:
+        """追加消息到历史末尾并持久化。"""
         item.agent_id = self._agent_id
-        item.seq = target_seq
-
-        if seq is None:
-            # 追加到末尾
-            self._items.append(item)
-            saved = await gtAgentHistoryManager.append_agent_history_message(item)
-        else:
-            # 按 seq 插入
-            insert_idx = len(self._items)
-            for idx, existing in enumerate(self._items):
-                if existing.seq >= seq:
-                    insert_idx = idx
-                    break
-            saved = await gtAgentHistoryManager.insert_agent_history_message_at_seq(item)
-            for existing in self._items[insert_idx:]:
-                existing.seq += 1
-            self._items.insert(insert_idx, item)
-
+        item.seq = self._next_seq()
+        self._items.append(item)
+        saved = await gtAgentHistoryManager.append_agent_history_message(item)
         if saved is not None:
             item.id = saved.id
-        self._bump_revision()
+        self.invalidate_token_cache()
         return item
 
     async def append_history_init_item(
@@ -271,19 +243,6 @@ class AgentHistoryStore:
         )
         return await self.append_history_message(item)
 
-    async def mark_self_interrupt_tag(self, history_id: int) -> None:
-        """为 TOOL/INIT 条目追加 SELF_INTERRUPT tag 并持久化。
-
-        在自中断工具 handler 调用前写入，作为"执行已开始"的持久化标记。
-        重启后 _advance_step 检测到该 tag 即可自动完成，无需重新执行。
-        """
-        target: GtAgentHistory | None = next((i for i in self._items if i.id == history_id), None)
-        if target is None:
-            return
-        if AgentHistoryTag.SELF_INTERRUPT not in target.tags:
-            target.tags = list(target.tags) + [AgentHistoryTag.SELF_INTERRUPT]
-        await gtAgentHistoryManager.update_agent_history_by_id(history_id, tags=target.tags)
-
     async def add_history_tag(self, history_id: int, tag: AgentHistoryTag) -> None:
         """为已落库的条目追加一个 tag 并持久化（幂等：已有该 tag 时不写库）。
 
@@ -298,7 +257,7 @@ class AgentHistoryStore:
             return
         target.tags = list(target.tags) + [tag]
         await gtAgentHistoryManager.update_agent_history_by_id(history_id, tags=target.tags)
-        self._bump_revision()
+        self.invalidate_token_cache()
 
     async def finalize_history_item(
         self,
@@ -347,7 +306,7 @@ class AgentHistoryStore:
             update_kwargs["tool_call_id"] = agent_msg.tool_call_id
             update_kwargs["message"] = agent_msg
         await gtAgentHistoryManager.update_agent_history_by_id(**update_kwargs)
-        self._bump_revision()
+        self.invalidate_token_cache()
 
     def get_last_assistant_message(self, start_idx: int = 0) -> llmApiUtil.OpenAIMessage | None:
         recent_history = self._items[start_idx:]
@@ -560,15 +519,6 @@ class AgentHistoryStore:
         self._token_cache = (cache_key, snapshot)
         return snapshot
 
-    def estimate_tokens(
-        self,
-        model: str,
-        system_prompt: str | None = None,
-        tools: list[llmApiUtil.OpenAITool] | None = None,
-    ) -> int:
-        """当前完整上下文的本地全量估算（便捷方法，语义同 `estimated_tokens`）。"""
-        return self.token_snapshot(model, system_prompt, tools).estimated_tokens
-
     def _find_usage_anchor_index(self) -> int | None:
         """从尾部向前找可作为真值锚点的 history 行下标；无可用锚点返回 None。
 
@@ -762,7 +712,7 @@ class AgentHistoryStore:
         )
 
         self._assert_compact_invariant()
-        self._bump_revision()
+        self.invalidate_token_cache()
         return item
 
     def _assert_compact_invariant(self) -> None:

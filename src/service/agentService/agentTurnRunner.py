@@ -649,7 +649,7 @@ class AgentTurnRunner:
             else:
                 # 第一次执行：写入 tag 后继续执行 handler。
                 # handler 会触发 agent 中断（CancelledError），item 以 INIT+tag 留在 DB。
-                await self._history.mark_self_interrupt_tag(output_item.id)
+                await self._history.add_history_tag(output_item.id, AgentHistoryTag.SELF_INTERRUPT)
 
         context = ToolCallContext(
             agent_id=self.gt_agent.id,

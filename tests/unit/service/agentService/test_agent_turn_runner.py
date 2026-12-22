@@ -1073,12 +1073,12 @@ async def test_run_tool_to_item_marks_tag_when_predicate_matches(turn_runner):
             self_interrupt_predicate=lambda call: call.function_args == '{"command": "reload"}',
         )
     )
-    turn_runner._history.mark_self_interrupt_tag = AsyncMock()
+    turn_runner._history.add_history_tag = AsyncMock()
 
     with _patched_activity():
         await turn_runner._run_tool_to_item(tool_call, output_item)
 
-    turn_runner._history.mark_self_interrupt_tag.assert_awaited_once_with(31)
+    turn_runner._history.add_history_tag.assert_awaited_once_with(31, AgentHistoryTag.SELF_INTERRUPT)
 
 
 @pytest.mark.asyncio
@@ -1106,12 +1106,12 @@ async def test_run_tool_to_item_skips_tag_when_predicate_says_no(turn_runner):
             self_interrupt_predicate=lambda call: call.function_args == '{"command": "reload"}',
         )
     )
-    turn_runner._history.mark_self_interrupt_tag = AsyncMock()
+    turn_runner._history.add_history_tag = AsyncMock()
 
     with _patched_activity():
         await turn_runner._run_tool_to_item(tool_call, output_item)
 
-    turn_runner._history.mark_self_interrupt_tag.assert_not_awaited()
+    turn_runner._history.add_history_tag.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------
@@ -1156,7 +1156,7 @@ async def test_reload_writes_tag_and_forwards_to_reload_team(turn_runner):
     """
     reached: list[str] = []
     turn_runner.tool_registry = _forwarding_registry(reached)
-    turn_runner._history.mark_self_interrupt_tag = AsyncMock()
+    turn_runner._history.add_history_tag = AsyncMock()
 
     room = MagicMock(spec=ChatRoom)
     room.team_id = 1
@@ -1171,7 +1171,7 @@ async def test_reload_writes_tag_and_forwards_to_reload_team(turn_runner):
     with _patched_activity():
         await turn_runner._run_tool_to_item(tool_call, output_item)
 
-    turn_runner._history.mark_self_interrupt_tag.assert_awaited_once_with(41)
+    turn_runner._history.add_history_tag.assert_awaited_once_with(41, AgentHistoryTag.SELF_INTERRUPT)
     assert reached == ["reload_team"], f"第 2 跳没到 reload_team，reached={reached}"
 
 
@@ -1184,7 +1184,7 @@ async def test_non_reload_commands_neither_mark_tag_nor_forward_to_reload(turn_r
     """
     reached: list[str] = []
     turn_runner.tool_registry = _forwarding_registry(reached)
-    turn_runner._history.mark_self_interrupt_tag = AsyncMock()
+    turn_runner._history.add_history_tag = AsyncMock()
 
     room = MagicMock(spec=ChatRoom)
     room.team_id = 1
@@ -1199,7 +1199,7 @@ async def test_non_reload_commands_neither_mark_tag_nor_forward_to_reload(turn_r
     with _patched_activity():
         await turn_runner._run_tool_to_item(tool_call, output_item)
 
-    turn_runner._history.mark_self_interrupt_tag.assert_not_awaited()
+    turn_runner._history.add_history_tag.assert_not_awaited()
     assert "reload_team" not in reached, f"非 reload 命令不得转发到 reload_team，reached={reached}"
 
 
@@ -1214,7 +1214,7 @@ async def test_malformed_reload_syntax_does_not_mark_tag(turn_runner):
     """
     reached: list[str] = []
     turn_runner.tool_registry = _forwarding_registry(reached)
-    turn_runner._history.mark_self_interrupt_tag = AsyncMock()
+    turn_runner._history.add_history_tag = AsyncMock()
 
     room = MagicMock(spec=ChatRoom)
     room.team_id = 1
@@ -1232,7 +1232,7 @@ async def test_malformed_reload_syntax_does_not_mark_tag(turn_runner):
     with _patched_activity():
         await turn_runner._run_tool_to_item(tool_call, output_item)
 
-    turn_runner._history.mark_self_interrupt_tag.assert_not_awaited(), (
+    turn_runner._history.add_history_tag.assert_not_awaited(), (
         "解析失败的命令不得留下中断标记"
     )
     assert "reload_team" not in reached, f"解析失败的命令不得转发，reached={reached}"

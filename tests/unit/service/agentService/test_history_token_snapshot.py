@@ -479,15 +479,7 @@ def test_cache_key_separates_different_system_prompt() -> None:
     assert b > a
 
 
-# ─── 便捷方法与快照类型 ────────────────────────────────────────────────
-
-
-def test_estimate_tokens_convenience_matches_snapshot_estimated() -> None:
-    store = AgentHistoryStore(1, [
-        _item(item_id=1, seq=0, role=OpenaiApiRole.USER, content="hi"),
-    ])
-    snapshot = store.token_snapshot(_MODEL, _SYSTEM)
-    assert store.estimate_tokens(_MODEL, _SYSTEM) == snapshot.estimated_tokens
+# ─── 快照类型 ────────────────────────────────────────────────
 
 
 def test_snapshot_is_frozen() -> None:
