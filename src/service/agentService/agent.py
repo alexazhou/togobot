@@ -13,7 +13,6 @@ from constants import (
     MessageBusTopic,
     ScheduleJobStatus,
 )
-from dal.db import gtAgentTaskManager
 from model.coreModel.agentModel import AgentContextUsage, ExecEnvState
 from model.coreModel.containerModel import ContainerTarget
 from model.dbModel.gtAgent import GtAgent
@@ -188,17 +187,6 @@ class Agent:
         logger.info(f"已发出取消信号: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
         return True
 
-    async def _check_and_schedule_collaboration_tasks(self) -> None:
-        """兜底扫描：本人有活跃协作任务时经 `scheduleJobService.enqueue_task_job` 补建 job。
-
-        本方法只在 `consume()` 运行中调用，消费协程已在运行，无需拉起协程；下一轮 `while True` 会立即消费新 job。
-        """
-        agent_task = await gtAgentTaskManager.get_first_active_task(self.gt_agent.id)
-        if agent_task is None:
-            return
-
-        await scheduleJobService.enqueue_task_job(self.gt_agent.id, agent_task.id)
-
     async def _handle_user_cancel(self) -> None:
         """人工停止当前 turn：回滚未完成态并取消当前 RUNNING job。"""
         logger.info(f"Agent 任务被人工停止: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
@@ -248,7 +236,6 @@ class Agent:
                 logger.info(f"开始队列行动: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
                 await self._turn_runner.run_queue_turn()
                 logger.info(f"队列行动结束: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
-                await self._check_and_schedule_collaboration_tasks()
         except asyncio.CancelledError:
             if not self._cancel_requested:
                 raise  # 非人工停止（hot reload / 服务关闭），保持原有穿透行为

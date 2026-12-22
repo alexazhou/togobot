@@ -244,6 +244,14 @@ async def get_tasks_by_ids(task_ids: list[int]) -> list[GtAgentTask]:
     )
 
 
+ACTIVE_TASK_STATUSES: tuple[TaskStatus, ...] = (
+    TaskStatus.TODO,
+    TaskStatus.IN_PROGRESS,
+    TaskStatus.WAIT_REVIEW,
+    TaskStatus.REVIEWING,
+)
+
+
 async def get_first_active_task(agent_id: int) -> GtAgentTask | None:
     """获取 Agent 当前持棒的最早任务（按 ID 升序）；没有则 None。
 
@@ -257,18 +265,22 @@ async def get_first_active_task(agent_id: int) -> GtAgentTask | None:
         .select()
         .where(
             (GtAgentTask.current_owner_id == agent_id)
-            & (
-                GtAgentTask.status.in_(  # type: ignore[attr-defined]
-                    [
-                        TaskStatus.TODO, TaskStatus.IN_PROGRESS,
-                        TaskStatus.WAIT_REVIEW, TaskStatus.REVIEWING,
-                    ]
-                )
-            )
+            & (GtAgentTask.status.in_(list(ACTIVE_TASK_STATUSES)))  # type: ignore[attr-defined]
         )
         .order_by(GtAgentTask.id.asc())  # type: ignore[attr-defined]
         .aio_first()
     )
+
+
+async def list_active_tasks(team_id: int | None = None) -> list[GtAgentTask]:
+    """列出当前有持棒人的活跃协作任务（按 ID 升序），供调度对账使用。"""
+    query = GtAgentTask.select().where(
+        GtAgentTask.current_owner_id.is_null(False),  # type: ignore[attr-defined]
+        GtAgentTask.status.in_(list(ACTIVE_TASK_STATUSES)),  # type: ignore[attr-defined]
+    )
+    if team_id is not None:
+        query = query.where(GtAgentTask.team_id == team_id)
+    return list(await query.order_by(GtAgentTask.id.asc()).aio_execute())  # type: ignore[attr-defined]
 
 
 async def delete_tasks_by_team(team_id: int) -> int:

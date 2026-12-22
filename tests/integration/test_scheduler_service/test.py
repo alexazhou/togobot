@@ -530,7 +530,8 @@ class TestScheduleGate(ServiceTestCase):
         """LLM 已配置时，start_schedule 应切到 RUNNING。"""
         await scheduler.startup()
         with patch("service.schedulerService.configUtil.is_initialized", return_value=True), \
-             patch("service.schedulerService.chat_room.activate_rooms", new_callable=AsyncMock):
+             patch("service.schedulerService.chat_room.activate_rooms", new_callable=AsyncMock), \
+             patch("service.schedulerService.reconcile", new_callable=AsyncMock):
             await scheduler.start_schedule()
 
         assert scheduler.get_schedule_state() == ScheduleState.RUNNING
@@ -549,10 +550,12 @@ class TestScheduleGate(ServiceTestCase):
         """start_schedule 进入 RUNNING 后应调用 activate_rooms(None)。"""
         await scheduler.startup()
         with patch("service.schedulerService.configUtil.is_initialized", return_value=True), \
-             patch("service.schedulerService.chat_room.activate_rooms", new_callable=AsyncMock) as mock_activate:
+             patch("service.schedulerService.chat_room.activate_rooms", new_callable=AsyncMock) as mock_activate, \
+             patch("service.schedulerService.reconcile", new_callable=AsyncMock) as mock_reconcile:
             await scheduler.start_schedule()
 
         mock_activate.assert_awaited_once_with(None)
+        mock_reconcile.assert_awaited_once_with(None)
 
     async def test_stop_schedule_resets_to_stopped(self):
         """stop_schedule 应将状态重置为 STOPPED。"""
@@ -565,12 +568,19 @@ class TestScheduleGate(ServiceTestCase):
         assert scheduler.get_schedule_state() != ScheduleState.RUNNING
 
     async def test_event_blocked_when_not_running(self, monkeypatch):
-        """调度未 RUNNING 时，need_scheduling=True 的事件不应创建任务。"""
+        """调度未 RUNNING 时，事件照常幂等落库 PENDING，但只控闸门不拉起 consumer。"""
         await scheduler.startup()
         # startup 后状态为 STOPPED
         assert scheduler.get_schedule_state() == ScheduleState.STOPPED
+        alice = _make_mock_agent("alice", agent_id=1)
 
-        with patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
+        with patch("service.schedulerService.agentService.get_agent", return_value=alice), \
+             patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
+            mock_task_manager.find_unfinished_job = AsyncMock(return_value=None)
+            mock_task_manager.create_job = AsyncMock(return_value=GtScheduleJob(
+                id=1, agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE,
+                job_data={"room_id": 1}, status=ScheduleJobStatus.PENDING,
+            ))
             msg = EventBusMessage(
                 topic=MessageBusTopic.ROOM_STATUS_CHANGED,
                 payload={
@@ -581,7 +591,8 @@ class TestScheduleGate(ServiceTestCase):
             )
             await scheduler._on_room_status_changed(msg)
 
-        mock_task_manager.create_job.assert_not_called()
+        mock_task_manager.create_job.assert_awaited_once()
+        alice.start_consumer_task.assert_not_called()
 
     async def test_start_scheduling_skips_when_not_running(self):
         """start_scheduling 在非 RUNNING 状态下应跳过。"""
@@ -671,6 +682,7 @@ class TestScheduleGate(ServiceTestCase):
 
         with patch("service.schedulerService.chat_room.activate_rooms", new_callable=AsyncMock) as mock_activate, \
              patch("service.schedulerService.chat_room.get_all_rooms", return_value=[]), \
+             patch("service.schedulerService.gtAgentTaskManager.list_active_tasks", new_callable=AsyncMock, return_value=[]), \
              patch("service.schedulerService.agentService.get_all_agents", return_value=[alice, bob, charlie]), \
              patch(
                  "service.scheduleJobService.gtScheduleJobManager.get_agent_ids_with_unfinished_jobs",
@@ -696,6 +708,7 @@ class TestScheduleGate(ServiceTestCase):
 
         with patch("service.schedulerService.chat_room.activate_rooms", new_callable=AsyncMock), \
              patch("service.schedulerService.chat_room.get_all_rooms", return_value=[room]), \
+             patch("service.schedulerService.gtAgentTaskManager.list_active_tasks", new_callable=AsyncMock, return_value=[]), \
              patch("service.schedulerService.agentService.get_all_agents", return_value=[alice]), \
              patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
             mock_task_manager.find_unfinished_job = AsyncMock(return_value=None)
@@ -1241,8 +1254,8 @@ class TestTaskEventScheduling(ServiceTestCase):
         assert jobs[0].id == results[0].id == results[1].id
         agents[bob].start_consumer_task.assert_called_once_with()
 
-    async def test_task_events_ignored_when_schedule_not_running(self, monkeypatch):
-        """调度未 RUNNING（闸门关闭）时，任务事件不产生 job。"""
+    async def test_task_events_enqueued_but_not_started_when_schedule_not_running(self, monkeypatch):
+        """调度未 RUNNING（闸门关闭）时，任务事件照常落库 PENDING，但不拉起 consumer；解封 reconcile 后拉起。"""
         agents = await self._enable_scheduler(monkeypatch)
         scheduler._schedule_state = ScheduleState.STOPPED
         team_id, alice, bob = await self._agents_ids()
@@ -1251,8 +1264,14 @@ class TestTaskEventScheduling(ServiceTestCase):
         assert result["success"] is True, result
         await self._drain_bus()
 
-        assert await self._all_jobs() == []
+        jobs = await self._unfinished_jobs(bob)
+        assert len(jobs) == 1
+        assert jobs[0].status == ScheduleJobStatus.PENDING
         agents[bob].start_consumer_task.assert_not_called()
+
+        scheduler._schedule_state = ScheduleState.RUNNING
+        await scheduler.reconcile()
+        agents[bob].start_consumer_task.assert_called_once_with()
 
     async def test_unsubscribe_and_reset_unsubscribe_all_topics(self, monkeypatch):
         """`_unsubscribe` / `_reset` 退订干净（无残留、无重复订阅），重新 startup 后恢复且只投递一次。"""
@@ -1261,7 +1280,6 @@ class TestTaskEventScheduling(ServiceTestCase):
 
         subscribed = (
             (MessageBusTopic.ROOM_STATUS_CHANGED, scheduler._on_room_status_changed),
-            (MessageBusTopic.TASK_CHANGED, scheduler._on_task_changed),
             (MessageBusTopic.TASK_EVENT_APPENDED, scheduler._on_task_event_appended),
         )
         for topic, cb in subscribed:

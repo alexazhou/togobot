@@ -31,7 +31,7 @@ from dal.db import (
 )
 from model.dbModel.gtAgentTask import GtAgentTask
 from model.dbModel.gtScheduleJob import GtScheduleJob
-from service import presetService, agentService, roomService, ormService, persistenceService, funcToolService
+from service import presetService, agentService, roomService, ormService, persistenceService, funcToolService, schedulerService
 from util import configUtil
 from ...base import ServiceTestCase
 from tests.integration.task_helpers import create_task_with_event, transition_task
@@ -269,6 +269,7 @@ class TestAutoSchedule(_CollabTaskCase):
         await room.activate_scheduling()
         bob_id = agentService.get_agent_id_by_stable_name(room.team_id, "bob")
         await room.add_message(bob_id, "hello")
+        await schedulerService.reconcile(TEAM)
 
         # 行动 1：只确认房间 job（无发言）→ 队列清空 → 收尾扫描补建 TODO_TASK job；
         # 行动 2：认领协作任务 → advance → confirm_job。
@@ -315,6 +316,7 @@ class TestAutoSchedule(_CollabTaskCase):
         )
         await room.activate_scheduling()
         await room.add_message(bob_db.id, "请帮我验收一下刚提交的任务")
+        await schedulerService.reconcile(TEAM)
 
         await self._run_consume(alice, [
             {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": room_sched.id, "confirm_no_need_talk": True}}]},
@@ -347,9 +349,8 @@ class TestAutoSchedule(_CollabTaskCase):
             {"agent_task_id": agent_task.id},
         )
 
-        # 再调用自动调度方法
-        consumer = agentService.get_agent(alice_db.id).job_consumer
-        await consumer._check_and_schedule_collaboration_tasks()
+        # 再调用统一对账方法
+        await schedulerService.reconcile(TEAM)
 
         # 查询 PENDING 中的 TODO_TASK 调度，应只有 1 条
         all_tasks = list(
@@ -388,7 +389,7 @@ class TestAutoSchedule(_CollabTaskCase):
             .aio_execute()
         )
 
-        await alice.job_consumer._check_and_schedule_collaboration_tasks()
+        await schedulerService.reconcile(TEAM)
 
         after_scheds = list(
             await GtScheduleJob.select()
@@ -417,7 +418,7 @@ class TestAutoSchedule(_CollabTaskCase):
             .aio_execute()
         ))
 
-        await alice.job_consumer._check_and_schedule_collaboration_tasks()
+        await schedulerService.reconcile(TEAM)
 
         after_count = len(list(
             await GtScheduleJob.select()
@@ -515,8 +516,9 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
             {"room_id": room.room_id},
         )
         await room.activate_scheduling()
+        await schedulerService.reconcile(TEAM)
 
-        # 行动 1：只确认房间 job → 队列清空 → 收尾扫描补建 TODO_TASK（重唤醒）
+        # 行动 1：只确认房间 job → 队列仍有 TODO_TASK
         # 行动 2：认领协作任务 → advance → confirm_job → 循环正常结束
         await self._run_consume(alice, [
             {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": room_sched.id, "confirm_no_need_talk": True}}]},

@@ -3,7 +3,7 @@ import logging
 from service import messageBus
 from service.messageBus import EventBusMessage
 from service import agentService, scheduleJobService, roomService as chat_room, serviceUtil
-from dal.db import gtAgentManager, gtAgentTaskEventManager, gtTeamManager
+from dal.db import gtAgentManager, gtAgentTaskManager, gtTeamManager
 from constants import (
     AgentStatus,
     EmployStatus,
@@ -71,7 +71,6 @@ def _unsubscribe() -> None:
     保持 on_error 与「启动失败必回滚自身已申请资源」一一对应；幂等。
     """
     messageBus.unsubscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _on_room_status_changed)
-    messageBus.unsubscribe(MessageBusTopic.TASK_CHANGED, _on_task_changed)
     messageBus.unsubscribe(MessageBusTopic.TASK_EVENT_APPENDED, _on_task_event_appended)
 
 
@@ -86,8 +85,6 @@ async def startup() -> None:
     #     不发 TASK_CHANGED**（taskService.py），漏订它「收到评论」类变化就整体收不到。
     messageBus.unsubscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _on_room_status_changed)
     messageBus.subscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _on_room_status_changed)
-    messageBus.unsubscribe(MessageBusTopic.TASK_CHANGED, _on_task_changed)
-    messageBus.subscribe(MessageBusTopic.TASK_CHANGED, _on_task_changed)
     messageBus.unsubscribe(MessageBusTopic.TASK_EVENT_APPENDED, _on_task_event_appended)
     messageBus.subscribe(MessageBusTopic.TASK_EVENT_APPENDED, _on_task_event_appended)
 
@@ -150,11 +147,13 @@ def _is_consumer_running(agent) -> bool:
 
 
 def _start_consumer_if_needed(agent_id: int) -> None:
-    """`ensure_job` 的拉起步骤：Agent 非 FAILED 且消费协程未运行时启动消费协程。
+    """`ensure_job` 的拉起步骤：闸门为 RUNNING、Agent 非 FAILED 且消费协程未运行时启动消费协程。
 
     `job.status == PENDING` 本身即证明该 Agent 有未完成 job，故不再多查一次库。
     Agent 未注册（KeyError）保持既有语义直接抛出——事件处理在独立 task 里，失败可观测。
     """
+    if _schedule_state != ScheduleState.RUNNING:
+        return
     agent = agentService.get_agent(agent_id)
     if agent.status == AgentStatus.FAILED:
         return
@@ -205,7 +204,7 @@ async def _on_room_status_changed(msg: EventBusMessage) -> None:
     if not msg.payload["need_scheduling"]:
         return
 
-    if _schedule_state != ScheduleState.RUNNING:
+    if configUtil.get_app_config().setting.demo_mode.read_only:
         return
 
     agent_id: int = msg.payload["current_turn_agent_id"]
@@ -271,18 +270,35 @@ async def _start_agents_with_unfinished_jobs(team_name: str | None = None) -> No
             agent.start_consumer_task()
 
 
-async def start_scheduling(team_name: str | None = None) -> None:
-    """统一开始调度入口：先恢复全部房间状态（m），再拉起有未完成任务的 Agent（n）。
+async def _ensure_active_task_jobs(team_id: int | None = None) -> None:
+    """对账活跃协作任务：为持棒人补齐缺失的 `TODO_TASK` 调度任务。"""
+    for task in await gtAgentTaskManager.list_active_tasks(team_id=team_id):
+        await _schedule_for_task_change(task)
 
-    两阶段职责正交（B318）：阶段 1 `activate_rooms` 只还原房间状态、阶段 1b 幂等补齐
-    缺失的房间任务，阶段 2 按 Agent 维度批量拉起。仅在 RUNNING 状态下执行。
-    """
+
+async def reconcile(team_name: str | None = None) -> None:
+    """统一幂等对账：对齐 SCHEDULING 房间 → 对齐活跃协作任务 → 按闸门批量拉起。"""
+    if configUtil.get_app_config().setting.demo_mode.read_only:
+        return
+    team_id: int | None = None
+    if team_name is not None:
+        team = await gtTeamManager.get_team(team_name)
+        if team is None:
+            return
+        team_id = team.id
+    await _ensure_scheduling_room_jobs(team_name)
+    await _ensure_active_task_jobs(team_id)
+    if _schedule_state == ScheduleState.RUNNING:
+        await _start_agents_with_unfinished_jobs(team_name)
+
+
+async def start_scheduling(team_name: str | None = None) -> None:
+    """统一开始调度入口：先恢复全部房间状态（m），再执行统一对账（补建任务 + 拉起）。"""
     if _schedule_state != ScheduleState.RUNNING:
         logger.info("调度闸门未开启，跳过房间激活: state=%s, team=%s", _schedule_state.value, team_name or "ALL")
         return
     await chat_room.activate_rooms(team_name)
-    await _ensure_scheduling_room_jobs(team_name)
-    await _start_agents_with_unfinished_jobs(team_name)
+    await reconcile(team_name)
     logger.info("开始调度完成: team=%s", team_name or "ALL")
 
 
@@ -358,23 +374,10 @@ async def _schedule_for_task_change(
 
 async def _on_task_event_appended(msg: EventBusMessage) -> None:
     """订阅 TASK_EVENT_APPENDED：任务事件落库后为当前持棒人调度 job（评论只发这一条）。"""
-    if _schedule_state != ScheduleState.RUNNING:
+    if configUtil.get_app_config().setting.demo_mode.read_only:
         return
     task = msg.payload.get("task")
     if task is None:
         return
     event: GtAgentTaskEvent | None = msg.payload.get("task_event")
     await _schedule_for_task_change(task, event)
-
-
-async def _on_task_changed(msg: EventBusMessage) -> None:
-    """订阅 TASK_CHANGED：任务主表 / 节点链变化后为当前持棒人调度 job。"""
-    if _schedule_state != ScheduleState.RUNNING:
-        return
-    task = msg.payload.get("task")
-    if task is None:
-        return
-    if msg.payload.get("old_status") == task.status.value:
-        return
-    latest = await gtAgentTaskEventManager.get_latest_event(task.id)
-    await _schedule_for_task_change(task, latest)

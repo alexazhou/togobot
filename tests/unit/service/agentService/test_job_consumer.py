@@ -63,16 +63,14 @@ async def test_consume_exits_when_queue_empty(consumer, mock_gt_agent, mock_turn
 
 @pytest.mark.asyncio
 async def test_consume_loops_until_queue_empty(consumer, mock_gt_agent, mock_turn_runner):
-    """队列非空 → 调 run_queue_turn；每轮结束后跑一次协作任务兜底扫描；队列清空即退出。"""
+    """队列非空 → 调 run_queue_turn；队列清空即退出。"""
     with patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
         mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, True, False])
-        with patch.object(consumer, "_check_and_schedule_collaboration_tasks", new=AsyncMock()) as mock_check:
-            await consumer.consume()
+        await consumer.consume()
 
     assert mock_turn_runner.run_queue_turn.await_count == 2
     for call in mock_turn_runner.run_queue_turn.await_args_list:
         assert call.args == ()  # 无 job 入参：队列由 runner 自己按未完成口径查
-    assert mock_check.await_count == 2
     assert consumer.status == AgentStatus.IDLE
 
 
@@ -151,10 +149,9 @@ async def test_consume_clears_task_before_setting_idle(consumer, mock_turn_runne
 
     with patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
         mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, False])
-        with patch.object(consumer, "_check_and_schedule_collaboration_tasks", new=AsyncMock()):
-            with patch.object(consumer, "_set_status", side_effect=_record_idle):
-                with patch.object(consumer, "start") as mock_start:
-                    await consumer.consume()
+        with patch.object(consumer, "_set_status", side_effect=_record_idle):
+            with patch.object(consumer, "start") as mock_start:
+                await consumer.consume()
 
     mock_start.assert_not_called()
     assert observed_task_during_idle is None
@@ -295,27 +292,4 @@ async def test_consume_resets_cancel_flag_at_entry(consumer, mock_turn_runner):
     assert consumer._cancel_requested is False
 
 
-# ─── 协作任务兜底扫描（直调 scheduleJobService.enqueue_task_job） ────────────────
 
-
-@pytest.mark.asyncio
-async def test_check_and_schedule_delegates_to_ensure_job(consumer, mock_gt_agent):
-    """有活跃协作任务时，经 `scheduleJobService.enqueue_task_job` 补建 job（消费协程已在运行，无需拉起）。"""
-    mock_agent_task = MagicMock()
-    mock_agent_task.id = 42
-
-    with patch("dal.db.gtAgentTaskManager.get_first_active_task", new=AsyncMock(return_value=mock_agent_task)):
-        with patch("service.scheduleJobService.enqueue_task_job", new=AsyncMock()) as mock_enqueue:
-            await consumer._check_and_schedule_collaboration_tasks()
-
-    mock_enqueue.assert_awaited_once_with(mock_gt_agent.id, 42)
-
-
-@pytest.mark.asyncio
-async def test_check_and_schedule_skips_when_no_active_task(consumer):
-    """无活跃协作任务时，不调 enqueue_task_job。"""
-    with patch("dal.db.gtAgentTaskManager.get_first_active_task", new=AsyncMock(return_value=None)):
-        with patch("service.scheduleJobService.enqueue_task_job", new=AsyncMock()) as mock_enqueue:
-            await consumer._check_and_schedule_collaboration_tasks()
-
-    mock_enqueue.assert_not_awaited()

@@ -368,7 +368,6 @@ class TestAgentStatus(_agentServiceCase):
             with (
                 patch("service.scheduleJobService.gtScheduleJobManager.has_unfinished_job", new=AsyncMock(side_effect=[True, False])),
                 patch.object(alice.job_consumer._turn_runner, "run_queue_turn", new=AsyncMock()),
-                patch.object(alice.job_consumer, "_check_and_schedule_collaboration_tasks", new=AsyncMock()),
             ):
                 await alice.job_consumer.consume()
             await asyncio.sleep(0)
