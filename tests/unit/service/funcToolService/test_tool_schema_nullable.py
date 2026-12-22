@@ -1089,7 +1089,19 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # `list_jobs.description/required`，`list_jobs` 无参数）/ 删除 `[]` / 内容变更 `[]`；
 # 工具数 61 → 64、参数数 186 → 189，其余 `required` 逐项不变。
 # 下线 `claim_job` 并重命名 `confirm_job` → `finish_job`（工具数 63 → 62，参数数 188 → 187）。
-BASELINE_TEXT_DIGEST = "f76b9fa119c5852fc48a24aa0a0985045f4914d0da843125887e0bd966a6f87a"
+# #687：digest 变更（`f76b9fa1…` → `35bdf251…`）—— **只改两个工具的 description，零新增工具/参数**
+# （工具数 62 / 参数数 187 / 全部 `required` 逐项不变）：
+#   1. `get_agent_info.description` —— 列表与单查都新增 `role_template`（`{id, name, display_name}`，
+#      模板缺失时为 null），旧文只写「返回 ID、name、display_name、状态与所在部门」⇒ 模型不知道角色字段存在；
+#   2. `get_dept_info.description` —— 部门节点的 `manager` / `members` 保持名字字符串，另补
+#      `manager_detail` / `member_details`（带 `id` 与 `role_template`）⇒ 旧文只说「负责人、成员列表」，
+#      模型无从知道能拿到 id 与角色。
+# **增量已实测为恰好 2 项**：把基点 `3c9e5db8`（= 本单分支起点，整树 `git archive` 到 /tmp）跑同一套
+# `_text_digest` 口径得 `f76b9fa1…`（与改前常量**逐字相同** ⇒ 基点可复现、未夹带历史漂移），
+# 交付树得 `35bdf251…`；两侧 flatten 后逐键比对 = 内容变更 2 项
+# `['get_agent_info.description', 'get_dept_info.description']` / 新增 `[]` / 删除 `[]`。
+# 结构化快照 diff 同样只有这两条 `description`。
+BASELINE_TEXT_DIGEST = "35bdf251a31f73b2a18c472a99930061358c613bba74ebfbcfa8d4f49f62d457"
 
 
 def _text_digest() -> tuple[str, int, int]:

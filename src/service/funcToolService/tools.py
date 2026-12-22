@@ -705,7 +705,83 @@ def _tool_error_result(exc: BaseException) -> dict[str, Any]:
     return toolResult.error_result(exc)
 
 
-def _serialize_dept_node(node: GtDept, id_to_name: dict[int, str]) -> dict[str, Any]:
+def _role_template_summary(template: Any) -> dict[str, Any] | None:
+    """把角色模板对象压成对外摘要 `{id, name, display_name}`（取不到对象/缺字段时返回 None）。
+
+    为什么三样都给（#687）：
+    - `id`：接口内部唯一标识，可直接回传 `get_role_template` 等按 id 定位的入口；
+    - `name`：模板的**内部标识**，可回写 `create_agent` / `update_agent` 的 `role_template_name`；
+    - `display_name`：当前语言的展示名，给人看/给报告引用；
+    与 `get_role_template` / `list_role_templates` 返回的 `id` / `name` / `display_name` 同口径，
+    调用方拿到的角色表述不必再二次翻译。
+
+    `display_name` 取不到（替身对象无该属性 / 语言配置未就绪）时回退 `name`，绝不因展示名
+    把主数据返回拖死。
+    """
+    if template is None:
+        return None
+    template_id = getattr(template, "id", None)
+    name = getattr(template, "name", None)
+    if template_id is None or not isinstance(name, str):
+        return None
+    try:
+        display_name = template.display_name
+    except (AttributeError, RuntimeError):
+        # 替身没有该属性 / AppConfig 未初始化（`display_name` 走 `configUtil.get_language()`
+        # 会抛 RuntimeError，与 `_member_display_name` 同一处理）⇒ 回退内部标识名。
+        logger.debug("resolve role template display_name failed, fallback to name", exc_info=True)
+        display_name = None
+    if not isinstance(display_name, str) or not display_name:
+        display_name = name
+    return {"id": template_id, "name": name, "display_name": display_name}
+
+
+async def _load_role_template_summaries(role_template_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """按 `role_template_id` 批量解析角色摘要（id → `{id, name, display_name}`）。
+
+    为什么**一次批量查**而不是逐个查：`agent ls` / `dept ls` 会一次渲染全团队，
+    逐个 id 查会变成 N 次 DB 往返（与 `get_agent_info` 列表模式刻意不解析模型同一取舍）。
+    这里对去重后的 id 调一次 `get_role_templates_by_ids`。
+
+    查不到的 id 不报错、不出现在返回里（调用方据此渲染 `null`）——角色是**附加信息**，
+    模板被删/未绑定时主数据（成员、部门）仍须能查到。
+    无库环境（单测替身未绑 DB proxy）直接返回空：与 `_call_spec` 里 `database_bound()`
+    的守卫同一口径；已绑库时查询失败照常抛出，不吞错。
+    """
+    from model.dbModel.base import database_bound
+
+    ids = sorted({int(rid) for rid in role_template_ids if rid is not None})
+    if not ids or not database_bound():
+        return {}
+    templates = await gtRoleTemplateManager.get_role_templates_by_ids(ids)
+    result: dict[int, dict[str, Any]] = {}
+    for template in templates or []:
+        summary = _role_template_summary(template)
+        if summary is not None:
+            result[summary["id"]] = summary
+    return result
+
+
+async def _load_agent_role_templates(agents: Any) -> dict[int, dict[str, Any] | None]:
+    """按成员（`GtAgent` 视角对象）批量解析角色：agent_id → 角色摘要或 None。
+
+    返回按 **agent_id** 索引（不是 role_template_id），因为调用方（部门节点、成员视图）
+    手里只有成员 id；多个成员共用一个模板时共享同一份摘要。
+    """
+    agent_list = list(agents)
+    role_ids = [getattr(agent, "role_template_id", None) for agent in agent_list]
+    summaries = await _load_role_template_summaries([rid for rid in role_ids if rid is not None])
+    return {
+        agent.id: summaries.get(getattr(agent, "role_template_id", None))
+        for agent in agent_list
+    }
+
+
+def _serialize_dept_node(
+    node: GtDept,
+    id_to_name: dict[int, str],
+    id_to_role: dict[int, dict[str, Any] | None] | None = None,
+) -> dict[str, Any]:
     lang = configUtil.get_language()
     dept_name = i18nUtil.extract_i18n_str(
         node.i18n.get("dept_name") if node.i18n else None,
@@ -718,29 +794,54 @@ def _serialize_dept_node(node: GtDept, id_to_name: dict[int, str]) -> dict[str, 
         lang=lang,
     ) or node.responsibility
     members = [_resolve_agent_name(agent_id, id_to_name) for agent_id in node.agent_ids]
+    roles = id_to_role or {}
+    # `manager` / `members` 保持**纯名字字符串**不动（#687 向后兼容）：
+    # 前端 `formatGetDeptInfo` 直接把它们当字符串渲染（`dept.manager` 文案自带「主管：{name}」），
+    # 且 `create_dept` / `update_dept` 的入参就是名字 —— 改成对象会让既有调用方/渲染全断。
+    # 需要 id 与角色时读下面两个明细字段（与 `members` 同序同长）。
+    manager_name = _resolve_agent_name(node.manager_id, id_to_name)
     return {
         "dept_id": node.id,
         "dept_name": dept_name,
         "dept_responsibility": responsibility,
-        "manager": _resolve_agent_name(node.manager_id, id_to_name),
+        "manager": manager_name,
+        "manager_detail": None if node.manager_id is None else {
+            "id": node.manager_id,
+            "name": manager_name,
+            "role_template": roles.get(node.manager_id),
+        },
         "members": members,
+        "member_details": [
+            {"id": agent_id, "name": name, "role_template": roles.get(agent_id)}
+            for agent_id, name in zip(node.agent_ids, members)
+        ],
         "member_count": len(members),
-        "children": [_serialize_dept_node(child, id_to_name) for child in node.children],
+        "children": [_serialize_dept_node(child, id_to_name, roles) for child in node.children],
     }
 
 
-async def _build_team_agent_name_map(team_id: int) -> dict[int, str]:
+async def _load_team_agent_rows(team_id: int) -> list[Any]:
+    """取团队成员的 `GtAgent` 视角对象（运行态优先，回退 DB）。
+
+    为什么抽出这一层：`_build_team_agent_name_map` 只要名字，而部门节点还要
+    `role_template_id` —— 两边必须是**同一份**成员来源，否则名字与角色会出现
+    「一个来自运行态、一个来自 DB」的口径漂移。
+    """
     # 临时优先复用运行态 Agent，拿不到时再回退 DB，避免工具在测试/恢复场景下名称缺失。
     try:
         from service import agentService
 
         team_agents = agentService.get_team_agents(team_id)
         if team_agents:
-            return {agent.gt_agent.id: agent.gt_agent.name for agent in team_agents}
+            return [agent.gt_agent for agent in team_agents]
     except Exception:
-        logger.debug("build team agent name map from runtime failed, fallback to db", exc_info=True)
+        logger.debug("build team agent rows from runtime failed, fallback to db", exc_info=True)
 
-    gt_agents = await gtAgentManager.get_team_all_agents(team_id)
+    return list(await gtAgentManager.get_team_all_agents(team_id))
+
+
+async def _build_team_agent_name_map(team_id: int) -> dict[int, str]:
+    gt_agents = await _load_team_agent_rows(team_id)
     return {agent.id: agent.name for agent in gt_agents}
 
 
@@ -852,6 +953,10 @@ async def get_dept_info(
     _context: ToolCallContext = None,
 ) -> dict:
     """查询部门，返回部门 ID、名称、职责、负责人、成员列表与子部门树。
+    每个部门节点里负责人与成员有两种表示：`manager` / `members` 是名字字符串（向后兼容，渲染与入参都用名字）；
+    `manager_detail` / `member_details` 是带 `id` 与角色的明细——`manager_detail` = `{id, name, role_template}`
+    （无负责人时为 `null`），`member_details` = `[{id, name, role_template}, ...]`（与 `members` 同序同长，含负责人）；
+    其中 `role_template` = `{id, name, display_name}`（口径同 `get_agent_info`），模板缺失或未绑定时为 `null`。
 
     Args:
         dept_id: 部门 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回整个团队部门树。
@@ -880,8 +985,10 @@ async def get_dept_info(
     if target is None:
         return toolResult.failure(f"未找到部门: {_locator_label(dept_id, normalized_name)}", toolResult.NOT_FOUND)
 
-    id_to_name = await _build_team_agent_name_map(team_id)
-    return {"success": True, "dept": _serialize_dept_node(target, id_to_name)}
+    agent_rows = await _load_team_agent_rows(team_id)
+    id_to_name = {agent.id: agent.name for agent in agent_rows}
+    id_to_role = await _load_agent_role_templates(agent_rows)
+    return {"success": True, "dept": _serialize_dept_node(target, id_to_name, id_to_role)}
 
 
 async def _room_view(
@@ -1350,10 +1457,14 @@ async def get_agent_info(
     name: Optional[str] = None,
     _context: ToolCallContext = None,
 ) -> dict:
-    """查询成员，返回 ID、name、display_name、状态与所在部门。
+    """查询成员，返回 ID、name、display_name、角色 `role_template`、状态与所在部门。
     详情（单查）另含：模型（`model` / `effective_model`）、在职状态 `employ_status`、
     驱动 `driver`、授权面 `allow_tools` / `allow_skills`、所在房间 `rooms` 与 `can_wake_up`；
     `allow_tools` / `allow_skills` 为 `null` 表示未显式配置（默认授予 / 全部技能）。
+
+    `role_template`（列表与单查都返回）= `{id, name, display_name}`：`id` 为模板 ID（可传给
+    `get_role_template`），`name` 为模板内部标识（可回写 `create_agent` / `update_agent` 的
+    `role_template_name`），`display_name` 为当前语言的展示名；模板缺失/未绑定时为 `null`。
 
     Args:
         agent_id: 成员 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回团队成员列表。
@@ -1368,7 +1479,12 @@ async def get_agent_info(
 
     team_agents = agentService.get_team_agents(team_id)
 
-    async def _build_agent_dict(agent: Any, *, detail: bool) -> dict[str, Any]:
+    async def _build_agent_dict(
+        agent: Any,
+        *,
+        detail: bool,
+        role_template: dict[str, Any] | None,
+    ) -> dict[str, Any]:
         agent_id = agent.gt_agent.id
         depts_with_paths: list[tuple[GtDept, str]] = await deptService.get_agent_depts(team_id, agent_id)
         first_task = await gtScheduleJobManager.get_first_unfinished_job(agent_id) if agent.status == AgentStatus.FAILED else None
@@ -1376,6 +1492,7 @@ async def get_agent_info(
             "id": agent_id,
             "name": agent.gt_agent.name,
             "display_name": agent.gt_agent.display_name,
+            "role_template": role_template,
             "status": agent.status.name,
             "departments": [
                 {
@@ -1411,7 +1528,12 @@ async def get_agent_info(
     normalized_name = None if name is None else name.strip()
 
     if agent_id is None and normalized_name is None:
-        agents = [await _build_agent_dict(agent, detail=False) for agent in team_agents]
+        # 角色一次性批量解析（去重后一次 `get_role_templates_by_ids`），不随成员数增长往返次数。
+        role_by_agent = await _load_agent_role_templates(agent.gt_agent for agent in team_agents)
+        agents = [
+            await _build_agent_dict(agent, detail=False, role_template=role_by_agent.get(agent.gt_agent.id))
+            for agent in team_agents
+        ]
         return {"success": True, "agents": agents}
 
     if agent_id is not None:
@@ -1458,7 +1580,15 @@ async def get_agent_info(
         if target_agent is None:
             return toolResult.failure(f"未找到成员: {_locator_label(None, normalized_name)}", toolResult.NOT_FOUND)
 
-    return {"success": True, "agent": await _build_agent_dict(target_agent, detail=True)}
+    role_by_agent = await _load_agent_role_templates([target_agent.gt_agent])
+    return {
+        "success": True,
+        "agent": await _build_agent_dict(
+            target_agent,
+            detail=True,
+            role_template=role_by_agent.get(target_agent.gt_agent.id),
+        ),
+    }
 
 
 @tool(
@@ -2505,10 +2635,13 @@ async def _upsert_dept(
     )
 
     action = "更新" if existing is not None else "创建"
+    # 返回的 `dept` 与 `get_dept_info` 共用同一份序列化（同一对象单一形状），
+    # 所以这里也要给出角色摘要 —— 放在落库之后，校验失败/早退分支不多打查询。
+    id_to_role = await _load_agent_role_templates(all_agents)
     return {
         "success": True,
         "message": f"已{action}组织 {normalized_name}。配置已保存，需要 reload_team 后生效。",
-        "dept": _serialize_dept_node(saved, id_to_name),
+        "dept": _serialize_dept_node(saved, id_to_name, id_to_role),
     }
 
 
