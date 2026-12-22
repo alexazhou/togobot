@@ -377,6 +377,7 @@
     },
     "taskReviewerLabel": "Reviewer",
     "taskReviewer": "Reviewer: {id}",
+    "taskCurrentStageLabel": "Current step",
     "taskWorkflowLabel": "Workflow",
     "taskWorkflowCreate": "Create",
     "taskWorkflowCreated": "Created",
