@@ -255,7 +255,8 @@ function isConnectorCompleted(node: WorkflowNode): boolean {
   flex-wrap: nowrap;
   padding: 12px 14px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--surface-soft) 84%, transparent);
+  border: 1px solid var(--panel-border);
+  background: var(--surface-input, var(--surface-popup));
   overflow-x: auto;
 }
 

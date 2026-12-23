@@ -162,8 +162,8 @@
 
 :root[data-theme='light'] {
   /* Page-level background and ambient color anchors. */
-  --surface-page: #f2f2f2;
-  --surface-page-top: #fbfbfb;
+  --surface-page: #ffffff;
+  --surface-page-top: #ffffff;
   --bg-canvas-accent-left: rgba(255, 196, 128, 0.28);
   --bg-canvas-accent-right: rgba(98, 155, 255, 0.14);
 
@@ -217,9 +217,7 @@
   --shadow-popup: 0 10px 26px rgba(15, 23, 42, 0.14);
 
   color: #243447;
-  background:
-    radial-gradient(circle at top left, var(--bg-canvas-accent-left), transparent 30%),
-    linear-gradient(180deg, var(--surface-page-top) 0%, var(--surface-page) 100%);
+  background: #ffffff;
 
   /* Decorative shell glows for the outer app frame. */
   --shell-glow-left: rgba(255, 183, 116, 0.18);
