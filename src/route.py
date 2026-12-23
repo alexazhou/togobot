@@ -204,6 +204,7 @@ application = tornado.web.Application([
     (r"/tasks/(\d+).json",                          taskController.TaskDetailHandler),
     (r"/tasks/(\d+)/events.json",                   taskController.TaskEventsHandler),
     (r"/tasks/(\d+)/comment.json",                  taskController.TaskCommentHandler),
+    (r"/tasks/(\d+)/action.json",                   taskController.TaskActionHandler),
     (r"/tasks/(\d+)/folder.json",                   taskController.TaskFolderMoveHandler),
     # Task Folders（任务目录树，#557）
     (r"/teams/(\d+)/task_folders.json",             taskFolderController.TaskFolderListHandler),

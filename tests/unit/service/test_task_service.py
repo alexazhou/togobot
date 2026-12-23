@@ -3029,3 +3029,51 @@ async def test_operator_can_create_task_for_any_team_agent():
     assert res["success"] is True
     assert res["task_id"] == 10
     mock_subs.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_operator_can_resume_and_hold_claimed_task():
+    """Operator（SpecialAgent.OPERATOR = -1）可恢复或暂停任意非终态任务（即使已被 Agent 认领）。"""
+    task_row = SimpleNamespace(
+        id=10,
+        team_id=1,
+        creator_id=20,
+        assignee_id=21,
+        reviewer_id=None,
+        status=TaskStatus.ON_HOLD,
+        current_stage=0,
+        current_owner_id=21,
+        depends_on=[],
+        room_id=None,
+        folder_id=None,
+    )
+    stages = [SimpleNamespace(
+        stage_index=0,
+        node_type=StageNodeType.EXECUTION,
+        owner_id=21,
+        name="",
+        stage_status=StageStatus.ACTIVE,
+    )]
+    resumed_event = SimpleNamespace(
+        id=5, task_id=10, actor_id=SpecialAgent.OPERATOR.value,
+        from_status=TaskStatus.ON_HOLD, to_status=TaskStatus.IN_PROGRESS,
+        content="人工恢复", action_type=TaskEventAction.RESUME,
+        from_stage=0, to_stage=0, created_at=None, updated_at=None,
+    )
+
+    with (
+        patch("service.taskService.gtAgentTaskManager.get_task", new=AsyncMock(return_value=task_row)),
+        patch("service.taskService.gtAgentTaskStageManager.get_stages_by_task", new=AsyncMock(return_value=stages)),
+        patch("service.taskService._transition_with_event", new=AsyncMock(return_value=task_row)) as mock_trans,
+        patch("service.taskService._resolve_display_names", new=AsyncMock(return_value={21: "执行人"})),
+    ):
+        res = await taskService.update_task(
+            team_id=1,
+            caller_id=SpecialAgent.OPERATOR.value,
+            task_id=10,
+            action="resume",
+            note="人工恢复",
+        )
+
+    assert res["success"] is True
+    mock_trans.assert_awaited_once()

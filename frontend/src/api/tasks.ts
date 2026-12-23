@@ -84,6 +84,21 @@ export async function createTask(teamId: number, payload: CreateTaskPayload): Pr
   return normalizeAgentTask(data.task ?? {});
 }
 
+export type OperatorTaskAction = 'resume' | 'hold' | 'cancel';
+
+/** 人工（Operator）对任务执行状态流转（恢复 / 暂停 / 取消），返回最新任务详情。 */
+export async function performTaskAction(
+  taskId: number,
+  action: OperatorTaskAction,
+  note = '',
+): Promise<AgentTask> {
+  const data = await requestJson<{ task: RawAgentTask }>(`/tasks/${taskId}/action.json`, {
+    method: 'POST',
+    body: JSON.stringify({ action, note }),
+  });
+  return normalizeAgentTask(data.task ?? {});
+}
+
 /** 人工（Operator）对任务追加评论，返回归一化后的事件记录。 */
 export async function commentTask(taskId: number, content: string): Promise<AgentTaskEvent> {
   const data = await requestJson<RawAgentTaskEvent>(`/tasks/${taskId}/comment.json`, {

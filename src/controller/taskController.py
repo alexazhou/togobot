@@ -6,14 +6,14 @@
 100 字符截断是面向 Agent 的摘要口径（Agent 可用 `get_task_event` 取全文），
 而 UI 时间线需要完整原文，且必须与 `TASK_EVENT_APPENDED` 推送内容保持一致。
 """
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
 from constants import SpecialAgent
 from controller.baseController import BaseHandler
 from dal.db import gtAgentTaskManager, gtTeamManager
-from exceptions import TogoException
+from exception import TogoException
 from service import taskService
 from util import assertUtil
 
@@ -114,7 +114,9 @@ class TaskCreateHandler(BaseHandler):
 
     async def post(self, team_id_str: str) -> None:
         team_id = int(team_id_str)
-        team = await gtTeamManager.get_team(team_id)
+        team = await gtTeamManager.get_team_by_id(team_id)
+        if team is not None and getattr(team, "deleted", 0) != 0:
+            team = None
         assertUtil.assertNotNull(
             team,
             error_message=f"Team ID '{team_id}' not found",
@@ -203,3 +205,45 @@ class TaskCommentHandler(BaseHandler):
             event_id=event_id,
         )
         self.return_json(event_res["event"])
+
+
+class TaskActionRequest(BaseModel):
+    """Web 前端人工（Operator）流转任务状态请求（恢复 / 暂停 / 取消）。"""
+
+    action: Literal["resume", "hold", "cancel"]
+    note: str = ""
+
+
+class TaskActionHandler(BaseHandler):
+    """POST /tasks/<task_id>/action.json - 人工（Operator）恢复、暂停或取消任务"""
+
+    async def post(self, task_id_str: str) -> None:
+        task_id = int(task_id_str)
+        task = await gtAgentTaskManager.get_task(task_id)
+        assertUtil.assertNotNull(
+            task,
+            error_message=f"Task ID '{task_id}' not found",
+            error_code="task_not_found",
+        )
+
+        request = self.parse_request(TaskActionRequest)
+        result = await taskService.update_task(
+            team_id=task.team_id,
+            caller_id=SpecialAgent.OPERATOR.value,
+            task_id=task_id,
+            action=request.action,
+            note=request.note.strip(),
+        )
+        if not result.get("success"):
+            raise TogoException(
+                result.get("message", "操作任务失败"),
+                error_code=result.get("error_code", "task_action_failed"),
+            )
+
+        self.return_json(
+            await taskService.get_task(
+                team_id=task.team_id,
+                task_id=task_id,
+                truncate_content=False,
+            )
+        )

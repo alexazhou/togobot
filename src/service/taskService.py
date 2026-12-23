@@ -1566,19 +1566,20 @@ async def _apply_task_action(
                 "message": f"任务已处于终态（{old_status.value}），不可搁置",
                 "error_code": "task_already_terminal",
             }
-        if claimed:
-            if caller_id != holder:
+        if caller_id != SpecialAgent.OPERATOR.value:
+            if claimed:
+                if caller_id != holder:
+                    return {
+                        "success": False,
+                        "message": f"任务已被认领，只有当前持棒人（agent_id={holder}）才能搁置",
+                        "error_code": "not_current_stage_owner",
+                    }
+            elif caller_id not in (task.creator_id, holder):
                 return {
                     "success": False,
-                    "message": f"任务已被认领，只有当前持棒人（agent_id={holder}）才能搁置",
-                    "error_code": "not_current_stage_owner",
+                    "message": "任务尚未认领，只有创建人或当前持棒人才能搁置",
+                    "error_code": "permission_denied",
                 }
-        elif caller_id not in (task.creator_id, holder):
-            return {
-                "success": False,
-                "message": "任务尚未认领，只有创建人或当前持棒人才能搁置",
-                "error_code": "permission_denied",
-            }
         plan = {
             "action_type": TaskEventAction.HOLD,
             "from_stage": cursor,
@@ -1593,19 +1594,20 @@ async def _apply_task_action(
                 "message": f"只有搁置（ON_HOLD）的任务才能恢复；当前状态 {old_status.value}",
                 "error_code": "invalid_task_action",
             }
-        if claimed:
-            if caller_id != holder:
+        if caller_id != SpecialAgent.OPERATOR.value:
+            if claimed:
+                if caller_id != holder:
+                    return {
+                        "success": False,
+                        "message": f"任务已被认领，只有当前持棒人（agent_id={holder}）才能恢复",
+                        "error_code": "not_current_stage_owner",
+                    }
+            elif caller_id not in (task.creator_id, holder):
                 return {
                     "success": False,
-                    "message": f"任务已被认领，只有当前持棒人（agent_id={holder}）才能恢复",
-                    "error_code": "not_current_stage_owner",
+                    "message": "任务尚未认领，只有创建人或当前持棒人才能恢复",
+                    "error_code": "permission_denied",
                 }
-        elif caller_id not in (task.creator_id, holder):
-            return {
-                "success": False,
-                "message": "任务尚未认领，只有创建人或当前持棒人才能恢复",
-                "error_code": "permission_denied",
-            }
         # #444：不再做「按最近非搁置事件把游标拨回审核节点」的读时纠偏——节点状态
         # 有了 READY，恢复本身就按现有游标推导；游标=0 且实际已进审核的**老任务**会退回
         # 执行人（Operator 2026-12-03 01:33 知情接受，交付说明里写明）。
@@ -1624,28 +1626,29 @@ async def _apply_task_action(
         }
 
     else:  # cancel
-        if claimed:
-            if caller_id != holder:
-                if caller_id == task.creator_id:
+        if caller_id != SpecialAgent.OPERATOR.value:
+            if claimed:
+                if caller_id != holder:
+                    if caller_id == task.creator_id:
+                        return {
+                            "success": False,
+                            "message": (
+                                f"任务已被认领，创建人不能直接取消；只有当前持棒人（agent_id={holder}）有权取消。"
+                                "请用 send_chat_msg 请持棒人处理"
+                            ),
+                            "error_code": "creator_cannot_cancel_after_claim",
+                        }
                     return {
                         "success": False,
-                        "message": (
-                            f"任务已被认领，创建人不能直接取消；只有当前持棒人（agent_id={holder}）有权取消。"
-                            "请用 send_chat_msg 请持棒人处理"
-                        ),
-                        "error_code": "creator_cannot_cancel_after_claim",
+                        "message": f"任务已被认领，只有当前持棒人（agent_id={holder}）才能取消",
+                        "error_code": "not_current_stage_owner",
                     }
+            elif caller_id != task.creator_id:
                 return {
                     "success": False,
-                    "message": f"任务已被认领，只有当前持棒人（agent_id={holder}）才能取消",
-                    "error_code": "not_current_stage_owner",
+                    "message": "任务尚未认领，只有创建人才能取消",
+                    "error_code": "permission_denied",
                 }
-        elif caller_id != task.creator_id:
-            return {
-                "success": False,
-                "message": "任务尚未认领，只有创建人才能取消",
-                "error_code": "permission_denied",
-            }
         plan = {
             "action_type": TaskEventAction.CANCEL,
             "from_stage": cursor,

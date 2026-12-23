@@ -18,6 +18,7 @@ const {
   getTeamTaskFoldersMock,
   moveTaskToFolderMock,
   commentTaskMock,
+  performTaskActionMock,
 } = vi.hoisted(() => ({
   getTaskDetailMock: vi.fn(),
   getTaskEventsPageMock: vi.fn(),
@@ -25,6 +26,7 @@ const {
   getTeamTaskFoldersMock: vi.fn(),
   moveTaskToFolderMock: vi.fn(),
   commentTaskMock: vi.fn(),
+  performTaskActionMock: vi.fn(),
 }));
 
 vi.mock('../../../api', () => ({
@@ -32,6 +34,7 @@ vi.mock('../../../api', () => ({
   getTaskEventsPage: getTaskEventsPageMock,
   getAgentsByTeamId: getAgentsByTeamIdMock,
   commentTask: commentTaskMock,
+  performTaskAction: performTaskActionMock,
 }));
 
 vi.mock('../../../api/taskFolders', () => ({
@@ -694,5 +697,43 @@ describe('AgentTaskDetailModal 所属目录（#558 / #570）', () => {
     expect((wrapper.find('[data-testid="task-comment-input"]').element as HTMLTextAreaElement).value).toBe('');
     expect(wrapper.find('.task-detail-modal__right').text()).toContain('人工补充一条验收意见');
     expect(wrapper.find('.task-detail-modal__right').text()).toContain('操作者');
+  });
+
+  it('暂停（ON_HOLD）任务显示恢复推进按钮，支持输入备注后提交', async () => {
+    const onHoldTask = baseTask({ status: 'ON_HOLD' });
+    const resumedTask = baseTask({
+      status: 'TODO',
+      events: [{
+        id: 1001,
+        task_id: 155,
+        actor_id: -1,
+        from_status: 'ON_HOLD',
+        to_status: 'TODO',
+        content: '人工放行开始推进',
+        action_type: 'RESUME',
+        from_stage: 0,
+        to_stage: 0,
+        created_at: '2026-12-24T00:50:00Z',
+        updated_at: '2026-12-24T00:50:00Z',
+      }],
+      events_total: 1,
+    });
+    setTeamTasks(1, [onHoldTask]);
+    performTaskActionMock.mockResolvedValue(resumedTask);
+
+    const wrapper = await mountModal(onHoldTask, [], folders);
+    expect(wrapper.find('[data-testid="task-action-resume"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="task-action-hold"]').exists()).toBe(false);
+
+    await wrapper.find('[data-testid="task-action-resume"]').trigger('click');
+    expect(wrapper.find('[data-testid="task-action-modal"]').exists()).toBe(true);
+
+    await wrapper.find('[data-testid="task-action-note-input"]').setValue('  人工放行开始推进  ');
+    await wrapper.find('[data-testid="task-action-modal"] form').trigger('submit');
+    await flushPromises();
+
+    expect(performTaskActionMock).toHaveBeenCalledWith(155, 'resume', '人工放行开始推进');
+    expect(wrapper.find('.task-detail-modal__badge[data-status]').attributes('data-status')).toBe('TODO');
+    expect(getTeamTasks(1)[0].status).toBe('TODO');
   });
 });

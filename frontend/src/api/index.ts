@@ -100,6 +100,7 @@ export {
   getTaskEventsPage,
   createTask,
   commentTask,
+  performTaskAction,
 } from './tasks';
 
 export type {
@@ -107,6 +108,7 @@ export type {
   TeamTasksPage,
   CreateTaskStageInput,
   CreateTaskPayload,
+  OperatorTaskAction,
 } from './tasks';
 
 export {

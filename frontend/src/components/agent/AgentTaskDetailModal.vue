@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { commentTask, getAgentsByTeamId, getTaskDetail, getTaskEventsPage } from '../../api';
+import { commentTask, getAgentsByTeamId, getTaskDetail, getTaskEventsPage, performTaskAction, type OperatorTaskAction } from '../../api';
 import { getAgentAvatarUrl } from '../../avatar';
 import { getTeamTaskFolders as fetchTeamTaskFolders, moveTaskToFolder } from '../../api/taskFolders';
 import {
@@ -447,12 +447,95 @@ const canSubmitComment = computed(() => (
   props.taskId !== null && commentDraft.value.trim().length > 0 && !commentSubmitting.value
 ));
 
+const pendingAction = ref<OperatorTaskAction | null>(null);
+const actionNote = ref('');
+const actionSubmitting = ref(false);
+const actionError = ref('');
+
+const pendingActionTitle = computed(() => {
+  const id = view.value?.id;
+  if (!pendingAction.value || id === undefined) {
+    return '';
+  }
+  if (pendingAction.value === 'resume') {
+    return t('agent.taskActionResumeTitle', { id });
+  }
+  if (pendingAction.value === 'hold') {
+    return t('agent.taskActionHoldTitle', { id });
+  }
+  return t('agent.taskActionCancelTitle', { id });
+});
+
+function openActionModal(action: OperatorTaskAction): void {
+  pendingAction.value = action;
+  actionNote.value = '';
+  actionError.value = '';
+}
+
+function closeActionModal(): void {
+  if (actionSubmitting.value) {
+    return;
+  }
+  pendingAction.value = null;
+  actionNote.value = '';
+  actionError.value = '';
+}
+
+async function confirmTaskAction(): Promise<void> {
+  const id = props.taskId;
+  const action = pendingAction.value;
+  if (id === null || !action || actionSubmitting.value) {
+    return;
+  }
+  actionSubmitting.value = true;
+  actionError.value = '';
+  try {
+    const updated = await performTaskAction(id, action, actionNote.value.trim());
+    detail.value = updated;
+    if (typeof updated.team_id === 'number') {
+      const cached = getTeamTasks(updated.team_id);
+      if (cached.some((item) => item.id === updated.id)) {
+        setTeamTasks(
+          updated.team_id,
+          cached.map((item) => (item.id === updated.id ? updated : item)),
+        );
+      }
+    }
+    if (Array.isArray(updated.events) && updated.events.length > 0) {
+      setTaskEvents(id, updated.events, updated.events_total);
+    } else {
+      const page = await getTaskEventsPage(id, { limit: Math.max(events.value.length, TIMELINE_PAGE_SIZE) });
+      setTaskEvents(id, page.events, page.total);
+    }
+    pendingAction.value = null;
+    actionNote.value = '';
+  } catch (error) {
+    actionError.value = error instanceof Error && error.message.trim()
+      ? error.message
+      : t('agent.taskActionFailed');
+    console.error(error);
+  } finally {
+    actionSubmitting.value = false;
+  }
+}
+
+function handleActionNoteKeydown(event: KeyboardEvent): void {
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault();
+    void confirmTaskAction();
+  }
+}
+
 watch(
   () => props.taskId,
   () => {
     commentDraft.value = '';
     commentError.value = '';
     commentSubmitting.value = false;
+    pendingAction.value = null;
+    actionNote.value = '';
+    actionError.value = '';
+    actionSubmitting.value = false;
   },
 );
 
@@ -515,14 +598,44 @@ function requestClose(): void {
               </span>
             </div>
           </div>
-          <button
-            type="button"
-            class="task-detail-modal__close"
-            :aria-label="t('common.close')"
-            @click="requestClose"
-          >
-            ×
-          </button>
+          <div class="task-detail-modal__head-actions">
+            <template v-if="!isTerminalTask">
+              <button
+                v-if="view.status === 'ON_HOLD'"
+                type="button"
+                class="task-detail-modal__action-btn task-detail-modal__action-btn--primary"
+                data-testid="task-action-resume"
+                @click="openActionModal('resume')"
+              >
+                {{ t('agent.taskActionResume') }}
+              </button>
+              <button
+                v-else
+                type="button"
+                class="task-detail-modal__action-btn"
+                data-testid="task-action-hold"
+                @click="openActionModal('hold')"
+              >
+                {{ t('agent.taskActionHold') }}
+              </button>
+              <button
+                type="button"
+                class="task-detail-modal__action-btn task-detail-modal__action-btn--danger"
+                data-testid="task-action-cancel"
+                @click="openActionModal('cancel')"
+              >
+                {{ t('agent.taskActionCancel') }}
+              </button>
+            </template>
+            <button
+              type="button"
+              class="task-detail-modal__close"
+              :aria-label="t('common.close')"
+              @click="requestClose"
+            >
+              ×
+            </button>
+          </div>
         </div>
       </header>
 
@@ -699,6 +812,68 @@ function requestClose(): void {
       @close="pendingFolderMove = null"
       @confirm="confirmFolderMove"
     />
+
+    <ModalDialog
+      :open="pendingAction !== null"
+      bare
+      overlay-class="task-action-overlay"
+      :z-index="95"
+      overlay-padding="20px"
+      overlay-background="rgba(112, 133, 160, 0.18)"
+      overlay-blur="blur(4px)"
+      @close="closeActionModal"
+    >
+      <section class="task-action-modal" data-testid="task-action-modal">
+        <header class="task-action-modal__head">
+          <h4>{{ pendingActionTitle }}</h4>
+          <button
+            type="button"
+            class="task-detail-modal__close"
+            :aria-label="t('common.close')"
+            :disabled="actionSubmitting"
+            @click="closeActionModal"
+          >
+            ×
+          </button>
+        </header>
+        <form class="task-action-modal__form" @submit.prevent="confirmTaskAction">
+          <label class="task-action-modal__label">
+            <span>{{ t('agent.taskActionNoteLabel') }}</span>
+            <textarea
+              v-model="actionNote"
+              class="task-action-modal__textarea"
+              rows="3"
+              :placeholder="t('agent.taskActionNotePlaceholder')"
+              :disabled="actionSubmitting"
+              data-testid="task-action-note-input"
+              @keydown="handleActionNoteKeydown"
+            ></textarea>
+          </label>
+          <p v-if="actionError" class="task-detail-modal__hint task-detail-modal__hint--error" data-testid="task-action-error">
+            {{ actionError }}
+          </p>
+          <footer class="task-action-modal__footer">
+            <button
+              type="button"
+              class="task-action-modal__cancel"
+              :disabled="actionSubmitting"
+              @click="closeActionModal"
+            >
+              {{ t('common.cancel') }}
+            </button>
+            <button
+              type="submit"
+              class="task-action-modal__confirm"
+              :class="{ 'is-danger': pendingAction === 'cancel' }"
+              :disabled="actionSubmitting"
+              data-testid="task-action-confirm"
+            >
+              {{ actionSubmitting ? t('agent.taskActionSubmitting') : t('agent.taskActionConfirm') }}
+            </button>
+          </footer>
+        </form>
+      </section>
+    </ModalDialog>
   </ModalDialog>
 </template>
 
@@ -1202,6 +1377,141 @@ function requestClose(): void {
 .task-detail-modal__folder-edit svg {
   width: 13px;
   height: 13px;
+}
+
+.task-detail-modal__head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.task-detail-modal__action-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--panel-border);
+  background: var(--surface-input, var(--surface-soft));
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.task-detail-modal__action-btn:hover {
+  border-color: var(--focus-border);
+  color: var(--text-strong);
+}
+
+.task-detail-modal__action-btn--primary {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.task-detail-modal__action-btn--primary:hover {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--accent);
+}
+
+.task-detail-modal__action-btn--danger:hover {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+.task-action-modal {
+  width: min(440px, calc(100vw - 32px));
+  border-radius: 16px;
+  border: 1px solid var(--panel-border);
+  background: var(--surface-popup, var(--panel-bg));
+  box-shadow: var(--shadow-popup, 0 18px 36px rgba(40, 67, 102, 0.2));
+  padding: 16px 18px;
+}
+
+.task-action-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.task-action-modal__head h4 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 0.94rem;
+}
+
+.task-action-modal__form {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.task-action-modal__label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.task-action-modal__textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 72px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--panel-border);
+  background: var(--surface-input, var(--surface-quiet));
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  outline: none;
+}
+
+.task-action-modal__textarea:focus {
+  border-color: var(--accent);
+}
+
+.task-action-modal__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.task-action-modal__cancel,
+.task-action-modal__confirm {
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.task-action-modal__cancel {
+  border: 1px solid var(--panel-border);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.task-action-modal__confirm {
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.task-action-modal__confirm.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
 }
 
 .task-detail-modal__folder-edit:hover {

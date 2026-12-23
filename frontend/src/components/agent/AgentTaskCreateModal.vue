@@ -7,6 +7,7 @@ import { loadRoleTemplates } from '../../realtime/runtimeActions';
 import { getRoleTemplatesState } from '../../realtime/runtimeStore';
 import type { AgentInfo, AgentTask, AgentTaskPriority, AgentTaskStageNodeType, TaskFolder } from '../../types';
 import { displayName } from '../../utils';
+import TaskFolderPickerModal from '../console/tasks/TaskFolderPickerModal.vue';
 import CustomSelect from '../ui/CustomSelect.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 import SearchMultiSelect from '../ui/SearchMultiSelect.vue';
@@ -51,6 +52,7 @@ const title = ref('');
 const description = ref('');
 const priority = ref<AgentTaskPriority>('NORMAL');
 const folderId = ref<number | null>(null);
+const folderPickerOpen = ref(false);
 const stages = ref<StageDraft[]>([makeStageDraft('EXECUTION')]);
 const advancedOpen = ref(false);
 const dependsOn = ref<number[]>([]);
@@ -83,13 +85,13 @@ const priorityOptions = computed(() => [
   { value: 'LOW', label: t('agent.taskPriority.LOW') },
 ]);
 
-const folderOptions = computed(() => [
-  { value: '', label: t('taskFolder.moveToRoot') },
-  ...props.folders.map((folder) => ({
-    value: String(folder.id),
-    label: folder.name,
-  })),
-]);
+const selectedFolderLabel = computed(() => {
+  if (folderId.value === null) {
+    return t('taskFolder.moveToRoot');
+  }
+  const hit = props.folders.find((folder) => folder.id === folderId.value);
+  return hit ? hit.name : t('taskFolder.moveToRoot');
+});
 
 const stageTypeOptions = computed(() => [
   { value: 'REVIEW', label: t('agent.taskStageTypeReview') },
@@ -136,6 +138,7 @@ watch(
     description.value = '';
     priority.value = 'NORMAL';
     folderId.value = props.initialFolderId ?? null;
+    folderPickerOpen.value = false;
     const defaultOwner = activeAgents.value[0]?.id ?? null;
     stages.value = [makeStageDraft('EXECUTION', defaultOwner)];
     advancedOpen.value = false;
@@ -158,6 +161,11 @@ function removeStage(index: number): void {
     return;
   }
   stages.value = stages.value.filter((_, idx) => idx !== index);
+}
+
+function handleFolderConfirm(nextFolderId: number | null): void {
+  folderId.value = nextFolderId;
+  folderPickerOpen.value = false;
 }
 
 function requestClose(): void {
@@ -260,14 +268,18 @@ async function handleSubmit(): Promise<void> {
 
             <div class="task-create-modal__field">
               <span class="task-create-modal__label">{{ t('agent.taskCreateFolderLabel') }}</span>
-              <CustomSelect
-                :model-value="folderId === null ? '' : String(folderId)"
-                compact
-                :options="folderOptions"
+              <button
+                type="button"
+                class="task-create-modal__folder-btn"
                 :disabled="submitting"
                 data-testid="task-create-folder"
-                @update:model-value="folderId = $event === '' ? null : Number($event)"
-              />
+                @click="folderPickerOpen = true"
+              >
+                <span class="task-create-modal__folder-text">{{ selectedFolderLabel }}</span>
+                <svg class="task-create-modal__folder-chevron" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+              </button>
             </div>
           </div>
 
@@ -429,6 +441,17 @@ async function handleSubmit(): Promise<void> {
         </footer>
       </form>
     </section>
+
+    <TaskFolderPickerModal
+      :open="folderPickerOpen"
+      :title="t('agent.taskCreateFolderLabel')"
+      :folders="folders"
+      :root-label="t('taskFolder.moveToRoot')"
+      :initial-folder-id="folderId"
+      :z-index="95"
+      @confirm="handleFolderConfirm"
+      @close="folderPickerOpen = false"
+    />
   </ModalDialog>
 </template>
 
@@ -541,7 +564,8 @@ async function handleSubmit(): Promise<void> {
   height: 32px;
 }
 
-.task-create-modal :deep(.custom-select__button) {
+.task-create-modal :deep(.custom-select__button),
+.task-create-modal__folder-btn {
   height: 32px;
   min-height: 32px;
   padding: 0 10px;
@@ -549,6 +573,47 @@ async function handleSubmit(): Promise<void> {
   border-color: var(--panel-border);
   background: var(--surface-input, var(--surface-quiet));
   font-size: 0.8rem;
+}
+
+.task-create-modal__folder-btn {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--panel-border);
+  color: var(--text-strong);
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.task-create-modal__folder-btn:hover:not(:disabled) {
+  border-color: var(--focus-border);
+}
+
+.task-create-modal__folder-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.task-create-modal__folder-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-create-modal__folder-chevron {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .task-create-modal__input:focus,
