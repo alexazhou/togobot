@@ -495,6 +495,35 @@ def test_task_collaboration_guide_lists_get_task_event():
     assert "`get_task_event`" in out
 
 
+def test_system_prompt_create_task_guidance_matches_auto_dispatch():
+    """建单指引必须说「系统自动派 `TODO_TASK` job 并拉起持棒人」，不得再留旧说法（#705）。
+
+    调度实现是建单（`CREATED` 事件）即给当前持棒人派 `TODO_TASK` job、闸门 RUNNING
+    时拉起持棒人；旧提示「建单不会自动唤醒对方，仅在前置条件已就绪时发消息通知」
+    与实现相反，照着做会白等或白发通知。
+
+    #705 返工：`hold_on_create=True`（`ON_HOLD`）按现状**仍会**按建单事件派 job
+    （`_schedule_for_task_change` 没有 ON_HOLD 过滤，验收方实测持棒人拿到 PENDING job
+    并被拉起），所以指引不得把 `hold_on_create=True` 与「不会提前派发 / 不派」写在一起
+    —— 能说「不派」的只有 `PENDING`（`depends_on` 未满足）。
+    """
+    from service.agentService.promptBuilder import render_prompt
+
+    out = render_prompt("system_prompt.j2")
+
+    assert "建单后系统会自动给当前持棒人派 `TODO_TASK` job 并拉起消费" in out
+    assert "不会自动唤醒" not in out
+    assert "不会唤醒" not in out
+    assert "仅在前置条件已就绪时" not in out
+    # 返工点：ON_HOLD 现状并不拦截派发 ⇒ 不得声称「系统不会提前派发」
+    assert "系统不会提前派发" not in out
+    hold_lines = [line for line in out.splitlines() if "hold_on_create=True" in line and "需建单" in line]
+    assert hold_lines, "「需建单」一条丢失了对 hold_on_create 的提及"
+    for line in hold_lines:
+        tail = line.split("hold_on_create")[-1]
+        assert "不派" not in tail and "不会派" not in tail, line
+
+
 def test_task_collaboration_guide_does_not_promise_unsupported_status_forms():
     """系统提示**不得**写「可按状态或状态数组」「大小写不敏感」这类做不到的形态。
 

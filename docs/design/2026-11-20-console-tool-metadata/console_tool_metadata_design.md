@@ -82,7 +82,7 @@ flowchart LR
 
 - `create_dept`：`member_names is None` 时在函数内默认 `[]`（不再放在 console 的 `input_defaults`）。
 - `list_tasks`：过滤条件（`assignee / reviewer / scope / title_keyword / mine`）全缺时，在函数内默认 `scope="self"`，并在返回体里显式附带 `auto_filled_filters` 与提示文案（不静默改口径）。
-- `create_task`：成功返回体里直接附带 `hint`（「建单不会自动唤醒执行人」），不再走 console 的 `success_hint` 钩子。
+- `create_task`：成功返回体里直接附带 `hint`（提醒建单后系统会自动派出 TODO_TASK job 并拉起持棒人，无需另发通知），不再走 console 的 `success_hint` 钩子。
 - `update_*`：无任何有效变更字段时在工具函数内返回 `no_update_action`，console 不再维护 `_MECHANISM_OPTIONS`。
 
 ---
@@ -389,7 +389,7 @@ class ConsoleExtension(Protocol):
 `_HELP_OVERLAY` 迁移归宿（拆分 `save_*` 后仅剩 3 个 `1:2` 查询工具，所有 `create / update` 均为 `1:1`）：
 - **1:1 工具**（`create_*`、`update_*`、`delete_*`、`reload`、`task ls/create/update`）：收进 `@tool(help=...)` 或 `ConsoleCommand(help=...)`；
 - **1:2 查询工具的单命令专属说明**（如 `agent get` 错误码）：放 `ConsoleCommand(help=...)`；
-- **`task create` 不唤醒执行人提示**：返回体 `hint` 归 `create_task` 函数自身，help 提醒放 `@tool(help=...)`。
+- **`task create` 自动派发提示**：返回体 `hint` 归 `create_task` 函数自身，help 提醒放 `@tool(help=...)`。
 
 ---
 

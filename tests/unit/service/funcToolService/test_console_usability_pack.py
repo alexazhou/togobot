@@ -256,19 +256,23 @@ class TestTaskCreateForwarding:
         """命令层不再追加提示后，模型侧的唯一提示来源是工具说明与返回体。
 
         这里钉「用户能读到的那句话仍在 help 里」——help 由 `create_task` 的 docstring
-        派生，docstring 掉了这句话，模型就再也不知道建完要另发 `send_chat_msg`。
+        派生，docstring 掉了这句话，模型就以为建完要另发 `send_chat_msg` 催执行人。
+        口径以调度实现为准：建单后系统自动给持棒人派 `TODO_TASK` job 并拉起消费，
+        旧说法「不会自动唤醒执行人」不得回潮。
         """
         help_text = _run("help task create")["text"]
 
-        assert "不会唤醒首棒执行人" in help_text, help_text
+        assert "TODO_TASK" in help_text, help_text
         assert "send_chat_msg" in help_text, help_text
+        assert "不会自动唤醒" not in help_text, help_text
+        assert "不会唤醒" not in help_text, help_text
         # #417：`hint` 字段随返回体简化一起删除，help 里不再承诺它；改为承诺
         # 「必填 --title / --stages」这条新契约（少写一句会误导模型继续试 --assignee-id）。
         assert "--stages" in help_text, help_text
         assert "--assignee-id" not in help_text, help_text
 
     def test_other_create_commands_have_no_hint(self) -> None:
-        """对照组：`dept create` 不带唤醒提示（提示是 task create 独有的事实）。"""
+        """对照组：`dept create` 不带建单派发提示（提示是 task create 独有的事实）。"""
         # `manager_name` / `parent_name` 都是 `create_dept` 的签名级必填（P0 起必填项
         # 进签名），少给会在命令层先报 missing_required_option，根本到不了转发。
         _name, args, post_process = _forward_args(
@@ -278,7 +282,7 @@ class TestTaskCreateForwarding:
         # P1 删表后命令表不再有 `success_hint` 字段（那句提醒归 `create_task` 自己的
         # 返回体），对照组改成查：同一句提示不会从别的 create 命令漏出来。
         dept_help = _run("help dept create")["text"]
-        assert "不会唤醒执行人" not in dept_help, dept_help
+        assert "TODO_TASK" not in dept_help, dept_help
 
 
 # --------------------------------------------------------------------------- #

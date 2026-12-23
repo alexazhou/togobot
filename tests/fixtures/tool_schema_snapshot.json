@@ -310,7 +310,7 @@
     ]
   },
   "create_task": {
-    "description": "创建协作任务（**不会唤醒首棒执行人**，需另发 send_chat_msg 通知对方）。",
+    "description": "创建协作任务（**建单后系统会自动给当前持棒人派 TODO_TASK job 并拉起消费**，无需另发 send_chat_msg 通知）。",
     "parameters": {
       "depends_on": {
         "description": "依赖的任务 ID 列表。非空且其中任一尚未 DONE 时，新任务初始状态为 PENDING（依赖全部 DONE 后自动转 TODO）；为空则初始状态为 TODO",

@@ -1101,7 +1101,21 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # 交付树得 `35bdf251…`；两侧 flatten 后逐键比对 = 内容变更 2 项
 # `['get_agent_info.description', 'get_dept_info.description']` / 新增 `[]` / 删除 `[]`。
 # 结构化快照 diff 同样只有这两条 `description`。
-BASELINE_TEXT_DIGEST = "35bdf251a31f73b2a18c472a99930061358c613bba74ebfbcfa8d4f49f62d457"
+# #705：digest 变更（`35bdf251…` → `2fc5dd76…`）—— **只改 `create_task.description` 一处**，
+# 零新增工具/参数（工具数 62 / 参数数 187 / 全部 `required` 逐项不变）：旧文写「**不会唤醒首棒
+# 执行人**，需另发 send_chat_msg 通知对方」，与调度实现相反（`CREATED` 事件落库后
+# `_schedule_for_task_change` 自动给当前持棒人入 `TODO_TASK` job、闸门 RUNNING 时
+# `start_consumer_task()` 拉起；集成测试 `tests/integration/test_scheduler_service/test.py::
+# test_create_assigned_task_produces_job_and_wakes_idle_owner` 已钉住）。文案按实现改写为
+# 「建单后系统会自动给当前持棒人派 TODO_TASK job 并拉起消费，无需另发 send_chat_msg 通知」。
+# 同口径同步改写的还有 `create_task` 返回体 `hint` / console `task create` help /
+# `system_prompt.j2`（那几处不进本摘要口径，只进 help 与提示词）。
+# **增量已实测为恰好 1 项**：把基点 `c8c4a109`（= 本单分支起点，整树 `git archive` 到 /tmp）
+# 跑同一套 `_text_digest` 口径得 `35bdf251…`（与改前常量**逐字相同** ⇒ 基点可复现、未夹带历史漂移），
+# 交付树得 `2fc5dd76…`；两侧 flatten 后逐键比对 = 内容变更 1 项 `['create_task.description']` /
+# 新增 `[]` / 删除 `[]`。结构化快照 diff 同样只有这一条 `description`
+# （`tests/fixtures/tool_schema_snapshot.json` 已用 `scripts/tool_schema_snapshot.py --update` 更新）。
+BASELINE_TEXT_DIGEST = "2fc5dd76655752ec82ae4591f7f8642249dd5ffcca0738de4bebe6b275114eed"
 
 
 def _text_digest() -> tuple[str, int, int]:
