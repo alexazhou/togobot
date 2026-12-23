@@ -19,6 +19,7 @@ from constants import (
     EVENT_TRUNCATED_SUFFIX,
     ScheduleJobStatus,
     ScheduleJobType,
+    TaskEventAction,
     TaskStatus,
 )
 from dal.db import gtAgentManager, gtAgentTaskEventManager, gtAgentTaskManager
@@ -128,8 +129,13 @@ def format_task_event_content(content: str, max_chars: int = EVENT_CONTENT_MAX_C
     return text[:max_chars] + EVENT_TRUNCATED_SUFFIX
 
 
-def _status_text(status: TaskStatus | str | None) -> str | None:
-    """状态枚举 / 字符串 → 展示用字符串（None 原样返回）。"""
+def _status_text(status: TaskStatus | TaskEventAction | str | None) -> str | None:
+    """状态 / 事件动作枚举或字符串 → 展示用字符串（None 原样返回）。
+
+    入参含 `TaskEventAction`：任务事件摘要与收件箱行都要展示它（`event.action_type`）。
+    取 `.value` 的分支仍然只针对 `TaskStatus`，动作枚举按 `str(...)` 渲染——这是既有行为，
+    本次只补类型、不改输出。
+    """
     if status is None:
         return None
     return status.value if isinstance(status, TaskStatus) else str(status)

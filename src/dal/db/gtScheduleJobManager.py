@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Sequence
+from typing import Any, Sequence
 
 from constants import ScheduleJobStatus, ScheduleJobType
 from model.dbModel.gtAgent import GtAgent
@@ -73,7 +73,10 @@ def job_room_id(job: GtScheduleJob) -> int | None:
     """取出该 job 所属的房间 id；优先读 `ref_id`，兼容从 `job_data` 读取。"""
     if job.job_type == ScheduleJobType.ROOM_MESSAGE and job.ref_id is not None:
         return _parse_int(job.ref_id)
-    data = job.job_data
+    # `job_data` 声明为 `ScheduleJobData`，但 `JsonFieldWithClass.python_value` 解析失败会返回
+    # None、老数据也可能是原始 dict —— 下面的 isinstance 分支就是为这两种情况留的，
+    # 所以这里按运行期真实形状（对象 / dict / None）标注，读法不变。
+    data: ScheduleJobData | dict[str, Any] = job.job_data
     raw = data.room_id if isinstance(data, ScheduleJobData) else (data or {}).get("room_id")
     return _parse_int(raw)
 
@@ -82,7 +85,7 @@ def job_agent_task_id(job: GtScheduleJob) -> int | None:
     """取出该 job 对应的协作任务 id；优先读 `ref_id`，兼容从 `job_data` 读取。"""
     if job.job_type == ScheduleJobType.TODO_TASK and job.ref_id is not None:
         return _parse_int(job.ref_id)
-    data = job.job_data
+    data: ScheduleJobData | dict[str, Any] = job.job_data
     raw = data.agent_task_id if isinstance(data, ScheduleJobData) else (data or {}).get("agent_task_id")
     return _parse_int(raw)
 
