@@ -377,6 +377,7 @@
     },
     "taskReviewerLabel": "验收人",
     "taskReviewer": "验收：{id}",
+    "taskCurrentStageLabel": "当前步骤",
     "taskWorkflowLabel": "任务步骤",
     "taskWorkflowCreate": "创建",
     "taskWorkflowCreated": "已创建",

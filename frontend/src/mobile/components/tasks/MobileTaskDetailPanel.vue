@@ -25,7 +25,7 @@ import type {
 } from '../../../types';
 import { MIGRATION_CONTENT_PREFIX } from '../../../types';
 import { formatBackendDateTime } from '../../../utils';
-import { resolveAgentName, taskOwnerName, taskReviewerName } from './taskView';
+import { resolveAgentName, taskCurrentStage, taskReviewerName } from './taskView';
 
 /**
  * 任务详情面板（#502；#570 加「所属目录」显示与编辑；#613 加「事件时间线」）。
@@ -66,7 +66,20 @@ const priorityLabel = computed(() => (props.task ? t(`agent.taskPriority.${props
 const creatorLabel = computed(() => (props.task ? resolveAgentName(props.task.creator_id, props.nameById) : ''));
 const assigneeLabel = computed(() => (props.task ? resolveAgentName(props.task.assignee_id, props.nameById) : ''));
 const reviewerLabel = computed(() => (props.task ? taskReviewerName(props.task, props.nameById) : ''));
-const ownerLabel = computed(() => (props.task ? taskOwnerName(props.task, props.nameById) : ''));
+/**
+ * #691：「当前步骤」—— 取步骤名（自定义 `name` 优先，否则用节点类型文案），不再是持棒人名。
+ * 取值与回退口径见 `taskCurrentStage`（stages 缺失 / current_stage 越界都兜得住）。
+ */
+const currentStageLabel = computed(() => {
+  if (!props.task) {
+    return '';
+  }
+  const stage = taskCurrentStage(props.task);
+  if (stage.name) {
+    return stage.name;
+  }
+  return stage.role === 'REVIEW' ? t('agent.taskStageTypeReview') : t('agent.taskStageTypeExecution');
+});
 
 function actorLabel(id: number): string {
   return resolveAgentName(id, props.nameById);
@@ -528,12 +541,8 @@ watch(
             <span class="mx-kv-row__value">{{ assigneeLabel || t('common.unknown') }}</span>
           </div>
           <div class="mx-kv-row">
-            <span class="mx-kv-row__label">{{ t('agent.taskReviewerLabel') }}</span>
-            <span class="mx-kv-row__value">{{ reviewerLabel || t('common.none') }}</span>
-          </div>
-          <div v-if="ownerLabel && ownerLabel !== assigneeLabel" class="mx-kv-row">
-            <span class="mx-kv-row__label">{{ t('agent.taskWorkflowLabel') }}</span>
-            <span class="mx-kv-row__value">{{ ownerLabel }}</span>
+            <span class="mx-kv-row__label">{{ t('agent.taskCurrentStageLabel') }}</span>
+            <span class="mx-kv-row__value" data-testid="mx-task-current-stage">{{ currentStageLabel }}</span>
           </div>
           <div class="mx-kv-row">
             <span class="mx-kv-row__label">{{ t('agent.taskCreatedAtLabel') }}</span>

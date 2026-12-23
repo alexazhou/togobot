@@ -1,4 +1,4 @@
-import type { AgentTask } from '../../../types';
+import type { AgentTask, AgentTaskStage } from '../../../types';
 import {
   TASK_BOARD_COLUMNS,
   TASK_BOARD_CANCELLED_COLUMN,
@@ -129,6 +129,57 @@ export function taskOwnerName(task: AgentTask, nameById: Map<number, string>): s
 /** 审核人展示名（可能为空：任务可以没有验收节点）。 */
 export function taskReviewerName(task: AgentTask, nameById: Map<number, string>): string {
   return resolveAgentName(task.reviewer_id, nameById);
+}
+
+/** #691：当前步骤的节点类型（与流程图节点同源，只有执行 / 验收两种）。 */
+export type TaskCurrentStageRole = 'EXECUTION' | 'REVIEW';
+
+export interface TaskCurrentStage {
+  /** 自定义步骤名（trim 后）；空串 = 该节点没设自定义名，调用方回退节点类型文案。 */
+  name: string;
+  /** 节点类型，调用方据此选默认文案（`agent.taskStageTypeExecution` / `taskStageTypeReview`）。 */
+  role: TaskCurrentStageRole;
+}
+
+function currentStageRoleOf(stage: AgentTaskStage): TaskCurrentStageRole {
+  return stage.node_type === 'REVIEW' ? 'REVIEW' : 'EXECUTION';
+}
+
+function currentStageNameOf(stage: AgentTaskStage): string {
+  return typeof stage.name === 'string' ? stage.name.trim() : '';
+}
+
+/**
+ * #691：任务「当前步骤」——给手机端详情页那一行用（取的是**步骤**，不是持棒人名）。
+ *
+ * 按序回退，任何一步都不回空、不出现 undefined、不抛错：
+ * 1. `stages` 里 `stage_index === current_stage` 的节点（其次按同下标取）—— 正常路径；
+ * 2. `current_stage` 缺失 / 越界（老后端或脏数据）⇒ 取 `stage_status === 'ACTIVE'` 的节点；
+ * 3. 还没有（例如 DONE 全部 APPROVED、CANCELLED）⇒ 取最后一个节点；
+ * 4. `stages` 缺失或为空（老后端）⇒ 只按任务状态判节点类型：
+ *    WAIT_REVIEW / REVIEWING（且有验收人）或 DONE（且有验收人）⇒ 验收；其余 ⇒ 执行。
+ */
+export function taskCurrentStage(task: AgentTask): TaskCurrentStage {
+  const stages = Array.isArray(task.stages)
+    ? task.stages.filter((stage): stage is AgentTaskStage => !!stage && typeof stage === 'object')
+    : [];
+
+  if (stages.length > 0) {
+    const cursor = task.current_stage;
+    const byCursor =
+      typeof cursor === 'number' && Number.isFinite(cursor)
+        ? stages.find((stage) => stage.stage_index === cursor) ??
+          (cursor >= 0 && cursor < stages.length ? stages[cursor] : undefined)
+        : undefined;
+    const fallback = stages.find((stage) => stage.stage_status === 'ACTIVE') ?? stages[stages.length - 1];
+    const current = byCursor ?? fallback;
+    return { name: currentStageNameOf(current), role: currentStageRoleOf(current) };
+  }
+
+  const hasReviewer = typeof task.reviewer_id === 'number' && task.reviewer_id > 0;
+  const inReview =
+    hasReviewer && (task.status === 'WAIT_REVIEW' || task.status === 'REVIEWING' || task.status === 'DONE');
+  return { name: '', role: inReview ? 'REVIEW' : 'EXECUTION' };
 }
 
 /** 列表接口是否疑似被截断：拿满 `FETCH_LIMIT` 就当作「可能还有更早的任务」。 */
