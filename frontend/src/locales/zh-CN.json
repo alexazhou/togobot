@@ -438,6 +438,8 @@
     "taskCreateStageNamePlaceholder": "步骤名称（选填）",
     "taskCreateAdvancedToggle": "高级选项",
     "taskCreateDependsOnLabel": "前置依赖任务",
+    "taskCreateDependsSearchPlaceholder": "搜索任务 ID 或名称…",
+    "taskCreateDependsEmpty": "没有匹配的任务",
     "taskCreateHoldOnCreate": "创建后暂缓开工（搁置）",
     "taskCreateHoldNotePlaceholder": "填写搁置原因（选填）…",
     "taskCreateSubmit": "创建任务",

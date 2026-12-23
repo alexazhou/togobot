@@ -6,6 +6,8 @@ type CustomSelectOption = {
   label: string;
   /** 可选第二行说明文本：仅在下拉菜单中展示，不显示在已选值按钮里。 */
   description?: string;
+  /** 可选头像 URL：在下拉选项及已选值按钮左侧展示圆形头像。 */
+  avatarUrl?: string;
   /**
    * 可选分组标题：同一 `group` 的选项在菜单里归到该组，前边渲染一条组标题。
    * 省略时按平铺列表渲染（既有调用方行为不变）。
@@ -128,7 +130,15 @@ onBeforeUnmount(() => {
       aria-haspopup="listbox"
       @click="toggleMenu"
     >
-      <span class="custom-select__label">{{ buttonLabel }}</span>
+      <span class="custom-select__button-main">
+        <img
+          v-if="selectedOption?.avatarUrl"
+          class="custom-select__button-avatar"
+          :src="selectedOption.avatarUrl"
+          :alt="selectedOption.label"
+        />
+        <span class="custom-select__label">{{ buttonLabel }}</span>
+      </span>
       <svg class="custom-select__icon" viewBox="0 0 16 16" aria-hidden="true">
         <path d="m4 6 4 4 4-4" />
       </svg>
@@ -156,9 +166,17 @@ onBeforeUnmount(() => {
               :aria-selected="option.value === modelValue"
               @click="selectOption(option.value)"
             >
-              <span class="custom-select__option-content">
-                <span class="custom-select__option-label">{{ option.label }}</span>
-                <span v-if="option.description" class="custom-select__option-desc">{{ option.description }}</span>
+              <span class="custom-select__option-main">
+                <img
+                  v-if="option.avatarUrl"
+                  class="custom-select__option-avatar"
+                  :src="option.avatarUrl"
+                  :alt="option.label"
+                />
+                <span class="custom-select__option-content">
+                  <span class="custom-select__option-label">{{ option.label }}</span>
+                  <span v-if="option.description" class="custom-select__option-desc">{{ option.description }}</span>
+                </span>
               </span>
               <span v-if="option.value === modelValue" class="custom-select__check">✓</span>
             </button>
@@ -175,9 +193,17 @@ onBeforeUnmount(() => {
           :aria-selected="option.value === modelValue"
           @click="selectOption(option.value)"
         >
-          <span class="custom-select__option-content">
-            <span class="custom-select__option-label">{{ option.label }}</span>
-            <span v-if="option.description" class="custom-select__option-desc">{{ option.description }}</span>
+          <span class="custom-select__option-main">
+            <img
+              v-if="option.avatarUrl"
+              class="custom-select__option-avatar"
+              :src="option.avatarUrl"
+              :alt="option.label"
+            />
+            <span class="custom-select__option-content">
+              <span class="custom-select__option-label">{{ option.label }}</span>
+              <span v-if="option.description" class="custom-select__option-desc">{{ option.description }}</span>
+            </span>
           </span>
           <span v-if="option.value === modelValue" class="custom-select__check">✓</span>
         </button>
@@ -246,6 +272,43 @@ onBeforeUnmount(() => {
   padding: 0 6px;
   border-radius: 4px;
   font-size: 13px;
+}
+
+.custom-select__menu.is-compact .custom-select__option.has-description {
+  min-height: auto;
+  padding: 5px 8px;
+}
+
+.custom-select__button-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.custom-select__button-avatar {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  object-fit: cover;
+}
+
+.custom-select__option-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.custom-select__option-avatar {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  object-fit: cover;
 }
 
 .custom-select__group {

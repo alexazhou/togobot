@@ -999,7 +999,8 @@ function requestClose(): void {
   margin: 0;
   padding: 10px 12px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--surface-soft) 84%, transparent);
+  border: 1px solid color-mix(in srgb, var(--panel-border) 65%, transparent);
+  background: var(--surface-input, var(--surface-soft));
   color: var(--text-primary);
   font-size: 0.8rem;
   line-height: 1.55;

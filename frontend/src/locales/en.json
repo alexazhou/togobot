@@ -438,6 +438,8 @@
     "taskCreateStageNamePlaceholder": "Step name (optional)",
     "taskCreateAdvancedToggle": "Advanced",
     "taskCreateDependsOnLabel": "Dependencies",
+    "taskCreateDependsSearchPlaceholder": "Search task ID or title…",
+    "taskCreateDependsEmpty": "No matching tasks",
     "taskCreateHoldOnCreate": "Hold on create",
     "taskCreateHoldNotePlaceholder": "Reason for holding (optional)…",
     "taskCreateSubmit": "Create Task",

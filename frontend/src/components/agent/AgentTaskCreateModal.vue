@@ -2,9 +2,14 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { createTask, type CreateTaskStageInput } from '../../api';
+import { getAgentAvatarUrl } from '../../avatar';
+import { loadRoleTemplates } from '../../realtime/runtimeActions';
+import { getRoleTemplatesState } from '../../realtime/runtimeStore';
 import type { AgentInfo, AgentTask, AgentTaskPriority, AgentTaskStageNodeType, TaskFolder } from '../../types';
 import { displayName } from '../../utils';
+import CustomSelect from '../ui/CustomSelect.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
+import SearchMultiSelect from '../ui/SearchMultiSelect.vue';
 
 interface StageDraft {
   key: number;
@@ -61,10 +66,54 @@ const activeAgents = computed(() =>
   ),
 );
 
-const dependencyCandidates = computed(() =>
+const roleTemplates = computed(() => getRoleTemplatesState());
+
+function agentRoleLabel(agent: AgentInfo): string | undefined {
+  const tplId = agent.role_template_id;
+  if (typeof tplId !== 'number' || tplId <= 0) {
+    return undefined;
+  }
+  const tpl = roleTemplates.value.find((item) => item.id === tplId);
+  return tpl ? displayName(tpl) : undefined;
+}
+
+const priorityOptions = computed(() => [
+  { value: 'NORMAL', label: t('agent.taskPriority.NORMAL') },
+  { value: 'HIGH', label: t('agent.taskPriority.HIGH') },
+  { value: 'LOW', label: t('agent.taskPriority.LOW') },
+]);
+
+const folderOptions = computed(() => [
+  { value: '', label: t('taskFolder.moveToRoot') },
+  ...props.folders.map((folder) => ({
+    value: String(folder.id),
+    label: folder.name,
+  })),
+]);
+
+const stageTypeOptions = computed(() => [
+  { value: 'REVIEW', label: t('agent.taskStageTypeReview') },
+  { value: 'EXECUTION', label: t('agent.taskStageTypeExecution') },
+]);
+
+const agentOptions = computed(() =>
+  activeAgents.value.map((agent) => ({
+    value: String(agent.id),
+    label: displayName(agent),
+    description: agentRoleLabel(agent),
+    avatarUrl: getAgentAvatarUrl(agent.name),
+  })),
+);
+
+const dependencyOptions = computed(() =>
   props.tasks
     .filter((task) => task.status !== 'CANCELLED')
-    .slice(0, 50),
+    .map((task) => ({
+      value: String(task.id),
+      prefix: `#${task.id}`,
+      label: task.title,
+      chipLabel: `#${task.id}`,
+    })),
 );
 
 const canSubmit = computed(() => {
@@ -79,6 +128,9 @@ watch(
   (isOpen) => {
     if (!isOpen) {
       return;
+    }
+    if (roleTemplates.value.length === 0) {
+      void loadRoleTemplates().catch(console.error);
     }
     title.value = '';
     description.value = '';
@@ -106,14 +158,6 @@ function removeStage(index: number): void {
     return;
   }
   stages.value = stages.value.filter((_, idx) => idx !== index);
-}
-
-function toggleDependsOn(taskId: number): void {
-  if (dependsOn.value.includes(taskId)) {
-    dependsOn.value = dependsOn.value.filter((id) => id !== taskId);
-  } else {
-    dependsOn.value = [...dependsOn.value, taskId];
-  }
 }
 
 function requestClose(): void {
@@ -203,34 +247,28 @@ async function handleSubmit(): Promise<void> {
           </label>
 
           <div class="task-create-modal__row">
-            <label class="task-create-modal__field">
+            <div class="task-create-modal__field">
               <span class="task-create-modal__label">{{ t('agent.taskCreatePriorityLabel') }}</span>
-              <select
+              <CustomSelect
                 v-model="priority"
-                class="task-create-modal__select"
+                compact
+                :options="priorityOptions"
                 :disabled="submitting"
                 data-testid="task-create-priority"
-              >
-                <option value="NORMAL">{{ t('agent.taskPriority.NORMAL') }}</option>
-                <option value="HIGH">{{ t('agent.taskPriority.HIGH') }}</option>
-                <option value="LOW">{{ t('agent.taskPriority.LOW') }}</option>
-              </select>
-            </label>
+              />
+            </div>
 
-            <label class="task-create-modal__field">
+            <div class="task-create-modal__field">
               <span class="task-create-modal__label">{{ t('agent.taskCreateFolderLabel') }}</span>
-              <select
-                v-model="folderId"
-                class="task-create-modal__select"
+              <CustomSelect
+                :model-value="folderId === null ? '' : String(folderId)"
+                compact
+                :options="folderOptions"
                 :disabled="submitting"
                 data-testid="task-create-folder"
-              >
-                <option :value="null">{{ t('taskFolder.moveToRoot') }}</option>
-                <option v-for="folder in folders" :key="folder.id" :value="folder.id">
-                  {{ folder.name }}
-                </option>
-              </select>
-            </label>
+                @update:model-value="folderId = $event === '' ? null : Number($event)"
+              />
+            </div>
           </div>
 
           <div class="task-create-modal__field">
@@ -256,35 +294,34 @@ async function handleSubmit(): Promise<void> {
                 v-for="(stage, index) in stages"
                 :key="stage.key"
                 class="task-create-modal__stage-row"
+                :class="{ 'has-multiple': stages.length > 1 }"
                 :data-testid="`task-create-stage-${index}`"
               >
                 <span class="task-create-modal__stage-index">{{ index + 1 }}</span>
 
-                <select
+                <CustomSelect
                   v-if="index > 0"
                   v-model="stage.node_type"
-                  class="task-create-modal__select task-create-modal__select--type"
+                  compact
+                  class="task-create-modal__select--type"
+                  :options="stageTypeOptions"
                   :disabled="submitting"
                   :data-testid="`task-create-stage-type-${index}`"
-                >
-                  <option value="REVIEW">{{ t('agent.taskStageTypeReview') }}</option>
-                  <option value="EXECUTION">{{ t('agent.taskStageTypeExecution') }}</option>
-                </select>
+                />
                 <span v-else class="task-create-modal__stage-fixed">
                   {{ t('agent.taskStageTypeExecution') }}
                 </span>
 
-                <select
-                  v-model="stage.owner_id"
-                  class="task-create-modal__select task-create-modal__select--owner"
+                <CustomSelect
+                  :model-value="stage.owner_id === null ? '' : String(stage.owner_id)"
+                  compact
+                  class="task-create-modal__select--owner"
+                  :options="agentOptions"
+                  :placeholder="t('agent.taskCreateStageOwnerPlaceholder')"
                   :disabled="submitting"
                   :data-testid="`task-create-stage-owner-${index}`"
-                >
-                  <option :value="null" disabled>{{ t('agent.taskCreateStageOwnerPlaceholder') }}</option>
-                  <option v-for="agent in activeAgents" :key="String(agent.id)" :value="agent.id">
-                    {{ displayName(agent) }}
-                  </option>
-                </select>
+                  @update:model-value="stage.owner_id = $event === '' ? null : Number($event)"
+                />
 
                 <input
                   v-model="stage.name"
@@ -304,6 +341,7 @@ async function handleSubmit(): Promise<void> {
                 >
                   ×
                 </button>
+                <span v-else-if="stages.length > 1" class="task-create-modal__remove-placeholder" aria-hidden="true"></span>
               </div>
             </div>
           </div>
@@ -331,23 +369,18 @@ async function handleSubmit(): Promise<void> {
             </button>
 
             <div v-if="advancedOpen" class="task-create-modal__advanced-body">
-              <div v-if="dependencyCandidates.length > 0" class="task-create-modal__field">
+              <div v-if="dependencyOptions.length > 0" class="task-create-modal__field">
                 <span class="task-create-modal__label">{{ t('agent.taskCreateDependsOnLabel') }}</span>
-                <div class="task-create-modal__deps">
-                  <label
-                    v-for="item in dependencyCandidates"
-                    :key="item.id"
-                    class="task-create-modal__dep-item"
-                  >
-                    <input
-                      type="checkbox"
-                      :checked="dependsOn.includes(item.id)"
-                      :disabled="submitting"
-                      @change="toggleDependsOn(item.id)"
-                    />
-                    <span>#{{ item.id }} {{ item.title }}</span>
-                  </label>
-                </div>
+                <SearchMultiSelect
+                  :model-value="dependsOn.map(String)"
+                  :options="dependencyOptions"
+                  :placeholder="t('agent.taskCreateDependsSearchPlaceholder')"
+                  :empty-text="t('agent.taskCreateDependsEmpty')"
+                  :remove-label="t('common.delete')"
+                  :disabled="submitting"
+                  data-testid="task-create-dep-select"
+                  @update:model-value="dependsOn = $event.map(Number)"
+                />
               </div>
 
               <label class="task-create-modal__hold-toggle">
@@ -494,14 +527,28 @@ async function handleSubmit(): Promise<void> {
 .task-create-modal__textarea {
   width: 100%;
   box-sizing: border-box;
-  padding: 7px 10px;
+  padding: 6px 10px;
   border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--panel-border) 82%, transparent);
-  background: color-mix(in srgb, var(--surface-soft) 65%, transparent);
+  border: 1px solid var(--panel-border);
+  background: var(--surface-input, var(--surface-quiet));
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.8rem;
   outline: none;
+}
+
+.task-create-modal__input {
+  height: 32px;
+}
+
+.task-create-modal :deep(.custom-select__button) {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border-color: var(--panel-border);
+  background: var(--surface-input, var(--surface-quiet));
+  font-size: 0.8rem;
 }
 
 .task-create-modal__input:focus,
@@ -545,13 +592,18 @@ async function handleSubmit(): Promise<void> {
 }
 
 .task-create-modal__stage-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 20px 76px minmax(0, 1.15fr) minmax(0, 1fr);
   align-items: center;
   gap: 6px;
 }
 
+.task-create-modal__stage-row.has-multiple {
+  grid-template-columns: 20px 76px minmax(0, 1.15fr) minmax(0, 1fr) 24px;
+}
+
 .task-create-modal__stage-index {
-  flex: 0 0 20px;
+  width: 20px;
   height: 20px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--surface-soft) 90%, transparent);
@@ -564,31 +616,33 @@ async function handleSubmit(): Promise<void> {
 }
 
 .task-create-modal__stage-fixed {
-  flex: 0 0 68px;
-  text-align: center;
-  padding: 5px 6px;
-  border-radius: 8px;
+  height: 32px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--panel-border) 55%, transparent);
   background: color-mix(in srgb, var(--surface-soft) 80%, transparent);
   color: var(--text-secondary);
-  font-size: 0.74rem;
+  font-size: 0.76rem;
   font-weight: 600;
 }
 
-.task-create-modal__select--type {
-  flex: 0 0 76px;
-}
-
-.task-create-modal__select--owner {
-  flex: 1 1 140px;
-}
-
+.task-create-modal__select--type,
+.task-create-modal__select--owner,
 .task-create-modal__input--stage-name {
-  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.task-create-modal__remove-stage,
+.task-create-modal__remove-placeholder {
+  width: 24px;
+  height: 24px;
 }
 
 .task-create-modal__remove-stage {
-  flex: 0 0 24px;
-  height: 24px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -630,27 +684,6 @@ async function handleSubmit(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.task-create-modal__deps {
-  max-height: 110px;
-  overflow-y: auto;
-  padding: 6px 8px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--panel-border) 75%, transparent);
-  background: color-mix(in srgb, var(--surface-soft) 50%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.task-create-modal__dep-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.76rem;
-  color: var(--text-primary);
-  cursor: pointer;
 }
 
 .task-create-modal__hold-toggle {
