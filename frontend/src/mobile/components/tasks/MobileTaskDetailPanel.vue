@@ -25,7 +25,7 @@ import type {
 } from '../../../types';
 import { MIGRATION_CONTENT_PREFIX } from '../../../types';
 import { formatBackendDateTime } from '../../../utils';
-import { resolveAgentName, taskCurrentStage, taskReviewerName } from './taskView';
+import { resolveAgentName, taskCurrentStage, taskReviewerName, withClaimActors } from './taskView';
 
 /**
  * 任务详情面板（#502；#570 加「所属目录」显示与编辑；#613 加「事件时间线」）。
@@ -275,6 +275,11 @@ const TIMELINE_PAGE_SIZE = 20;
 
 const taskId = computed<number | null>(() => props.task?.id ?? null);
 const events = computed<AgentTaskEvent[]>(() => getTaskEvents(taskId.value));
+/**
+ * #703：时间线展示用的事件列表 —— 系统自动认领（`actor_id=-2` 且 CLAIM）的事件换成实际认领人，
+ * 与 PC `AgentTaskDetailModal.timelineEvents` 同一口径；列表与「事件明细」共用这一份，避免两处不一致。
+ */
+const timelineEvents = computed<AgentTaskEvent[]>(() => withClaimActors(events.value, props.task));
 const eventsTotal = computed(() => getTaskEventsTotal(taskId.value));
 const hasMoreEvents = computed(() => events.value.length < eventsTotal.value);
 
@@ -644,7 +649,7 @@ watch(
 
               <ol class="task-timeline__list">
                 <li
-                  v-for="event in events"
+                  v-for="event in timelineEvents"
                   :key="event.id"
                   class="task-timeline__item"
                   :data-kind="eventKind(event)"
