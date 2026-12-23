@@ -223,6 +223,12 @@ class Agent:
                 f"existing_task={id(existing)}, current_task={id(current_consumer)}"
             )
 
+        # 退出原因标记：只有「队列自然清空」这条路径允许收尾复查后自动续起。
+        # 人工停止（CancelledError + `_cancel_requested`）、异常（FAILED）、
+        # 非人工取消（re-raise）都不续起——人工停止否则会因队列里还有别的 job 而原地重启，
+        # 异常再续起只会把同一个错误立刻重放一遍。
+        queue_drained = False
+
         try:
             while True:
                 # 并发不变式 3：等待手动 compact 完成放在 `_set_status(ACTIVE)` 之前
@@ -230,6 +236,7 @@ class Agent:
 
                 if not await scheduleJobService.has_unfinished(self.gt_agent.id):
                     logger.info(f"无未完成任务，退出消费循环: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+                    queue_drained = True
                     break
 
                 await self._set_status(AgentStatus.ACTIVE)
@@ -251,3 +258,19 @@ class Agent:
             if self.status not in (AgentStatus.FAILED, AgentStatus.CLOSED):
                 await self._set_status(AgentStatus.IDLE)
                 logger.info(f"消费循环结束，状态回到 IDLE: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+
+            # 收尾复查（lock-free drain-then-recheck）：从上面那次 `has_unfinished()==False`
+            # 到 `_aio_consumer_task` 置 None 之间有 `await` 让出事件循环，这期间
+            # `schedulerService.ensure_job` 可能新建了一条 PENDING job，而它那一刻的拉起判定
+            # 看到的还是「消费协程在跑」（本协程尚未退出），会跳过拉起。不复查，这条 job
+            # 就无人消费，直到下一次事件或重启。（#682 的语义，新结构上补回）
+            # 不加锁：`start_consumer_task()` → `start()` 自带
+            # `existing is not None and not existing.done()` 幂等判断，与别处并发调最多
+            # 多起一个立刻自退的协程，不会双开消费；它自己还会再挡一次 CLOSED。
+            if queue_drained and self.status not in (AgentStatus.FAILED, AgentStatus.CLOSED):
+                if await scheduleJobService.has_unfinished(self.gt_agent.id):
+                    logger.info(
+                        f"Agent 任务收尾时检测到未完成任务，自动续起消费: "
+                        f"{self.gt_agent.name}(agent_id={self.gt_agent.id})"
+                    )
+                    self.start_consumer_task()
