@@ -878,8 +878,9 @@ function requestClose(): void {
 </template>
 
 <style scoped>
-/* 遮罩参数由 ui/ModalDialog 的 overlay-* 逐项传入（28px / rgba(112,133,160,0.16) / blur(4px) /
-   z-index 60）。inline style 优先级高于媒体查询，故窄屏以下是唯一需要 !important 的覆盖。 */
+/* 遮罩参数由 ui/ModalDialog 的 overlay-* 逐项传入（20px / rgba(112,133,160,0.16) / blur(4px) /
+   z-index 60）；20px 为 Operator 2026-12-24 01:14 定下的有意取值（#699 同步注释，原 28px）。
+   inline style 优先级高于媒体查询，故窄屏以下是唯一需要 !important 的覆盖。 */
 
 .task-detail-modal {
   display: flex;

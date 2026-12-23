@@ -18,7 +18,10 @@ import type { AgentTask } from '../../../types';
  * |---|---|---|---|---|
  * | ThirdPartyServicesSection `.test-dialog-overlay` | 20px（各宽度都是 20px；ModalDialog 的 ≤640px 12px 用 !important 压回） | rgba(6, 10, 16, 0.56) | blur(10px) | 80 |
  * | QuickInitModal `.quick-init-overlay` | 28px（≤640px 为 12px，同样用 !important 覆盖 inline） | rgba(6, 10, 16, 0.62) | blur(10px) | 70 |
- * | AgentTaskDetailModal `.task-detail-overlay` | 28px（≤640px 为 12px，同上） | rgba(112, 133, 160, 0.16) | blur(4px) | 60 |
+ * | AgentTaskDetailModal `.task-detail-overlay` | 20px（≤640px 为 12px，同上） | rgba(112, 133, 160, 0.16) | blur(4px) | 60 |
+ *
+ * #699：`AgentTaskDetailModal` 的遮罩 padding 由 28px 调成 **20px**（Operator 2026-12-24 01:14 确认是有意改动：
+ * 与 `ModalDialog` 默认遮罩 padding / 其它弹窗留白统一），契约表与下面断言随之同步，其余三窗仍按迁移前取值。
  *
  * 窄屏那两条 `:global(...) { padding: … !important }` 是 jsdom 咬不到的（不跑媒体查询），
  * 因此下面另有一个「源级」用例直接读 .vue 源码断言这三条规则仍在——删掉任何一条都会红。
@@ -179,7 +182,8 @@ describe('阶段二-4：迁到 ModalDialog 的 3 个弹窗行为等价', () => {
     const wrapper = await mountTaskDetail();
     const ov = queryOverlay()!;
     expect(ov.querySelector('.ui-modal__dialog')).toBeNull();
-    expect(ov.style.padding).toBe('28px');
+    // #699：20px 是 Operator 定下的有意取值（遮罩留白与 ModalDialog 默认一致），不再沿用迁移前的 28px
+    expect(ov.style.padding).toBe('20px');
     expect(ov.style.background).toBe('rgba(112, 133, 160, 0.16)');
     expect(ov.style.backdropFilter).toBe('blur(4px)');
     expect(ov.style.zIndex).toBe('60');
