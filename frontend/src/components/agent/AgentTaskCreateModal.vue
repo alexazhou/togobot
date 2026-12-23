@@ -638,16 +638,17 @@ async function handleSubmit(): Promise<void> {
 .task-create-modal__add-stage {
   padding: 3px 9px;
   border-radius: 7px;
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
+  border: 1px solid var(--state-info);
+  background: var(--surface-panel);
+  color: var(--state-info);
   font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
+  transition: background 140ms ease;
 }
 
 .task-create-modal__add-stage:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: color-mix(in srgb, var(--state-info) 10%, var(--surface-panel) 90%);
 }
 
 .task-create-modal__stages {
@@ -791,9 +792,14 @@ async function handleSubmit(): Promise<void> {
 }
 
 .task-create-modal__submit {
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
+  border: 1px solid var(--state-info);
+  background: var(--surface-panel);
+  color: var(--state-info);
+  transition: background 140ms ease, opacity 140ms ease;
+}
+
+.task-create-modal__submit:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--state-info) 10%, var(--surface-panel) 90%);
 }
 
 .task-create-modal__submit:disabled {

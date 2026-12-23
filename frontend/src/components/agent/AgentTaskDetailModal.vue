@@ -997,9 +997,9 @@ function requestClose(): void {
   flex: 0 0 auto;
   padding: 4px 12px;
   border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  border: 1px solid var(--state-info);
+  background: var(--surface-panel);
+  color: var(--state-info);
   font-size: 0.74rem;
   font-weight: 600;
   cursor: pointer;
@@ -1007,7 +1007,7 @@ function requestClose(): void {
 }
 
 .task-detail-modal__comment-submit:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  background: color-mix(in srgb, var(--state-info) 10%, var(--surface-panel) 90%);
 }
 
 .task-detail-modal__comment-submit:disabled {
@@ -1405,15 +1405,15 @@ function requestClose(): void {
 }
 
 .task-detail-modal__action-btn--primary {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  border-color: var(--state-info);
+  background: var(--surface-panel);
+  color: var(--state-info);
 }
 
 .task-detail-modal__action-btn--primary:hover {
-  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
-  background: color-mix(in srgb, var(--accent) 24%, transparent);
-  color: var(--accent);
+  border-color: var(--state-info);
+  background: color-mix(in srgb, var(--state-info) 10%, var(--surface-panel) 90%);
+  color: var(--state-info);
 }
 
 .task-detail-modal__action-btn--danger:hover {
@@ -1503,9 +1503,13 @@ function requestClose(): void {
 }
 
 .task-action-modal__confirm {
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
+  border: 1px solid var(--state-info);
+  background: var(--surface-panel);
+  color: var(--state-info);
+}
+
+.task-action-modal__confirm:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--state-info) 10%, var(--surface-panel) 90%);
 }
 
 .task-action-modal__confirm.is-danger {

@@ -287,18 +287,19 @@ function selectCrumb(index: number): void {
 .task-kanban-toolbar__create-btn {
   height: 28px;
   padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border: 1px solid var(--state-info);
   border-radius: 7px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
+  background: var(--surface-panel);
+  color: var(--state-info);
   font-size: 0.75rem;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease;
 }
 
 .task-kanban-toolbar__create-btn:hover {
-  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  border-color: var(--state-info);
+  background: color-mix(in srgb, var(--state-info) 10%, var(--surface-panel) 90%);
 }
 </style>
