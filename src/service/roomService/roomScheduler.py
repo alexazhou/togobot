@@ -104,7 +104,10 @@ class RoomScheduler:
             self.current_turn_has_content, self._current_speaker_index, len(self._gt_room.agent_ids), self._round_count,
         )
 
-        if not self.current_turn_has_content:
+        if self.current_turn_has_content:
+            # 本轮有新发言：此前他人的跳过记录已过期，且发言者本人无需因无人接话而再被唤醒确认
+            self._current_round_skipped_set = {current_id}
+        else:
             self._current_round_skipped_set.add(current_id)
 
         if self._stop_if_done():

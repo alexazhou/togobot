@@ -689,8 +689,9 @@ class TestRoomTurnLogic(ServiceTestCase):
     async def test_sliding_window_skip_stop(self):
         """
         测试点：滑动窗口跳过判定。
-        当所有 AI Agent 自上次发言以来都至少跳过一次，立即停止调度（无需等到本轮结束）。
-        场景：Alice 发言 -> Alice 结束 -> Bob 跳过 -> Charlie 跳过 -> (下一轮) Alice 跳过 -> 立即停止。
+        自最后一位发言者之后，其余所有 AI Agent 都跳过一次时，应立即停止调度（无需再唤醒最后发言者确认）。
+        场景1：Alice 发言 -> Bob 跳过 -> Charlie 跳过 -> 立即停止（不再唤醒 Alice）。
+        场景2：Alice 发言 -> Bob 跳过 -> Charlie 发言（重置跳过窗口）-> Alice 跳过 -> Bob 跳过 -> 立即停止（不再唤醒 Charlie）。
         """
         room_name = "test_sliding"
         agents = ["alice", "bob", "charlie"]
@@ -702,24 +703,32 @@ class TestRoomTurnLogic(ServiceTestCase):
         bob_id = await self._get_agent_id("bob")
         charlie_id = await self._get_agent_id("charlie")
         with patch("service.messageBus.publish"):
-            # 1. Alice 发言
+            # 场景1：Alice 发言 -> Bob 跳过 -> Charlie 跳过 -> 立即停止
             await room.add_message(alice_id, "hello")
-            await room.handle_finish_request(alice_id) # pos -> 1 (bob)
-
-            # 2. Bob 跳过
-            await room.handle_finish_request(bob_id) # pos -> 2 (charlie), skipped={bob}
+            await room.handle_finish_request(alice_id)  # skipped={alice}, pos -> 1 (bob)
             assert room.state == RoomState.SCHEDULING
 
-            # 3. Charlie 跳过
-            await room.handle_finish_request(charlie_id) # pos -> 0 (alice), index -> 1, skipped={bob, charlie}
+            await room.handle_finish_request(bob_id)    # skipped={alice, bob}, pos -> 2 (charlie)
             assert room.state == RoomState.SCHEDULING
 
-            # 4. Alice 跳过
-            # 此时 AI 成员全员自上次消息以来都已跳过，应立即停止，不再分发给 Bob
-            await room.handle_finish_request(alice_id) # pos -> 1 (bob), index -> 1, skipped={bob, charlie, alice}
+            await room.handle_finish_request(charlie_id)  # skipped={alice, bob, charlie} -> 立即停止
+            assert room.state == RoomState.IDLE
+
+            # 场景2：重新唤醒后，Alice 发言 -> Bob 跳过 -> Charlie 发言（重置跳过窗口）-> Alice 跳过 -> Bob 跳过 -> 立即停止
+            await room.add_message(alice_id, "topic 2")  # 从 IDLE 唤醒 -> skipped={alice}, pos -> 1 (bob)
+            await room.handle_finish_request(bob_id)       # skipped={alice, bob}, pos -> 2 (charlie)
+            assert room.state == RoomState.SCHEDULING
+
+            await room.add_message(charlie_id, "reply from charlie")
+            await room.handle_finish_request(charlie_id)   # charlie 发言，重置 skipped={charlie}, pos -> 0 (alice)
+            assert room.state == RoomState.SCHEDULING
+
+            await room.handle_finish_request(alice_id)     # skipped={charlie, alice}, pos -> 1 (bob)
+            assert room.state == RoomState.SCHEDULING
+
+            await room.handle_finish_request(bob_id)       # skipped={charlie, alice, bob} -> 立即停止
 
         assert room.state == RoomState.IDLE
-        assert gtAgentManager.get_agent_name(room.get_current_turn_agent_id()) == "alice"
         assert room._round_count == 1
 
     async def test_private_room_wakeup_by_index_0(self):
@@ -787,10 +796,9 @@ class TestRoomTurnLogic(ServiceTestCase):
         _, db_speaker = await gtRoomManager.get_room_state(room_id)
         assert db_speaker is not None, "前置条件：DB 应已有非 NULL speaker_index"
 
-        # bob 跳过 → alice 跳过 → 全员跳过 → _stop_if_done 触发
+        # bob 跳过 → 自 alice 发言后其余成员均已跳过 → _stop_if_done 立即触发
         with patch("service.messageBus.publish"):
-            await room.handle_finish_request(bob_id)     # bob skip → pos=0, persist
-            ok = await room.handle_finish_request(alice_id)  # alice skip → 全员跳过 → _stop_if_done
+            ok = await room.handle_finish_request(bob_id)
         assert ok is True
         assert room.state == RoomState.IDLE
 
@@ -800,3 +808,33 @@ class TestRoomTurnLogic(ServiceTestCase):
         assert db_speaker_index is None, (
             f"_stop_if_done 后 speaker_index 应持久化为 NULL，但 DB 中为 {db_speaker_index}"
         )
+
+    async def test_private_room_stops_immediately_when_other_skips_after_reply(self):
+        """
+        回归测试：私聊房间中 A 发言后，B 选择不发言（confirm_no_need_talk），
+        房间应立即停止调度进入 IDLE，不能再无意义唤醒 A。
+        """
+        room_name = "private_stop_on_other_skip"
+        await self.create_room(TEAM, room_name, ["alice", "bob"], room_type=RoomType.PRIVATE)
+        room = roomService.get_room_by_key(f"{room_name}@{TEAM}")
+        assert await room.activate_scheduling()
+
+        alice_id = await self._get_agent_id("alice")
+        bob_id = await self._get_agent_id("bob")
+
+        with patch("service.messageBus.publish") as mock_publish:
+            await room.add_message(alice_id, "hello bob")
+            await room.handle_finish_request(alice_id)  # alice 发言，推进到 bob
+            assert room.state == RoomState.SCHEDULING
+            assert room.get_current_turn_agent_id() == bob_id
+
+            mock_publish.reset_mock()
+            await room.handle_finish_request(bob_id)    # bob 跳过 → 立即 IDLE，不再调度 alice
+
+        assert room.state == RoomState.IDLE
+        scheduling_calls = [
+            c for c in mock_publish.call_args_list
+            if c[0][0] == MessageBusTopic.ROOM_STATUS_CHANGED
+            and c[1].get("need_scheduling")
+        ]
+        assert scheduling_calls == []
