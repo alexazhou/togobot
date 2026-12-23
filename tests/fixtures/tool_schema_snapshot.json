@@ -640,7 +640,7 @@
     ]
   },
   "get_agent_info": {
-    "description": "查询成员，返回 ID、name、display_name、状态与所在部门。\n详情（单查）另含：模型（`model` / `effective_model`）、在职状态 `employ_status`、\n驱动 `driver`、授权面 `allow_tools` / `allow_skills`、所在房间 `rooms` 与 `can_wake_up`；\n`allow_tools` / `allow_skills` 为 `null` 表示未显式配置（默认授予 / 全部技能）。",
+    "description": "查询成员，返回 ID、name、display_name、角色 `role_template`、状态与所在部门。\n详情（单查）另含：模型（`model` / `effective_model`）、在职状态 `employ_status`、\n驱动 `driver`、授权面 `allow_tools` / `allow_skills`、所在房间 `rooms` 与 `can_wake_up`；\n`allow_tools` / `allow_skills` 为 `null` 表示未显式配置（默认授予 / 全部技能）。",
     "parameters": {
       "agent_id": {
         "description": "成员 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回团队成员列表。",
@@ -664,7 +664,7 @@
     "required": []
   },
   "get_dept_info": {
-    "description": "查询部门，返回部门 ID、名称、职责、负责人、成员列表与子部门树。",
+    "description": "查询部门，返回部门 ID、名称、职责、负责人、成员列表与子部门树。\n每个部门节点里负责人与成员有两种表示：`manager` / `members` 是名字字符串（向后兼容，渲染与入参都用名字）；\n`manager_detail` / `member_details` 是带 `id` 与角色的明细——`manager_detail` = `{id, name, role_template}`\n（无负责人时为 `null`），`member_details` = `[{id, name, role_template}, ...]`（与 `members` 同序同长，含负责人）；\n其中 `role_template` = `{id, name, display_name}`（口径同 `get_agent_info`），模板缺失或未绑定时为 `null`。",
     "parameters": {
       "dept_id": {
         "description": "部门 ID；与 name 二选一，同时给出时以本参数为准。全部省略返回整个团队部门树。",

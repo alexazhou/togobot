@@ -260,6 +260,63 @@ class TestToolFunctions(ServiceTestCase):
         assert result["dept"]["children"][0]["dept_name"] == "delivery"
         assert result["dept"]["children"][0]["members"] == ["bob", "char"]
 
+    async def test_agent_and_dept_info_expose_ids_and_role_template(self, monkeypatch):
+        """#687：真库场景下两个工具都带成员 id 与角色模板（`get_dept_info` 同时保留名字字符串）。"""
+        team = await gtTeamManager.get_team(TEAM)
+        assert team is not None
+        # 编辑组织树前必须停用团队
+        await gtTeamManager.set_team_enabled(team.id, False)
+        alice = await gtAgentManager.get_agent(team.id, "alice")
+        bob = await gtAgentManager.get_agent(team.id, "bob")
+        assert alice is not None and bob is not None
+
+        await deptService.overwrite_dept_tree(
+            team.id,
+            GtDept(
+                name="role_dept",
+                responsibility="role check",
+                manager_id=alice.id,
+                agent_ids=[alice.id, bob.id],
+                children=[],
+            ),
+        )
+
+        monkeypatch.setattr(
+            agentService,
+            "get_team_agents",
+            lambda team_id: [
+                _FakeRuntimeAgent(alice, AgentStatus.IDLE),
+                _FakeRuntimeAgent(bob, AgentStatus.IDLE),
+            ],
+        )
+        ctx = ToolCallContext(agent_id=alice.id, team_id=team.id)
+        # 类级夹具建的模板 i18n 为空 ⇒ display_name 回退模板 name。
+        expected_role = {
+            "id": self.role_template_id,
+            "name": "test_role",
+            "display_name": "test_role",
+        }
+
+        dept_result = await get_dept_info(_context=ctx)
+        assert dept_result["success"], dept_result
+        dept = dept_result["dept"]
+        assert dept["manager"] == "alice"
+        assert dept["members"] == ["alice", "bob"]
+        assert dept["manager_detail"] == {
+            "id": alice.id, "name": "alice", "role_template": expected_role
+        }
+        assert dept["member_details"] == [
+            {"id": alice.id, "name": "alice", "role_template": expected_role},
+            {"id": bob.id, "name": "bob", "role_template": expected_role},
+        ]
+
+        list_result = await get_agent_info(_context=ctx)
+        assert list_result["success"], list_result
+        assert all(agent["role_template"] == expected_role for agent in list_result["agents"])
+        detail_result = await get_agent_info(name="bob", _context=ctx)
+        assert detail_result["success"], detail_result
+        assert detail_result["agent"]["role_template"] == expected_role
+
     async def test_get_room_info_supports_list_and_detail(self):
         """房间工具应支持列表和详情两种查询模式。"""
         team = await gtTeamManager.get_team(TEAM)
