@@ -495,6 +495,23 @@ def test_task_collaboration_guide_lists_get_task_event():
     assert "`get_task_event`" in out
 
 
+def test_system_prompt_create_task_guidance_matches_auto_dispatch():
+    """建单指引必须说「系统自动派 `TODO_TASK` job 并拉起持棒人」，不得再留旧说法（#705）。
+
+    调度实现是建单（`CREATED` 事件）即给当前持棒人派 `TODO_TASK` job、闸门 RUNNING
+    时拉起持棒人；旧提示「建单不会自动唤醒对方，仅在前置条件已就绪时发消息通知」
+    与实现相反，照着做会白等或白发通知。
+    """
+    from service.agentService.promptBuilder import render_prompt
+
+    out = render_prompt("system_prompt.j2")
+
+    assert "建单后系统会自动给当前持棒人派 `TODO_TASK` job 并拉起消费" in out
+    assert "不会自动唤醒" not in out
+    assert "不会唤醒" not in out
+    assert "仅在前置条件已就绪时" not in out
+
+
 def test_task_collaboration_guide_does_not_promise_unsupported_status_forms():
     """系统提示**不得**写「可按状态或状态数组」「大小写不敏感」这类做不到的形态。
 

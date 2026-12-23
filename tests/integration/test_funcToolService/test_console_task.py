@@ -657,7 +657,7 @@ class TestConsoleTaskCommand(_ConsoleTaskEntryBase):
             assert f"task {action}" in detail["text"]
 
     # ==================================================================
-    # #222 A6：`task create` 从真入口建单（含唤醒提示透传/追加）
+    # #222 A6：`task create` 从真入口建单（含派发提示透传/追加；#705 改为「自动派发」口径）
     # ==================================================================
 
     async def test_task_create_really_creates_row(self):
@@ -696,12 +696,12 @@ class TestConsoleTaskCommand(_ConsoleTaskEntryBase):
         assert row.current_owner_id == self.ids["owner"], row.current_owner_id
 
     async def test_task_create_returns_awake_hint(self):
-        """返回体必须带「建单不会自动唤醒执行人」的提示（#222 A6 判据 1）。
+        """返回体必须带「建单后系统自动派 TODO_TASK job 并拉起持棒人」的提示（#222 A6 判据 1 / #705）。
 
         为什么单独立一条：原工具 `create_task` 的返回体**只有**「任务已创建，
-        task_id=…」，唤醒提示只写在它的 docstring 里；命令层若不补，模型建完
-        单就会干等着，执行人永远不醒。这条同时钉住「补在成功体上」与
-        「文案提到 send_chat_msg」。
+        task_id=…」，提示只写在它的 docstring 里；命令层若不补，模型建完单
+        就以为还得自己去找人。这条同时钉住「补在成功体上」与「#705 新口径：
+        建单会自动派发，不再说『不会自动唤醒 / 请另发 send_chat_msg 通知』」。
         """
         result = await self._call(
             f"task create --title 带提示的单 --stages {self.ids['owner']}",
@@ -709,9 +709,14 @@ class TestConsoleTaskCommand(_ConsoleTaskEntryBase):
         )
         assert result["success"] is True, result
 
-        assert "不会自动唤醒" in result["message"], f"message 里没有唤醒提示：{result['message']}"
-        assert "send_chat_msg" in result["message"], result["message"]
-        assert "不会自动唤醒" in result.get("hint", ""), f"缺 hint 字段：{result}"
+        message = result["message"]
+        hint = result.get("hint", "")
+        assert "TODO_TASK" in hint, f"缺 hint 字段或文案过期：{result}"
+        assert "自动" in hint and "拉起" in hint, hint
+        assert "无需另发 send_chat_msg" in hint, hint
+        assert hint in message, f"message 没把 hint 拼进去：{message}"
+        # 旧口径不得回潮（调度实现就是建单即派 job + 拉起持棒人）
+        assert "不会自动唤醒" not in message and "不会唤醒" not in message, message
 
     async def test_task_create_payload_input(self):
         """`task create --from payload` 走配置输入（复杂参数推荐路径）也必须能建。"""

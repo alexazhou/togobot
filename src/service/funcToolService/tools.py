@@ -3353,7 +3353,12 @@ async def create_task(
     folder_id: Optional[int] = None,
     _context: Optional[ToolCallContext] = None,
 ) -> dict:
-    """创建协作任务（**不会唤醒首棒执行人**，需另发 send_chat_msg 通知对方）。
+    """创建协作任务（**建单后系统会自动给当前持棒人派 TODO_TASK job 并拉起消费**，无需另发 send_chat_msg 通知）。
+
+    `CREATED` 事件落库后调度器自动为当前持棒人入 `TODO_TASK` job，调度闸门 RUNNING 时
+    还会立刻拉起其消费协程——**不必**再另发 `send_chat_msg` 通知执行人。
+    不派发的例外：任务为 `PENDING`（`depends_on` 依赖未满足）；`actor == 当前持棒人`
+    （自建自派，自己就是执行人）；持棒人为特殊 Agent（-1 / -2）或已离职。
 
     Args:
         title: 任务标题
@@ -3387,9 +3392,12 @@ async def create_task(
         note=note,
         folder_id=folder_id,
     )
-    # 建单**不会**唤醒执行人：提示归工具自己，直调工具与 console 两条入口说同一句话。
+    # 建单后系统自动派 TODO_TASK job 并拉起持棒人：提示归工具自己，直调工具与 console 两条入口说同一句话。
     if isinstance(result, dict) and result.get("success"):
-        hint = "建单不会自动唤醒执行人：请另发 send_chat_msg 通知对方（本命令不会替你通知）。"
+        hint = (
+            "建单后系统会自动给当前持棒人派 TODO_TASK job 并拉起消费，无需另发 send_chat_msg 通知"
+            "（依赖未满足为 PENDING / 自建自派 / 持棒人为特殊 Agent 或已离职时不派）。"
+        )
         result = dict(result)
         result["hint"] = hint
         message = result.get("message")
