@@ -58,39 +58,56 @@ describe('AgentTaskEventTimeline', () => {
       event({ id: 1, to_status: 'DONE', content: '【系统迁移自动生成】老数据结论' }),
     ]);
 
-    const excerpt = wrapper.find('.task-timeline__excerpt').text();
-    expect(excerpt).toBe('老数据结论');
-    expect(excerpt).not.toContain('【系统迁移自动生成】');
+    const detail = wrapper.find('.task-timeline__detail-text').text();
+    expect(detail).toBe('老数据结论');
+    expect(detail).not.toContain('【系统迁移自动生成】');
   });
 
-  it('collapses each event to one summary line by default', () => {
-    const wrapper = mountTimeline([
-      event({ id: 1, from_status: 'TODO', to_status: 'IN_PROGRESS', content: '开工' }),
-    ]);
-
-    const summary = wrapper.find('.task-timeline__summary');
-    expect(summary.exists()).toBe(true);
-    expect(summary.attributes('aria-expanded')).toBe('false');
-    // 摘要行包含 content
-    expect(summary.find('.task-timeline__excerpt').text()).toBe('开工');
-    // 默认不渲染展开区
-    expect(wrapper.find('.task-timeline__detail').exists()).toBe(false);
-  });
-
-  it('expands into a detail box on click and collapses again', async () => {
+  it('renders each event as a forum post card with floor number and directly visible body', () => {
     const wrapper = mountTimeline([
       event({ id: 1, from_status: 'TODO', to_status: 'IN_PROGRESS', content: '第一行\n第二行' }),
+      event({ id: 2, actor_id: -1, content: '**加粗** 与 `code`' }),
     ]);
 
-    await wrapper.find('.task-timeline__summary').trigger('click');
+    const floors = wrapper.findAll('.task-timeline__floor').map((node) => node.text());
+    expect(floors).toEqual(['#1', '#2']);
 
-    const detail = wrapper.find('.task-timeline__detail');
-    expect(detail.exists()).toBe(true);
-    expect(detail.find('.task-timeline__detail-text').text()).toBe('第一行\n第二行');
-    expect(wrapper.find('.task-timeline__summary').attributes('aria-expanded')).toBe('true');
+    const details = wrapper.findAll('.task-timeline__detail-text');
+    expect(details).toHaveLength(2);
+    expect(details[0].text()).toBe('第一行\n第二行');
+    expect(details[1].html()).toContain('<strong>加粗</strong>');
+  });
 
-    await wrapper.find('.task-timeline__summary').trigger('click');
+  it('omits the post body block when content is empty', () => {
+    const wrapper = mountTimeline([
+      event({ id: 1, to_status: 'TODO', content: '' }),
+    ]);
+
+    expect(wrapper.find('.task-timeline__post-head').exists()).toBe(true);
     expect(wrapper.find('.task-timeline__detail').exists()).toBe(false);
+  });
+
+  it('collapses long posts by default and toggles expand/collapse on click', async () => {
+    const longContent = '很长的一段报告内容。'.repeat(25);
+    const wrapper = mountTimeline([
+      event({ id: 1, content: '短内容' }),
+      event({ id: 2, actor_id: -1, content: longContent }),
+    ]);
+
+    const bodies = wrapper.findAll('.task-timeline__detail-body');
+    expect(bodies[0].classes()).not.toContain('is-collapsed');
+    expect(bodies[1].classes()).toContain('is-collapsed');
+
+    const expandBtns = wrapper.findAll('.task-timeline__expand-btn');
+    expect(expandBtns).toHaveLength(1);
+    expect(expandBtns[0].text()).toBe('展开全文');
+
+    await expandBtns[0].trigger('click');
+    expect(wrapper.findAll('.task-timeline__detail-body')[1].classes()).not.toContain('is-collapsed');
+    expect(wrapper.find('.task-timeline__expand-btn').text()).toBe('收起');
+
+    await wrapper.find('.task-timeline__expand-btn').trigger('click');
+    expect(wrapper.findAll('.task-timeline__detail-body')[1].classes()).toContain('is-collapsed');
   });
 
   it('resolves system and operator actors inside the component', () => {
@@ -130,34 +147,5 @@ describe('AgentTaskEventTimeline', () => {
   it('renders empty state when there are no events', () => {
     const wrapper = mountTimeline([]);
     expect(wrapper.text()).toContain('暂无事件记录。');
-  });
-});
-
-describe('AgentTaskEventTimeline tooltip', () => {
-  it('keeps line breaks in the hover title but collapses blank lines', () => {
-    const wrapper = mountTimeline([
-      event({ id: 1, content: '第一行\n第二行\n\n\n第三行' }),
-    ]);
-
-    const title = wrapper.find('.task-timeline__summary').attributes('title');
-    expect(title).toBe('第一行\n第二行\n\n第三行');
-  });
-
-  it('collapses the summary excerpt to a single line', () => {
-    const wrapper = mountTimeline([
-      event({ id: 1, content: '第一行\n第二行' }),
-    ]);
-
-    const excerpt = wrapper.find('.task-timeline__excerpt').text();
-    expect(excerpt).toBe('第一行 第二行');
-  });
-
-  it('strips markdown markers from both the tooltip and the excerpt', () => {
-    const wrapper = mountTimeline([
-      event({ id: 1, content: '**加粗** 与 `code`' }),
-    ]);
-
-    expect(wrapper.find('.task-timeline__summary').attributes('title')).toBe('加粗 与 code');
-    expect(wrapper.find('.task-timeline__excerpt').text()).toBe('加粗 与 code');
   });
 });

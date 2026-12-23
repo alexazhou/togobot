@@ -396,6 +396,8 @@
     "taskEventsLoadMore": "Load earlier events",
     "taskEventsLoadingMore": "Loading…",
     "taskEventsRetry": "Retry",
+    "taskEventExpand": "Show more",
+    "taskEventCollapse": "Show less",
     "taskTitleLabel": "Title",
     "taskEventDetail": "Event Details",
     "taskEventBasicInfo": "Basic Info",

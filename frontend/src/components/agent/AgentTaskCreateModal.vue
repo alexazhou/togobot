@@ -408,7 +408,7 @@ async function handleSubmit(): Promise<void> {
   overflow: hidden;
   border-radius: 20px;
   border: 1px solid color-mix(in srgb, var(--panel-border) 82%, white 18%);
-  background: color-mix(in srgb, var(--panel-bg) 96%, var(--surface-soft) 4%);
+  background: var(--surface-popup, var(--panel-bg));
   box-shadow:
     0 18px 36px rgba(40, 67, 102, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.65);

@@ -396,6 +396,8 @@
     "taskEventsLoadMore": "加载更早的事件",
     "taskEventsLoadingMore": "正在加载…",
     "taskEventsRetry": "重试",
+    "taskEventExpand": "展开全文",
+    "taskEventCollapse": "收起",
     "taskTitleLabel": "任务名称",
     "taskEventDetail": "事件详情",
     "taskEventBasicInfo": "基本信息",

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AgentTaskEvent, AgentTaskEventKind, AgentTaskStatus } from '../../types';
 import { MIGRATION_CONTENT_PREFIX } from '../../types';
@@ -13,8 +13,10 @@ const props = defineProps<{
   loadingMore?: boolean;
   hasMore?: boolean;
   error?: string;
-  /** 时间线里 actor 的展示名（父组件用自己的成员表解析）。 */
+  /** 帖子作者展示名（父组件用自己的成员表解析）。 */
   actorLabel: (id: number) => string;
+  /** 帖子作者头像 URL（可选；返回空时回退到首字圆形徽标）。 */
+  actorAvatar?: (id: number) => string | null;
 }>();
 
 const emit = defineEmits<{
@@ -49,6 +51,24 @@ function actorName(event: AgentTaskEvent): string {
   return props.actorLabel(event.actor_id);
 }
 
+function actorInitial(event: AgentTaskEvent): string {
+  const name = actorName(event).trim();
+  return name ? name.slice(0, 1).toUpperCase() : '?';
+}
+
+function actorAvatarUrl(event: AgentTaskEvent): string | null {
+  if (event.actor_id <= 0) {
+    return null;
+  }
+  return props.actorAvatar?.(event.actor_id) ?? null;
+}
+
+function actorRoleClass(event: AgentTaskEvent): string {
+  if (event.actor_id === OPERATOR_ACTOR_ID) return 'is-operator';
+  if (event.actor_id === SYSTEM_ACTOR_ID) return 'is-system';
+  return 'is-agent';
+}
+
 function statusLabel(status: AgentTaskStatus): string {
   return t(`agent.taskStatus.${status}`);
 }
@@ -62,53 +82,36 @@ function eventContent(event: AgentTaskEvent, kind: AgentTaskEventKind): string {
   return content;
 }
 
-/**
- * 单行摘要用的纯文本：markdown 语法在单行里不会渲染，先把标记压平成可读文本，
- * 避免摘要行出现 `**加粗**`、`` `code` ``, `- 列表` 这类原文符号。
- */
-function stripMarkdown(markdown: string): string {
-  return markdown
-    .replace(/```[\s\S]*?```/g, ' [代码] ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s{0,3}>\s?/gm, '')
-    .replace(/^\s{0,3}[-*+]\s+/gm, '')
-    .replace(/^\s{0,3}\d+\.\s+/gm, '')
-    .replace(/(\*\*|__)(.*?)\1/g, '$2')
-    .replace(/(\*|_)(.*?)\1/g, '$2')
-    .replace(/~~(.*?)~~/g, '$1');
-}
-
-/** 摘要行用：压成单行（行内空白合并，换行也变空格）。 */
-function plainExcerpt(markdown: string): string {
-  return stripMarkdown(markdown).replace(/\s+/g, ' ').trim();
-}
-
-function eventExcerpt(event: AgentTaskEvent, kind: AgentTaskEventKind): string {
-  return plainExcerpt(eventContent(event, kind));
-}
-
-/**
- * hover 提示用：**保留换行**（原生 `title` 会把 `\n` 渲染成换行），
- * 只合并行内多余空白、压掉连续空行，避免提示糊成一整段。
- */
-function eventTooltip(event: AgentTaskEvent, kind: AgentTaskEventKind): string {
-  return stripMarkdown(eventContent(event, kind))
-    .replace(/[ \t]+/g, ' ')
-    .replace(/ *\n */g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
 const hasEvents = computed(() => props.events.length > 0);
 
-/** 已展开 content 的事件 id；默认全部收起（每条只显示一行摘要）。 */
+const COLLAPSE_CHAR_THRESHOLD = 180;
+const COLLAPSE_LINE_THRESHOLD = 4;
+
 const expandedEventIds = ref<Set<number>>(new Set());
+const overflowingEventIds = ref<Set<number>>(new Set());
+const bodyRefs = new Map<number, HTMLElement>();
+
+function setBodyRef(eventId: number, el: unknown): void {
+  if (el instanceof HTMLElement) {
+    bodyRefs.set(eventId, el);
+  } else {
+    bodyRefs.delete(eventId);
+  }
+}
+
+function isLongContent(content: string): boolean {
+  if (content.length > COLLAPSE_CHAR_THRESHOLD) {
+    return true;
+  }
+  return content.split('\n').length > COLLAPSE_LINE_THRESHOLD;
+}
 
 function isExpanded(eventId: number): boolean {
   return expandedEventIds.value.has(eventId);
+}
+
+function canToggleExpand(event: AgentTaskEvent, content: string): boolean {
+  return isExpanded(event.id) || overflowingEventIds.value.has(event.id) || isLongContent(content);
 }
 
 function toggleExpanded(eventId: number): void {
@@ -120,6 +123,28 @@ function toggleExpanded(eventId: number): void {
   }
   expandedEventIds.value = next;
 }
+
+function measureOverflows(): void {
+  const next = new Set<number>();
+  for (const [id, el] of bodyRefs.entries()) {
+    if (!isExpanded(id) && el.scrollHeight > el.clientHeight + 2) {
+      next.add(id);
+    }
+  }
+  overflowingEventIds.value = next;
+}
+
+onMounted(() => {
+  void nextTick(measureOverflows);
+});
+
+watch(
+  () => props.events,
+  () => {
+    void nextTick(measureOverflows);
+  },
+  { deep: true },
+);
 </script>
 
 <template>
@@ -159,57 +184,71 @@ function toggleExpanded(eventId: number): void {
 
       <ol class="task-timeline__list">
         <li
-          v-for="event in events"
+          v-for="(event, index) in events"
           :key="event.id"
           class="task-timeline__item"
           :data-kind="eventKind(event)"
+          :data-actor="actorRoleClass(event)"
         >
-          <span class="task-timeline__dot" aria-hidden="true" />
-          <div class="task-timeline__body">
-            <!-- 摘要行：第一行 类型 · 时间 · 操作人 ·（流转的状态变化）；
-                 第二行 content 摘要。整块可点击展开 -->
-            <button
-              type="button"
-              class="task-timeline__summary"
-              :class="{ 'is-expanded': isExpanded(event.id) }"
-              :aria-expanded="isExpanded(event.id)"
-              :title="eventTooltip(event, eventKind(event)) || undefined"
-              @click="toggleExpanded(event.id)"
-            >
-              <span class="task-timeline__meta">
-                <span class="task-timeline__actor">{{ actorName(event) }}</span>
-                <span class="task-timeline__time">{{ formatBackendDateTime(event.created_at) }}</span>
-
-                <!-- 事件说明放在时间之后：流转显示「旧状态 → 新状态」，其余显示事件类型 -->
-                <template v-if="eventKind(event) === 'transition'">
-                  <span class="task-timeline__status">{{ statusLabel(event.from_status!) }}</span>
-                  <span class="task-timeline__arrow" aria-hidden="true">→</span>
-                  <span class="task-timeline__status" :data-to="event.to_status">
-                    {{ statusLabel(event.to_status!) }}
-                  </span>
-                </template>
-                <span v-else class="task-timeline__kind">
-                  {{ t(`agent.taskEventKind.${eventKind(event)}`) }}
-                </span>
-
-                <span class="task-timeline__chevron" aria-hidden="true">
-                  {{ isExpanded(event.id) ? '▾' : '▸' }}
-                </span>
+          <div class="task-timeline__post-head">
+            <div class="task-timeline__post-author">
+              <span class="task-timeline__avatar" :class="actorRoleClass(event)" aria-hidden="true">
+                <img
+                  v-if="actorAvatarUrl(event)"
+                  class="task-timeline__avatar-img"
+                  :src="actorAvatarUrl(event)!"
+                  :alt="actorName(event)"
+                />
+                <template v-else>{{ actorInitial(event) }}</template>
               </span>
+              <span class="task-timeline__actor">{{ actorName(event) }}</span>
 
-              <span
-                v-if="eventExcerpt(event, eventKind(event))"
-                class="task-timeline__excerpt"
-              >{{ eventExcerpt(event, eventKind(event)) }}</span>
-            </button>
+              <template v-if="eventKind(event) === 'transition'">
+                <span class="task-timeline__status">{{ statusLabel(event.from_status!) }}</span>
+                <span class="task-timeline__arrow" aria-hidden="true">→</span>
+                <span class="task-timeline__status" :data-to="event.to_status">
+                  {{ statusLabel(event.to_status!) }}
+                </span>
+              </template>
+              <span v-else class="task-timeline__kind">
+                {{ t(`agent.taskEventKind.${eventKind(event)}`) }}
+              </span>
+            </div>
 
-            <!-- 展开区：markdown 渲染的完整正文，限制最大高度，超出内部滚动 -->
-            <div v-if="isExpanded(event.id)" class="task-timeline__detail">
+            <div class="task-timeline__post-meta">
+              <span class="task-timeline__time">{{ formatBackendDateTime(event.created_at) }}</span>
+              <span class="task-timeline__floor">#{{ index + 1 }}</span>
+            </div>
+          </div>
+
+          <div
+            v-if="eventContent(event, eventKind(event))"
+            class="task-timeline__detail"
+          >
+            <div
+              :ref="(el) => setBodyRef(event.id, el)"
+              class="task-timeline__detail-body"
+              :class="{
+                'is-collapsed': !isExpanded(event.id) && canToggleExpand(event, eventContent(event, eventKind(event))),
+              }"
+            >
               <MarkdownContent
-                v-if="eventContent(event, eventKind(event))"
                 class="task-timeline__detail-text"
                 :content="eventContent(event, eventKind(event))"
               />
+            </div>
+            <div
+              v-if="canToggleExpand(event, eventContent(event, eventKind(event)))"
+              class="task-timeline__expand-row"
+            >
+              <button
+                type="button"
+                class="task-timeline__expand-btn"
+                :aria-expanded="isExpanded(event.id)"
+                @click="toggleExpanded(event.id)"
+              >
+                {{ isExpanded(event.id) ? t('agent.taskEventCollapse') : t('agent.taskEventExpand') }}
+              </button>
             </div>
           </div>
         </li>
@@ -227,7 +266,7 @@ function toggleExpanded(eventId: number): void {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .task-timeline__title {
@@ -253,20 +292,19 @@ function toggleExpanded(eventId: number): void {
 .task-timeline__error {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
   border-radius: 12px;
-  background: var(--banner-error-bg);
-  color: var(--banner-error-text);
-  border: 1px solid var(--banner-error-border);
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface-soft) 90%);
+  color: var(--danger);
   font-size: 0.78rem;
 }
 
 .task-timeline__retry {
-  margin-left: auto;
-  padding: 2px 10px;
-  border-radius: 6px;
-  border: 1px solid currentColor;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+  border-radius: 999px;
   background: transparent;
   color: inherit;
   font-size: 0.72rem;
@@ -274,196 +312,188 @@ function toggleExpanded(eventId: number): void {
 }
 
 .task-timeline__more {
-  display: block;
   width: 100%;
-  margin-bottom: 10px;
-  padding: 6px;
-  border-radius: 8px;
-  border: 1px dashed color-mix(in srgb, var(--panel-border) 88%, transparent);
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px dashed color-mix(in srgb, var(--panel-border) 82%, transparent);
+  border-radius: 10px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   cursor: pointer;
 }
 
 .task-timeline__more:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--surface-soft) 70%, transparent);
-  color: var(--text-primary);
+  background: color-mix(in srgb, var(--surface-soft) 80%, transparent);
+  color: var(--text-strong);
 }
 
 .task-timeline__more:disabled {
-  cursor: default;
   opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .task-timeline__list {
   margin: 0;
-  padding: 0 0 0 4px;
+  padding: 0;
   list-style: none;
-}
-
-.task-timeline__item {
-  position: relative;
-  display: flex;
-  gap: 10px;
-  padding: 0 0 12px 16px;
-}
-
-/* 竖线：最后一条不画 */
-.task-timeline__item::before {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 12px;
-  bottom: 0;
-  width: 1px;
-  background: color-mix(in srgb, var(--panel-border) 82%, transparent);
-}
-
-.task-timeline__item:last-child::before {
-  display: none;
-}
-
-.task-timeline__dot {
-  position: absolute;
-  left: 0;
-  top: 5px;
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--accent);
-}
-
-.task-timeline__item[data-kind='comment'] .task-timeline__dot {
-  background: transparent;
-  border: 1px solid var(--muted);
-}
-
-.task-timeline__item[data-kind='snapshot'] .task-timeline__dot {
-  background: transparent;
-  border: 1px dashed var(--muted);
-}
-
-.task-timeline__body {
-  min-width: 0;
-  flex: 1;
-}
-
-/* 摘要块：两行（meta 一行 + content 摘要一行），可点击展开。用 button 保证键盘可达。 */
-.task-timeline__summary {
-  width: 100%;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  padding: 2px 4px;
-  margin: -2px -4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 0.7rem;
-  text-align: left;
-  cursor: pointer;
-  overflow: hidden;
 }
 
-/* meta 行：类型 · 时间 · 操作人 · 状态变化；本身也保持单行 */
-.task-timeline__meta {
+/* 简洁论坛楼层：去掉边框卡片，直接用横线分割 */
+.task-timeline__item {
+  padding: 10px 2px;
+  border-bottom: 1px solid color-mix(in srgb, var(--panel-border) 68%, transparent);
+}
+
+.task-timeline__item:first-child {
+  padding-top: 2px;
+}
+
+.task-timeline__item:last-child {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+
+.task-timeline__post-head {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.task-timeline__post-author {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   min-width: 0;
-  white-space: nowrap;
+}
+
+.task-timeline__avatar {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
   overflow: hidden;
+  background: color-mix(in srgb, var(--surface-soft) 92%, var(--panel-border) 8%);
+  color: var(--text-secondary);
+  font-size: 0.66rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.task-timeline__summary:hover {
-  background: color-mix(in srgb, var(--surface-soft) 70%, transparent);
+.task-timeline__avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
-.task-timeline__summary:focus-visible {
-  outline: 1px solid var(--interactive-selected);
-  outline-offset: 1px;
+.task-timeline__avatar.is-operator {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+}
+
+.task-timeline__avatar.is-system {
+  background: color-mix(in srgb, var(--text-secondary) 14%, transparent);
+  color: var(--muted);
+}
+
+.task-timeline__actor {
+  color: var(--text-strong);
+  font-size: 0.76rem;
+  font-weight: 600;
 }
 
 .task-timeline__kind {
-  flex: 0 0 auto;
-  padding: 0 6px;
+  padding: 1px 6px;
   border-radius: 5px;
   background: var(--surface-pill);
   color: var(--text-secondary);
+  font-size: 0.68rem;
+}
+
+.task-timeline__item[data-kind='comment'] .task-timeline__kind {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
 }
 
 .task-timeline__item[data-kind='snapshot'] .task-timeline__kind {
   color: var(--muted);
 }
 
-.task-timeline__time {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.task-timeline__actor {
-  flex: 0 0 auto;
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
 .task-timeline__status {
-  flex: 0 0 auto;
-  padding: 0 6px;
+  padding: 1px 6px;
   border-radius: 5px;
   border: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
   color: var(--text-secondary);
+  font-size: 0.68rem;
 }
 
 .task-timeline__arrow {
-  flex: 0 0 auto;
   color: var(--muted);
+  font-size: 0.7rem;
 }
 
-/* 摘要里的 content：跟在操作人后面，占满剩余宽度，超出省略 */
-/* content 摘要：单独一行，占满宽度，超出省略 */
-.task-timeline__excerpt {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-secondary);
-}
-
-.task-timeline__chevron {
+.task-timeline__post-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: 0 0 auto;
   margin-left: auto;
+}
+
+.task-timeline__time {
   color: var(--muted);
-  font-size: 0.62rem;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
 }
 
-/* 展开区：限制最大高度，超出内部滚动 */
+.task-timeline__floor {
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+/* 帖子正文：默认限制最大高度，超出折叠并支持展开/收起 */
 .task-timeline__detail {
-  margin-top: 6px;
-  max-height: 180px;
-  overflow-y: auto;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--panel-border) 70%, transparent);
-  background: color-mix(in srgb, var(--surface-soft) 84%, transparent);
+  margin-top: 7px;
+  padding-left: 30px;
 }
 
-.task-timeline__detail::-webkit-scrollbar {
-  width: 6px;
+.task-timeline__detail-body {
+  position: relative;
 }
 
-.task-timeline__detail::-webkit-scrollbar-track {
+.task-timeline__detail-body.is-collapsed {
+  max-height: 120px;
+  overflow: hidden;
+}
+
+.task-timeline__expand-row {
+  margin-top: 4px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.task-timeline__expand-btn {
+  padding: 0;
+  border: 0;
   background: transparent;
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.task-timeline__detail::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb);
-  border-radius: 999px;
+.task-timeline__expand-btn:hover {
+  text-decoration: underline;
 }
 
 .task-timeline__detail-text {
@@ -473,7 +503,7 @@ function toggleExpanded(eventId: number): void {
   word-break: break-word;
 }
 
-/* 展开区 markdown：段间距比全局默认收一半，紧凑文本块里 0.7em 太大 */
+/* markdown 段间距收紧 */
 .task-timeline__detail-text :deep(* + p),
 .task-timeline__detail-text :deep(* + blockquote),
 .task-timeline__detail-text :deep(* + ul),

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { commentTask, getAgentsByTeamId, getTaskDetail, getTaskEventsPage } from '../../api';
+import { getAgentAvatarUrl } from '../../avatar';
 import { getTeamTaskFolders as fetchTeamTaskFolders, moveTaskToFolder } from '../../api/taskFolders';
 import {
   appendTaskEvent,
@@ -89,6 +90,17 @@ function actorLabel(id: number | null | undefined): string {
   }
   const matched = agents.value.find((item) => item.id === id);
   return matched ? displayName(matched) : `#${id}`;
+}
+
+function actorAvatar(id: number): string | null {
+  if (id <= 0) {
+    return null;
+  }
+  const matched = agents.value.find((item) => item.id === id);
+  if (!matched?.name) {
+    return null;
+  }
+  return getAgentAvatarUrl(matched.name);
 }
 
 const creatorLabel = computed(() => actorLabel(view.value?.creator_id));
@@ -630,38 +642,40 @@ function requestClose(): void {
               :has-more="hasMoreEvents"
               :error="eventsError"
               :actor-label="actorLabel"
+              :actor-avatar="actorAvatar"
               @load-more="loadEarlierEvents().catch(console.error)"
               @retry="taskId !== null && loadAll(taskId).catch(console.error)"
             />
           </div>
 
           <form class="task-detail-modal__comment-box" data-testid="task-comment-form" @submit.prevent="submitComment">
-            <textarea
-              v-model="commentDraft"
-              class="task-detail-modal__comment-input"
-              rows="2"
-              :placeholder="t('agent.taskCommentPlaceholder')"
-              :disabled="commentSubmitting"
-              data-testid="task-comment-input"
-              @keydown="handleCommentKeydown"
-            ></textarea>
+            <div class="task-detail-modal__comment-card">
+              <textarea
+                v-model="commentDraft"
+                class="task-detail-modal__comment-input"
+                rows="2"
+                :placeholder="t('agent.taskCommentPlaceholder')"
+                :disabled="commentSubmitting"
+                data-testid="task-comment-input"
+                @keydown="handleCommentKeydown"
+              ></textarea>
+              <div class="task-detail-modal__comment-footer">
+                <span class="task-detail-modal__comment-hint">
+                  {{ isTerminalTask ? t('agent.taskCommentTerminalHint') : 'Cmd/Ctrl + Enter' }}
+                </span>
+                <button
+                  type="submit"
+                  class="task-detail-modal__comment-submit"
+                  :disabled="!canSubmitComment"
+                  data-testid="task-comment-submit"
+                >
+                  {{ commentSubmitting ? t('agent.taskCommentSending') : t('agent.taskCommentSend') }}
+                </button>
+              </div>
+            </div>
             <p v-if="commentError" class="task-detail-modal__hint task-detail-modal__hint--error" data-testid="task-comment-error">
               {{ commentError }}
             </p>
-            <div class="task-detail-modal__comment-footer">
-              <span v-if="isTerminalTask" class="task-detail-modal__comment-hint">
-                {{ t('agent.taskCommentTerminalHint') }}
-              </span>
-              <span v-else></span>
-              <button
-                type="submit"
-                class="task-detail-modal__comment-submit"
-                :disabled="!canSubmitComment"
-                data-testid="task-comment-submit"
-              >
-                {{ commentSubmitting ? t('agent.taskCommentSending') : t('agent.taskCommentSend') }}
-              </button>
-            </div>
           </form>
         </aside>
       </div>
@@ -701,7 +715,7 @@ function requestClose(): void {
   overflow: hidden;
   border-radius: 20px;
   border: 1px solid color-mix(in srgb, var(--panel-border) 82%, white 18%);
-  background: color-mix(in srgb, var(--panel-bg) 96%, var(--surface-soft) 4%);
+  background: var(--surface-popup, var(--panel-bg));
   box-shadow:
     0 20px 48px rgba(40, 67, 102, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.65);
@@ -744,7 +758,7 @@ function requestClose(): void {
   display: flex;
   flex-direction: column;
   border-left: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
-  background: color-mix(in srgb, var(--surface-soft) 28%, transparent);
+  background: color-mix(in srgb, var(--surface-popup, var(--panel-bg)) 94%, var(--surface-soft) 6%);
 }
 
 .task-detail-modal__timeline-wrap {
@@ -758,35 +772,41 @@ function requestClose(): void {
 
 .task-detail-modal__comment-box {
   flex: 0 0 auto;
-  padding: 12px 16px 14px;
-  border-top: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
-  background: color-mix(in srgb, var(--panel-bg) 94%, var(--surface-soft) 6%);
+  padding: 6px 14px 14px;
+}
+
+.task-detail-modal__comment-card {
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--panel-border) 84%, transparent);
+  background: var(--surface-popup, var(--panel-bg));
+  box-shadow: 0 2px 8px rgba(40, 67, 102, 0.04);
+  padding: 10px 12px 8px;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.task-detail-modal__comment-card:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .task-detail-modal__comment-input {
   width: 100%;
   box-sizing: border-box;
-  resize: vertical;
-  min-height: 54px;
-  max-height: 140px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--panel-border) 82%, transparent);
-  background: color-mix(in srgb, var(--surface-soft) 65%, transparent);
+  resize: none;
+  min-height: 44px;
+  max-height: 120px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-primary);
   font-family: inherit;
   font-size: 0.8rem;
   line-height: 1.45;
   outline: none;
-  transition: border-color 140ms ease;
-}
-
-.task-detail-modal__comment-input:focus {
-  border-color: var(--accent);
 }
 
 .task-detail-modal__comment-footer {
-  margin-top: 8px;
+  margin-top: 6px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -795,17 +815,17 @@ function requestClose(): void {
 
 .task-detail-modal__comment-hint {
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
 }
 
 .task-detail-modal__comment-submit {
   flex: 0 0 auto;
-  padding: 5px 12px;
+  padding: 4px 12px;
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 600;
   cursor: pointer;
   transition: background 140ms ease, opacity 140ms ease;
@@ -816,7 +836,7 @@ function requestClose(): void {
 }
 
 .task-detail-modal__comment-submit:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
