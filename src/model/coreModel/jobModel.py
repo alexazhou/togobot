@@ -25,6 +25,10 @@ class TaskEventSnapshot:
     to_status: Any
     content: str
     created_at: datetime | None = None
+    # 动作类型（`TaskEventAction` 或字符串）。**同态流转**（如
+    # `REVIEWING→REVIEWING` 的打回 vs 交棒）只有它能把四个状态字段区分开；
+    # v3 之前的历史事件该列为 NULL ⇒ None，由渲染层回退到状态推导（#695）。
+    action_type: Any = None
 
 
 @dataclass
