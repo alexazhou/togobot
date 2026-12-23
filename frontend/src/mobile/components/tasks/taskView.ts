@@ -1,4 +1,4 @@
-import type { AgentTask, AgentTaskStage } from '../../../types';
+import type { AgentTask, AgentTaskEvent, AgentTaskStage } from '../../../types';
 import {
   TASK_BOARD_COLUMNS,
   TASK_BOARD_CANCELLED_COLUMN,
@@ -124,6 +124,46 @@ export function taskOwnerName(task: AgentTask, nameById: Map<number, string>): s
     return explicit;
   }
   return resolveAgentName(task.current_owner_id, nameById) || resolveAgentName(task.assignee_id, nameById);
+}
+
+/** 系统内置操作者 id（`SpecialAgent.SYSTEM`）：系统自动置位的事件 actor 是它。 */
+const SYSTEM_ACTOR_ID = -2;
+
+/**
+ * #703：系统自动认领（`actor_id === -2` 且 `action_type === 'CLAIM'`）的心跳事件，
+ * 时间线上应该显示**实际认领人**，而不是「系统」。与 PC `AgentTaskDetailModal.timelineEvents` 同一口径：
+ *
+ * 1. 取 `to_stage ?? from_stage` 对应节点的 `owner_id`（> 0）；
+ * 2. 否则 `to_status === 'REVIEWING'` 用 `reviewer_id`，其余用 `assignee_id`（> 0）；
+ * 3. 都拿不到 ⇒ 返回 `null`（调用方保留原事件，「系统」照旧显示）。
+ */
+export function claimActorId(event: AgentTaskEvent, task: AgentTask): number | null {
+  const stageIndex = event.to_stage ?? event.from_stage;
+  const stageOwnerId = typeof stageIndex === 'number'
+    ? task.stages?.find((stage) => stage.stage_index === stageIndex)?.owner_id
+    : undefined;
+  if (typeof stageOwnerId === 'number' && stageOwnerId > 0) {
+    return stageOwnerId;
+  }
+  const fallbackOwnerId = event.to_status === 'REVIEWING' ? task.reviewer_id : task.assignee_id;
+  return typeof fallbackOwnerId === 'number' && fallbackOwnerId > 0 ? fallbackOwnerId : null;
+}
+
+/**
+ * #703：把事件列表里的系统 CLAIM 事件换成「实际认领人」（只换 `actor_id`，不改事件本体）。
+ * 拿不到认领人时原样返回；非 CLAIM / 非系统事件一律原样。
+ */
+export function withClaimActors(events: AgentTaskEvent[], task: AgentTask | null | undefined): AgentTaskEvent[] {
+  if (!task) {
+    return events;
+  }
+  return events.map((event) => {
+    if (event.actor_id !== SYSTEM_ACTOR_ID || event.action_type !== 'CLAIM') {
+      return event;
+    }
+    const claimerId = claimActorId(event, task);
+    return claimerId === null ? event : { ...event, actor_id: claimerId };
+  });
 }
 
 /** 审核人展示名（可能为空：任务可以没有验收节点）。 */
