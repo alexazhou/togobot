@@ -1,8 +1,8 @@
 {
  "__provenance__": {
-  "binary_md5": "5075fcb3d6e81ad0ef87ce009857cb2d",
-  "dumped_at": "2026-12-17",
-  "gtsp_version": "v0.7.0",
+  "binary_md5": "51eae35084febeb21cd06ca32f99df98",
+  "dumped_at": "2026-12-21",
+  "gtsp_version": "v0.8.0-beta.2",
   "note": "真实远端 schema 快照；不由本仓库生成器产出",
   "source": "assets/execute/gtsp/gtsp-darwin-arm64 schema -o"
  },
@@ -219,7 +219,7 @@
       "x-gtsp-strict-integer": true
      },
      "exclude_pattern": {
-      "description": "Optional: Glob pattern to exclude files or paths.",
+      "description": "Optional: Glob pattern to exclude files or paths (e.g., '*_test.go', '*.{min.js,map}', 'dist/**'). Patterns without '/' match the filename; patterns with '/' match the path relative to 'path'.",
       "type": [
        "string",
        "null"
@@ -233,7 +233,7 @@
       ]
      },
      "include_pattern": {
-      "description": "Optional: Glob pattern to filter files (e.g., '*.go').",
+      "description": "Optional: Glob pattern to filter files (e.g., '*.go', '*.{ts,tsx}', 'src/**/*.ts'). Patterns without '/' match the filename; patterns with '/' match the path relative to 'path'.",
       "type": [
        "string",
        "null"
