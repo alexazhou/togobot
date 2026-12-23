@@ -203,6 +203,7 @@ application = tornado.web.Application([
     (r"/agents/(\d+)/error_message.json",           agentController.AgentErrorMessageHandler),
     (r"/tasks/(\d+).json",                          taskController.TaskDetailHandler),
     (r"/tasks/(\d+)/events.json",                   taskController.TaskEventsHandler),
+    (r"/tasks/(\d+)/comment.json",                  taskController.TaskCommentHandler),
     (r"/tasks/(\d+)/folder.json",                   taskController.TaskFolderMoveHandler),
     # Task Folders（任务目录树，#557）
     (r"/teams/(\d+)/task_folders.json",             taskFolderController.TaskFolderListHandler),
@@ -236,6 +237,7 @@ application = tornado.web.Application([
     (r"/teams/create.json",                         teamController.TeamCreateHandler),
     (r"/teams/(\d+).json",                          teamController.TeamDetailHandler),
     (r"/teams/(\d+)/tasks.json",                    agentController.TeamTasksHandler),
+    (r"/teams/(\d+)/tasks/create.json",             taskController.TaskCreateHandler),
     (r"/teams/(\d+)/export_preset.json",            teamController.TeamPresetExportHandler),
     (r"/teams/(\d+)/modify.json",                   teamController.TeamModifyHandler),
     (r"/teams/(\d+)/delete.json",                   teamController.TeamDeleteHandler),

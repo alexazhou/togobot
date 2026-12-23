@@ -1,7 +1,7 @@
 import type { RawAgentTask, RawAgentTaskEvent } from './types/raw';
 import { requestJson, withSearch } from './client';
-import { normalizeAgentTask, normalizeTaskEventList } from './normalizers/task';
-import type { AgentTask, AgentTaskEvent } from '../types';
+import { normalizeAgentTask, normalizeAgentTaskEvent, normalizeTaskEventList } from './normalizers/task';
+import type { AgentTask, AgentTaskEvent, AgentTaskPriority, AgentTaskStageNodeType } from '../types';
 
 export interface TeamTasksPage {
   tasks: AgentTask[];
@@ -56,4 +56,43 @@ export async function getTaskEventsPage(
     events: normalizeTaskEventList(data.events),
     total: typeof data.total === 'number' ? data.total : 0,
   };
+}
+
+export interface CreateTaskStageInput {
+  owner_id: number;
+  node_type: AgentTaskStageNodeType;
+  name?: string;
+}
+
+export interface CreateTaskPayload {
+  title: string;
+  stages: CreateTaskStageInput[];
+  description?: string;
+  priority?: AgentTaskPriority;
+  folder_id?: number | null;
+  depends_on?: number[];
+  hold_on_create?: boolean;
+  note?: string;
+}
+
+/** 人工（Operator）创建协作任务，返回完整任务详情。 */
+export async function createTask(teamId: number, payload: CreateTaskPayload): Promise<AgentTask> {
+  const data = await requestJson<{ task: RawAgentTask }>(`/teams/${teamId}/tasks/create.json`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return normalizeAgentTask(data.task ?? {});
+}
+
+/** 人工（Operator）对任务追加评论，返回归一化后的事件记录。 */
+export async function commentTask(taskId: number, content: string): Promise<AgentTaskEvent> {
+  const data = await requestJson<RawAgentTaskEvent>(`/tasks/${taskId}/comment.json`, {
+    method: 'POST',
+    body: JSON.stringify({ content }),
+  });
+  const event = normalizeAgentTaskEvent(data);
+  if (!event) {
+    throw new Error('Invalid task comment event response');
+  }
+  return event;
 }

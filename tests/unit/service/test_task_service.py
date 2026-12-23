@@ -2998,3 +2998,34 @@ async def test_latest_non_claim_task_event_keeps_null_action_type(event_manager_
 
     assert snapshot is not None
     assert snapshot.action_type is None
+
+
+@pytest.mark.asyncio
+async def test_operator_can_create_task_for_any_team_agent():
+    """Operator（SpecialAgent.OPERATOR = -1）创建任务时，不受下属关系限制，可指派给任意在职成员。"""
+    agent_row = SimpleNamespace(id=20, team_id=1, employ_status="ON_BOARD")
+    with (
+        patch("service.taskService.deptService.get_sub_agent_ids", new=AsyncMock(return_value=[])) as mock_subs,
+        patch("service.taskService.gtAgentManager.get_team_agents_by_ids", new=AsyncMock(return_value=[agent_row])),
+        patch("service.taskService.gtAgentTaskManager.save_task", new=AsyncMock()) as mock_save,
+        patch("service.taskService.gtAgentTaskStageManager.create_stages", new=AsyncMock()),
+        patch("service.taskService.gtAgentTaskEventManager.append_event", new=AsyncMock(return_value=SimpleNamespace(
+            id=1, task_id=10, actor_id=SpecialAgent.OPERATOR.value,
+            from_status=None, to_status=TaskStatus.TODO, content="",
+            action_type=TaskEventAction.CREATED, from_stage=None, to_stage=0,
+            created_at=None, updated_at=None,
+        ))),
+        patch("service.taskService.atomic", return_value=AsyncMock(__aenter__=AsyncMock(), __aexit__=AsyncMock())),
+        patch("service.messageBus.publish"),
+    ):
+        mock_save.side_effect = lambda task, **_: setattr(task, "id", 10)
+        res = await taskService.create_task(
+            team_id=1,
+            creator_id=SpecialAgent.OPERATOR.value,
+            title="人工指派任务",
+            stages=[20],
+        )
+
+    assert res["success"] is True
+    assert res["task_id"] == 10
+    mock_subs.assert_not_awaited()

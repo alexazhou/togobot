@@ -42,6 +42,7 @@ import {
 } from '../../../utils/taskBoard';
 import { displayName } from '../../../utils';
 import { getAgentAvatarUrl } from '../../../avatar';
+import AgentTaskCreateModal from '../../agent/AgentTaskCreateModal.vue';
 import AgentTaskDetailModal from '../../agent/AgentTaskDetailModal.vue';
 import ErrorBanner from '../../ui/ErrorBanner.vue';
 import TaskFolderSidebar from './TaskFolderSidebar.vue';
@@ -74,6 +75,7 @@ const scope = ref<TaskScope>('all');
 const filters = ref<TaskBoardFilters>({});
 const showCancelled = ref(false);
 const selectedTaskId = ref<number | null>(null);
+const createModalOpen = ref(false);
 
 const counts = ref<TaskFolderTaskCounts[]>([]);
 /** counts 接口返回的「未归类」总任务数（后端未提供则为 null）。 */
@@ -571,6 +573,20 @@ function openTaskDetail(task: AgentTask): void {
 function closeTaskDetail(): void {
   selectedTaskId.value = null;
 }
+
+const createInitialFolderId = computed<number | null>(() => (
+  typeof scope.value === 'number' ? scope.value : null
+));
+
+function handleTaskCreated(task: AgentTask): void {
+  createModalOpen.value = false;
+  const cached = getCachedTeamTasks(props.teamId);
+  if (!cached.some((item) => item.id === task.id)) {
+    setTeamTasks(props.teamId, [task, ...cached]);
+  }
+  scheduleCountsRefresh();
+  selectedTaskId.value = task.id;
+}
 </script>
 
 <template>
@@ -585,6 +601,7 @@ function closeTaskDetail(): void {
       @update:filters="filters = $event"
       @update:show-cancelled="showCancelled = $event"
       @select-folder="handleScopeChange($event === null ? 'all' : $event)"
+      @create-task="createModalOpen = true"
     >
       <template #leading>
         <div class="task-board-view__head">
@@ -656,6 +673,17 @@ function closeTaskDetail(): void {
     <AgentTaskDetailModal
       :task-id="selectedTaskId"
       @close="closeTaskDetail"
+    />
+
+    <AgentTaskCreateModal
+      :open="createModalOpen"
+      :team-id="teamId"
+      :agents="agents"
+      :folders="folders"
+      :tasks="tasks"
+      :initial-folder-id="createInitialFolderId"
+      @close="createModalOpen = false"
+      @created="handleTaskCreated"
     />
   </section>
 </template>

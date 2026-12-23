@@ -444,7 +444,7 @@ async def _validate_stage_owners(team_id: int, creator_id: int, owner_ids: list[
 
     创建人自己免查（`get_team_agents_by_ids` 不含调用者缓存时的边界）。
     """
-    candidates = [oid for oid in dict.fromkeys(owner_ids) if oid != creator_id]
+    candidates = [oid for oid in dict.fromkeys(owner_ids) if oid != creator_id or oid <= 0]
     if not candidates:
         return None
     agents = await gtAgentManager.get_team_agents_by_ids(team_id, candidates)
@@ -1155,7 +1155,7 @@ async def create_task(
         }
 
     first_owner = specs[0]["owner_id"]
-    if first_owner != creator_id:
+    if first_owner != creator_id and creator_id != SpecialAgent.OPERATOR.value:
         subordinates = await deptService.get_sub_agent_ids(team_id, creator_id)
         if first_owner not in subordinates:
             return {

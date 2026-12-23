@@ -17,18 +17,21 @@ const {
   getAgentsByTeamIdMock,
   getTeamTaskFoldersMock,
   moveTaskToFolderMock,
+  commentTaskMock,
 } = vi.hoisted(() => ({
   getTaskDetailMock: vi.fn(),
   getTaskEventsPageMock: vi.fn(),
   getAgentsByTeamIdMock: vi.fn(),
   getTeamTaskFoldersMock: vi.fn(),
   moveTaskToFolderMock: vi.fn(),
+  commentTaskMock: vi.fn(),
 }));
 
 vi.mock('../../../api', () => ({
   getTaskDetail: getTaskDetailMock,
   getTaskEventsPage: getTaskEventsPageMock,
   getAgentsByTeamId: getAgentsByTeamIdMock,
+  commentTask: commentTaskMock,
 }));
 
 vi.mock('../../../api/taskFolders', () => ({
@@ -107,7 +110,7 @@ describe('AgentTaskDetailModal 依赖任务列表', () => {
     getTaskEventsPageMock.mockReset();
   });
 
-  it('每个依赖单独一行，带编号、标题与状态', async () => {
+  it('每个依赖显示为 #id 标签，hover 时通过 HoverTooltip 显示完整标题与状态', async () => {
     const wrapper = await mountModal(baseTask({
       depends_on: [153, 154],
       depends_on_details: [
@@ -118,20 +121,19 @@ describe('AgentTaskDetailModal 依赖任务列表', () => {
 
     const rows = wrapper.findAll('.task-detail-modal__dep');
     expect(rows).toHaveLength(2);
-    // 编号单独渲染（弱化色、等宽数字），与正文样式区分
-    expect(rows[0].find('.task-detail-modal__dep-id').text()).toBe('#153');
-    expect(rows[0].find('.task-detail-modal__dep-text').text()).toBe(
-      '托管容器加 note 说明字段：create_container 可传、list_containers 可见（DB+迁移+工具契约）（进行中）',
-    );
-    // 单行展示会被省略号截断，完整内容放 title 供 hover 查看
-    expect(rows[0].attributes('title')).toBe(
+    expect(rows[0].text()).toBe('#153');
+    expect(rows[0].attributes('title')).toBeUndefined();
+    expect(rows[1].text()).toBe('#154');
+
+    const tooltips = wrapper.findAllComponents({ name: 'HoverTooltip' });
+    expect(tooltips).toHaveLength(2);
+    expect(tooltips[0].props('text')).toBe(
       '#153 托管容器加 note 说明字段：create_container 可传、list_containers 可见（DB+迁移+工具契约）（进行中）',
     );
-    expect(rows[1].find('.task-detail-modal__dep-id').text()).toBe('#154');
-    expect(rows[1].find('.task-detail-modal__dep-text').text()).toBe('第二个依赖（已完成）');
+    expect(tooltips[1].props('text')).toBe('#154 第二个依赖（已完成）');
   });
 
-  it('已删除的依赖仍显示编号与标题', async () => {
+  it('已删除的依赖仍显示编号，HoverTooltip 提示已删除', async () => {
     const wrapper = await mountModal(baseTask({
       depends_on: [153],
       depends_on_details: [dependency({ status: 'UNKNOWN' })],
@@ -139,8 +141,9 @@ describe('AgentTaskDetailModal 依赖任务列表', () => {
 
     const rows = wrapper.findAll('.task-detail-modal__dep');
     expect(rows).toHaveLength(1);
-    expect(rows[0].text()).toContain('#153');
-    expect(rows[0].text()).toContain('（已删除）');
+    expect(rows[0].text()).toBe('#153');
+    const tooltips = wrapper.findAllComponents({ name: 'HoverTooltip' });
+    expect(tooltips[0].props('text')).toContain('（已删除）');
   });
 
   it('没有依赖详情时回退为编号列表', async () => {
@@ -190,9 +193,9 @@ describe('AgentTaskDetailModal 多节点流转图', () => {
       ],
     }));
 
-    // 原来的创建人/处理人/验收人已不在顶部元数据网格中
+    // 原来的创建人/处理人/验收人已不在顶部元数据网格中（依赖任务已并入元信息网格）
     const dtLabels = wrapper.findAll('.task-detail-modal__grid dt').map((el) => el.text());
-    expect(dtLabels).toEqual(['任务 ID', '创建时间', '房间']);
+    expect(dtLabels).toEqual(['任务 ID', '创建时间', '房间', '依赖任务']);
 
     // 流转图渲染 4 个节点（创建人 + 3 个 stage）与 3 条连线
     const nodes = wrapper.findAll('.task-workflow-graph__node');
@@ -658,5 +661,38 @@ describe('AgentTaskDetailModal 所属目录（#558 / #570）', () => {
     expect(wrapper.find('[data-testid="task-detail-folder-current"]').text()).toBe('根目录');
     await wrapper.find('[data-testid="task-detail-folder-select"]').trigger('click');
     expect(wrapper.find('[data-testid="move-target-root"]').classes()).toContain('is-selected');
+  });
+
+  it('左右两栏布局：左栏放任务信息、右栏放时间线与人工评论区，且支持提交评论', async () => {
+    commentTaskMock.mockResolvedValue({
+      id: 999,
+      task_id: 155,
+      actor_id: -1,
+      from_status: null,
+      to_status: null,
+      content: '人工补充一条验收意见',
+      action_type: null,
+      from_stage: null,
+      to_stage: null,
+      created_at: '2026-12-23T15:20:00Z',
+      updated_at: '2026-12-23T15:20:00Z',
+    } satisfies AgentTaskEvent);
+
+    const wrapper = await mountModal(baseTask({ creator_id: -1 }), [], folders);
+    expect(wrapper.find('.task-detail-modal__left').exists()).toBe(true);
+    expect(wrapper.find('.task-detail-modal__right .task-detail-modal__timeline-wrap').exists()).toBe(true);
+    expect(wrapper.find('.task-detail-modal__right [data-testid="task-comment-form"]').exists()).toBe(true);
+    expect(wrapper.find('.task-detail-modal__left').text()).toContain('操作者');
+
+    const input = wrapper.find('[data-testid="task-comment-input"]');
+    await input.setValue('  人工补充一条验收意见  ');
+    await wrapper.find('[data-testid="task-comment-form"]').trigger('submit');
+    await flushPromises();
+
+    expect(commentTaskMock).toHaveBeenCalledWith(155, '人工补充一条验收意见');
+    await flushPromises();
+    expect((wrapper.find('[data-testid="task-comment-input"]').element as HTMLTextAreaElement).value).toBe('');
+    expect(wrapper.find('.task-detail-modal__right').text()).toContain('人工补充一条验收意见');
+    expect(wrapper.find('.task-detail-modal__right').text()).toContain('操作者');
   });
 });

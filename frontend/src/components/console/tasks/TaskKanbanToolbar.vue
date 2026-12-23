@@ -28,6 +28,7 @@ const emit = defineEmits<{
   'update:filters': [filters: TaskBoardFilters];
   'update:showCancelled': [value: boolean];
   'select-folder': [folderId: number | null];
+  'create-task': [];
 }>();
 
 const { t } = useI18n();
@@ -155,6 +156,14 @@ function selectCrumb(index: number): void {
         />
         <span>{{ t('taskBoard.showCancelled') }}</span>
       </label>
+      <button
+        type="button"
+        class="task-kanban-toolbar__create-btn"
+        data-testid="task-kanban-create-btn"
+        @click="emit('create-task')"
+      >
+        + {{ t('agent.taskCreateButton') }}
+      </button>
     </div>
   </div>
 </template>
@@ -273,5 +282,23 @@ function selectCrumb(index: number): void {
 .task-kanban-toolbar__toggle input {
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+.task-kanban-toolbar__create-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.task-kanban-toolbar__create-btn:hover {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 </style>

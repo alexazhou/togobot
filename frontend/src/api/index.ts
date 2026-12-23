@@ -98,11 +98,15 @@ export {
   getTeamTasksPage,
   getTaskDetail,
   getTaskEventsPage,
+  createTask,
+  commentTask,
 } from './tasks';
 
 export type {
   AgentTaskEventsPage,
   TeamTasksPage,
+  CreateTaskStageInput,
+  CreateTaskPayload,
 } from './tasks';
 
 export {

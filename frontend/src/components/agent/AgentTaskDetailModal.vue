@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { getAgentsByTeamId, getTaskDetail, getTaskEventsPage } from '../../api';
+import { commentTask, getAgentsByTeamId, getTaskDetail, getTaskEventsPage } from '../../api';
 import { getTeamTaskFolders as fetchTeamTaskFolders, moveTaskToFolder } from '../../api/taskFolders';
 import {
   appendTaskEvent,
@@ -25,6 +25,7 @@ import AgentTaskEventTimeline from './AgentTaskEventTimeline.vue';
 import AgentTaskWorkflowGraph from './AgentTaskWorkflowGraph.vue';
 import TaskFolderPickerModal from '../console/tasks/TaskFolderPickerModal.vue';
 import ConfirmDialog from '../ui/ConfirmDialog.vue';
+import HoverTooltip from '../ui/HoverTooltip.vue';
 import MarkdownContent from '../ui/MarkdownContent.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 
@@ -77,6 +78,12 @@ const agents = computed(() => getTeamAgents(teamId.value));
 
 /** 角色标签/时间线 actor 名在这里自己解析（原来由调用方拼好再传 `*Label`）。 */
 function actorLabel(id: number | null | undefined): string {
+  if (id === -1) {
+    return t('agent.taskEventActorOperator');
+  }
+  if (id === -2) {
+    return t('agent.taskEventActorSystem');
+  }
   if (typeof id !== 'number' || id <= 0) {
     return t('common.none');
   }
@@ -373,14 +380,32 @@ watch(
   { immediate: true },
 );
 
-onBeforeUnmount(() => {
-  unsubscribe?.();
-  unsubscribe = null;
-});
+const leftScrolling = ref(false);
+const rightScrolling = ref(false);
+let leftScrollTimer: ReturnType<typeof setTimeout> | null = null;
+let rightScrollTimer: ReturnType<typeof setTimeout> | null = null;
+
+function handleLeftScroll(): void {
+  leftScrolling.value = true;
+  if (leftScrollTimer) clearTimeout(leftScrollTimer);
+  leftScrollTimer = setTimeout(() => {
+    leftScrolling.value = false;
+  }, 900);
+}
+
+function handleRightScroll(): void {
+  rightScrolling.value = true;
+  if (rightScrollTimer) clearTimeout(rightScrollTimer);
+  rightScrollTimer = setTimeout(() => {
+    rightScrolling.value = false;
+  }, 900);
+}
 
 onBeforeUnmount(() => {
   unsubscribe?.();
   unsubscribe = null;
+  if (leftScrollTimer) clearTimeout(leftScrollTimer);
+  if (rightScrollTimer) clearTimeout(rightScrollTimer);
 });
 
 // 断线重连补偿：断开期间的推送不会补发，重连后重拉首屏并按 id 合并。
@@ -398,6 +423,56 @@ watch(
   },
 );
 
+const commentDraft = ref('');
+const commentSubmitting = ref(false);
+const commentError = ref('');
+
+const isTerminalTask = computed(() => (
+  view.value?.status === 'DONE' || view.value?.status === 'CANCELLED'
+));
+
+const canSubmitComment = computed(() => (
+  props.taskId !== null && commentDraft.value.trim().length > 0 && !commentSubmitting.value
+));
+
+watch(
+  () => props.taskId,
+  () => {
+    commentDraft.value = '';
+    commentError.value = '';
+    commentSubmitting.value = false;
+  },
+);
+
+async function submitComment(): Promise<void> {
+  const id = props.taskId;
+  const content = commentDraft.value.trim();
+  if (id === null || !content || commentSubmitting.value) {
+    return;
+  }
+  commentSubmitting.value = true;
+  commentError.value = '';
+  try {
+    const event = await commentTask(id, content);
+    appendTaskEvent(id, event);
+    commentDraft.value = '';
+  } catch (error) {
+    commentError.value = error instanceof Error && error.message.trim()
+      ? error.message
+      : t('agent.taskCommentFailed');
+    console.error(error);
+  } finally {
+    commentSubmitting.value = false;
+  }
+}
+
+function handleCommentKeydown(event: KeyboardEvent): void {
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault();
+    void submitComment();
+  }
+}
+
 function requestClose(): void {
   emit('close');
 }
@@ -409,144 +484,187 @@ function requestClose(): void {
     bare
     overlay-class="task-detail-overlay"
     :z-index="60"
-    overlay-padding="28px"
+    overlay-padding="20px"
     overlay-background="rgba(112, 133, 160, 0.16)"
     overlay-blur="blur(4px)"
     @close="requestClose"
   >
     <section v-if="view" class="task-detail-modal">
-      <div class="task-detail-modal__head">
-        <div class="task-detail-modal__title-wrap">
-          <p class="task-detail-modal__eyebrow">{{ t('agent.taskDetail') }}</p>
-          <h4>{{ view.title || t('common.unknown') }}</h4>
-        </div>
-        <button
-          type="button"
-          class="task-detail-modal__close"
-          :aria-label="t('common.close')"
-          @click="requestClose"
-        >
-          ×
-        </button>
-      </div>
-
-      <div class="task-detail-modal__badges">
-        <span class="task-detail-modal__badge" :data-priority="view.priority">
-          {{ priorityLabel }}
-        </span>
-        <span class="task-detail-modal__badge" :data-status="view.status">
-          {{ statusLabel }}
-        </span>
-      </div>
-
-      <dl class="task-detail-modal__grid">
-        <div>
-          <dt>{{ t('agent.taskId') }}</dt>
-          <dd>#{{ view.id }}</dd>
-        </div>
-        <div>
-          <dt>{{ t('agent.taskCreatedAtLabel') }}</dt>
-          <dd>{{ createdAtLabel }}</dd>
-        </div>
-        <div>
-          <dt>{{ t('agent.taskRoomLabel') }}</dt>
-          <dd>{{ roomDetailLabel }}</dd>
-        </div>
-        <div v-if="folders.length > 0">
-          <dt>{{ t('taskBoard.detail.folderLabel') }}</dt>
-          <dd class="task-detail-modal__folder-row">
-            <span class="task-detail-modal__folder-current" data-testid="task-detail-folder-current">
-              {{ currentFolderLabel }}
-            </span>
-            <button
-              type="button"
-              class="task-detail-modal__folder-edit"
-              :title="t('common.edit')"
-              :aria-label="t('taskBoard.detail.folderLabel')"
-              :disabled="folderSaving"
-              data-testid="task-detail-folder-select"
-              @click="openFolderPicker"
-            >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M11.3 2.7a1.3 1.3 0 0 1 1.84 1.84L5.6 12.1 2.8 13.2l1.1-2.8 7.4-7.7Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
-              </svg>
-            </button>
-          </dd>
-        </div>
-      </dl>
-
-      <p v-if="folderError" class="task-detail-modal__hint task-detail-modal__hint--error" data-testid="task-detail-folder-error">
-        {{ folderError }}
-      </p>
-
-      <div class="task-detail-modal__section">
-        <p class="task-detail-modal__section-title">{{ t('agent.taskWorkflowLabel') }}</p>
-        <AgentTaskWorkflowGraph
-          :task="view"
-          :events="events"
-          :creator-label="creatorLabel"
-          :assignee-label="assigneeLabel"
-          :reviewer-label="reviewerLabel"
-          :actor-label="actorLabel"
-        />
-      </div>
-
-      <div v-if="view.current_block_reason" class="task-detail-modal__section task-detail-modal__section--warn">
-        <p class="task-detail-modal__section-title">{{ t('agent.taskBlockReasonLabel') }}</p>
-        <p class="task-detail-modal__section-body">{{ view.current_block_reason }}</p>
-      </div>
-
-      <div class="task-detail-modal__section">
-        <p class="task-detail-modal__section-title">{{ t('agent.taskDescriptionLabel') }}</p>
-        <div class="task-detail-modal__section-body task-detail-modal__section-body--scroll">
-          <MarkdownContent
-            v-if="view.description"
-            class="task-detail-modal__markdown"
-            :content="view.description"
-          />
-          <template v-else>{{ t('agent.noTaskDescription') }}</template>
-        </div>
-      </div>
-
-      <div class="task-detail-modal__section">
-        <p class="task-detail-modal__section-title">{{ t('agent.taskDependsOnLabel') }}</p>
-        <ul
-          v-if="dependencyRows.length"
-          class="task-detail-modal__section-body task-detail-modal__dep-list"
-        >
-          <li
-            v-for="row in dependencyRows"
-            :key="row.id"
-            class="task-detail-modal__dep"
-            :title="dependencyRowTitle(row)"
+      <header class="task-detail-modal__header">
+        <div class="task-detail-modal__head">
+          <div class="task-detail-modal__title-wrap">
+            <h4>{{ view.title || t('common.unknown') }}</h4>
+            <div class="task-detail-modal__badges">
+              <span class="task-detail-modal__badge" :data-priority="view.priority">
+                {{ priorityLabel }}
+              </span>
+              <span class="task-detail-modal__badge" :data-status="view.status">
+                {{ statusLabel }}
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="task-detail-modal__close"
+            :aria-label="t('common.close')"
+            @click="requestClose"
           >
-            <span class="task-detail-modal__dep-id">#{{ row.id }}</span>
-            <span class="task-detail-modal__dep-text">{{ row.label }}</span>
-          </li>
-        </ul>
-        <p v-else class="task-detail-modal__section-body">
-          <template v-if="view.depends_on.length">
-            {{ view.depends_on.map((id) => `#${id}`).join(', ') }}
-          </template>
-          <template v-else>
-            {{ t('common.none') }}
-          </template>
-        </p>
+            ×
+          </button>
+        </div>
+      </header>
+
+      <div class="task-detail-modal__body">
+        <div
+          class="task-detail-modal__left"
+          :class="{ 'is-scrolling': leftScrolling }"
+          @scroll="handleLeftScroll"
+        >
+          <dl class="task-detail-modal__grid">
+            <div>
+              <dt>{{ t('agent.taskId') }}</dt>
+              <dd>#{{ view.id }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('agent.taskCreatedAtLabel') }}</dt>
+              <dd>{{ createdAtLabel }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('agent.taskRoomLabel') }}</dt>
+              <dd>{{ roomDetailLabel }}</dd>
+            </div>
+            <div v-if="folders.length > 0">
+              <dt>{{ t('taskBoard.detail.folderLabel') }}</dt>
+              <dd class="task-detail-modal__folder-row">
+                <span class="task-detail-modal__folder-current" data-testid="task-detail-folder-current">
+                  {{ currentFolderLabel }}
+                </span>
+                <button
+                  type="button"
+                  class="task-detail-modal__folder-edit"
+                  :title="t('common.edit')"
+                  :aria-label="t('taskBoard.detail.folderLabel')"
+                  :disabled="folderSaving"
+                  data-testid="task-detail-folder-select"
+                  @click="openFolderPicker"
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M11.3 2.7a1.3 1.3 0 0 1 1.84 1.84L5.6 12.1 2.8 13.2l1.1-2.8 7.4-7.7Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                  </svg>
+                </button>
+              </dd>
+            </div>
+            <div
+              class="task-detail-modal__deps-cell"
+              :class="{ 'is-full': folders.length === 0 }"
+            >
+              <dt>{{ t('agent.taskDependsOnLabel') }}</dt>
+              <dd>
+                <div v-if="dependencyRows.length" class="task-detail-modal__dep-tags">
+                  <HoverTooltip
+                    v-for="row in dependencyRows"
+                    :key="row.id"
+                    :text="dependencyRowTitle(row)"
+                    position="bottom"
+                  >
+                    <span class="task-detail-modal__dep">
+                      <span class="task-detail-modal__dep-id">#{{ row.id }}</span>
+                    </span>
+                  </HoverTooltip>
+                </div>
+                <span v-else-if="view.depends_on.length">
+                  {{ view.depends_on.map((id) => `#${id}`).join(', ') }}
+                </span>
+                <span v-else class="task-detail-modal__dep-none">{{ t('common.none') }}</span>
+              </dd>
+            </div>
+          </dl>
+
+          <p v-if="folderError" class="task-detail-modal__hint task-detail-modal__hint--error" data-testid="task-detail-folder-error">
+            {{ folderError }}
+          </p>
+
+          <div class="task-detail-modal__section">
+            <p class="task-detail-modal__section-title">{{ t('agent.taskWorkflowLabel') }}</p>
+            <AgentTaskWorkflowGraph
+              :task="view"
+              :events="events"
+              :creator-label="creatorLabel"
+              :assignee-label="assigneeLabel"
+              :reviewer-label="reviewerLabel"
+              :actor-label="actorLabel"
+            />
+          </div>
+
+          <div v-if="view.current_block_reason" class="task-detail-modal__section task-detail-modal__section--warn">
+            <p class="task-detail-modal__section-title">{{ t('agent.taskBlockReasonLabel') }}</p>
+            <p class="task-detail-modal__section-body">{{ view.current_block_reason }}</p>
+          </div>
+
+          <div class="task-detail-modal__section">
+            <p class="task-detail-modal__section-title">{{ t('agent.taskDescriptionLabel') }}</p>
+            <div class="task-detail-modal__section-body task-detail-modal__section-body--scroll">
+              <MarkdownContent
+                v-if="view.description"
+                class="task-detail-modal__markdown"
+                :content="view.description"
+              />
+              <template v-else>{{ t('agent.noTaskDescription') }}</template>
+            </div>
+          </div>
+
+          <div v-if="detailError" class="task-detail-modal__hint">{{ detailError }}</div>
+        </div>
+
+        <aside class="task-detail-modal__right">
+          <div
+            class="task-detail-modal__timeline-wrap"
+            :class="{ 'is-scrolling': rightScrolling }"
+            @scroll="handleRightScroll"
+          >
+            <AgentTaskEventTimeline
+              :events="events"
+              :total="eventsTotal"
+              :loading="eventsLoading || detailLoading"
+              :loading-more="eventsLoadingMore"
+              :has-more="hasMoreEvents"
+              :error="eventsError"
+              :actor-label="actorLabel"
+              @load-more="loadEarlierEvents().catch(console.error)"
+              @retry="taskId !== null && loadAll(taskId).catch(console.error)"
+            />
+          </div>
+
+          <form class="task-detail-modal__comment-box" data-testid="task-comment-form" @submit.prevent="submitComment">
+            <textarea
+              v-model="commentDraft"
+              class="task-detail-modal__comment-input"
+              rows="2"
+              :placeholder="t('agent.taskCommentPlaceholder')"
+              :disabled="commentSubmitting"
+              data-testid="task-comment-input"
+              @keydown="handleCommentKeydown"
+            ></textarea>
+            <p v-if="commentError" class="task-detail-modal__hint task-detail-modal__hint--error" data-testid="task-comment-error">
+              {{ commentError }}
+            </p>
+            <div class="task-detail-modal__comment-footer">
+              <span v-if="isTerminalTask" class="task-detail-modal__comment-hint">
+                {{ t('agent.taskCommentTerminalHint') }}
+              </span>
+              <span v-else></span>
+              <button
+                type="submit"
+                class="task-detail-modal__comment-submit"
+                :disabled="!canSubmitComment"
+                data-testid="task-comment-submit"
+              >
+                {{ commentSubmitting ? t('agent.taskCommentSending') : t('agent.taskCommentSend') }}
+              </button>
+            </div>
+          </form>
+        </aside>
       </div>
-
-      <div v-if="detailError" class="task-detail-modal__hint">{{ detailError }}</div>
-
-      <AgentTaskEventTimeline
-        :events="events"
-        :total="eventsTotal"
-        :loading="eventsLoading || detailLoading"
-        :loading-more="eventsLoadingMore"
-        :has-more="hasMoreEvents"
-        :error="eventsError"
-        :actor-label="actorLabel"
-        @load-more="loadEarlierEvents().catch(console.error)"
-        @retry="taskId !== null && loadAll(taskId).catch(console.error)"
-      />
     </section>
 
     <TaskFolderPickerModal
@@ -575,47 +693,155 @@ function requestClose(): void {
    z-index 60）。inline style 优先级高于媒体查询，故窄屏以下是唯一需要 !important 的覆盖。 */
 
 .task-detail-modal {
-  width: min(640px, 100%);
-  max-height: calc(100vh - 64px);
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  width: min(1180px, calc(100vw - 40px));
+  height: min(820px, calc(100vh - 40px));
+  max-height: min(820px, calc(100vh - 40px));
+  overflow: hidden;
   border-radius: 20px;
   border: 1px solid color-mix(in srgb, var(--panel-border) 82%, white 18%);
   background: color-mix(in srgb, var(--panel-bg) 96%, var(--surface-soft) 4%);
   box-shadow:
-    0 18px 36px rgba(40, 67, 102, 0.16),
+    0 20px 48px rgba(40, 67, 102, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.65);
-  padding: 16px 18px 18px;
 }
 
-.task-detail-modal::-webkit-scrollbar {
-  width: 6px;
+.task-detail-modal__header {
+  flex: 0 0 auto;
+  padding: 10px 18px;
+  border-bottom: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
 }
 
-.task-detail-modal::-webkit-scrollbar-track {
-  background: transparent;
+.task-detail-modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(340px, 0.85fr);
 }
 
-.task-detail-modal::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb);
-  border-radius: 999px;
+.task-detail-modal__left,
+.task-detail-modal__timeline-wrap {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
 }
 
-.task-detail-modal::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-thumb-hover);
+.task-detail-modal__left:hover,
+.task-detail-modal__left.is-scrolling,
+.task-detail-modal__timeline-wrap:hover,
+.task-detail-modal__timeline-wrap.is-scrolling {
+  scrollbar-color: color-mix(in srgb, var(--text-secondary) 35%, transparent) transparent;
 }
+
+.task-detail-modal__left {
+  padding: 12px 20px 18px;
+}
+
+.task-detail-modal__right {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
+  background: color-mix(in srgb, var(--surface-soft) 28%, transparent);
+}
+
+.task-detail-modal__timeline-wrap {
+  flex: 1 1 auto;
+  padding: 14px 18px 16px;
+}
+
+.task-detail-modal__timeline-wrap :deep(.task-timeline) {
+  margin-top: 0;
+}
+
+.task-detail-modal__comment-box {
+  flex: 0 0 auto;
+  padding: 12px 16px 14px;
+  border-top: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
+  background: color-mix(in srgb, var(--panel-bg) 94%, var(--surface-soft) 6%);
+}
+
+.task-detail-modal__comment-input {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 54px;
+  max-height: 140px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--panel-border) 82%, transparent);
+  background: color-mix(in srgb, var(--surface-soft) 65%, transparent);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  outline: none;
+  transition: border-color 140ms ease;
+}
+
+.task-detail-modal__comment-input:focus {
+  border-color: var(--accent);
+}
+
+.task-detail-modal__comment-footer {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.task-detail-modal__comment-hint {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.task-detail-modal__comment-submit {
+  flex: 0 0 auto;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, opacity 140ms ease;
+}
+
+.task-detail-modal__comment-submit:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.task-detail-modal__comment-submit:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+
 
 .task-detail-modal__head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.task-detail-modal__title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
 }
 
 .task-detail-modal__title-wrap h4 {
   margin: 0;
   color: var(--text-strong);
-  font-size: 1rem;
-  line-height: 1.35;
+  font-size: 0.95rem;
+  line-height: 1.3;
 }
 
 .task-detail-modal__eyebrow {
@@ -644,7 +870,6 @@ function requestClose(): void {
 }
 
 .task-detail-modal__badges {
-  margin-top: 12px;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -710,7 +935,7 @@ function requestClose(): void {
 }
 
 .task-detail-modal__grid {
-  margin: 14px 0 0;
+  margin: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 14px;
@@ -762,10 +987,10 @@ function requestClose(): void {
   word-break: break-word;
 }
 
-/* 任务说明可能很长：限制高度，超出内部滚动，避免把弹窗撑得过高 */
+/* 左栏已有独立纵向滚动，任务说明不再额外限制在 180px 小框内 */
 .task-detail-modal__section-body--scroll {
-  max-height: 180px;
-  overflow-y: auto;
+  max-height: none;
+  overflow-y: visible;
 }
 
 .task-detail-modal__section-body--scroll::-webkit-scrollbar {
@@ -820,38 +1045,44 @@ function requestClose(): void {
   background-clip: padding-box;
 }
 
-/* 依赖任务：每个依赖一行（长标题省略），多条时自然形成列表 */
-.task-detail-modal__dep-list {
-  margin: 0;
-  padding: 10px 12px;
-  list-style: none;
-  white-space: normal;
+/* 依赖任务标签：置于元信息网格右侧，多条时自动换行。 */
+.task-detail-modal__deps-cell {
+  grid-column: span 2;
+}
+
+.task-detail-modal__deps-cell.is-full {
+  grid-column: 1 / -1;
+}
+
+.task-detail-modal__dep-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .task-detail-modal__dep {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--panel-border) 74%, transparent);
+  background: var(--surface-pill);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  cursor: default;
 }
 
-/* 编号与正文区分：弱化色 + 等宽数字，不抢标题的注意力 */
+/* 编号：等宽数字，完整标题与状态通过 hover title 查看 */
 .task-detail-modal__dep-id {
   flex: none;
-  color: var(--muted);
+  color: var(--text-primary);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
 
-.task-detail-modal__dep-text {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.task-detail-modal__dep + .task-detail-modal__dep {
-  margin-top: 2px;
+.task-detail-modal__dep-none {
+  color: var(--muted);
 }
 
 .task-detail-modal__hint {
@@ -865,19 +1096,53 @@ function requestClose(): void {
   color: var(--state-danger);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 900px) {
   :global(.task-detail-overlay) {
     padding: 12px !important;
   }
 
   .task-detail-modal {
     width: min(100vw - 24px, 100%);
+    height: auto;
     max-height: calc(100vh - 24px);
+    overflow-y: auto;
+  }
+
+  .task-detail-modal__header {
     padding: 14px;
   }
 
+  .task-detail-modal__body {
+    grid-template-columns: 1fr;
+  }
+
+  .task-detail-modal__left,
+  .task-detail-modal__timeline-wrap {
+    overflow: visible;
+  }
+
+  .task-detail-modal__left {
+    padding: 14px;
+  }
+
+  .task-detail-modal__right {
+    border-left: 0;
+    border-top: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
+  }
+
+  .task-detail-modal__timeline-wrap {
+    padding: 14px;
+  }
+}
+
+@media (max-width: 720px) {
   .task-detail-modal__grid {
     grid-template-columns: 1fr;
+  }
+
+  .task-detail-modal__deps-cell,
+  .task-detail-modal__deps-cell.is-full {
+    grid-column: auto;
   }
 }
 

@@ -1,0 +1,715 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { createTask, type CreateTaskStageInput } from '../../api';
+import type { AgentInfo, AgentTask, AgentTaskPriority, AgentTaskStageNodeType, TaskFolder } from '../../types';
+import { displayName } from '../../utils';
+import ModalDialog from '../ui/ModalDialog.vue';
+
+interface StageDraft {
+  key: number;
+  node_type: AgentTaskStageNodeType;
+  owner_id: number | null;
+  name: string;
+}
+
+const props = withDefaults(defineProps<{
+  open: boolean;
+  teamId: number;
+  agents: AgentInfo[];
+  folders: TaskFolder[];
+  tasks?: AgentTask[];
+  initialFolderId?: number | null;
+}>(), {
+  tasks: () => [],
+  initialFolderId: null,
+});
+
+const emit = defineEmits<{
+  close: [];
+  created: [task: AgentTask];
+}>();
+
+const { t } = useI18n();
+
+let nextStageKey = 1;
+function makeStageDraft(nodeType: AgentTaskStageNodeType, ownerId: number | null = null): StageDraft {
+  return {
+    key: nextStageKey++,
+    node_type: nodeType,
+    owner_id: ownerId,
+    name: '',
+  };
+}
+
+const title = ref('');
+const description = ref('');
+const priority = ref<AgentTaskPriority>('NORMAL');
+const folderId = ref<number | null>(null);
+const stages = ref<StageDraft[]>([makeStageDraft('EXECUTION')]);
+const advancedOpen = ref(false);
+const dependsOn = ref<number[]>([]);
+const holdOnCreate = ref(false);
+const holdNote = ref('');
+const submitting = ref(false);
+const errorMessage = ref('');
+
+const activeAgents = computed(() =>
+  props.agents.filter(
+    (agent) => typeof agent.id === 'number' && Number.isFinite(agent.id) && agent.id > 0
+      && agent.employ_status !== 'OFF_BOARD',
+  ),
+);
+
+const dependencyCandidates = computed(() =>
+  props.tasks
+    .filter((task) => task.status !== 'CANCELLED')
+    .slice(0, 50),
+);
+
+const canSubmit = computed(() => {
+  if (submitting.value || !title.value.trim()) {
+    return false;
+  }
+  return stages.value.length > 0 && stages.value.every((stage) => stage.owner_id !== null && stage.owner_id > 0);
+});
+
+watch(
+  () => props.open,
+  (isOpen) => {
+    if (!isOpen) {
+      return;
+    }
+    title.value = '';
+    description.value = '';
+    priority.value = 'NORMAL';
+    folderId.value = props.initialFolderId ?? null;
+    const defaultOwner = activeAgents.value[0]?.id ?? null;
+    stages.value = [makeStageDraft('EXECUTION', defaultOwner)];
+    advancedOpen.value = false;
+    dependsOn.value = [];
+    holdOnCreate.value = false;
+    holdNote.value = '';
+    submitting.value = false;
+    errorMessage.value = '';
+  },
+  { immediate: true },
+);
+
+function addStage(): void {
+  const defaultType: AgentTaskStageNodeType = stages.value.length >= 1 ? 'REVIEW' : 'EXECUTION';
+  stages.value = [...stages.value, makeStageDraft(defaultType)];
+}
+
+function removeStage(index: number): void {
+  if (index <= 0 || stages.value.length <= 1) {
+    return;
+  }
+  stages.value = stages.value.filter((_, idx) => idx !== index);
+}
+
+function toggleDependsOn(taskId: number): void {
+  if (dependsOn.value.includes(taskId)) {
+    dependsOn.value = dependsOn.value.filter((id) => id !== taskId);
+  } else {
+    dependsOn.value = [...dependsOn.value, taskId];
+  }
+}
+
+function requestClose(): void {
+  if (submitting.value) {
+    return;
+  }
+  emit('close');
+}
+
+async function handleSubmit(): Promise<void> {
+  if (!canSubmit.value) {
+    if (!stages.value[0]?.owner_id) {
+      errorMessage.value = t('agent.taskCreateStageRequired');
+    }
+    return;
+  }
+  submitting.value = true;
+  errorMessage.value = '';
+  try {
+    const normalizedStages: CreateTaskStageInput[] = stages.value.map((stage, index) => ({
+      owner_id: stage.owner_id as number,
+      node_type: index === 0 ? 'EXECUTION' : stage.node_type,
+      ...(stage.name.trim() ? { name: stage.name.trim() } : {}),
+    }));
+
+    const created = await createTask(props.teamId, {
+      title: title.value.trim(),
+      description: description.value.trim(),
+      priority: priority.value,
+      stages: normalizedStages,
+      folder_id: folderId.value,
+      ...(dependsOn.value.length > 0 ? { depends_on: dependsOn.value } : {}),
+      ...(holdOnCreate.value ? { hold_on_create: true, note: holdNote.value.trim() } : {}),
+    });
+    emit('created', created);
+  } catch (error) {
+    errorMessage.value = error instanceof Error && error.message.trim()
+      ? error.message
+      : t('agent.taskCreateFailed');
+    console.error(error);
+  } finally {
+    submitting.value = false;
+  }
+}
+</script>
+
+<template>
+  <ModalDialog
+    :open="open"
+    bare
+    overlay-class="task-create-overlay"
+    :z-index="70"
+    overlay-padding="24px"
+    overlay-background="rgba(112, 133, 160, 0.16)"
+    overlay-blur="blur(4px)"
+    @close="requestClose"
+  >
+    <section class="task-create-modal" data-testid="task-create-modal">
+      <header class="task-create-modal__head">
+        <div>
+          <p class="task-create-modal__eyebrow">{{ t('agent.taskCreateButton') }}</p>
+          <h4>{{ t('agent.taskCreateTitle') }}</h4>
+        </div>
+        <button
+          type="button"
+          class="task-create-modal__close"
+          :aria-label="t('common.close')"
+          :disabled="submitting"
+          @click="requestClose"
+        >
+          ×
+        </button>
+      </header>
+
+      <form class="task-create-modal__form" @submit.prevent="handleSubmit">
+        <div class="task-create-modal__body">
+          <label class="task-create-modal__field">
+            <span class="task-create-modal__label">{{ t('agent.taskTitleLabel') }} *</span>
+            <input
+              v-model="title"
+              type="text"
+              class="task-create-modal__input"
+              :placeholder="t('agent.taskCreateTitlePlaceholder')"
+              :disabled="submitting"
+              data-testid="task-create-title"
+            />
+          </label>
+
+          <div class="task-create-modal__row">
+            <label class="task-create-modal__field">
+              <span class="task-create-modal__label">{{ t('agent.taskCreatePriorityLabel') }}</span>
+              <select
+                v-model="priority"
+                class="task-create-modal__select"
+                :disabled="submitting"
+                data-testid="task-create-priority"
+              >
+                <option value="NORMAL">{{ t('agent.taskPriority.NORMAL') }}</option>
+                <option value="HIGH">{{ t('agent.taskPriority.HIGH') }}</option>
+                <option value="LOW">{{ t('agent.taskPriority.LOW') }}</option>
+              </select>
+            </label>
+
+            <label class="task-create-modal__field">
+              <span class="task-create-modal__label">{{ t('agent.taskCreateFolderLabel') }}</span>
+              <select
+                v-model="folderId"
+                class="task-create-modal__select"
+                :disabled="submitting"
+                data-testid="task-create-folder"
+              >
+                <option :value="null">{{ t('taskFolder.moveToRoot') }}</option>
+                <option v-for="folder in folders" :key="folder.id" :value="folder.id">
+                  {{ folder.name }}
+                </option>
+              </select>
+            </label>
+          </div>
+
+          <div class="task-create-modal__field">
+            <div class="task-create-modal__stages-head">
+              <span class="task-create-modal__label">{{ t('agent.taskCreateStagesLabel') }} *</span>
+              <button
+                type="button"
+                class="task-create-modal__add-stage"
+                :disabled="submitting || activeAgents.length === 0"
+                data-testid="task-create-add-stage"
+                @click="addStage"
+              >
+                + {{ t('agent.taskCreateAddStage') }}
+              </button>
+            </div>
+
+            <p v-if="activeAgents.length === 0" class="task-create-modal__empty-agents">
+              {{ t('agent.taskCreateNoAgents') }}
+            </p>
+
+            <div v-else class="task-create-modal__stages">
+              <div
+                v-for="(stage, index) in stages"
+                :key="stage.key"
+                class="task-create-modal__stage-row"
+                :data-testid="`task-create-stage-${index}`"
+              >
+                <span class="task-create-modal__stage-index">{{ index + 1 }}</span>
+
+                <select
+                  v-if="index > 0"
+                  v-model="stage.node_type"
+                  class="task-create-modal__select task-create-modal__select--type"
+                  :disabled="submitting"
+                  :data-testid="`task-create-stage-type-${index}`"
+                >
+                  <option value="REVIEW">{{ t('agent.taskStageTypeReview') }}</option>
+                  <option value="EXECUTION">{{ t('agent.taskStageTypeExecution') }}</option>
+                </select>
+                <span v-else class="task-create-modal__stage-fixed">
+                  {{ t('agent.taskStageTypeExecution') }}
+                </span>
+
+                <select
+                  v-model="stage.owner_id"
+                  class="task-create-modal__select task-create-modal__select--owner"
+                  :disabled="submitting"
+                  :data-testid="`task-create-stage-owner-${index}`"
+                >
+                  <option :value="null" disabled>{{ t('agent.taskCreateStageOwnerPlaceholder') }}</option>
+                  <option v-for="agent in activeAgents" :key="String(agent.id)" :value="agent.id">
+                    {{ displayName(agent) }}
+                  </option>
+                </select>
+
+                <input
+                  v-model="stage.name"
+                  type="text"
+                  class="task-create-modal__input task-create-modal__input--stage-name"
+                  :placeholder="t('agent.taskCreateStageNamePlaceholder')"
+                  :disabled="submitting"
+                />
+
+                <button
+                  v-if="index > 0"
+                  type="button"
+                  class="task-create-modal__remove-stage"
+                  :aria-label="t('common.delete')"
+                  :disabled="submitting"
+                  @click="removeStage(index)"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <label class="task-create-modal__field">
+            <span class="task-create-modal__label">{{ t('agent.taskCreateDescLabel') }}</span>
+            <textarea
+              v-model="description"
+              class="task-create-modal__textarea"
+              rows="4"
+              :placeholder="t('agent.taskCreateDescPlaceholder')"
+              :disabled="submitting"
+              data-testid="task-create-description"
+            ></textarea>
+          </label>
+
+          <div class="task-create-modal__advanced">
+            <button
+              type="button"
+              class="task-create-modal__advanced-toggle"
+              @click="advancedOpen = !advancedOpen"
+            >
+              <span>{{ t('agent.taskCreateAdvancedToggle') }}</span>
+              <span>{{ advancedOpen ? '▾' : '▸' }}</span>
+            </button>
+
+            <div v-if="advancedOpen" class="task-create-modal__advanced-body">
+              <div v-if="dependencyCandidates.length > 0" class="task-create-modal__field">
+                <span class="task-create-modal__label">{{ t('agent.taskCreateDependsOnLabel') }}</span>
+                <div class="task-create-modal__deps">
+                  <label
+                    v-for="item in dependencyCandidates"
+                    :key="item.id"
+                    class="task-create-modal__dep-item"
+                  >
+                    <input
+                      type="checkbox"
+                      :checked="dependsOn.includes(item.id)"
+                      :disabled="submitting"
+                      @change="toggleDependsOn(item.id)"
+                    />
+                    <span>#{{ item.id }} {{ item.title }}</span>
+                  </label>
+                </div>
+              </div>
+
+              <label class="task-create-modal__hold-toggle">
+                <input
+                  v-model="holdOnCreate"
+                  type="checkbox"
+                  :disabled="submitting"
+                  data-testid="task-create-hold"
+                />
+                <span>{{ t('agent.taskCreateHoldOnCreate') }}</span>
+              </label>
+
+              <input
+                v-if="holdOnCreate"
+                v-model="holdNote"
+                type="text"
+                class="task-create-modal__input"
+                :placeholder="t('agent.taskCreateHoldNotePlaceholder')"
+                :disabled="submitting"
+              />
+            </div>
+          </div>
+
+          <p v-if="errorMessage" class="task-create-modal__error" data-testid="task-create-error">
+            {{ errorMessage }}
+          </p>
+        </div>
+
+        <footer class="task-create-modal__footer">
+          <button
+            type="button"
+            class="task-create-modal__cancel"
+            :disabled="submitting"
+            @click="requestClose"
+          >
+            {{ t('common.cancel') }}
+          </button>
+          <button
+            type="submit"
+            class="task-create-modal__submit"
+            :disabled="!canSubmit"
+            data-testid="task-create-submit"
+          >
+            {{ submitting ? t('agent.taskCreateSubmitting') : t('agent.taskCreateSubmit') }}
+          </button>
+        </footer>
+      </form>
+    </section>
+  </ModalDialog>
+</template>
+
+<style scoped>
+.task-create-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid color-mix(in srgb, var(--panel-border) 82%, white 18%);
+  background: color-mix(in srgb, var(--panel-bg) 96%, var(--surface-soft) 4%);
+  box-shadow:
+    0 18px 36px rgba(40, 67, 102, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.task-create-modal__head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
+}
+
+.task-create-modal__eyebrow {
+  margin: 0 0 4px;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.66rem;
+}
+
+.task-create-modal__head h4 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 1rem;
+}
+
+.task-create-modal__close {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+.task-create-modal__close:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-soft) 90%, transparent);
+  color: var(--text-strong);
+}
+
+.task-create-modal__form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.task-create-modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.task-create-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.task-create-modal__label {
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.task-create-modal__row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.task-create-modal__input,
+.task-create-modal__select,
+.task-create-modal__textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--panel-border) 82%, transparent);
+  background: color-mix(in srgb, var(--surface-soft) 65%, transparent);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.8rem;
+  outline: none;
+}
+
+.task-create-modal__input:focus,
+.task-create-modal__select:focus,
+.task-create-modal__textarea:focus {
+  border-color: var(--accent);
+}
+
+.task-create-modal__textarea {
+  resize: vertical;
+  min-height: 80px;
+  line-height: 1.5;
+}
+
+.task-create-modal__stages-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.task-create-modal__add-stage {
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.task-create-modal__add-stage:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.task-create-modal__stages {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.task-create-modal__stage-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-create-modal__stage-index {
+  flex: 0 0 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-soft) 90%, transparent);
+  color: var(--text-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.task-create-modal__stage-fixed {
+  flex: 0 0 68px;
+  text-align: center;
+  padding: 5px 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-soft) 80%, transparent);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.task-create-modal__select--type {
+  flex: 0 0 76px;
+}
+
+.task-create-modal__select--owner {
+  flex: 1 1 140px;
+}
+
+.task-create-modal__input--stage-name {
+  flex: 1 1 120px;
+}
+
+.task-create-modal__remove-stage {
+  flex: 0 0 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.task-create-modal__remove-stage:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+}
+
+.task-create-modal__empty-agents {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.task-create-modal__advanced {
+  border-top: 1px dashed color-mix(in srgb, var(--panel-border) 70%, transparent);
+  padding-top: 8px;
+}
+
+.task-create-modal__advanced-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.task-create-modal__advanced-body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.task-create-modal__deps {
+  max-height: 110px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--panel-border) 75%, transparent);
+  background: color-mix(in srgb, var(--surface-soft) 50%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-create-modal__dep-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.task-create-modal__hold-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.task-create-modal__error {
+  margin: 0;
+  color: var(--state-danger);
+  font-size: 0.75rem;
+}
+
+.task-create-modal__footer {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 14px;
+  border-top: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
+}
+
+.task-create-modal__cancel,
+.task-create-modal__submit {
+  padding: 6px 14px;
+  border-radius: 9px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.task-create-modal__cancel {
+  border: 1px solid color-mix(in srgb, var(--panel-border) 82%, transparent);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.task-create-modal__submit {
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.task-create-modal__submit:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .task-create-modal__row {
+    grid-template-columns: 1fr;
+  }
+
+  .task-create-modal__stage-row {
+    flex-wrap: wrap;
+  }
+}
+</style>
