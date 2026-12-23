@@ -127,6 +127,31 @@ def test_queue_job_state_auto_claimed_speaks_or_finishes():
     assert _queue_job_state(messages, with_send=False) == ("finish", 1, True)
 
 
+def test_queue_job_state_ignores_pending_job_notifications():
+    """`job_notification.j2` / 队列列表里的**别的**待处理 job 不得覆盖当前 job id。
+
+    实测（room_controller 两条 flaky）：turn 安全边界注入的通知 `- job #3：…` 被当成当前 job
+    ⇒ `finish_job(job_id=3)` 打在 NOTIFIED 的 job 上被拒 ⇒ 重试 3 次 ⇒ agent 置 FAILED ⇒
+    房间停在 SCHEDULING 且无未完成 job 可推进（15s / 20s 窗口等满）。
+    """
+    messages = [
+        {
+            "role": "user",
+            "content": _QUEUE_PROMPT
+            + "\n队列中还有 1 条待处理 job（结束当前 job 后将自动推送）：\n"
+            + "- job #2：处理房间【public_group】的消息：系统提",
+        },
+        {
+            "role": "user",
+            "content": "有新的 job 到达（结束当前 job 后将自动推送）：\n"
+            + "- job #3：处理房间【测试组】的消息：系统提醒：系统提示: 测试组 房间已经创建",
+        },
+    ]
+
+    assert _queue_job_state(messages, with_send=False) == ("finish", 1, True)
+    assert _queue_job_state(messages, with_send=True) == ("send", 1, False)
+
+
 def test_queue_job_state_ignores_messages_without_queue_prompt():
     """没有队列提示（旧式请求）⇒ 交给 `_default_openai_response` 兜底按 claim 处理。"""
     assert _queue_job_state([{"role": "user", "content": "普通消息"}], with_send=True) == (None, None, False)

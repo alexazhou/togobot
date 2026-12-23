@@ -111,7 +111,14 @@ def _new_tool_call_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
-_QUEUE_JOB_ID_RE = re.compile(r"job #(\d+)")
+#: 「当前正在处理的 job」只认 job 提示的**行首** `job #<id>：`（`job_queue.j2` 的首行）。
+#:
+#: 不能退回成「全文找 `job #N`」：turn 的安全边界会注入 `job_notification.j2`
+#: （`有新的 job 到达…\n- job #3：处理房间【…】`）与 job 提示尾部的待处理队列
+#: （`- job #2：…`），那里的 job id 是**别的**待处理 job。取到它就会把 `finish_job`
+#: 打在一个 NOTIFIED 的 job 上 → 被拒 → 重试 3 次 → agent 置 FAILED → 房间停在
+#: SCHEDULING 且没有未完成 job 可推进 ⇒ 调用方只能等满窗口（实测 15s / 20s 两条用例）。
+_JOB_PROMPT_RE = re.compile(r"(?m)^job #(\d+)：")
 
 
 def _queue_job_state(
@@ -121,6 +128,9 @@ def _queue_job_state(
 
     `action` ∈ {"send", "finish"}，`action is None` 表示没有队列提示。
     系统自动认领并推送 job（开头含 `job #<id>：`），模型只需：干活（`send_chat_msg`）→ `finish_job(job_id=...)`。
+
+    当前 job id 取自**最后一条以 `job #<id>：` 开头的 user 消息**（即本轮 job 提示），
+    忽略 `job_notification.j2` / 队列列表里 `- job #N：` 这类**别的**待处理 job。
     """
     msgs = messages or []
     last_job_user_idx = -1
@@ -128,7 +138,7 @@ def _queue_job_state(
     for idx in range(len(msgs) - 1, -1, -1):
         m = msgs[idx]
         if m.get("role") == "user" and isinstance(m.get("content"), str):
-            match = _QUEUE_JOB_ID_RE.search(m["content"])
+            match = _JOB_PROMPT_RE.search(m["content"])
             if match:
                 last_job_user_idx = idx
                 current_job_id = int(match.group(1))
