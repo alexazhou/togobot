@@ -11,6 +11,7 @@ from constants import (
     TaskEventAction,
     TaskStatus,
 )
+from model.coreModel.jobModel import ClaimedJob, ClaimedJobKind, TaskEventSnapshot
 from model.dbModel.gtRoomMessage import GtRoomMessage
 from model.dbModel.gtScheduleJob import GtScheduleJob, ScheduleJobData
 from service.agentService import promptBuilder
@@ -330,6 +331,160 @@ def test_build_task_event_line_time_uses_local_timezone():
     assert promptBuilder.build_task_event_line(
         actor_name="李哥", from_status="TODO", to_status="IN_PROGRESS", content="开工", created_at=None
     ) == "- TODO→IN_PROGRESS（李哥）：开工"
+
+
+# ─── 注入行动作词（action_type）：同态流转可辨（#695）─────────
+
+
+_EVENT_TIME = datetime(2026, 10, 26, 2, 41, 35)
+
+
+def _event_line(
+    from_status,
+    to_status,
+    action_type=None,
+    *,
+    content: str = "说明",
+    actor_name: str = "李哥",
+) -> str:
+    """用固定时间渲染一条事件行，省得每条用例重复六个参数。"""
+    return promptBuilder.build_task_event_line(
+        actor_name=actor_name,
+        from_status=from_status,
+        to_status=to_status,
+        content=content,
+        created_at=_EVENT_TIME,
+        action_type=action_type,
+    )
+
+
+@pytest.mark.parametrize(
+    ("action_type", "expected_action"),
+    [
+        (TaskEventAction.REJECT, "打回"),
+        (TaskEventAction.ADVANCE, "交棒"),
+        (TaskEventAction.STAGE_REASSIGN, "换人"),
+    ],
+)
+def test_build_task_event_line_same_status_transition_carries_action_word(action_type, expected_action):
+    """同态流转（REVIEWING→REVIEWING）四个状态字段完全相同，只有动作词能说清发生了什么。
+
+    旧实现不看 `action_type`，三种动作都渲染成 `REVIEWING→REVIEWING` ⇒ 本用例必红。
+    """
+    line = _event_line(TaskStatus.REVIEWING, TaskStatus.REVIEWING, action_type)
+    assert line == f"- 2026-10-26 02:41:35 {expected_action} REVIEWING→REVIEWING（李哥）：说明"
+
+
+def test_build_task_event_line_same_status_transitions_are_distinguishable():
+    """三种同态流转渲染出的行两两不同（防词表里写成同一个词）。"""
+    lines = [
+        _event_line(TaskStatus.REVIEWING, TaskStatus.REVIEWING, action_type)
+        for action_type in (TaskEventAction.REJECT, TaskEventAction.ADVANCE, TaskEventAction.STAGE_REASSIGN)
+    ]
+    assert len(set(lines)) == 3
+
+
+def test_build_task_event_line_without_action_type_keeps_status_derived_form():
+    """历史事件（action_type 为 None）输出与改前逐字一致：只有 `FROM→TO`。"""
+    assert _event_line(
+        TaskStatus.REVIEWING, TaskStatus.IN_PROGRESS, None, content="加密逻辑未覆盖空口令用例"
+    ) == _EVENT_LINE
+    # 省略 action_type 也走同一条历史路径
+    assert promptBuilder.build_task_event_line(
+        actor_name="李哥",
+        from_status=TaskStatus.REVIEWING,
+        to_status=TaskStatus.IN_PROGRESS,
+        content="加密逻辑未覆盖空口令用例",
+        created_at=_EVENT_TIME,
+    ) == _EVENT_LINE
+
+
+def test_build_task_event_line_comment_and_creation_keep_shape_with_action_type():
+    """COMMENT / CREATED 的既有行文不被动作词改写（不加前缀、不拼重复句）。"""
+    assert _event_line(None, None, TaskEventAction.COMMENT, content="先跑回归", actor_name="小马哥") == (
+        "- 2026-10-26 02:41:35 评论（小马哥）：先跑回归"
+    )
+    assert _event_line(None, TaskStatus.TODO, TaskEventAction.CREATED, content="", actor_name="系统") == (
+        "- 2026-10-26 02:41:35 创建为 TODO（系统）"
+    )
+
+
+def test_build_task_event_line_heterogeneous_transition_also_carries_action_word():
+    """异态流转带 action_type 时同样带动作词——同一种事件只有一种行文。"""
+    assert _event_line(TaskStatus.IN_PROGRESS, TaskStatus.REVIEWING, TaskEventAction.ADVANCE) == (
+        "- 2026-10-26 02:41:35 交棒 IN_PROGRESS→REVIEWING（李哥）：说明"
+    )
+
+
+# 12 个 `TaskEventAction` 各一条确定表达，不许有任何值落回无名兜底。
+_EVENT_LINE_ALL_ACTIONS: dict[TaskEventAction, tuple] = {
+    TaskEventAction.CREATED: (None, TaskStatus.TODO, "创建为 TODO"),
+    TaskEventAction.CLAIM: (TaskStatus.TODO, TaskStatus.IN_PROGRESS, "认领 TODO→IN_PROGRESS"),
+    TaskEventAction.ADVANCE: (TaskStatus.IN_PROGRESS, TaskStatus.REVIEWING, "交棒 IN_PROGRESS→REVIEWING"),
+    TaskEventAction.REJECT: (TaskStatus.REVIEWING, TaskStatus.REVIEWING, "打回 REVIEWING→REVIEWING"),
+    TaskEventAction.HOLD: (TaskStatus.IN_PROGRESS, TaskStatus.ON_HOLD, "暂缓 IN_PROGRESS→ON_HOLD"),
+    TaskEventAction.RESUME: (TaskStatus.ON_HOLD, TaskStatus.IN_PROGRESS, "恢复 ON_HOLD→IN_PROGRESS"),
+    TaskEventAction.CANCEL: (TaskStatus.IN_PROGRESS, TaskStatus.CANCELLED, "取消 IN_PROGRESS→CANCELLED"),
+    TaskEventAction.COMMENT: (None, None, "评论"),
+    TaskEventAction.AUTO_TODO: (TaskStatus.PENDING, TaskStatus.TODO, "自动推进 PENDING→TODO"),
+    TaskEventAction.STAGE_ADD: (TaskStatus.IN_PROGRESS, TaskStatus.IN_PROGRESS, "加签节点 IN_PROGRESS→IN_PROGRESS"),
+    TaskEventAction.STAGE_REMOVE: (TaskStatus.IN_PROGRESS, TaskStatus.IN_PROGRESS, "撤销节点 IN_PROGRESS→IN_PROGRESS"),
+    TaskEventAction.STAGE_REASSIGN: (TaskStatus.IN_PROGRESS, TaskStatus.IN_PROGRESS, "换人 IN_PROGRESS→IN_PROGRESS"),
+}
+
+
+def test_build_task_event_line_covers_every_enum_action():
+    """表必须与枚举一一对应（新增枚举值时强制补词，不静默退化成无名行）。"""
+    assert set(_EVENT_LINE_ALL_ACTIONS) == set(TaskEventAction)
+
+
+def test_build_task_event_line_renders_every_enum_action_deterministically():
+    """12 个动作各渲染成唯一一行，且与约定文案逐字一致。"""
+    lines: dict[TaskEventAction, str] = {}
+    for action_type, (from_status, to_status, expected_action) in _EVENT_LINE_ALL_ACTIONS.items():
+        line = _event_line(from_status, to_status, action_type)
+        assert line == f"- 2026-10-26 02:41:35 {expected_action}（李哥）：说明", action_type
+        lines[action_type] = line
+    assert len(set(lines.values())) == len(TaskEventAction)
+
+
+def test_build_task_event_line_accepts_action_type_as_string():
+    """`action_type` 可能是字符串（DB 列 / 旧载荷），大小写不敏感；未知值不造词。"""
+    for raw in ("ADVANCE", "advance"):
+        assert _event_line(TaskStatus.REVIEWING, TaskStatus.REVIEWING, raw) == (
+            "- 2026-10-26 02:41:35 交棒 REVIEWING→REVIEWING（李哥）：说明"
+        )
+    # 未知值回落到状态推导形态（不把英文原串塞进行文本）
+    assert _event_line(TaskStatus.REVIEWING, TaskStatus.REVIEWING, "不是动作") == (
+        "- 2026-10-26 02:41:35 REVIEWING→REVIEWING（李哥）：说明"
+    )
+
+
+def test_build_claimed_job_payload_passes_action_type_through_to_event_line():
+    """端到端：`ClaimedJob.latest_event.action_type` 必须进到注入通知的事件行里。"""
+    claimed = ClaimedJob(
+        job_id=31,
+        job_type="TODO_TASK",
+        kind=ClaimedJobKind.TASK_DETAIL,
+        agent_task_id=_TASK_ID,
+        task_title="验收功能",
+        task_description="检查交付结果",
+        task_status_value="REVIEWING",
+        stage_context={},
+        can_cancel=False,
+        latest_event=TaskEventSnapshot(
+            actor_name="李哥",
+            from_status=TaskStatus.REVIEWING,
+            to_status=TaskStatus.REVIEWING,
+            content="打回原因",
+            created_at=_EVENT_TIME,
+            action_type=TaskEventAction.REJECT,
+        ),
+    )
+
+    body = promptBuilder.build_claimed_job_payload(claimed)["body"]
+
+    assert "- 2026-10-26 02:41:35 打回 REVIEWING→REVIEWING（李哥）：打回原因" in body
 
 
 def test_task_collaboration_guide_lists_get_task_event():
