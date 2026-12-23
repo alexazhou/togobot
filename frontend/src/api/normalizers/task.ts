@@ -109,10 +109,14 @@ function normalizeStageNodeType(value: unknown): AgentTaskStageNodeType {
   return String(value ?? '').trim().toUpperCase() === 'REVIEW' ? 'REVIEW' : 'EXECUTION';
 }
 
+const STAGE_STATUSES: readonly AgentTaskStageStatus[] = ['WAITING', 'READY', 'ACTIVE', 'APPROVED'];
+
 function normalizeStageStatus(value: unknown): AgentTaskStageStatus {
   const normalized = String(value ?? '').trim().toUpperCase();
-  if (normalized === 'APPROVED' || normalized === 'ACTIVE' || normalized === 'WAITING') {
-    return normalized;
+  // #696：`READY`（轮到、未认领）是后端四态之一，必须原样保留——归成 `WAITING` 会让
+  // 「已轮到未认领」在流程图上落成「待流转」。未知取值仍回退 `WAITING`。
+  if ((STAGE_STATUSES as readonly string[]).includes(normalized)) {
+    return normalized as AgentTaskStageStatus;
   }
   return 'WAITING';
 }

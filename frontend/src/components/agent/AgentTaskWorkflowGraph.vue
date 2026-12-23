@@ -106,7 +106,12 @@ function resolveStagePresentation(
     };
   }
 
-  if (stage.stage_status === 'ACTIVE') {
+  // #696：`READY`（轮到、未认领）与 `ACTIVE`（已认领在做）都是「游标就在这一棒」的节点。
+  // 认领前后（READY / ACTIVE）的差别由顶层任务状态表达——后端也是这么派生的：
+  // EXECUTION 的 READY ⇒ TODO（这里映射成「待认领」）、REVIEW 的 READY ⇒ WAIT_REVIEW
+  // （上面那条分支已拦成「待验收」）、ON_HOLD ⇒「暂停」。所以两者共用这套按 taskStatus 的映射。
+  // 改前 normalizer 把 `READY` 归成 `WAITING`，这格掉进下面的兜底，显示成「待流转」。
+  if (stage.stage_status === 'ACTIVE' || stage.stage_status === 'READY') {
     if (taskStatus === 'PENDING') {
       return {
         visualState: 'waiting',

@@ -226,7 +226,12 @@ export interface AgentTaskDependencySummary {
 }
 
 export type AgentTaskStageNodeType = 'EXECUTION' | 'REVIEW';
-export type AgentTaskStageStatus = 'WAITING' | 'ACTIVE' | 'APPROVED';
+/**
+ * #696：与后端 `StageStatus` 四值对齐（`src/constants.py`）——
+ * `WAITING` 还没轮到 / `READY` 轮到、未认领 / `ACTIVE` 已认领在做 / `APPROVED` 已通过。
+ * 之前缺 `READY`，normalizer 只能把它归成 `WAITING`，「已轮到未认领」被显示成「待流转」。
+ */
+export type AgentTaskStageStatus = 'WAITING' | 'READY' | 'ACTIVE' | 'APPROVED';
 
 export interface AgentTaskStage {
   stage_index: number;
