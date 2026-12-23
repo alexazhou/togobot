@@ -70,6 +70,31 @@ const snapshot = computed<AgentTask | null>(() => findCachedTask(props.taskId));
 const view = computed<AgentTask | null>(() => detail.value ?? snapshot.value);
 const teamId = computed<number | null>(() => view.value?.team_id ?? null);
 const events = computed(() => getTaskEvents(props.taskId));
+const timelineEvents = computed(() => {
+  const task = view.value;
+  if (!task) {
+    return events.value;
+  }
+  return events.value.map((event) => {
+    if (event.actor_id !== -2 || event.action_type !== 'CLAIM') {
+      return event;
+    }
+    const stageIdx = event.to_stage ?? event.from_stage;
+    const stageOwnerId = typeof stageIdx === 'number'
+      ? task.stages?.find((s) => s.stage_index === stageIdx)?.owner_id
+      : undefined;
+    const fallbackOwnerId = event.to_status === 'REVIEWING'
+      ? task.reviewer_id
+      : task.assignee_id;
+    const claimerId = (typeof stageOwnerId === 'number' && stageOwnerId > 0)
+      ? stageOwnerId
+      : (typeof fallbackOwnerId === 'number' && fallbackOwnerId > 0 ? fallbackOwnerId : null);
+    if (claimerId === null) {
+      return event;
+    }
+    return { ...event, actor_id: claimerId };
+  });
+});
 const eventsTotal = computed(() => getTaskEventsTotal(props.taskId));
 const hasMoreEvents = computed(() => events.value.length < eventsTotal.value);
 
@@ -748,7 +773,7 @@ function requestClose(): void {
             @scroll="handleRightScroll"
           >
             <AgentTaskEventTimeline
-              :events="events"
+              :events="timelineEvents"
               :total="eventsTotal"
               :loading="eventsLoading || detailLoading"
               :loading-more="eventsLoadingMore"

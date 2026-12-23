@@ -736,4 +736,38 @@ describe('AgentTaskDetailModal 所属目录（#558 / #570）', () => {
     expect(wrapper.find('.task-detail-modal__badge[data-status]').attributes('data-status')).toBe('TODO');
     expect(getTeamTasks(1)[0].status).toBe('TODO');
   });
+
+  it('系统自动认领（CLAIM）事件展示对应节点认领人的名字和头像，而不是「系统」', async () => {
+    const task = baseTask({
+      assignee_id: 2,
+      stages: [
+        {
+          stage_index: 0,
+          node_type: 'EXECUTION',
+          name: '执行',
+          owner_id: 2,
+          owner_name: '开发',
+          stage_status: 'ACTIVE',
+        },
+      ],
+    });
+    const claimEvent: AgentTaskEvent = {
+      id: 201,
+      task_id: 155,
+      actor_id: -2,
+      from_status: 'TODO',
+      to_status: 'IN_PROGRESS',
+      content: '执行人认领，系统自动置位',
+      action_type: 'CLAIM',
+      from_stage: 0,
+      to_stage: 0,
+      created_at: '2026-12-24T02:19:29Z',
+      updated_at: '2026-12-24T02:19:29Z',
+    };
+
+    const wrapper = await mountModal(task, [claimEvent], folders);
+    const actorText = wrapper.find('.task-timeline__actor').text();
+    expect(actorText).toBe('处理人');
+    expect(wrapper.find('.task-timeline__avatar-img').exists()).toBe(true);
+  });
 });
