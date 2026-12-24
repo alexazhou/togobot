@@ -233,6 +233,21 @@ async def get_last_messages_by_room_ids(room_ids: list[int]) -> list[GtRoomMessa
     return [row_map[room_id] for room_id in room_ids if room_id in row_map]
 
 
+async def delete_room_message(message_id: int) -> int:
+    """按主键物理删除单条房间消息，返回删除行数。
+
+    只删 `room_messages` 行：`resources` 里的附件记录**不删**（附件是团队级资源，
+    消息撤回只是不再引用它）。调用方负责校验归属（本函数不带 room 条件）。
+    删尾消息不重排其余行的 `seq`。
+    """
+    return await (
+        GtRoomMessage
+        .delete()
+        .where(GtRoomMessage.id == message_id)  # type: ignore[attr-defined]
+        .aio_execute()
+    )
+
+
 async def delete_messages_by_team(team_id: int) -> int:
     """删除 Team 下所有房间的消息记录，返回删除数量。"""
     rooms = await gtRoomManager.get_rooms_by_team(team_id)

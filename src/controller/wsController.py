@@ -34,6 +34,7 @@ def _is_frontend_log(data: dict) -> bool:
 _WS_TOPICS = [
     MessageBusTopic.ROOM_MSG_ADDED,
     MessageBusTopic.ROOM_MSG_CHANGED,
+    MessageBusTopic.ROOM_MSG_REMOVED,
     MessageBusTopic.ROOM_STATUS_CHANGED,
     MessageBusTopic.ROOM_ADDED,
     MessageBusTopic.AGENT_STATUS_CHANGED,
@@ -214,6 +215,10 @@ class EventsWsHandler(tornado.websocket.WebSocketHandler):
             payload["event"] = "message"
         if msg.topic == MessageBusTopic.ROOM_MSG_CHANGED:
             payload["event"] = "message_changed"
+        if msg.topic == MessageBusTopic.ROOM_MSG_REMOVED:
+            # 控制房待读消息撤回：payload 直接带删除后最新消息摘要（latest_message）与
+            # 权威 operator_unread / agent_read_index，前端无需再 refetch。
+            payload["event"] = "message_removed"
         if msg.topic == MessageBusTopic.ROOM_STATUS_CHANGED:
             payload["event"] = "room_status"
         if msg.topic == MessageBusTopic.ROOM_ADDED:

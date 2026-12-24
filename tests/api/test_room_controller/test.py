@@ -404,6 +404,31 @@ class TestRoomControllerPrivate(_ApiServiceCase):
         alice_msg = next(m for m in messages if m["sender_id"] == alice_id)
         assert len(alice_msg["content"]) > 0
 
+    async def test_recall_message_error_codes_over_http(self):
+        """#715：撤回接口的 HTTP 400 + error_code 契约（真实路由 + baseController 序列化）。
+
+        只覆盖不依赖 Agent 时序的两条：
+        - 非控制房（alice_private 无 CONTROL 标签）→ `room_recall_not_supported`；
+        - 不存在的房间 → `room_not_found`。
+        其余 4 个错误码（`room_not_ready` / `message_not_found` / `message_recall_forbidden` /
+        `message_already_read`）由 store 与 handler 单测覆盖。
+        """
+        room_id = await self._get_room_id("alice_private", _V6_TEAM)
+        async with aiohttp.ClientSession() as client:
+            async with client.post(
+                f"{self.backend_base_url}/rooms/{room_id}/messages/1/recall.json"
+            ) as resp:
+                assert resp.status == 400
+                body = await resp.json()
+            assert body["error_code"] == "room_recall_not_supported", body
+
+            async with client.post(
+                f"{self.backend_base_url}/rooms/999999/messages/1/recall.json"
+            ) as resp:
+                assert resp.status == 400
+                body = await resp.json()
+            assert body["error_code"] == "room_not_found", body
+
     async def test_get_room_messages_supports_history_pagination(self):
         """验证消息列表支持 limit + before_id 的向前分页。"""
         room_id = await self._get_room_id("alice_private", _V6_TEAM)

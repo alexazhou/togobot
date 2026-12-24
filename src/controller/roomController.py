@@ -15,7 +15,7 @@ from dal.db import (
 from model.dbModel.gtRoom import GtRoom
 from service import roomService, teamService, agentService, resourceService
 from service.roomService import ChatRoom
-from constants import SpecialAgent, RoomState, RoomType, OPERATOR_READ_INDEX_KEY
+from constants import SpecialAgent, RoomState, RoomType, RoomTag, OPERATOR_READ_INDEX_KEY
 from util import assertUtil
 
 
@@ -536,6 +536,35 @@ class EscalateMessageToImmediateHandler(BaseHandler):
         )
         await room.escalate_message_to_immediate(db_id)
         self.return_success()
+
+
+class RecallMessageHandler(BaseHandler):
+    """POST /rooms/{room_id}/messages/{msg_id}/recall.json — 控制房待读消息撤回。
+
+    准入校验分层：Controller 校验房间存在 / 已就绪 / 带 `CONTROL` 标签；
+    消息归属与「未被任一 AI 接收方读取」由 `RoomMessageStore.recall_message` 在实例锁内校验。
+    """
+
+    async def post(self, room_id_str: str, msg_id_str: str) -> None:
+        room_id = int(room_id_str)
+        db_id = int(msg_id_str)
+        room = roomService.get_room(room_id)
+        assertUtil.assertNotNull(
+            room, error_message=f"room_id '{room_id}' not found", error_code="room_not_found",
+        )
+        assert room is not None
+        assertUtil.assertTrue(
+            room.state != RoomState.INIT,
+            error_message="room is in init state, not activated by runtime services",
+            error_code="room_not_ready",
+        )
+        assertUtil.assertTrue(
+            RoomTag.CONTROL.value in (room.tags or []),
+            error_message=f"room_id '{room_id}' is not a control room, recall is not supported",
+            error_code="room_recall_not_supported",
+        )
+        result = await room.recall_message(db_id)
+        self.return_success(**result)
 
 
 # Team Room Management Handlers

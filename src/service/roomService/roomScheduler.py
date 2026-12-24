@@ -173,6 +173,24 @@ class RoomScheduler:
         if next_id is not None:
             self.publish_status(next_id, need_scheduling=True)
 
+    async def converge_after_recall(self, agent_id: int) -> bool:
+        """消息撤回后已无未读：把该 Agent 记入本轮跳过集合，走正常收敛路径退回 IDLE。
+
+        **不复用 `cancel_current_turn()`**：那是「人工停止」的语义（清空本轮发言记录、
+        不落库）。这里只是把 agent 视为「本轮无需发言」，由 `_advance_to_first_dispatchable()`
+        在停止条件满足时经 `_stop_if_done()` 切回 IDLE 并广播 `current_turn_agent_id=None`。
+        返回最终是否处于 IDLE。
+        """
+        if self._state != RoomState.SCHEDULING:
+            return self._state == RoomState.IDLE
+        self._current_round_skipped_set.add(agent_id)
+        next_id = await self._advance_to_first_dispatchable()
+        if next_id is not None:
+            # 仍有可调度对象（如群聊其他成员）：保持 SCHEDULING，交给它继续
+            self.publish_status(next_id, need_scheduling=True)
+            return False
+        return self.is_idle()
+
     async def on_message(self, sender_id: int) -> Optional[int]:
         """收到消息时更新调度状态，必要时返回下一位待调度 Agent。"""
         if self._state != RoomState.SCHEDULING:

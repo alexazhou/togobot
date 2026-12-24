@@ -111,6 +111,7 @@ class LlmProviderType(EnhanceEnum):
 class MessageBusTopic(EnhanceEnum):
     ROOM_MSG_ADDED = auto()            # 消息插入 store 时（含 pending）；payload: gt_room(GtRoom), gt_message(GtCoreRoomMessage)
     ROOM_MSG_CHANGED = auto()          # 消息状态变化（升级为 immediately 或被消费分配 seq）；payload: gt_room(GtRoom), gt_message(GtCoreRoomMessage)
+    ROOM_MSG_REMOVED = auto()          # 控制房待读消息被撤回（DB 物理删除后）；payload: gt_room(GtRoom), room_id(int), message_id(int), seq(int|None), latest_message(dict|None), operator_unread(int), operator_read_index(int|None), agent_read_index(dict[str,int]), state(str), current_turn_agent_id(int|None), need_scheduling(bool)
     ROOM_STATUS_CHANGED = auto()       # 房间状态/发言人变更；payload: gt_room(GtRoom), state(RoomState), current_turn_agent_id(int|None), need_scheduling(bool)
     ROOM_ADDED = auto()                # 新房间创建（按需建控制房间）；payload: gt_room(GtRoom), team_id(int)
     AGENT_STATUS_CHANGED = auto()      # Agent 忙闲状态变更；payload: gt_agent(GtAgent), status(AgentStatus)
