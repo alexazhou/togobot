@@ -12,7 +12,9 @@
 的「最新发布」Release 带四平台资产（`mock-server-linux-amd64` / `mock-server-linux-arm64` /
 `mock-server-darwin-arm64` / `mock-server-windows-amd64.exe`）。CI（以及本地）用
 `bash scripts/fetch_mock_server.sh` 取：它按 `published_at` 挑最新发布、按 uname 自动选
-资产（也可用 `MOCK_SERVER_ASSET` 指定），装到 `~/.local/bin/mock-server` 并冒烟。
+资产（也可用 `MOCK_SERVER_ASSET` 指定），装到 `<仓库根>/mock-server`（已 gitignore）并冒烟；
+本地已有该可执行文件时脚本直接跳过获取（要重新拉设 `MOCK_SERVER_FORCE_FETCH=1`）。
+`resolve_binary()` 的查找顺序：`TEAMAGENT_LLM_MOCK_BIN` → `<仓库根>/mock-server` → PATH。
 把路径交给环境变量 `TEAMAGENT_LLM_MOCK_BIN`；可选 `TEAMAGENT_LLM_MOCK_SHA256`
 用来 pin 期望的 sha256（不设则只校验「运行中的 exe == 指定的二进制」）。
 """
@@ -35,6 +37,8 @@ _ENV_TAG = "TEAMAGENT_LLM_MOCK_TAG"
 _OPENAI_PATH = "/v1/chat/completions"
 _ANTHROPIC_PATH = "/v1/messages"
 _READY_TIMEOUT = 15.0
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_DEFAULT_LOCAL_BIN = os.path.join(_REPO_ROOT, "mock-server")
 
 logger = logging.getLogger("tests.go_mock")
 
@@ -61,11 +65,13 @@ def resolve_binary() -> str:
                 f"  {download_hint()}"
             )
         return env_value
+    if os.path.isfile(_DEFAULT_LOCAL_BIN) and os.access(_DEFAULT_LOCAL_BIN, os.X_OK):
+        return _DEFAULT_LOCAL_BIN
     found = shutil.which("mock-server")
     if found:
         return found
     raise RuntimeError(
-        f"未找到 mock-server 可执行文件：请设置 {_ENV_BIN}（或把二进制放到 PATH 上）。\n"
+        f"未找到 mock-server 可执行文件：请设置 {_ENV_BIN}（或运行 bash scripts/fetch_mock_server.sh 装到 {_DEFAULT_LOCAL_BIN}）。\n"
         f"  {download_hint()}"
     )
 

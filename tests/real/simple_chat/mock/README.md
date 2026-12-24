@@ -9,7 +9,9 @@
 bash scripts/fetch_mock_server.sh
 ```
 
-脚本做的事（`MOCK_SERVER_DEST` 默认 `$HOME/.local/bin/mock-server`）：
+脚本做的事（`MOCK_SERVER_DEST` 默认 `<仓库根>/mock-server`，已 gitignore）：
+
+- **本地短路**：该文件已存在且可执行时直接复用、不联网（连 `GH_TOKEN` 都不用），打印 dest/size/sha256；要重新拉设 `MOCK_SERVER_FORCE_FETCH=1` 或删掉文件；
 
 - 取该仓「最新发布」：非 draft、非 prerelease 的 Release 里按 `published_at` 取最新，且**含当前平台的资产**（最新那条缺资产就顺延到下一条含该资产的发布）；
   - **不用 GitHub 的 `/releases/latest`**（= `gh release download` 不带 tag 的默认目标）：实测它会滞后 —— `v0.2.0` 是更早建的 draft、2026-12-19 才 publish，发布后 `/releases/latest` 仍指着 `v0.1.0`；
@@ -51,7 +53,7 @@ sha256sum /tmp/mock-artifact/mock-server-linux-amd64 /usr/local/bin/mock-server 
 
 ```bash
 bash scripts/fetch_mock_server.sh
-TEAMAGENT_LLM_MOCK_BIN=~/.local/bin/mock-server \
+TEAMAGENT_LLM_MOCK_BIN=./mock-server \
 PYTHONPATH=src python -m pytest tests/real -q -s -p no:cacheprovider
 ```
 

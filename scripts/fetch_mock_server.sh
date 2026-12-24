@@ -22,7 +22,7 @@
 #   MOCK_SERVER_REPO            默认 alexazhou/llm_mock_server
 #   MOCK_SERVER_ASSET           资产名；不设按 uname 自动选（linux-amd64 / linux-arm64 / darwin-arm64）
 #   MOCK_SERVER_TAG             可选：指定 tag（默认 = 最新发布）
-#   MOCK_SERVER_DEST            默认 $HOME/.local/bin/mock-server
+#   MOCK_SERVER_DEST            默认 <仓库根>/mock-server（不入库，见 .gitignore）
 #   MOCK_SERVER_RELEASES_LIMIT  查最近多少个 Release，默认 30
 #   GITHUB_ENV                  由 Actions 提供；存在时把 TEAMAGENT_LLM_MOCK_BIN / _TAG 写进去
 #   MOCK_SERVER_FORCE_FETCH     设 1 时，即使本地已有 ${DEST} 也强制重新获取
@@ -34,7 +34,8 @@
 set -euo pipefail
 
 REPO="${MOCK_SERVER_REPO:-alexazhou/llm_mock_server}"
-DEST="${MOCK_SERVER_DEST:-$HOME/.local/bin/mock-server}"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DEST="${MOCK_SERVER_DEST:-${REPO_ROOT}/mock-server}"
 RELEASES_LIMIT="${MOCK_SERVER_RELEASES_LIMIT:-30}"
 ASSET="${MOCK_SERVER_ASSET:-}"
 

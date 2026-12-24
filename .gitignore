@@ -49,3 +49,6 @@ tauri/build/backend/*
 
 # Tauri 构建时自动生成的 capability schema
 tauri/src-tauri/gen/schemas/
+
+# 本地/CI 用 scripts/fetch_mock_server.sh 取到的 Go mock 二进制（不入库）
+/mock-server
