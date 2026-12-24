@@ -632,7 +632,8 @@ class TestRoomTurnLogic(ServiceTestCase):
             # 房间应从 IDLE 唤醒进入 SCHEDULING，从 index 0 (alice) 开始
             assert room.state == RoomState.SCHEDULING
             assert room._round_count == 0
-            assert room._round_skipped_set == set()
+            # bob 的唤醒消息视为本轮已发言，即使他不是轮转起点也要记入跳过集合
+            assert room._round_skipped_set == {bob_id}
 
             turn_calls = [
                 c for c in mock_publish.call_args_list
@@ -838,3 +839,66 @@ class TestRoomTurnLogic(ServiceTestCase):
             and c[1].get("need_scheduling")
         ]
         assert scheduling_calls == []
+
+    async def test_private_room_stops_when_other_skips_after_idle_wakeup_by_non_first_member(self):
+        """
+        回归测试：私聊房间 IDLE 时，非首位成员发消息唤醒房间，对方选择不发言，
+        房间应立即停止调度，不能再把发送方叫起来走一轮空 job。
+        """
+        room_name = "private_stop_on_idle_wakeup_skip"
+        await self.create_room(TEAM, room_name, ["alice", "bob"], room_type=RoomType.PRIVATE)
+        room = roomService.get_room_by_key(f"{room_name}@{TEAM}")
+        assert await room.activate_scheduling()
+
+        alice_id = await self._get_agent_id("alice")
+        bob_id = await self._get_agent_id("bob")
+
+        with patch("service.messageBus.publish"):
+            await room.handle_finish_request(alice_id)
+            await room.handle_finish_request(bob_id)
+        assert room.state == RoomState.IDLE
+
+        with patch("service.messageBus.publish") as mock_publish:
+            await room.add_message(bob_id, "hello alice")
+            assert room.state == RoomState.SCHEDULING
+            assert room.get_current_turn_agent_id() == alice_id
+            assert room._round_skipped_set == {bob_id}
+
+            mock_publish.reset_mock()
+            await room.handle_finish_request(alice_id)
+
+        assert room.state == RoomState.IDLE
+        scheduling_calls = [
+            c for c in mock_publish.call_args_list
+            if c[0][0] == MessageBusTopic.ROOM_STATUS_CHANGED
+            and c[1].get("need_scheduling")
+        ]
+        assert scheduling_calls == []
+
+    async def test_private_room_still_schedules_sender_when_other_replies_after_idle_wakeup(self):
+        """
+        私聊 IDLE 唤醒后，对方如果回复了，发送方仍应拿到下一轮，用来看到这条回复。
+        """
+        room_name = "private_reply_after_idle_wakeup"
+        await self.create_room(TEAM, room_name, ["alice", "bob"], room_type=RoomType.PRIVATE)
+        room = roomService.get_room_by_key(f"{room_name}@{TEAM}")
+        assert await room.activate_scheduling()
+
+        alice_id = await self._get_agent_id("alice")
+        bob_id = await self._get_agent_id("bob")
+
+        with patch("service.messageBus.publish"):
+            await room.handle_finish_request(alice_id)
+            await room.handle_finish_request(bob_id)
+        assert room.state == RoomState.IDLE
+
+        with patch("service.messageBus.publish"):
+            await room.add_message(bob_id, "hello alice")
+            assert room.get_current_turn_agent_id() == alice_id
+
+            await room.add_message(alice_id, "hi bob")
+            await room.handle_finish_request(alice_id)
+
+        assert room.state == RoomState.SCHEDULING
+        assert room.get_current_turn_agent_id() == bob_id
+

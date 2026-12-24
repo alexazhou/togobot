@@ -181,6 +181,10 @@ class RoomScheduler:
             self._last_speaker_id = sender_id if sender_id > 0 else None
             self._round_count = 0
             self._current_round_skipped_set = set()
+            # 唤醒消息视为发送方本轮已发言。发送方若不在轮转起点，初始推进不会把他记进
+            # 跳过集合；其余成员随后都跳过时，发送方会被再调度一次空轮次。
+            if sender_id > 0:
+                self._current_round_skipped_set.add(sender_id)
             self.current_turn_has_content = False
             self._turn_speakers.clear()
             self._state = RoomState.SCHEDULING
