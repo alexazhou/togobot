@@ -1051,7 +1051,8 @@ class TestTaskEventScheduling(ServiceTestCase):
 
         await self._drain_bus()
         # 前置依赖未满足的任务是 PENDING ⇒ 不派发 job（否则 create_task 带依赖时会误唤醒）
-        assert await self._all_jobs() == []
+        assert await self._unfinished_jobs(bob) == []
+        agents[bob].start_consumer_task.assert_not_called()
         await self._clear_jobs()
         self._reset_agents(agents)
 
@@ -1148,6 +1149,20 @@ class TestTaskEventScheduling(ServiceTestCase):
             team_id=team_id, caller_id=bob, task_id=task_id, action="resume", note="自己恢复继续做",
         )
         assert resumed["success"] is True, resumed
+        await self._drain_bus()
+
+        jobs = await self._unfinished_jobs(bob)
+        assert len(jobs) == 1
+        assert jobs[0].job_type == ScheduleJobType.TODO_TASK
+        assert jobs[0].job_data.agent_task_id == task_id
+        agents[bob].start_consumer_task.assert_called_once_with()
+
+    async def test_self_create_produces_todo_task_job(self, monkeypatch):
+        """自己创建任务并指派给自己（CREATED, actor_id == owner_id）时，必须入队 TODO_TASK job。"""
+        agents = await self._enable_scheduler(monkeypatch)
+        team_id, _alice, bob = await self._agents_ids()
+        result = await taskService.create_task(team_id=team_id, creator_id=bob, title="事件-自建单", stages=[bob])
+        task_id = result["task_id"]
         await self._drain_bus()
 
         jobs = await self._unfinished_jobs(bob)
