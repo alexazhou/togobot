@@ -338,10 +338,17 @@ async def _schedule_for_task_change(
         return
 
     # 4) 过滤：持棒人缺失 / 特殊 Agent；以及 actor == 当前持棒人的自操作事件
+    #    例外：RESUME（从 ON_HOLD 恢复）允许入队 TODO_TASK——在 ROOM_MESSAGE 轮次里自己恢复
+    #    任务时，若不入队会导致任务停在 IN_PROGRESS 却无 TODO_TASK job；若本轮内已交棒/再搁置，
+    #    消费端 `_claim_first_valid_job` 会按 `needs_task_attention` 自动取消过滤。
     owner_id = task.current_owner_id
     if owner_id is None or SpecialAgent.value_of(owner_id) is not None:
         return
-    if event is not None and event.actor_id == owner_id:
+    if (
+        event is not None
+        and event.actor_id == owner_id
+        and event.action_type != TaskEventAction.RESUME
+    ):
         logger.debug(
             "跳过自操作任务事件: task_id=%s, actor_id=%s, action_type=%s",
             task.id, event.actor_id, event.action_type,

@@ -1128,6 +1128,33 @@ class TestTaskEventScheduling(ServiceTestCase):
         assert await self._all_jobs() == []
         agents[bob].start_consumer_task.assert_not_called()
 
+    async def test_self_resume_produces_todo_task_job(self, monkeypatch):
+        """自己将 ON_HOLD 任务 RESUME 后，必须入队 TODO_TASK job，防止在 ROOM_MESSAGE 轮次里恢复后任务悬空。"""
+        agents = await self._enable_scheduler(monkeypatch)
+        team_id, alice, bob = await self._agents_ids()
+        result = await taskService.create_task(team_id=team_id, creator_id=alice, title="事件-自恢复", stages=[bob])
+        task_id = result["task_id"]
+        await self._drain_bus()
+
+        held = await taskService.update_task(
+            team_id=team_id, caller_id=bob, task_id=task_id, action="hold", note="先搁置",
+        )
+        assert held["success"] is True, held
+        await self._clear_jobs()
+        self._reset_agents(agents)
+
+        resumed = await taskService.update_task(
+            team_id=team_id, caller_id=bob, task_id=task_id, action="resume", note="自己恢复继续做",
+        )
+        assert resumed["success"] is True, resumed
+        await self._drain_bus()
+
+        jobs = await self._unfinished_jobs(bob)
+        assert len(jobs) == 1
+        assert jobs[0].job_type == ScheduleJobType.TODO_TASK
+        assert jobs[0].job_data.agent_task_id == task_id
+        agents[bob].start_consumer_task.assert_called_once_with()
+
     async def test_claim_does_not_produce_job(self, monkeypatch):
         """认领事件（显式 claim / 系统 claim_task）不产生 job。"""
         agents = await self._enable_scheduler(monkeypatch)
