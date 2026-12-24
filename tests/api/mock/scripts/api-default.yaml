@@ -1,21 +1,47 @@
 version: 1
 id: api-default
-# api 测试的默认剧本：复刻已移除的 python mock（`_queue_job_state`）的默认行为。
+# api 测试的默认剧本：复刻已移除的 Python mock（`_queue_job_state` + `_has_operator_message`）的默认行为。
 #
-#   有 job 提示 + 本轮有操作者发言 → send_chat_msg + finish_job
-#   有 job 提示 + 无操作者发言     → 本次不发言，finish_job(confirm_no_need_talk=true)
+#   job 提示刚到位（最后一条消息就是 `job #N：` 提示）+ **本轮的新消息**里有操作者发言
+#       → send_chat_msg + finish_job（两条 tool_call 写在同一回合，产品会依次就地执行）
+#   其它任何请求（续跑：最后一条是工具结果 / 新 job 通知；或本轮新消息里没有操作者发言）
+#       → finish_job（没发言就带 confirm_no_need_talk=true）
 #
-# 两条 tool_call 写在**同一条** assistant 消息里：产品（agentTurnRunner._advance_step）
-# 会依次就地执行同一条消息里的多个 tool_call，所以一个回合只花 1 次 LLM 请求
-# （python mock 是「先 send、下一回合再 finish」两请求，语义等价）。
+# 为什么 job_id 不能从 `$.messages[-1].content` 取（#701 打回 B1）：
+#   一次回合里，模型第一次答完（例如注入返回 `list_jobs`）之后，**续跑请求**的最后一条消息
+#   是工具结果 JSON（或「有新的 job 到达」通知），不是 `job #N：` 提示。这时再按最后一条消息
+#   正则取 job_id 会**抓不到**、落 `default: 1` ⇒ `finish_job(job_id=1)` 打到早已 COMPLETED 的
+#   job 上 ⇒ 产品回 `invalid_state ... success: false` ⇒ 回合死循环（room 永不收敛）。
+#   Python mock 的做法是「在**整个 messages 历史**里找最后一条行首 `job #N：` 提示」；
+#   Go mock 的 JSONPath 没有谓词/倒序过滤，所以这里改成对**请求原文**（`request.body`）做
+#   一次带贪婪前缀的正则：`(?s)^.*(?:...)job #(\d+)：` —— 贪婪 `.*` 会停在**最后一处**，
+#   与「历史里最后一条提示」等价。前缀 `"content":\s*"` / `"text":\s*"` 把候选限定在
+#   消息正文的**开头**（`job_queue.j2` 的提示就在正文首行），顺带排除
+#   `- job #M：…`（待处理队列 / `job_notification.j2` 的行，前面还有 `- `）。
+#   capture 仍保持纯粹：只产出字符串，整数化放在输出引用上（`{var: jid, as: int}`）。
 #
-# `default: true` 轮是必须的：Go mock 的 `output_count` 数的是请求 messages 里
+# 为什么操作者判定只认**最后一条消息**（本轮 job 提示），而不是 Python 的**全历史**扫描：
+#   Python `_has_operator_message` 扫全历史，于是在「操作者说过话」的房间里，每个新 job 都
+#   满足发言条件 ⇒ agent 之间**无限乒乓**（实测 general 房间持续 ~8 req/s、房间永不收敛，
+#   只能等 max_rounds 兜底）。这既让 #504 那种「收敛」判据只能靠 max_rounds 勉强成立，
+#   也让 #701 的 ws 用例无法在注入前得到安静环境（注入是剧本级 FIFO，会被别的房间抢）。
+#   收窄到「本轮新消息里有操作者发言」后：操作者投一条消息 → agent 回一条 → 下一条 job 的
+#   新消息全是 agent 自己发的 → 不发言、confirm 结束 ⇒ 房间自然收敛。
+#   代价是 Python 那套「room_empty 也发言」的行为不再复刻 —— 那是乒乓的副作用，不是被测行为。
+#
+# 为什么还要 ④⑤ 两条「按拒绝文案纠正」的分支（对应 Python 的 `success: false` 重试）：
+#   产品按「本轮是否已在房间发言」严格校验 `confirm_no_need_talk`
+#   （`funcToolService/tools.py::finish_job`）：发言过 ⇒ 不许带 confirm；没发言 ⇒ 必须带。
+#   剧本只能从请求侧猜，猜错时产品会把拒绝原因写进最后一条消息（工具结果），照着改即可：
+#     ④ 最后一条含「不需要设置 confirm_no_need_talk=true」→ 不带 confirm 重试
+#     ⑤ 最后一条含「请设置 confirm_no_need_talk=true」→ 带 confirm 重试
+#
+# 为什么必须有 `default: true` 轮：Go mock 的 `output_count` 数的是请求 messages 里
 # role==assistant 的条数（跨回合累计，`internal/service/protocol.go`），第 2 个回合
-# 进来就是 output_count=1；没有 default 轮会 422 mock_round_not_found。
+# 进来就是 `output_count=1`；没有 default 轮会 422 `mock_round_not_found`。
 #
-# `default: 1` 也是必须的：正则未命中时 capture 不写变量
-# （`internal/service/capture_vars.go` 里 match==nil 直接 return），
-# output 求值再落到这里的 default，否则报 mock_output_prepare_error。
+# `default: 1` 是兜底：真有请求里一条 `job #N：` 提示都没有时，不至于
+# `mock_output_prepare_error`（正常用例不会走到；出现即说明场景超出本剧本假设）。
 #
 # 需要别的行为的测试类：自带剧本 yaml 并覆盖 mock_llm_script_id。
 rounds:
@@ -23,21 +49,18 @@ rounds:
     input:
       capture:
         - name: jid
-          key: request.json_body
-          path: $.messages[-1].content
-          regex: '^job #(\d+)：'
+          key: request.body
+          regex: '(?s)^.*(?:"content":\s*"|"text":\s*")job #(\d+)：'
           group: 1
         - name: room
-          key: request.json_body
-          path: $.messages[-1].content
-          regex: '处理房间【([^】]+)】'
+          key: request.body
+          regex: '(?s)^.*(?:"content":\s*"|"text":\s*")job #\d+：处理房间【([^】]+)】'
+          group: 1
     outputs:
-      # 操作者发言（zh-CN 显示名，src/service/agentService/core.py::SpecialAgent.OPERATOR）
+      # ① 新 job 提示 + 本轮新消息里有操作者发言（zh-CN 显示名）→ 发言 + 结束
       - when:
-          - key: request.json_body
-            path: $.messages[-1].content
-            op: contains
-            expected: 'sender: 操作者'
+          - {key: request.json_body, path: "$.messages[-1].content", op: regex, expected: '^job #\d+：'}
+          - {key: request.json_body, path: "$.messages[-1].content", op: contains, expected: 'sender: 操作者'}
         tool_calls:
           - name: send_chat_msg
             arguments:
@@ -46,12 +69,10 @@ rounds:
           - name: finish_job
             arguments:
               job_id: {var: jid, as: int, default: 1}
-      # 操作者发言（en 显示名，同一语义的另一写法）
+      # ② 同上（en 显示名）
       - when:
-          - key: request.json_body
-            path: $.messages[-1].content
-            op: contains
-            expected: 'sender: OPERATOR'
+          - {key: request.json_body, path: "$.messages[-1].content", op: regex, expected: '^job #\d+：'}
+          - {key: request.json_body, path: "$.messages[-1].content", op: contains, expected: 'sender: OPERATOR'}
         tool_calls:
           - name: send_chat_msg
             arguments:
@@ -60,8 +81,30 @@ rounds:
           - name: finish_job
             arguments:
               job_id: {var: jid, as: int, default: 1}
-      # 兜底：本轮没有操作者发言 → 不发言，直接结束 job（confirm 只在没发言这条分支给，
-      # 产品拒收「发了言又传 confirm」的组合）
+      # ③ 新 job 提示、本轮新消息里没有操作者（含 room_empty / task_detail）→ 不发言，confirm 结束
+      - when:
+          - {key: request.json_body, path: "$.messages[-1].content", op: regex, expected: '^job #\d+：'}
+        tool_calls:
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+              confirm_no_need_talk: true
+      # ④ 上次 finish_job 因「已发言却带了 confirm」被拒 → 不带 confirm 重试
+      - when:
+          - {key: request.json_body, path: "$.messages[-1].content", op: contains, expected: '不需要设置 confirm_no_need_talk=true'}
+        tool_calls:
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+      # ⑤ 上次 finish_job 因「未发言也没带 confirm」被拒 → 带 confirm 重试
+      - when:
+          - {key: request.json_body, path: "$.messages[-1].content", op: contains, expected: '请设置 confirm_no_need_talk=true'}
+        tool_calls:
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+              confirm_no_need_talk: true
+      # ⑥ 兜底：续跑（注入返回了非 finish 工具、job 通知等）且本轮未发言 → confirm 结束
       - tool_calls:
           - name: finish_job
             arguments:
