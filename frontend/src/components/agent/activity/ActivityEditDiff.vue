@@ -77,8 +77,13 @@ function formatLineNo(value: number | null): string {
   padding: 6px 0;
   overflow-x: auto;
   border-radius: 6px;
-  background: #ffffff;
-  color: #213244;
+  /* #718：配色全部走主题 token（`theme/tokens.css` 里按主题各给一份取值）。
+     这里一字不写死色值——写死的那一版（`9500b80f`）在暗色主题下就是一整块白底。 */
+  background: var(--edit-diff-bg);
+  color: var(--edit-diff-text);
+  /* 暗色下用 1px 内描边把卡片从活动条目面上托出来；浅色是 transparent ⇒ 观感与改动前一致。
+     用 inset shadow 而不是 border，是为了浅色主题零布局位移（不占 1px）。 */
+  box-shadow: inset 0 0 0 1px var(--edit-diff-border);
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.7rem;
   line-height: 1.45;
@@ -89,14 +94,14 @@ function formatLineNo(value: number | null): string {
   align-items: flex-start;
   padding: 0 8px 0 0;
   white-space: pre;
-  color: #213244;
+  color: var(--edit-diff-text);
 }
 
 .agent-activity-edit-diff__no {
   flex: none;
   width: 2.4em;
   padding: 0 6px 0 0;
-  color: #6a7d93;
+  color: var(--edit-diff-line-no);
   font-variant-numeric: tabular-nums;
   text-align: right;
   user-select: none;
@@ -108,17 +113,17 @@ function formatLineNo(value: number | null): string {
 }
 
 .agent-activity-edit-diff__line[data-kind='meta'] {
-  color: #51647a;
+  color: var(--edit-diff-meta);
 }
 
 .agent-activity-edit-diff__line[data-kind='add'] {
-  background: color-mix(in srgb, var(--state-success) 16%, #ffffff);
-  color: #1f7a45;
+  background: var(--edit-diff-add-bg);
+  color: var(--edit-diff-add-text);
 }
 
 .agent-activity-edit-diff__line[data-kind='del'] {
-  background: color-mix(in srgb, var(--state-danger) 16%, #ffffff);
-  color: #b42318;
+  background: var(--edit-diff-del-bg);
+  color: var(--edit-diff-del-text);
 }
 
 .agent-activity-edit-diff__line[data-kind='add'] .agent-activity-edit-diff__no,
