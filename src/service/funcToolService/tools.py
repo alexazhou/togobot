@@ -3363,13 +3363,13 @@ async def create_task(
     Args:
         title: 任务标题
         stages: 有序工作流节点链 `[首棒, 后续棒...]`（必填）：每项为 `owner_id` 整数或 {"owner_id": int, "node_type": "EXECUTION"|"REVIEW", "name": "节点名"}。**第 1 项必为执行节点**，负责人只能是自己或自己的直接/间接下属；后续项的整数简写默认是**审核节点**，显式传 "EXECUTION" 即多段执行接力。例：stages=[7] 单人执行；stages=[7, 9] 执行+审核；stages=[{"owner_id": 7, "name": "后端"}, {"owner_id": 8, "node_type": "EXECUTION", "name": "前端联调"}, {"owner_id": 9, "name": "测试验收"}]。每个节点负责人必须是本团队在职成员。
-        description: 任务描述，含上下文、约束和交付标准
+        description: 任务描述，含上下文、约束和交付标准（使用 Markdown 格式）
         priority: 优先级，HIGH / NORMAL / LOW，默认 NORMAL
         parent_id: 父任务 ID，用于任务树拆解。除了 Operator 直接下达的任务，其他任务应按拆解关系设置父任务 ID，使所有任务能形成以 Operator 任务为根的任务树
         depends_on: 依赖的任务 ID 列表。非空且其中任一尚未 DONE 时，新任务初始状态为 PENDING（依赖全部 DONE 后自动转 TODO）；为空则初始状态为 TODO
         room_id: 关联房间 ID，便于溯源
         hold_on_create: 创建即搁置：true 时任务初始状态为 ON_HOLD（note 即搁置原因），优先于依赖推导；恢复（action="resume"）时按依赖与认领情况回到 PENDING / TODO
-        note: 创建说明，写入创建事件；hold_on_create=true 时作为「当前搁置原因」
+        note: 创建说明，写入创建事件（使用 Markdown 格式）；hold_on_create=true 时作为「当前搁置原因」
         folder_id: 任务所属目录 ID（可选，用 list_task_folders 查）。不传时若 parent_id 指向的父任务已归属某个目录，则**继承父任务目录**；否则进「未归类」
     """
     import service.taskService as taskService
@@ -3437,7 +3437,7 @@ async def update_task(
     Args:
         task_id: 任务 ID
         action: 动作动词（传意图即可，目标状态由引擎计算）：claim=认领首棒（TODO→在途）；advance=完成本棒并交棒（末节点则整单 DONE）；reject=打回前序节点（需 note）；hold=搁置；resume=恢复（搁置前未认领则回 TODO）；cancel=取消；comment=追加评论。除 claim/comment 外均只有**当前持棒人**（见 get_task_detail 的 current_owner_id）可执行；取消在未认领时仅创建人、认领后仅持棒人。
-        note: 说明：advance 写结果、reject 必填原因、hold 写阻塞原因、comment 为评论正文。
+        note: 说明：advance 写结果、reject 必填原因、hold 写阻塞原因、comment 为评论正文。使用 Markdown 格式。
         target_stage: 仅配合 action="reject"：打回目标节点序号，合法范围 0 .. current_stage-1，省略默认 0。
         append_stages: 后置加签：在节点链末尾追加节点，格式同 create_task 的 stages（整数简写默认审核节点）。创建人随时可加，当前持棒人也能加（只能加在自己之后 = 链尾）；其他成员不可。非创建人不能把审核节点加到自己或首棒负责人名下（防自审）。
         remove_stage_index: 删除尚未开始的节点序号（**仅创建人**：减人 = 撤销已指派出去的活）。节点 0、在途节点与已过节点不可删；认领后 REVIEW 节点一律不可删（防绕过审批）。

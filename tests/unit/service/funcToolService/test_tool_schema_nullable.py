@@ -1115,7 +1115,7 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # 交付树得 `2fc5dd76…`；两侧 flatten 后逐键比对 = 内容变更 1 项 `['create_task.description']` /
 # 新增 `[]` / 删除 `[]`。结构化快照 diff 同样只有这一条 `description`
 # （`tests/fixtures/tool_schema_snapshot.json` 已用 `scripts/tool_schema_snapshot.py --update` 更新）。
-BASELINE_TEXT_DIGEST = "2fc5dd76655752ec82ae4591f7f8642249dd5ffcca0738de4bebe6b275114eed"
+BASELINE_TEXT_DIGEST = "d8ef3b10d9644fff5400221b5e63e8ed2e5351e86907d3653e52efe55b9482ed"
 
 
 def _text_digest() -> tuple[str, int, int]:

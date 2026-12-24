@@ -325,7 +325,7 @@
         }
       },
       "description": {
-        "description": "任务描述，含上下文、约束和交付标准",
+        "description": "任务描述，含上下文、约束和交付标准（使用 Markdown 格式）",
         "schema": {
           "type": "string"
         }
@@ -346,7 +346,7 @@
         }
       },
       "note": {
-        "description": "创建说明，写入创建事件；hold_on_create=true 时作为「当前搁置原因」",
+        "description": "创建说明，写入创建事件（使用 Markdown 格式）；hold_on_create=true 时作为「当前搁置原因」",
         "schema": {
           "type": "string"
         }
@@ -1912,7 +1912,7 @@
         }
       },
       "note": {
-        "description": "说明：advance 写结果、reject 必填原因、hold 写阻塞原因、comment 为评论正文。",
+        "description": "说明：advance 写结果、reject 必填原因、hold 写阻塞原因、comment 为评论正文。使用 Markdown 格式。",
         "schema": {
           "type": "string"
         }
