@@ -143,7 +143,7 @@ describe('edit 活动卡片的 diff 可视化', () => {
     expect(wrapper.text()).toContain('could not find old_string in file');
   });
 
-  it('超过折叠行数时可展开、可收起', async () => {
+  it('超过折叠行数时默认展开，仍可收起再展开', async () => {
     const wrapper = mountItem(activity({
       metadata: {
         tool_name: 'edit',
@@ -155,12 +155,13 @@ describe('edit 活动卡片的 diff 可视化', () => {
       },
     }));
     const lines = () => wrapper.findAll('.agent-activity-edit-diff__line');
-    expect(lines()).toHaveLength(8);
+    expect(lines().length).toBeGreaterThan(8);
+    expect(wrapper.text()).not.toMatch(/\+\d+\s*-\d+/);
     const toggle = wrapper.find('.agent-activity-edit-diff__toggle');
     expect(toggle.exists()).toBe(true);
     await toggle.trigger('click');
-    expect(lines().length).toBeGreaterThan(8);
-    await toggle.trigger('click');
     expect(lines()).toHaveLength(8);
+    await toggle.trigger('click');
+    expect(lines().length).toBeGreaterThan(8);
   });
 });

@@ -38,7 +38,7 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
-const collapsed = ref(true);
+const collapsed = ref(false);
 const collapsible = computed(() => props.diff.lines.length > EDIT_DIFF_COLLAPSED_LINES);
 const visibleLines = computed(() => (
   collapsible.value && collapsed.value
@@ -77,7 +77,8 @@ function formatLineNo(value: number | null): string {
   padding: 6px 0;
   overflow-x: auto;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--surface-panel-deep, var(--surface-soft)) 72%, transparent);
+  background: #ffffff;
+  color: #213244;
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   font-size: 0.7rem;
   line-height: 1.45;
@@ -88,14 +89,14 @@ function formatLineNo(value: number | null): string {
   align-items: flex-start;
   padding: 0 8px 0 0;
   white-space: pre;
-  color: var(--text);
+  color: #213244;
 }
 
 .agent-activity-edit-diff__no {
   flex: none;
   width: 2.4em;
   padding: 0 6px 0 0;
-  color: var(--text-tertiary);
+  color: #6a7d93;
   font-variant-numeric: tabular-nums;
   text-align: right;
   user-select: none;
@@ -107,17 +108,17 @@ function formatLineNo(value: number | null): string {
 }
 
 .agent-activity-edit-diff__line[data-kind='meta'] {
-  color: var(--text-secondary);
+  color: #51647a;
 }
 
 .agent-activity-edit-diff__line[data-kind='add'] {
-  background: color-mix(in srgb, var(--state-success) 16%, transparent);
-  color: color-mix(in srgb, var(--state-success) 72%, var(--text-primary) 28%);
+  background: color-mix(in srgb, var(--state-success) 16%, #ffffff);
+  color: #1f7a45;
 }
 
 .agent-activity-edit-diff__line[data-kind='del'] {
-  background: color-mix(in srgb, var(--state-danger) 16%, transparent);
-  color: color-mix(in srgb, var(--state-danger) 72%, var(--text-primary) 28%);
+  background: color-mix(in srgb, var(--state-danger) 16%, #ffffff);
+  color: #b42318;
 }
 
 .agent-activity-edit-diff__line[data-kind='add'] .agent-activity-edit-diff__no,

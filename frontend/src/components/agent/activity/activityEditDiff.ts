@@ -25,7 +25,7 @@ export type ActivityEditDiff = {
   removed: number;
 };
 
-/** 默认折叠时露出的内容行数。超出才给展开按钮。 */
+/** 收起时露出的内容行数。超出才给展开按钮；默认展开。 */
 export const EDIT_DIFF_COLLAPSED_LINES = 8;
 
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
