@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Awaitable, Callable, List
+from typing import Any, Awaitable, Callable, List
 
 from constants import (
     AgentActivityStatus, AgentActivityType,
