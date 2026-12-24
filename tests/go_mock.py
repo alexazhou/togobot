@@ -1,6 +1,6 @@
 """Go `llm_mock_server` 子进程驱动，供 `tests/real/` 场景测试使用。
 
-与 `tests/mock_llm_server.py`（in-process Tornado）的区别：
+与已随 #701 移除的 `tests/mock_llm_server.py`（in-process Tornado）的区别：
 - 不起 Python mock，而是拉起发布的 `mock-server serve --config <生成的 server.yaml>`；
 - 响应剧本由受版本控制的 YAML 声明式表达（`mock/scripts/*.yaml`），不再由测试代码
   `set_mock_response()` 逐条推队列；round 由请求历史里的模型输出数定位；
@@ -27,6 +27,8 @@ import socket
 import subprocess
 import tempfile
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 MOCK_LLM_HOST = "127.0.0.1"
@@ -305,6 +307,93 @@ class GoMockServer:
                 f"运行中进程的 exe（{self.exe_path}, sha256={self.exe_sha256}）"
                 f"与指定产物（{self.binary}, sha256={self.binary_sha256}）不一致"
             )
+
+    # --------------------------------------------------------------- admin API
+    def _admin_json(self, method: str, path: str, body: dict | None = None, timeout: float = 5.0):
+        """`/_test/*` 管理接口的 JSON 调用封装：非 2xx 时把服务端返回的错误码与消息带进来。"""
+        url = f"http://{MOCK_LLM_HOST}:{self.port}{path}"
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8") if body is not None else None
+        headers = {"Content-Type": "application/json"} if data is not None else {}
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with _no_proxy_urlopen(request, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8") or "{}"
+        except urllib.error.HTTPError as exc:  # 管理接口的 4xx 是语义结果，带上原文便于定位
+            raw = exc.read().decode("utf-8", "replace")
+            raise RuntimeError(f"{method} {url} -> {exc.code}: {raw}") from exc
+        return json.loads(raw)
+
+    def inject(self, responses: list[dict], script_id: str | None = None) -> dict:
+        """给剧本预置注入响应（FIFO，该剧本的下一个请求先消费它们）。
+
+        `responses` 是「剧本 output」的形状；push 时走与剧本相同的编译与静态校验，
+        不合法会当场 400（抛 RuntimeError 带服务端错误码）。
+        """
+        return self._admin_json(
+            "POST",
+            "/_test/inject.json",
+            {"script_id": script_id or self.script_id, "responses": responses},
+        )
+
+    def inject_queues(self) -> dict:
+        """读注入队列状态：`{script_id: {"pending": N}}`（空队列不列出）。"""
+        data = self._admin_json("GET", "/_test/inject.json")
+        return {name: entry.get("pending", 0) for name, entry in (data.get("queues") or {}).items()}
+
+    def clear_inject(self, script_id: str | None = None) -> dict:
+        """清空某个剧本的注入队列（默认本测试类的剧本）。"""
+        return self._admin_json(
+            "DELETE", f"/_test/inject.json?script_id={urllib.parse.quote(script_id or self.script_id)}"
+        )
+
+    def raise_signal(self, name: str, payload=None) -> dict:
+        """往 mock 里发一个带 payload 的命名信号（剧本的 `wait.signal` 会消费它）。"""
+        body: dict = {}
+        if payload is not None:
+            body["payload"] = payload
+        return self._admin_json("POST", f"/_test/signals/{urllib.parse.quote(name)}.json", body)
+
+    def signals(self) -> dict:
+        """读信号状态：`{name: pending}`（只列有待消费 payload 的名字）。"""
+        data = self._admin_json("GET", "/_test/signals.json")
+        return {name: entry.get("pending", 0) for name, entry in (data.get("signals") or {}).items()}
+
+    def clear_signal(self, name: str) -> dict:
+        """清空一个信号的待消费 payload。"""
+        return self._admin_json("DELETE", f"/_test/signals/{urllib.parse.quote(name)}.json")
+
+    def reset_runtime(self) -> dict:
+        """全清注入队列与信号（夹具 teardown 用）。"""
+        return self._admin_json("POST", "/_test/runtime/reset.json", {})
+
+    def requests(self, timeout: float = 3.0) -> list[dict]:
+        """读 capture 窗口里的请求记录（按 sequence 升序）。"""
+        url = f"http://{MOCK_LLM_HOST}:{self.port}/_test/requests"
+        with _no_proxy_urlopen(urllib.request.Request(url, method="GET"), timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8") or "[]")
+
+    def counter(self, script_id: str | None = None, timeout: float = 3.0) -> dict:
+        """读某个剧本的计数视图：`{"counts": {...}, "active_requests": N}`。"""
+        url = (
+            f"http://{MOCK_LLM_HOST}:{self.port}"
+            f"/_test/scripts/{urllib.parse.quote(script_id or self.script_id)}/counter.json"
+        )
+        with _no_proxy_urlopen(urllib.request.Request(url, method="GET"), timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8") or "{}")
+
+    def wait_requests(self, predicate, timeout: float = 5.0, interval: float = 0.05) -> list[dict]:
+        """轮询 `/_test/requests` 直到 `predicate(records)` 为真；超时返回最后一次读数。
+
+        给「等某次 LLM 请求到达」的场景用（替代 python mock 的 `/consume_log` 等待）。
+        """
+        deadline = time.time() + timeout
+        records = self.requests()
+        while time.time() < deadline:
+            if predicate(records):
+                return records
+            time.sleep(interval)
+            records = self.requests()
+        return records
 
     # ----------------------------------------------------------------- stop
     def _report_capture(self) -> None:

@@ -540,33 +540,44 @@ class TestRoomWaitIdle(_ApiServiceCase):
         assert equal["waited_ms"] < 2000, f"恰好相等时没有立即返回：{equal}"
 
     def _queue_stuck_replies(self, room_name: str, replies: int = 20) -> None:
-        """把房间造成「agent 握着 turn 不结束」：剧本只回 `send_chat_msg`、不回 `confirm_job`。
+        """把房间造成「agent 握着 turn 不结束」：注入的响应只回 `send_chat_msg`、不回 `finish_job`。
 
-        为什么必须显式造（#504）：mock 的默认响应现在按 job 队列推进（`claim_job` →
-        `send_chat_msg` → `confirm_job`），且 `tool_call.id` 每轮唯一 ⇒ 回合会正常结束、
-        房间会收敛到 IDLE。
-        「卡住的房间」不再是默认行为，必须由剧本明确表达，否则本类的超时类判据会退化成
+        为什么必须显式造（#504）：回合会正常走完（`send_chat_msg` → `finish_job`），
+        「卡住的房间」不再是默认行为，必须由注入队列明确表达，否则本类的超时类判据会退化成
         「等一会儿房间就 idle 了」的假红。
 
-        用法约定：调用方必须 `try/finally: self.clear_mock_room(room_name)`——房间队列是
-        进程级注册表，残留会污染同一后端上的后续用例（`clear_mock_room` 同时丢弃排队中
-        的响应，房间随即回到默认响应并正常收尾）。
+        注入是**剧本级 FIFO**（Go mock 是用 `/_test/inject.json` 预置响应，没有「按房间排队」
+        这回事）：本类里会被投消息的只有 v6test 的 `alice_private`，FIFO 的消费方就是它。
+        用法约定：调用方必须 `try/finally: self.clear_mock_inject()`——注入队列是进程级注册表，
+        残留会污染同一后端上的后续用例。
         """
-        for _ in range(replies):
-            self.set_mock_response(
+        result = self.inject_mock_responses(
+            [
                 {
                     "tool_calls": [
                         {
                             "name": "send_chat_msg",
-                            "arguments": json.dumps(
-                                {"room_name": room_name, "msg": "卡住房间的固定回复"},
-                                ensure_ascii=False,
-                            ),
+                            "arguments": {"room_name": room_name, "msg": "卡住房间的固定回复"},
                         }
                     ]
-                },
-                room=room_name,
-            )
+                }
+                for _ in range(replies)
+            ]
+        )
+        assert result.get("pending") == replies, f"注入未全部入队 ⇒ 卡住态没造出来：{result}"
+
+    def _wait_inject_consumed(self, timeout: float = 10.0) -> list:
+        """等到注入的响应**真的被消费**（capture 记录 `matched_by == "inject"`）再往下量。
+
+        为什么必须先等它：注入没被消费时「房间不 idle」就不能归因于注入——那时本条判据是假绿
+        （房间不 idle 只是因为回合还没开跑）。判据可证伪：注入一旦始终没人取，这里就红。
+        """
+        records = self.wait_mock_requests(
+            lambda recs: any(r.get("matched_by") == "inject" for r in recs), timeout=timeout
+        )
+        consumed = [r for r in records if r.get("matched_by") == "inject"]
+        assert consumed, f"注入响应没被消费 ⇒ 卡住态不是注入造出来的：{records[-3:]}"
+        return consumed
 
     async def test_room_converges_to_idle_after_post(self):
         """投一条消息后，房间必须在限时内回到 IDLE（`current_turn` 释放、无未完成 job）。
@@ -605,7 +616,7 @@ class TestRoomWaitIdle(_ApiServiceCase):
         这是本接口最核心的一条判据：只看 `state == IDLE` 会在「消息入库、job 已派出但
         还没消费完」的空隙里误判（#446 那条 flaky 的同一赛跑）。
 
-        **卡住态由剧本造**（#504）：只排 `send_chat_msg`、不排 `confirm_job` 的响应
+        **卡住态由注入造**（#504）：注入的响应只回 `send_chat_msg`、不回 `finish_job`
         ⇒ agent 一直不结束行动 ⇒ 房间必然处于 SCHEDULING + 未完成 job。
         这样本条不依赖「mock 结束不了回合」这个已修掉的缺陷，也不依赖房间能收敛。
         """
@@ -621,13 +632,14 @@ class TestRoomWaitIdle(_ApiServiceCase):
                 ) as resp:
                     assert resp.status == 200, await resp.text()
 
+            self._wait_inject_consumed()  # 回合确实进了「只发言、不结束」的卡住态
             data = await self._wait_idle(team_id, room_id, "timeout_ms=300")
 
             assert data["status"] == "timeout", data
             _assert_no_fake_idle_on_timeout(data)
             assert data["waited_ms"] >= 250, data
         finally:
-            self.clear_mock_room("alice_private")
+            self.clear_mock_inject()
 
     async def test_wait_idle_timeout_returns_200_with_measured_waited_ms(self):
         """min_messages 达不到：200 + status=timeout + 实测 waited_ms（而非请求值）。
@@ -657,8 +669,8 @@ class TestRoomWaitIdle(_ApiServiceCase):
     async def test_stuck_room_reports_timeout_honestly(self):
         """房间卡住时（`SCHEDULING` / 有当前发言人 / 有未完成 job）必须**如实报 timeout**。
 
-        这是「**不假 idle**」的正面证据。卡住态由剧本造成（只回 `send_chat_msg`、不回
-        `confirm_job`，见 `_queue_stuck_replies`）：短超时窗口内不可能静止，接口必须返回
+        这是「**不假 idle**」的正面证据。卡住态由注入造成（只回 `send_chat_msg`、不回
+        `finish_job`，见 `_queue_stuck_replies`）：短超时窗口内不可能静止，接口必须返回
         `status=timeout`，并把 `state`、`current_turn_agent_id`、`message_count`、
         `has_unfinished_job` 原样回报、字段一个不少（不虚报 idle、不吞字段、也不提前返回）。
         """
@@ -674,6 +686,7 @@ class TestRoomWaitIdle(_ApiServiceCase):
                 ) as resp:
                     assert resp.status == 200, await resp.text()
 
+            self._wait_inject_consumed()  # 回合确实进了「只发言、不结束」的卡住态
             data = await self._wait_idle(team_id, room_id, "timeout_ms=800")
 
             # 字段齐备：**子集断言**（依赖的 9 个键存在且类型正确），多出的键不管。
@@ -690,7 +703,7 @@ class TestRoomWaitIdle(_ApiServiceCase):
             assert isinstance(data["message_count"], int) and data["message_count"] >= 1, data
             assert data["test_only"] is True, data
         finally:
-            self.clear_mock_room("alice_private")
+            self.clear_mock_inject()
 
     async def test_wait_idle_clamps_timeout_ms_and_echoes_effective_value(self):
         """timeout_ms 超上限时夹到 30000 并回显生效值（不允许用它挂住连接）。"""

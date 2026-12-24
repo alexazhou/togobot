@@ -22,7 +22,8 @@ _TEAM = "v6test"
 _POSTED_TEXT = "#504：投一条，房间应收敛"
 _SECOND_TEXT = "#504：第二条，仍应收敛"
 
-# mock 桩（`tests/mock_llm_server.py`）默认回复的固定开头：`Mock LLM 在 <room> 的回复`
+# Go mock 剧本 `tests/api/mock/scripts/api-convergence-504.yaml` 的回复固定开头：
+# `Mock LLM 在 alice_private 的回复`（Go mock 不能把变量拼进正文，房间名写死在剧本里）
 _MOCK_REPLY_PREFIX = "Mock LLM 在 "
 _ROOM = "alice_private"
 
@@ -108,6 +109,8 @@ class TestRoomConvergence504(ServiceTestCase):
     requires_backend = True
     requires_mock_llm = True
     use_custom_config = True
+    # 判据要回复正文含房间名 `alice_private`，而 Go mock 的正文是固定串 ⇒ 用自带剧本
+    mock_llm_script_id = "api-convergence-504"
 
     async def _team_id(self) -> int:
         async with aiohttp.ClientSession() as client:

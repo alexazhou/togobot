@@ -1,0 +1,35 @@
+version: 1
+id: api-convergence-504
+# `tests/api/test_room_convergence_504` 专用：单房间 alice_private 的收敛用例。
+# 判据要求差集里的 mock 回复**以 `Mock LLM 在 ` 开头且含房间名 `alice_private`**
+# （该文件 `_MOCK_REPLY_PREFIX` / `_assert_turn_really_ran`），而 Go mock 的回复正文
+# 只能是固定串（不能把变量拼进文本），所以把房间名写死在这份剧本里。
+# 其它行为与 api-default 一致（见那份文件的注释：default 轮、default 值、两条 tool_call 合并）。
+rounds:
+  - default: true
+    input:
+      capture:
+        - name: jid
+          key: request.json_body
+          path: $.messages[-1].content
+          regex: '^job #(\d+)：'
+          group: 1
+    outputs:
+      - when:
+          - key: request.json_body
+            path: $.messages[-1].content
+            op: contains
+            expected: 'sender: 操作者'
+        tool_calls:
+          - name: send_chat_msg
+            arguments:
+              room_name: alice_private
+              msg: 'Mock LLM 在 alice_private 的回复'
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+      - tool_calls:
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+              confirm_no_need_talk: true

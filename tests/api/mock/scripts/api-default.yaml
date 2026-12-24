@@ -1,0 +1,69 @@
+version: 1
+id: api-default
+# api 测试的默认剧本：复刻已移除的 python mock（`_queue_job_state`）的默认行为。
+#
+#   有 job 提示 + 本轮有操作者发言 → send_chat_msg + finish_job
+#   有 job 提示 + 无操作者发言     → 本次不发言，finish_job(confirm_no_need_talk=true)
+#
+# 两条 tool_call 写在**同一条** assistant 消息里：产品（agentTurnRunner._advance_step）
+# 会依次就地执行同一条消息里的多个 tool_call，所以一个回合只花 1 次 LLM 请求
+# （python mock 是「先 send、下一回合再 finish」两请求，语义等价）。
+#
+# `default: true` 轮是必须的：Go mock 的 `output_count` 数的是请求 messages 里
+# role==assistant 的条数（跨回合累计，`internal/service/protocol.go`），第 2 个回合
+# 进来就是 output_count=1；没有 default 轮会 422 mock_round_not_found。
+#
+# `default: 1` 也是必须的：正则未命中时 capture 不写变量
+# （`internal/service/capture_vars.go` 里 match==nil 直接 return），
+# output 求值再落到这里的 default，否则报 mock_output_prepare_error。
+#
+# 需要别的行为的测试类：自带剧本 yaml 并覆盖 mock_llm_script_id。
+rounds:
+  - default: true
+    input:
+      capture:
+        - name: jid
+          key: request.json_body
+          path: $.messages[-1].content
+          regex: '^job #(\d+)：'
+          group: 1
+        - name: room
+          key: request.json_body
+          path: $.messages[-1].content
+          regex: '处理房间【([^】]+)】'
+    outputs:
+      # 操作者发言（zh-CN 显示名，src/service/agentService/core.py::SpecialAgent.OPERATOR）
+      - when:
+          - key: request.json_body
+            path: $.messages[-1].content
+            op: contains
+            expected: 'sender: 操作者'
+        tool_calls:
+          - name: send_chat_msg
+            arguments:
+              room_name: {var: room, default: general}
+              msg: 'Mock LLM 在 alice_private 的回复'
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+      # 操作者发言（en 显示名，同一语义的另一写法）
+      - when:
+          - key: request.json_body
+            path: $.messages[-1].content
+            op: contains
+            expected: 'sender: OPERATOR'
+        tool_calls:
+          - name: send_chat_msg
+            arguments:
+              room_name: {var: room, default: general}
+              msg: 'Mock LLM 在 alice_private 的回复'
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+      # 兜底：本轮没有操作者发言 → 不发言，直接结束 job（confirm 只在没发言这条分支给，
+      # 产品拒收「发了言又传 confirm」的组合）
+      - tool_calls:
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+              confirm_no_need_talk: true

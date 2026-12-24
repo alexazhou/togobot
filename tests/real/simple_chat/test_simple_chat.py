@@ -26,13 +26,12 @@ if os.name == "posix" and sys.platform == "darwin":
 class TestRealSimpleChat(ServiceTestCase):
     """简单对话场景：两个 agent 在房间中完成对话后退出
 
-    Mock LLM 由 Go `llm_mock_server` 子进程驱动（`mock_llm_driver = "go"`），
+    Mock LLM 由 Go `llm_mock_server` 子进程驱动（唯一驱动，tests/go_mock.py），
     响应剧本见 `mock/scripts/simple-chat-two-agents.yaml`。
     """
 
     requires_backend = False  # 不需要后端子进程，直接用 in-process service
     requires_mock_llm = True
-    mock_llm_driver = "go"
     mock_llm_mock_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mock")
     mock_llm_script_id = "simple-chat-two-agents"
     use_custom_config = True
