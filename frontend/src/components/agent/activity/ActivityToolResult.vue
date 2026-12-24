@@ -111,7 +111,70 @@ const isDedicated = computed(() => props.dedicated && !collapsible.value);
   word-break: break-all;
 }
 
-.agent-activity-item__tool-result-wrap--collapsible .agent-activity-item__tool-result {
+/*
+ * #725 展开态的右侧避让：不再给整块挂 `padding-right: 36px`。
+ * 那条让位带常驻 —— 卡片越高，正文每一行都少用 36px，手机端看上去就是右侧空了一整列
+ * （与 #719 在 ActivityChatReply / ActivityReasoning 修的是同一处缺陷）。
+ *
+ * 改成「尾部浮块」：在正文末尾放一个 36×32 的浮块（= 箭头视觉宽 32px + right 2px 再留一点余量）。
+ * 浮块只有落在行内流里才会排进最后一个行盒 —— 于是只有与右下角箭头同高的末一两行收窄，
+ * 上面的行全部吃满整宽。
+ *
+ * 折叠态（5 行裁切 / markdown 的 10em 截断 + 箭头叠在末行上）保持原让位带不变；
+ * 短结果（无箭头，`--dedicated` / 未裁切）不参与。
+ */
+.agent-activity-item__tool-result-wrap--collapsible
+  .agent-activity-item__tool-result:not(.agent-activity-item__tool-result--expanded) {
+  padding-right: 36px;
+}
+
+/* 非 markdown 形态：`<p>` 是 `white-space: pre-wrap` 的行内文本（自动折行），浮块挂在自身 `::after`。 */
+.agent-activity-item__tool-result--expanded:not(.agent-activity-item__tool-result--markdown)::after {
+  content: '';
+  display: block;
+  float: right;
+  width: 36px;
+  height: 32px;
+}
+
+/*
+ * markdown 形态：正文是块级子元素，浮块必须挂在**末块链最深的叶子块**上
+ * （挂容器块 `.markdown-content` / `ul` 上时浮块排到该块之后 —— 既不让位又白占 32px 高），
+ * 选择器与 #719 的 `ActivityChatReply` 同构。`flow-root` 把浮块高度包进块里，避免越过卡片底边框。
+ */
+.agent-activity-item__tool-result--expanded.agent-activity-item__tool-result--markdown :deep(> .markdown-content) {
+  display: flow-root;
+}
+
+.agent-activity-item__tool-result--expanded.agent-activity-item__tool-result--markdown
+  :deep(> .markdown-content > :last-child:not(ul, ol, blockquote, table, div, pre, hr):not(:has(p, ul, ol, li, blockquote, table, div, pre, hr)))::after,
+.agent-activity-item__tool-result--expanded.agent-activity-item__tool-result--markdown
+  :deep(> .markdown-content > ul:last-child > li:last-child:not(:has(p, ul, ol, blockquote, table, div, pre, hr)))::after,
+.agent-activity-item__tool-result--expanded.agent-activity-item__tool-result--markdown
+  :deep(> .markdown-content > ol:last-child > li:last-child:not(:has(p, ul, ol, blockquote, table, div, pre, hr)))::after,
+.agent-activity-item__tool-result--expanded.agent-activity-item__tool-result--markdown
+  :deep(> .markdown-content > blockquote:last-child > :last-child:not(ul, ol, blockquote, table, div, pre, hr):not(:has(p, ul, ol, li, blockquote, table, div, pre, hr)))::after,
+.agent-activity-item__tool-result--expanded.agent-activity-item__tool-result--markdown
+  :deep(> .markdown-content > ul:last-child > li:last-child > p:last-child)::after,
+.agent-activity-item__tool-result--expanded.agent-activity-item__tool-result--markdown
+  :deep(> .markdown-content > ol:last-child > li:last-child > p:last-child)::after,
+.agent-activity-item__tool-result--expanded.agent-activity-item__tool-result--markdown
+  :deep(> .markdown-content > blockquote:last-child > :last-child > p:last-child)::after,
+.agent-activity-item__tool-result--expanded.agent-activity-item__tool-result--markdown
+  :deep(> .markdown-content > table:last-child > tbody:last-child > tr:last-child > td:last-child)::after {
+  content: '';
+  display: block;
+  float: right;
+  width: 36px;
+  height: 32px;
+}
+
+/*
+ * 末块是代码块：`pre` 不折行（还有自己的换行开关），浮块收窄不了行盒 ⇒ 退回该块内的让位带，
+ * 只让这一块让出 36px（同 #719 的处理）。
+ */
+.agent-activity-item__tool-result--expanded.agent-activity-item__tool-result--markdown
+  :deep(> .markdown-content > :last-child.markdown-code-block) {
   padding-right: 36px;
 }
 
