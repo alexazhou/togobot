@@ -313,11 +313,25 @@ def stop_scheduler_team(team_id: int) -> None:
 # ─── 协作任务事件源（TASK_CHANGED / TASK_EVENT_APPENDED）───────────
 
 
+def _enters_terminal_status(event: GtAgentTaskEvent) -> bool:
+    """该事件是否**确实把任务推进到终态**（DONE / CANCELLED）。
+
+    终态任务上仍允许追加 `comment`（`to_status=None`，任务状态不变）。这种事件不属于
+    §3「任务状态进入终态」的触发边界（#709 返工 BUG-709-1）：
+    - 不得再给创建人入队一条终态通知 job（会被误唤醒，提示词还被渲染成「任务已完成」）；
+    - 也不得 `cancel_for_task` —— 否则创建人那条还没被消费的通知 job 会被误取消，通知丢失。
+    """
+    return event.to_status in (TaskStatus.DONE, TaskStatus.CANCELLED)
+
+
 async def _notify_creator_on_terminal(
     task: GtAgentTask,
     event: GtAgentTaskEvent | None,
 ) -> bool:
     """终态（DONE / CANCELLED）时给创建人入队一条 `TODO_TASK` 通知 job（#709 方案 A）。
+
+    调用前提：`event` 已由 `_enters_terminal_status` 判定为「确实把任务推进到终态」的流转事件
+    （终态任务上的 `comment` 事件在 `_schedule_for_task_change` 入口就整支放行，不会走到这里）。
 
     仅在实时事件触发（`event is not None`）时派发：`reconcile()` 的对账入口传的是
     `event=None`，不得给历史终态任务补建通知 job。
@@ -370,6 +384,14 @@ async def _schedule_for_task_change(
     # 1) 终态（DONE / CANCELLED）：取消该任务名下未认领（PENDING / NOTIFIED）的 job；
     #    已认领（RUNNING）的保持不动，让 Agent 自己 finish_job 收尾。
     if task.status in (TaskStatus.DONE, TaskStatus.CANCELLED):
+        # 终态任务上的「评论」事件（to_status=None）没改变任务状态：既不取消已入队的终态
+        # 通知 job，也不再派新通知，直接放行（#709 返工 BUG-709-1）。
+        if event is not None and not _enters_terminal_status(event):
+            logger.debug(
+                "跳过终态任务上的非流转事件: task_id=%s, to_status=%s, action_type=%s",
+                task.id, event.to_status, event.action_type,
+            )
+            return
         cancelled = await scheduleJobService.cancel_for_task(task.id)
         if cancelled:
             logger.info(
