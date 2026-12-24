@@ -138,6 +138,13 @@ describe('#719 不被本单改动的既有行为', () => {
     expect(declOf(REASONING_RULES, '.agent-activity-item__reasoning--collapsible:not(.agent-activity-item__reasoning--collapsed)')).toBe('');
     expect(declOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply')).not.toMatch(/padding-right:\s*[1-9]\d*px/);
     expect(declOf(REASONING_RULES, '.agent-activity-item__reasoning')).not.toMatch(/padding-right:\s*[1-9]\d*px/);
+    // 让位带只能留在「末块是代码块」那一条（`pre` 不折行，浮块收窄不了行盒）；
+    // 换到别的选择器上（例如给 `.markdown-content` 加回 padding-right）等效于复活主诉，一律不许。
+    for (const [rules, name] of [[CHAT_REPLY_RULES, 'chat-reply'], [REASONING_RULES, 'reasoning']] as const) {
+      for (const selector of selectorsWhere(rules, /padding-right:\s*[1-9]\d*px/)) {
+        expect(selector, `${name} ${selector}：这里不该再有整列让位带`).toMatch(/--collapsible.*markdown-code-block/);
+      }
+    }
   });
 
   it('折叠态原样：10em / 6em 截断 + overflow: hidden，且不挂尾部浮块', () => {
