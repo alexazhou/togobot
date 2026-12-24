@@ -313,6 +313,55 @@ def stop_scheduler_team(team_id: int) -> None:
 # ─── 协作任务事件源（TASK_CHANGED / TASK_EVENT_APPENDED）───────────
 
 
+async def _notify_creator_on_terminal(
+    task: GtAgentTask,
+    event: GtAgentTaskEvent | None,
+) -> bool:
+    """终态（DONE / CANCELLED）时给创建人入队一条 `TODO_TASK` 通知 job（#709 方案 A）。
+
+    仅在实时事件触发（`event is not None`）时派发：`reconcile()` 的对账入口传的是
+    `event=None`，不得给历史终态任务补建通知 job。
+
+    过滤（任一命中即不派发）：
+    - 创建人缺失或属特殊身份（`SpecialAgent`：Operator(-1) / SYSTEM(-2)）——Operator 由
+      前端 WebSocket 的 `TASK_CHANGED` / `TASK_EVENT_APPENDED` 实时刷新，不需要 Agent job；
+    - 操作者就是创建人本人（`event.actor_id == creator_id`）——防自发自收（创建人自己
+      结单 / 取消时无需再通知自己）；
+    - 创建人不存在或已离职（`EmployStatus.OFF_BOARD`）。
+
+    返回是否确实入队了通知 job。
+    """
+    if event is None:
+        return False
+    creator_id = task.creator_id
+    if creator_id is None or SpecialAgent.value_of(creator_id) is not None:
+        return False
+    if event.actor_id == creator_id:
+        logger.debug(
+            "跳过终态通知（创建人本人操作）: task_id=%s, creator_id=%s, action_type=%s",
+            task.id, creator_id, event.action_type,
+        )
+        return False
+    gt_creator = await gtAgentManager.get_agent_by_id(creator_id)
+    if gt_creator is None or gt_creator.employ_status == EmployStatus.OFF_BOARD:
+        logger.info(
+            "跳过终态通知（创建人不存在或已离职）: task_id=%s, creator_id=%s, found=%s",
+            task.id, creator_id, gt_creator is not None,
+        )
+        return False
+    await ensure_job(
+        creator_id,
+        ScheduleJobType.TODO_TASK,
+        ScheduleJobData(agent_task_id=task.id),
+        task_event=event,
+    )
+    logger.info(
+        "任务进入终态，已通知创建人: task_id=%s, status=%s, creator_id=%s, actor_id=%s",
+        task.id, task.status.value, creator_id, event.actor_id,
+    )
+    return True
+
+
 async def _schedule_for_task_change(
     task: GtAgentTask,
     event: GtAgentTaskEvent | None = None,
@@ -327,6 +376,8 @@ async def _schedule_for_task_change(
                 "任务进入终态，取消未认领调度任务: task_id=%s, status=%s, count=%s",
                 task.id, task.status.value, cancelled,
             )
+        # #709：终态还要告诉创建人一声（末棒不是创建人时，创建人原本收不到任何系统通知）
+        await _notify_creator_on_terminal(task, event)
         return
 
     # 2) 过滤：前置依赖未满足的 PENDING 任务不派发

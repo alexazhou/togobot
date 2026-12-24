@@ -245,6 +245,59 @@ def test_task_turn_prompt_blank_latest_event_hides_section():
             _TASK_ID, "写周报", "整理进展", "IN_PROGRESS")
 
 
+# ─── #709：终态（DONE / CANCELLED）给创建人的只读通知文案 ─────────────────────
+
+
+_TERMINAL_EVENT_LINE = "- 2026-12-25 01:00:00 交棒 REVIEWING→DONE（阿张）：做完了"
+
+
+def test_task_turn_prompt_terminal_done_renders_creator_notice():
+    result = promptBuilder.build_task_turn_prompt(
+        _TASK_ID, "写周报", "整理本周进展", "DONE",
+        latest_event=_TERMINAL_EVENT_LINE, job_id=99,
+    )
+
+    assert "你创建的协作任务已完成，特此通知：" in result
+    assert f"- 任务 ID: {_TASK_ID}" in result
+    assert "- 标题: 写周报" in result
+    assert "- 状态: DONE" in result
+    assert "最近事件：" in result and _TERMINAL_EVENT_LINE in result
+    assert "任务已进入终态（DONE），请勿再对该任务调用 update_task。" in result
+    assert "create_task" in result
+    assert "finish_job(job_id=99)" in result
+    # 不得再把创建人往流转动作上引（终态任务再调 update_task 只会撞 task_already_terminal）
+    for token in ('action="advance"', 'action="reject"', 'action="hold"', 'action="cancel"'):
+        assert token not in result
+    assert "请直接开始工作" not in result and "请直接开始审核" not in result
+    assert "当前节点" not in result and "前序节点" not in result
+    assert "无论成败" not in result
+    assert "- 描述:" not in result
+
+
+def test_task_turn_prompt_terminal_cancelled_says_cancelled():
+    result = promptBuilder.build_task_turn_prompt(_TASK_ID, "写周报", "整理", "CANCELLED", job_id=100)
+
+    assert "你创建的协作任务已取消，特此通知：" in result
+    assert "- 状态: CANCELLED" in result
+    assert "最近事件" not in result
+    assert 'action="cancel"' not in result
+    assert "finish_job(job_id=100)" in result
+
+
+def test_task_turn_prompt_terminal_ignores_stage_context():
+    """即便调用方把棒次上下文一起传来，终态通知也不渲染节点行（任务已收口）。"""
+    result = promptBuilder.build_task_turn_prompt(
+        _TASK_ID, "验收", "检查", "DONE",
+        current_stage=1, total_stages=2, stage_label="阿张", node_type="REVIEW",
+        prev_stages=[{"index": 0, "owner_name": "李哥", "node_label": "执行"}],
+        can_cancel=True, latest_event=_TERMINAL_EVENT_LINE, job_id=101,
+    )
+
+    assert "当前节点" not in result and "前序节点" not in result
+    assert "请直接开始审核" not in result
+    assert "你创建的协作任务已完成，特此通知：" in result
+
+
 def test_build_task_event_line_transition_format():
     """流转事件：`- YYYY-MM-DD HH:MM:SS FROM→TO（actor）：content`。"""
     line = promptBuilder.build_task_event_line(

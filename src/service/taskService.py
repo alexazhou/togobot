@@ -2699,6 +2699,19 @@ def needs_task_attention(agent_task: GtAgentTask, agent_id: int) -> bool:
     )
 
 
+def needs_creator_terminal_notice(agent_task: GtAgentTask, agent_id: int) -> bool:
+    """门禁：`agent_id` 是否该收「任务终态通知」（#709 方案 A）。
+
+    唯一真值 = `creator_id == agent_id` **且** 状态已是终态（`DONE` / `CANCELLED`）。
+    与 `needs_task_attention` 天然互斥（那边只认在途四态）——终态任务由创建人收一条
+    只读通知，不再引导任何流转；认领侧对该类 job 只 `claim_job`、不调 `claim_task`。
+    """
+    return (
+        agent_task.creator_id == agent_id
+        and agent_task.status in (TaskStatus.DONE, TaskStatus.CANCELLED)
+    )
+
+
 async def build_task_stage_context(agent_task: GtAgentTask) -> dict:
     """读取节点链，组装棒次结构化信息；**任何异常都降级为空上下文**，绝不阻断回合。"""
     cursor = max(0, int(agent_task.current_stage or 0))

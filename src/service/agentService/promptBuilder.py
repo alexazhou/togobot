@@ -642,6 +642,11 @@ def build_task_turn_prompt(
     `current_stage > 0`（首棒无前序节点可打回）。不再有 `has_reviewer` 分支——
     多段执行链的 `reviewer_id` 本来就是 `None`，按它分支会误导首棒直接结单。
 
+    #709：`status_value` 为 `DONE` / `CANCELLED` 时渲染**终态通知**专用文案
+    （「你创建的协作任务已完成 / 已取消，特此通知」+ 最近事件 + 只读指引），
+    不出现 `advance` / `reject` / `hold` / `cancel` 等流转指引——终态任务再调
+    `update_task` 只会撞 `task_already_terminal`。
+
     Args:
         task_id: 协作任务 ID。注入通知是为了让 Agent 直接调用 `update_task` /
             `get_task_detail`，不必先 `list_tasks` 反查自己的任务。

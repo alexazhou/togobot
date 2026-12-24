@@ -196,6 +196,7 @@ def _task(
     owner_id: int = AGENT_ID,
     title: str = "修复 T3 的收件箱",
     current_stage: int = 0,
+    creator_id: int | None = None,
 ) -> MagicMock:
     task = MagicMock()
     task.id = task_id
@@ -204,6 +205,8 @@ def _task(
     task.status = status
     task.current_owner_id = owner_id
     task.current_stage = current_stage
+    # #709：终态创建人通知判定读 `creator_id`（默认 None ⇒ 不是任何人的创建任务）
+    task.creator_id = creator_id
     # 旧判定源（派单人 / 审核人快照列）：刻意填成「像本人」，证明判定不看它们
     task.assignee_id = AGENT_ID
     task.reviewer_id = AGENT_ID
@@ -238,6 +241,96 @@ def _task(
 )
 def test_needs_task_attention_truth_table(status, owner_id, expected):
     assert taskService.needs_task_attention(_task(status=status, owner_id=owner_id), AGENT_ID) is expected
+
+
+# ---------------------------------------------------------------------------
+# #709：终态创建人通知的共用判定（needs_creator_terminal_notice 真值表）
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "status, creator_id, expected",
+    [
+        (TaskStatus.DONE, AGENT_ID, True),
+        (TaskStatus.CANCELLED, AGENT_ID, True),
+        # 非创建人（哪怕当年持过棒）不收终态通知
+        (TaskStatus.DONE, OTHER_AGENT_ID, False),
+        (TaskStatus.CANCELLED, OTHER_AGENT_ID, False),
+        (TaskStatus.DONE, None, False),
+        # 创建人但任务仍在途 / 未放行：走持棒门禁，不是终态通知
+        (TaskStatus.TODO, AGENT_ID, False),
+        (TaskStatus.IN_PROGRESS, AGENT_ID, False),
+        (TaskStatus.WAIT_REVIEW, AGENT_ID, False),
+        (TaskStatus.REVIEWING, AGENT_ID, False),
+        (TaskStatus.ON_HOLD, AGENT_ID, False),
+        (TaskStatus.PENDING, AGENT_ID, False),
+    ],
+)
+def test_needs_creator_terminal_notice_truth_table(status, creator_id, expected):
+    task = _task(status=status, owner_id=OTHER_AGENT_ID, creator_id=creator_id)
+    assert taskService.needs_creator_terminal_notice(task, AGENT_ID) is expected
+
+
+# ---------------------------------------------------------------------------
+# #709：认领门禁 —— 终态创建人通知可被认领，但不写 CLAIM / 不改节点状态
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("status", [TaskStatus.DONE, TaskStatus.CANCELLED])
+async def test_auto_claim_creator_terminal_notice_claims_without_claim_task(inbox, status):
+    """创建人收终态通知 job：正常 claim_job，但**不**调 claim_task（终态不可再写 CLAIM）。"""
+    pending = _job(
+        91, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.PENDING,
+        job_data={"agent_task_id": 42},
+    )
+    inbox.jobs.get_next_claimable_job = AsyncMock(return_value=pending)
+    inbox.jobs.transition_job_status = AsyncMock(
+        return_value=_job(
+            91, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
+            job_data={"agent_task_id": 42},
+        )
+    )
+    inbox.tasks.get_task = AsyncMock(
+        return_value=_task(42, status=status, owner_id=OTHER_AGENT_ID, creator_id=AGENT_ID)
+    )
+
+    result = await inbox.claim_first_valid(AGENT_ID)
+
+    assert result is not None
+    assert (result.job_id, result.kind, result.agent_task_id) == (91, ClaimedJobKind.TASK_DETAIL, 42)
+    assert result.task_status_value == status.value
+    inbox.claim_task.assert_not_awaited()
+    inbox.jobs.transition_job_status.assert_awaited_once_with(
+        91, ScheduleJobStatus.PENDING, ScheduleJobStatus.RUNNING,
+    )
+    payload = promptBuilder.build_claimed_job_payload(result)
+    assert payload["body"] == "【任务详情 PROMPT】"
+    prompt_kwargs = inbox.prompts.build_task_turn_prompt.call_args.kwargs
+    assert prompt_kwargs["status_value"] == status.value
+    assert prompt_kwargs["job_id"] == 91
+
+
+async def test_auto_claim_terminal_task_not_for_creator_is_still_cancelled(inbox):
+    """终态任务只通知创建人：非创建人手里的残留 TODO_TASK 仍按失效 job 取消（不认领、不渲染）。"""
+    stale = _job(
+        92, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.PENDING,
+        job_data={"agent_task_id": 43},
+    )
+    inbox.jobs.get_next_claimable_job = AsyncMock(side_effect=[stale, None])
+    inbox.jobs.transition_job_status = AsyncMock(
+        return_value=_job(92, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.CANCELLED)
+    )
+    inbox.tasks.get_task = AsyncMock(
+        return_value=_task(43, status=TaskStatus.DONE, owner_id=OTHER_AGENT_ID, creator_id=OTHER_AGENT_ID)
+    )
+
+    result = await inbox.claim_first_valid(AGENT_ID)
+
+    assert result is None
+    inbox.jobs.transition_job_status.assert_awaited_once_with(
+        92, ScheduleJobStatus.PENDING, ScheduleJobStatus.CANCELLED,
+        error_message="task no longer needs attention (task_id=43, status=DONE)",
+    )
+    inbox.claim_task.assert_not_awaited()
+    inbox.prompts.build_task_turn_prompt.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -610,6 +703,34 @@ async def test_finish_job_todo_task_gone_completes(inbox):
     result = await finish_job(job_id=114, _context=_ctx())
 
     assert result["success"] is True and result["status"] == "COMPLETED"
+
+
+async def test_finish_job_passes_for_creator_terminal_notice(inbox):
+    """#709 判据 4：终态创建人通知 job 天然通过 finish_job 门禁（任务已终态，不需要再流转）。"""
+    inbox.jobs.get_job = AsyncMock(
+        return_value=_job(
+            116, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.RUNNING,
+            job_data={"agent_task_id": 42},
+        )
+    )
+    inbox.tasks.get_task = AsyncMock(
+        return_value=_task(42, status=TaskStatus.DONE, owner_id=OTHER_AGENT_ID, creator_id=AGENT_ID)
+    )
+    inbox.jobs.transition_job_status = AsyncMock(
+        return_value=_job(
+            116, job_type=ScheduleJobType.TODO_TASK, status=ScheduleJobStatus.COMPLETED,
+            job_data={"agent_task_id": 42},
+        )
+    )
+
+    result = await finish_job(job_id=116, _context=_ctx())
+
+    assert result["success"] is True and result["status"] == "COMPLETED"
+    inbox.jobs.transition_job_status.assert_awaited_once_with(
+        116, ScheduleJobStatus.RUNNING, ScheduleJobStatus.COMPLETED,
+    )
+    # 任务已终态 ⇒ 不走「仍持棒」拒绝分支，也不会去问 can_cancel
+    inbox.can_cancel.assert_not_awaited()
 
 
 async def test_finish_job_room_message_rejects_silent_turn_with_both_ways_out(inbox):

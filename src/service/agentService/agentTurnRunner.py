@@ -223,7 +223,13 @@ class AgentTurnRunner:
             self._current_task_room_id = None
 
     async def _claim_first_valid_job(self) -> ClaimedJob | None:
-        """从队列认领首条有效 job 并装载业务载荷（失效 job 自动取消跳过）。"""
+        """从队列认领首条有效 job 并装载业务载荷（失效 job 自动取消跳过）。
+
+        TODO_TASK 的有效性判据有两条（#709）：
+        - `needs_task_attention`：接力棒在本人手上（在途）——走原流程，认领后还要 `claim_task`；
+        - `needs_creator_terminal_notice`：任务是本人的、且已进入终态（DONE / CANCELLED）——
+          这是终态通知 job，只 `claim_job`，**不** `claim_task`（终态任务不可再写 CLAIM 或改节点）。
+        """
         agent_id = self.gt_agent.id
         while True:
             target = await scheduleJobService.pick_next_claimable(agent_id)
@@ -236,7 +242,10 @@ class AgentTurnRunner:
                 if task is None:
                     await scheduleJobService.cancel_job(target, reason=f"task not found (task_id={task_id})")
                     continue
-                if not taskService.needs_task_attention(task, agent_id):
+                if not (
+                    taskService.needs_task_attention(task, agent_id)
+                    or taskService.needs_creator_terminal_notice(task, agent_id)
+                ):
                     await scheduleJobService.cancel_job(
                         target,
                         reason=f"task no longer needs attention (task_id={task.id}, status={task.status.value})",
@@ -288,12 +297,19 @@ class AgentTurnRunner:
 
     async def _load_claimed_task_job(self, job: GtScheduleJob, task) -> ClaimedJob:
         agent_id = self.gt_agent.id
-        try:
-            await taskService.claim_task(agent_id, task.id)
-        except Exception as exc:  # noqa: BLE001 —— 认领置位失败不阻断本回合
-            logger.warning(
-                "协作任务认领置位失败（不影响本次推送）: agent_id=%s, agent_task_id=%s, error=%s",
-                agent_id, task.id, exc,
+        if taskService.needs_task_attention(task, agent_id):
+            try:
+                await taskService.claim_task(agent_id, task.id)
+            except Exception as exc:  # noqa: BLE001 —— 认领置位失败不阻断本回合
+                logger.warning(
+                    "协作任务认领置位失败（不影响本次推送）: agent_id=%s, agent_task_id=%s, error=%s",
+                    agent_id, task.id, exc,
+                )
+        else:
+            # #709：终态创建人通知 —— 任务已进终态，**不得**再写 CLAIM 事件或改动节点状态
+            logger.info(
+                "终态创建人通知：跳过任务认领置位: agent_id=%s, agent_task_id=%s, status=%s",
+                agent_id, task.id, task.status.value,
             )
         refreshed = await gtAgentTaskManager.get_task(task.id) or task
         return ClaimedJob(

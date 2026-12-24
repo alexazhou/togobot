@@ -1,4 +1,23 @@
 【任务通知】
+{% if status_value in ("DONE", "CANCELLED") %}
+你创建的协作任务已{{ "完成" if status_value == "DONE" else "取消" }}，特此通知：
+- 任务 ID: {{ task_id }}
+- 标题: {{ title }}
+- 状态: {{ status_value }}
+{% if events %}
+
+最近事件：
+{% for event in events %}
+{{ event }}
+{% endfor %}
+（事件内容超过 {{ max_chars | default(500) }} 字会被截断，需要完整原文可调 `get_task_event`）
+{% endif %}
+
+行动指引：
+- 任务已进入终态（{{ status_value }}），请勿再对该任务调用 update_task。
+- 如需向 Operator 或相关房间同步结果、或基于交付物开启后续新任务（create_task），请在本轮直接处理。
+- 处理完毕（或确认无需额外动作）后，请调用 finish_job(job_id={{ job_id if job_id is not none else "..." }}) 结束本条通知。
+{% else %}
 你当前被唤醒以处理以下任务：
 - 任务 ID: {{ task_id }}
 - 标题: {{ title }}
@@ -34,3 +53,4 @@
 - 你无权自行取消任务：若确实无法继续，请先按上面 `action="hold"` 暂缓并在房间说明原因，请当前持棒人或创建人取消。
 {% endif %}
 - 无论成败，完成后必须调用 `finish_job(job_id={{ job_id if job_id is not none else "..." }})` 结束这条 job。
+{% endif %}

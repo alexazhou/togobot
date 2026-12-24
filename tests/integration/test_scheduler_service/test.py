@@ -33,6 +33,7 @@ from constants import (
     ScheduleJobStatus,
     ScheduleState,
     SpecialAgent,
+    TaskStatus,
 )
 from dal.db.gtScheduleJobManager import UNFINISHED_JOB_STATUSES
 from util.configUtil.configTypes import TeamPreset
@@ -1201,7 +1202,10 @@ class TestTaskEventScheduling(ServiceTestCase):
         agents[bob].start_consumer_task.assert_not_called()
 
     async def test_terminal_done_cancels_unclaimed_jobs(self, monkeypatch):
-        """任务走完（DONE）⇒ 该任务名下未认领的 job 自动置 CANCELLED，且不再产生新 job。"""
+        """任务走完（DONE）⇒ 该任务名下未认领的 job 自动置 CANCELLED；并给创建人 alice 入终态通知 job。
+
+        #709：末棒（bob）结单而创建人（alice）不是末棒 ⇒ 创建人必须收到一条 TODO_TASK 通知。
+        """
         agents = await self._enable_scheduler(monkeypatch)
         team_id, alice, bob = await self._agents_ids()
         result = await taskService.create_task(team_id=team_id, creator_id=alice, title="事件-完成", stages=[bob])
@@ -1229,7 +1233,69 @@ class TestTaskEventScheduling(ServiceTestCase):
         assert job.status == ScheduleJobStatus.CANCELLED
         assert job.error_message
         assert await self._unfinished_jobs(bob) == []
-        assert len(await self._all_jobs()) == 1                     # 终态不再产生 job
+        # #709：创建人 alice 收到一条新的 TODO_TASK 通知 job（指向触发终态的事件）
+        alice_jobs = await self._unfinished_jobs(alice)
+        assert [j.job_data.agent_task_id for j in alice_jobs] == [task_id]
+        assert alice_jobs[0].job_type == ScheduleJobType.TODO_TASK
+        assert alice_jobs[0].status == ScheduleJobStatus.PENDING
+        assert alice_jobs[0].id != job_id
+        notice_event = await gtAgentTaskEventManager.get_event(alice_jobs[0].job_data.task_event_id)
+        assert notice_event is not None and notice_event.to_status == TaskStatus.DONE
+        assert len(await self._all_jobs()) == 2
+        agents[bob].start_consumer_task.assert_not_called()
+        agents[alice].start_consumer_task.assert_called_once_with()
+
+    async def test_terminal_cancel_by_non_creator_notifies_creator(self, monkeypatch):
+        """#709：末棒（bob）取消任务 ⇒ 创建人 alice 收到终态通知 job（CANCELLED）。"""
+        agents = await self._enable_scheduler(monkeypatch)
+        team_id, alice, bob = await self._agents_ids()
+        result = await taskService.create_task(team_id=team_id, creator_id=alice, title="事件-取消通知", stages=[bob])
+        task_id = result["task_id"]
+        await self._drain_bus()
+        claimed = await taskService.update_task(team_id=team_id, caller_id=bob, task_id=task_id, action="claim")
+        assert claimed["success"] is True, claimed
+        await self._clear_jobs()
+        self._reset_agents(agents)
+
+        cancelled = await taskService.update_task(
+            team_id=team_id, caller_id=bob, task_id=task_id, action="cancel", note="不做了",
+        )
+        assert cancelled["success"] is True, cancelled
+        await self._drain_bus()
+
+        alice_jobs = await self._unfinished_jobs(alice)
+        assert [j.job_data.agent_task_id for j in alice_jobs] == [task_id]
+        notice_event = await gtAgentTaskEventManager.get_event(alice_jobs[0].job_data.task_event_id)
+        assert notice_event is not None and notice_event.to_status == TaskStatus.CANCELLED
+        assert await self._unfinished_jobs(bob) == []
+        agents[alice].start_consumer_task.assert_called_once_with()
+
+    async def test_terminal_done_by_creator_self_does_not_notify(self, monkeypatch):
+        """#709 反例 1：创建人自己作为末棒结单 ⇒ 不给自己再发终态通知 job。"""
+        agents = await self._enable_scheduler(monkeypatch)
+        team_id, alice, bob = await self._agents_ids()
+        result = await taskService.create_task(
+            team_id=team_id, creator_id=alice, title="事件-创建人自己结单",
+            stages=[bob, {"owner_id": alice, "node_type": "REVIEW", "name": "自审"}],
+        )
+        task_id = result["task_id"]
+        advanced = await taskService.update_task(
+            team_id=team_id, caller_id=bob, task_id=task_id, action="advance", note="请验收",
+        )
+        assert advanced["success"] is True, advanced
+        claimed = await taskService.update_task(team_id=team_id, caller_id=alice, task_id=task_id, action="claim")
+        assert claimed["success"] is True, claimed
+        await self._clear_jobs()
+        self._reset_agents(agents)
+
+        done = await taskService.update_task(
+            team_id=team_id, caller_id=alice, task_id=task_id, action="advance", note="通过",
+        )
+        assert done["success"] is True, done
+        await self._drain_bus()
+
+        assert await self._all_jobs() == []
+        agents[alice].start_consumer_task.assert_not_called()
         agents[bob].start_consumer_task.assert_not_called()
 
     async def test_terminal_cancel_cancels_unclaimed_jobs_but_keeps_running_job(self, monkeypatch):
@@ -1260,7 +1326,8 @@ class TestTaskEventScheduling(ServiceTestCase):
         assert job_a.status == ScheduleJobStatus.CANCELLED
         assert job_a.error_message
         assert job_b.status == ScheduleJobStatus.RUNNING      # 已认领：留给 Agent confirm_job 收尾
-        assert len(await self._all_jobs()) == 2               # 终态不再新建 job
+        assert len(await self._all_jobs()) == 2               # 创建人自己取消 ⇒ 不产生终态通知 job（#709）
+        assert await self._unfinished_jobs(alice) == []
         agents[bob].start_consumer_task.assert_not_called()
 
     async def test_concurrent_ensure_job_same_source_creates_single_job(self, monkeypatch):
