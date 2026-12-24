@@ -1345,6 +1345,98 @@ class TestTaskEventScheduling(ServiceTestCase):
         assert await self._unfinished_jobs(alice) == []
         agents[bob].start_consumer_task.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "commenter",
+        ["bob", "operator", "creator"],
+        ids=["末棒评论", "Operator评论", "创建人评论"],
+    )
+    async def test_terminal_comment_does_not_renotify_creator(self, monkeypatch, commenter):
+        """#709 返工 BUG-709-1：终态任务被追加评论（`to_status=None`）⇒ 不得再给创建人入终态通知 job。
+
+        终态（DONE / CANCELLED）后仍允许 `update_task(action="comment")`（唯一可对终态任务
+        执行的动作）。评论不改变任务状态，不属 §3「任务状态进入终态」的触发边界；否则创建人
+        的 Agent 会被反复误唤醒，提示词还被渲染成「任务已完成」。
+        """
+        agents = await self._enable_scheduler(monkeypatch)
+        team_id, alice, bob = await self._agents_ids()
+        result = await taskService.create_task(
+            team_id=team_id, creator_id=alice, title=f"事件-终态评论-{commenter}", stages=[bob],
+        )
+        task_id = result["task_id"]
+        await self._drain_bus()
+        claimed = await taskService.update_task(team_id=team_id, caller_id=bob, task_id=task_id, action="claim")
+        assert claimed["success"] is True, claimed
+        done = await taskService.update_task(
+            team_id=team_id, caller_id=bob, task_id=task_id, action="advance", note="做完了",
+        )
+        assert done["success"] is True, done
+        await self._drain_bus()
+
+        # 终态通知 job 就位：创建人 alice 一条 PENDING
+        alice_jobs = await self._unfinished_jobs(alice)
+        assert len(alice_jobs) == 1
+        notice_job_id = alice_jobs[0].id
+        jobs_before = {j.id: j.status for j in await self._all_jobs()}
+        self._reset_agents(agents)
+
+        caller_id = {"bob": bob, "creator": alice, "operator": int(SpecialAgent.OPERATOR.value)}[commenter]
+        commented = await taskService.update_task(
+            team_id=team_id, caller_id=caller_id, task_id=task_id,
+            action="comment", note="补一句补充说明",
+        )
+        assert commented["success"] is True, commented
+        await self._drain_bus()
+
+        # 关键判据：不多出 job、旧通知 job 不被取消重建、创建人不被再次拉起
+        jobs_after = {j.id: j.status for j in await self._all_jobs()}
+        assert jobs_after == jobs_before, jobs_after
+        assert [j.id for j in await self._unfinished_jobs(alice)] == [notice_job_id]
+        agents[alice].start_consumer_task.assert_not_called()
+        agents[bob].start_consumer_task.assert_not_called()
+
+    async def test_terminal_comment_after_notice_consumed_creates_no_job(self, monkeypatch):
+        """#709 返工 BUG-709-1：创建人已消费完通知 job 后再被评论 ⇒ alice 无新增未完成 job。"""
+        agents = await self._enable_scheduler(monkeypatch)
+        team_id, alice, bob = await self._agents_ids()
+        result = await taskService.create_task(
+            team_id=team_id, creator_id=alice, title="事件-通知消费后评论", stages=[bob],
+        )
+        task_id = result["task_id"]
+        await self._drain_bus()
+        claimed = await taskService.update_task(team_id=team_id, caller_id=bob, task_id=task_id, action="claim")
+        assert claimed["success"] is True, claimed
+        done = await taskService.update_task(
+            team_id=team_id, caller_id=bob, task_id=task_id, action="advance", note="做完了",
+        )
+        assert done["success"] is True, done
+        await self._drain_bus()
+
+        alice_jobs = await self._unfinished_jobs(alice)
+        assert len(alice_jobs) == 1
+        notice_job_id = alice_jobs[0].id
+        # 模拟创建人 Agent 消费完该通知 job（PENDING → RUNNING → COMPLETED）
+        running = await gtScheduleJobManager.transition_job_status(
+            notice_job_id, ScheduleJobStatus.PENDING, ScheduleJobStatus.RUNNING,
+        )
+        assert running is not None
+        completed = await gtScheduleJobManager.transition_job_status(
+            notice_job_id, ScheduleJobStatus.RUNNING, ScheduleJobStatus.COMPLETED,
+        )
+        assert completed is not None
+        total_before = len(await self._all_jobs())
+        self._reset_agents(agents)
+
+        commented = await taskService.update_task(
+            team_id=team_id, caller_id=bob, task_id=task_id,
+            action="comment", note="补一句补充说明",
+        )
+        assert commented["success"] is True, commented
+        await self._drain_bus()
+
+        assert await self._unfinished_jobs(alice) == []
+        assert len(await self._all_jobs()) == total_before
+        agents[alice].start_consumer_task.assert_not_called()
+
     async def test_concurrent_ensure_job_same_source_creates_single_job(self, monkeypatch):
         """同一来源两路并发调 `ensure_job`（TASK_EVENT_APPENDED 与 TASK_CHANGED 同时到达）只落一条 job。"""
         agents = await self._enable_scheduler(monkeypatch)

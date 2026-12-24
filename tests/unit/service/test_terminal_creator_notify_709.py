@@ -2,8 +2,9 @@
 
 只钉 `schedulerService._schedule_for_task_change` 终态分支的判定与过滤规则
 （设计文档 `need_improve_2.md` §3）：先取消该任务名下未认领旧 job，再按
-「创建人有效 + 非特殊身份 + 操作者不是创建人 + 创建人在职 + 有实时事件」决定
-是否给创建人入一条 `TODO_TASK` 通知 job。真库全链路由
+「事件确实使任务进入终态（`event.to_status` 为 DONE / CANCELLED）+ 创建人有效 +
+非特殊身份 + 操作者不是创建人 + 创建人在职 + 有实时事件」决定是否给创建人入一条
+`TODO_TASK` 通知 job。真库全链路由
 `tests/integration/test_scheduler_service/test.py` 的终态用例覆盖。
 """
 
@@ -35,10 +36,15 @@ def _task(
     )
 
 
-def _event(actor_id: int | None = ACTOR_ID) -> SimpleNamespace:
+def _event(
+    actor_id: int | None = ACTOR_ID,
+    to_status: TaskStatus | None = TaskStatus.DONE,
+) -> SimpleNamespace:
+    """真实终态事件带 `to_status`（DONE / CANCELLED）；`comment` 事件的 `to_status` 为 None。"""
     return SimpleNamespace(
         id=9, actor_id=actor_id, action_type=None,
-        from_status=None, to_status=None, content="做完了",
+        from_status=TaskStatus.IN_PROGRESS if to_status is not None else None,
+        to_status=to_status, content="做完了",
     )
 
 
@@ -80,7 +86,7 @@ class _Recorder:
 @pytest.mark.parametrize("status", [TaskStatus.DONE, TaskStatus.CANCELLED])
 async def test_terminal_notifies_creator_with_todo_task_job(status):
     """终态（DONE / CANCELLED）且操作者不是创建人 ⇒ 先取消旧 job，再给创建人入队通知 job。"""
-    event = _event(ACTOR_ID)
+    event = _event(ACTOR_ID, to_status=status)
     with _Recorder(creator_lookup=_creator(), cancel_result=2) as rec:
         await schedulerService._schedule_for_task_change(_task(status=status), event)
 
@@ -163,5 +169,22 @@ async def test_reconcile_without_event_does_not_notify_creator():
         await schedulerService._schedule_for_task_change(_task(), None)
 
     rec.cancel_for_task.assert_awaited_once_with(TASK_ID)
+    rec.ensure_job.assert_not_awaited()
+    rec.agent_mgr.get_agent_by_id.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_comment_event_on_terminal_task_does_not_notify_creator():
+    """反例 6（BUG-709-1）：终态任务被追加评论（`to_status=None`，状态未变更）⇒ 整个终态分支都不进。
+
+    终态任务仍允许 `comment`（唯一可对终态任务执行的动作），该事件不改变任务状态，
+    不属于 §3「任务状态进入终态」的触发边界：
+    - 不得再给创建人入队一条通知 job（会被再次误唤醒）；
+    - 也不得 `cancel_for_task` —— 否则创建人那条还没被消费的通知 job 会被误取消，通知丢失。
+    """
+    with _Recorder(creator_lookup=_creator()) as rec:
+        await schedulerService._schedule_for_task_change(_task(), _event(ACTOR_ID, to_status=None))
+
+    rec.cancel_for_task.assert_not_awaited()
     rec.ensure_job.assert_not_awaited()
     rec.agent_mgr.get_agent_by_id.assert_not_awaited()
