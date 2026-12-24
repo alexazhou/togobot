@@ -25,6 +25,11 @@
 #   MOCK_SERVER_DEST            默认 $HOME/.local/bin/mock-server
 #   MOCK_SERVER_RELEASES_LIMIT  查最近多少个 Release，默认 30
 #   GITHUB_ENV                  由 Actions 提供；存在时把 TEAMAGENT_LLM_MOCK_BIN / _TAG 写进去
+#   MOCK_SERVER_FORCE_FETCH     设 1 时，即使本地已有 ${DEST} 也强制重新获取
+#
+# 本地短路：${DEST} 已存在且可执行时，脚本**直接复用、不去网上拉**（本地手动 `go build`
+# 出来的二进制也走这条），既不查 Release 也不需要 GH_TOKEN。要重新获取：删掉 ${DEST}
+# 或设 MOCK_SERVER_FORCE_FETCH=1。
 
 set -euo pipefail
 
@@ -45,6 +50,30 @@ detect_asset() {  # 按 uname 选资产；认不出的平台返回 1
   esac
 }
 
+sha256_of() {  # Linux 用 sha256sum，macOS 用 shasum（本地跑 real 测试也要能算）
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+# 本地短路：${DEST} 已存在且可执行时直接复用，不再联网获取（本地手动构建的二进制同样适用）。
+# 要强制重新下载：设 MOCK_SERVER_FORCE_FETCH=1 或删掉 ${DEST}。
+if [[ -x "${DEST}" && -z "${MOCK_SERVER_FORCE_FETCH:-}" ]]; then
+  size=$(wc -c < "${DEST}" | tr -d ' ')
+  sha=$(sha256_of "${DEST}")
+  echo "mock-server 本地已存在，跳过获取: dest=${DEST} size=${size}B sha256=${sha}"
+  if [[ -n "${GITHUB_ENV:-}" ]]; then
+    {
+      echo "TEAMAGENT_LLM_MOCK_BIN=${DEST}"
+      echo "TEAMAGENT_LLM_MOCK_TAG=${MOCK_SERVER_TAG:-}"
+    } >> "${GITHUB_ENV}"
+  fi
+  echo "已导出 TEAMAGENT_LLM_MOCK_BIN=${DEST}"
+  exit 0
+fi
+
 if [[ -z "${ASSET}" ]] && ! ASSET=$(detect_asset); then
   echo "::error title=mock-server release::无法按平台自动选资产（uname=$(uname -s)/$(uname -m)）；请用 MOCK_SERVER_ASSET 指定（候选：mock-server-linux-amd64、mock-server-linux-arm64、mock-server-darwin-arm64、mock-server-windows-amd64.exe）"
   exit 1
@@ -59,14 +88,6 @@ if [[ -z "${GH_TOKEN:-}" ]]; then
   fi
 fi
 export GH_TOKEN
-
-sha256_of() {  # Linux 用 sha256sum，macOS 用 shasum（本地跑 real 测试也要能算）
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{print $1}'
-  else
-    shasum -a 256 "$1" | awk '{print $1}'
-  fi
-}
 
 pick_tag() {  # stdout: 选中的 tag
   if [[ -n "${MOCK_SERVER_TAG:-}" ]]; then
