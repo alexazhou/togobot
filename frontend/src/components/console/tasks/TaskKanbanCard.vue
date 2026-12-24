@@ -9,6 +9,8 @@
  * 状态徽标（#624）：原来是文字标签，现改成**手机端同款圆形状态进度环**（`TaskStatusRing`，
  * 一个独立组件，两端共用）。状态文字不丢：仍在该环的 `aria-label`/`title` 上
  * （`agent.taskStatus.<status>`），读屏与 hover 拿到的还是原来的状态名。
+ * ON_HOLD 直接把 `task.status` 交给这个环（环自己画 `paused` 暂停态），不在环旁边
+ * 另挂独立暂停图标——与手机端 `MobileTaskRow` 同一份呈现，也不会出现两个暂停标识（#722）。
  *
  * 拖拽：`draggable` 只写 `dataTransfer`，**不在这里发请求**——落点（T6 侧边栏）
  * 负责 emit，容器组件负责调 API（分层：卡片只做展示 + 交互表达）。
@@ -50,11 +52,6 @@ const handlerId = computed(() => props.task.current_owner_id ?? props.task.assig
 const isDone = computed(() => props.task.status === 'DONE');
 const isCancelled = computed(() => props.task.status === 'CANCELLED');
 const isPending = computed(() => props.task.status === 'PENDING');
-const isPaused = computed(() => props.task.status === 'ON_HOLD');
-/** ON_HOLD 时把暂停图标与进度环拆开展示：进度环按进行中口径画出当前阶段进度。 */
-const progressRingStatus = computed(() => (
-  props.task.status === 'ON_HOLD' ? 'IN_PROGRESS' : props.task.status
-));
 const handlerLabel = computed(() => props.agentLabels[handlerId.value] ?? `#${handlerId.value}`);
 const handlerAvatarUrl = computed(
   () => props.agentAvatars[handlerId.value] ?? getAgentAvatarUrl(handlerLabel.value),
@@ -150,22 +147,8 @@ function handleDragStart(event: DragEvent): void {
             />
           </svg>
         </span>
-        <span
-          v-else-if="isPaused"
-          class="task-kanban-card__paused-icon"
-          role="img"
-          :title="t('agent.taskStatus.ON_HOLD')"
-          :aria-label="t('agent.taskStatus.ON_HOLD')"
-          data-testid="card-paused-icon"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6" />
-            <rect x="9" y="8" width="2.2" height="8" rx="0.8" fill="currentColor" />
-            <rect x="12.8" y="8" width="2.2" height="8" rx="0.8" fill="currentColor" />
-          </svg>
-        </span>
         <TaskStatusRing
-          :status="progressRingStatus"
+          :status="task.status"
           :label="t(`agent.taskStatus.${task.status}`)"
           :stage-total="task.stage_total"
           :stage-done="task.stage_done"
@@ -248,8 +231,7 @@ function handleDragStart(event: DragEvent): void {
   flex: 0 0 auto;
 }
 
-.task-kanban-card__pending-icon,
-.task-kanban-card__paused-icon {
+.task-kanban-card__pending-icon {
   width: 15px;
   height: 15px;
   display: inline-flex;
@@ -259,14 +241,7 @@ function handleDragStart(event: DragEvent): void {
   flex: 0 0 auto;
 }
 
-.task-kanban-card__paused-icon {
-  width: 16px;
-  height: 16px;
-  color: var(--status-warning, #f59e0b);
-}
-
-.task-kanban-card__pending-icon svg,
-.task-kanban-card__paused-icon svg {
+.task-kanban-card__pending-icon svg {
   width: 100%;
   height: 100%;
   display: block;
