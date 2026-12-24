@@ -86,13 +86,8 @@ watch(
 }
 
 /*
- * #646：展开态用固定 `padding-right: 36px` 给右下角折叠箭头（桌面 28px / 手机 32px + right 2px）
- * 留出右侧让位带：既不会像 `float: right + shape-outside` 那样改变盒高导致溢出，
- * 也不会像 `padding-bottom: 32px` 那样在末行下方多占一整行空白。
- * 只在「可折叠 + 展开态」生效：短思考（无箭头）不加。
- *
- * 折叠态（6em 截断 + `overflow: hidden`）**保留**浮块：那时块高被 `max-height` 钉死，浮块给
- * 底部 32px 里的末行让位、被挤出的行本来就被裁掉（不产生可见溢出）；保留它，折叠态的可见
+ * #646：折叠态（6em 截断 + `overflow: hidden`）保留 `::before` 浮块：那时块高被 `max-height` 钉死，
+ * 浮块给底部 32px 里的末行让位、被挤出的行本来就被裁掉（不产生可见溢出）；保留它，折叠态的可见
  * 行数 / 截断点、以及 `scrollHeight - clientHeight` 的「要不要给展开按钮」判定才与改前一致。
  */
 .agent-activity-item__reasoning--collapsed::before {
@@ -103,8 +98,21 @@ watch(
   shape-outside: inset(calc(100% - 32px) 0 0 0);
 }
 
-.agent-activity-item__reasoning--collapsible:not(.agent-activity-item__reasoning--collapsed) {
-  padding-right: 36px;
+/*
+ * #719 展开态不再整块留 `padding-right: 36px`（每条思考的每一行都少用 36px，很高时就是右侧
+ * 空了一整列）。改成在正文块自身的 `::after` 上放一个 36×32 的尾部浮块：思考正文是
+ * `white-space: pre-wrap` 的行内文本（没有子块），浮块会排进最后一个行盒 —— 只有与右下角
+ * 折叠箭头同高的那一两行收窄，上面的行都吃满整宽。
+ * 与折叠态 `::before` 不同：这里高度是固定的 36×32（不取自正文块高度），不会出现 #646 那条
+ * 「盒高按未缩进正文算 ⇒ 正文溢出卡片底边框」的反馈环。
+ * 只在「可折叠 + 展开态」生效：短思考（无箭头）与折叠态保持原样。
+ */
+.agent-activity-item__reasoning--collapsible:not(.agent-activity-item__reasoning--collapsed)::after {
+  content: '';
+  display: block;
+  float: right;
+  width: 36px;
+  height: 32px;
 }
 
 .agent-activity-item__reasoning-mark {
