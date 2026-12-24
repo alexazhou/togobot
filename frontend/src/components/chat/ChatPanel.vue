@@ -39,6 +39,10 @@ const props = defineProps<{
   draft: string;
   composerNotice: string;
   escalatingMessageIds?: number[];
+  /** #716：本房间是否允许撤回（仅控制房）。 */
+  canRecall?: boolean;
+  /** #716：正在撤回中的消息 db_id 列表（与「立即引导」双向互斥）。 */
+  recallingMessageIds?: number[];
   /** #527：当前团队 ID（消息流图片按 (team, resource) 拉内容）。 */
   teamId?: number | null;
   /** #527：待发送图片（透传给输入区）。 */
@@ -56,6 +60,8 @@ const emit = defineEmits<{
   clickAgent: [agentId: number];
   loadOlderMessages: [];
   escalateMessage: [messageId: number];
+  /** #716：撤回某条 Operator 待读消息（走控制房撤回接口）。 */
+  recallMessage: [messageId: number];
   openRoomSettings: [];
   /** #527：粘贴 / 选图 / 拖拽得到的图片文件。 */
   addImages: [files: File[]];
@@ -76,6 +82,7 @@ const chatRef = useTemplateRef('chatRef');
 const chatHeadRef = useTemplateRef('chatHeadRef');
 const chatBannerRef = useTemplateRef('chatBannerRef');
 const messageViewportRef = useTemplateRef('messageViewportRef');
+const messageStreamRef = useTemplateRef('messageStreamRef');
 
 const {
   composerDividerDragging,
@@ -183,6 +190,14 @@ function handleComposerSubmit(): void {
 function handleResizeStart(event: PointerEvent): void {
   startResize(event);
 }
+
+/** #716：输入框聚焦 + 空草稿按 ↑ → 撤回「最新一条可撤回的待读消息」；没有可撤回者则不拦默认行为。 */
+function handleRecallKey(): void {
+  const messageId = messageStreamRef.value?.recallLatestPendingId?.() ?? null;
+  if (messageId !== null) {
+    emit('recallMessage', messageId);
+  }
+}
 </script>
 
 <template>
@@ -266,6 +281,7 @@ function handleResizeStart(event: PointerEvent): void {
 
     <div ref="messageViewportRef" class="message-viewport">
       <MessageStream
+        ref="messageStreamRef"
         :messages="messages"
         :team-id="props.teamId ?? null"
         :member-profiles="memberProfiles"
@@ -273,6 +289,8 @@ function handleResizeStart(event: PointerEvent): void {
         :has-more-history="hasMoreHistory"
         :loading-older-messages="loadingOlderMessages"
         :escalating-message-ids="escalatingMessageIds"
+        :can-recall="canRecall ?? false"
+        :recalling-message-ids="recallingMessageIds"
         :is-private="isPrivateRoom"
         :agent-read-seq="targetAgentReadSeq"
         :room-agents="currentRoom?.agents"
@@ -281,6 +299,7 @@ function handleResizeStart(event: PointerEvent): void {
         @click-working-agent="emit('clickWorkingAgent', $event)"
         @load-older-messages="emit('loadOlderMessages')"
         @escalate-message="emit('escalateMessage', $event)"
+        @recall-message="emit('recallMessage', $event)"
       />
     </div>
 
@@ -293,8 +312,10 @@ function handleResizeStart(event: PointerEvent): void {
       :attachments="props.imageAttachments ?? []"
       :can-send="props.canSend"
       :image-notice="props.imageNotice ?? ''"
+      :can-recall-on-up="canRecall ?? false"
       @update-draft="emit('updateDraft', $event)"
       @submit="handleComposerSubmit"
+      @recall-key="handleRecallKey"
       @resize-start="handleResizeStart"
       @composing-change="isDraftComposing = $event"
       @add-images="emit('addImages', $event)"

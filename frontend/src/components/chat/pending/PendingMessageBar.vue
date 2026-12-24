@@ -4,7 +4,9 @@ import { useI18n } from 'vue-i18n';
 import { renderMarkdownPreviewText } from '../../../utils/markdown';
 import MarkdownContent from '../../ui/MarkdownContent.vue';
 import { createResizeObserver } from '../../../composables/useResizeObserver';
+import { resolveMessagePreviewText } from '../../../realtime/roomPreview';
 import type { PendingMessageItem } from './types';
+import { isRecallablePendingMessage } from './types';
 
 /**
  * 单条待读消息卡片。
@@ -17,16 +19,24 @@ import type { PendingMessageItem } from './types';
  * 省略」的观测手段，只能量几何。窗口宽度变化用 `ResizeObserver` 重算，否则窄窗转宽后
  * 卡片会一直保持「可点击」的假状态。
  */
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   item: PendingMessageItem;
   expanded: boolean;
   canEscalate: boolean;
   escalating: boolean;
-}>();
+  /** #716：是否允许撤回（控制房门控；普通群聊 / 私聊房不传，默认 false）。 */
+  canRecall?: boolean;
+  /** #716：该条正在撤回中（按钮变「撤回中…」并禁用、与「立即引导」双向互斥）。 */
+  recalling?: boolean;
+}>(), {
+  canRecall: false,
+  recalling: false,
+});
 
 const emit = defineEmits<{
   toggle: [];
   escalate: [];
+  recall: [];
   clickSender: [];
 }>();
 
@@ -41,8 +51,14 @@ const truncationObserver = createResizeObserver(() => measureTruncation());
 /**
  * 收起态文案：所有换行与连续空白合并成一个空格。
  * 不做这一步的话，多行消息在单行容器里会在换行处直接被切断，看起来像内容缺失。
+ *
+ * #716：带图片附件 / 纯图片消息补 `[图片]` 前缀（口径复用会话列表的
+ * `resolveMessagePreviewText`：纯图 → `[图片]`，图文 → `[图片] + 正文`），否则纯图待读条
+ * 在浮层里是一行空白。
  */
-const previewText = computed(() => renderMarkdownPreviewText(props.item.message.content).replace(/\s+/g, ' ').trim());
+const previewText = computed(() => (
+  renderMarkdownPreviewText(resolveMessagePreviewText(props.item.message)).replace(/\s+/g, ' ').trim()
+));
 
 /**
  * 卡片是否可交互（可点开 / 可收起）。
@@ -143,6 +159,14 @@ const showEscalate = computed(
     && props.item.message.db_id !== undefined,
 );
 
+/**
+ * #716：「撤回」只对**房间允许撤回**（控制房）且**Operator 本人发出、已落库**的消息显示；
+ * 「排队中」与「将尽快注入」两种状态下都可以撤回（已点过立即引导但 Agent 还没读到，仍可撤回）。
+ */
+const showRecall = computed(
+  () => props.canRecall && isRecallablePendingMessage(props.item.message),
+);
+
 function measureTruncation(): void {
   const el = previewRef.value;
   if (!el) {
@@ -214,10 +238,19 @@ function handleFullClick(event: MouseEvent): void {
 
 function handleEscalate(event: MouseEvent): void {
   event.stopPropagation();
-  if (props.escalating) {
+  // #716：撤回中同样禁用「立即引导」（双向互斥，防同时提交撤回与引导）。
+  if (props.escalating || props.recalling) {
     return;
   }
   emit('escalate');
+}
+
+function handleRecall(event: MouseEvent): void {
+  event.stopPropagation();
+  if (props.recalling || props.escalating) {
+    return;
+  }
+  emit('recall');
 }
 
 function handleSenderClick(event: MouseEvent): void {
@@ -345,10 +378,21 @@ onBeforeUnmount(() => {
       v-if="showEscalate"
       type="button"
       class="pending-message-action"
-      :disabled="escalating"
+      :disabled="escalating || recalling"
       @click="handleEscalate"
     >
       {{ escalating ? t('chat.guidingNow') : t('chat.guideNow') }}
+    </button>
+    <!-- #716：撤回按钮排在「立即引导」之后（产品方案 §3.2 的操作区顺序）。 -->
+    <button
+      v-if="showRecall"
+      type="button"
+      class="pending-message-action pending-message-action--recall"
+      data-test="pending-recall"
+      :disabled="recalling || escalating"
+      @click="handleRecall"
+    >
+      {{ recalling ? t('chat.recalling') : t('chat.recall') }}
     </button>
     <span v-if="canToggle" class="pending-message-chevron" aria-hidden="true">{{ expanded ? '▾' : '▸' }}</span>
     <!--

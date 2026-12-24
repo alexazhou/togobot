@@ -10,6 +10,13 @@ export {
 } from './client';
 
 export {
+  ApiError,
+  getApiErrorCode,
+} from './client';
+
+export type { JsonRequestOptions } from './client';
+
+export {
   normalizeContextUsage,
 } from './normalizers/contextUsage';
 
@@ -68,6 +75,7 @@ export {
   getRoomLastMessages,
   postRoomMessage,
   escalateMessageToImmediate,
+  recallRoomMessage,
   markRoomRead,
   createEventsSocket,
 } from './rooms';
@@ -76,6 +84,7 @@ export type {
   GetRoomMessagesOptions,
   RoomMessagesPage,
   RoomReadResult,
+  RecallRoomMessageResult,
 } from './rooms';
 
 export {

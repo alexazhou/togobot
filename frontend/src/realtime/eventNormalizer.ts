@@ -52,6 +52,27 @@ export type FrontendRealtimeEvent =
     message: MessageInfo;
   }
   | {
+    /**
+     * #716：控制房待读消息被撤回（后端 `MessageBusTopic.ROOM_MSG_REMOVED`）。
+     *
+     * 与 `message` / `message_changed` 的差别：**没有 `gt_message`**，改带删除后的最新一条
+     * 消息（可为 null = 房间已空）+ 后端重算的权威 `operator_unread` + `agent_read_index`
+     * 与房间状态，前端据此直接更新会话列表预览 / 未读数 / 状态，不必再 refetch。
+     */
+    type: 'message_removed';
+    teamId: number;
+    roomId: number;
+    roomName: string;
+    messageId: number;
+    latestMessage: MessageInfo | null;
+    operatorUnread: number;
+    operatorReadIndex: number | null;
+    agentReadIndex?: Record<string, number>;
+    state: string;
+    currentTurnAgentId: number | null;
+    needScheduling: boolean;
+  }
+  | {
     type: 'agent_status';
     teamId: number;
     agentId: number;
@@ -311,6 +332,22 @@ function normalizeAgentTask(value: unknown): AgentTask | null {
   return normalized;
 }
 
+/** 把后端 `GtRoomMessage.to_json()` 形状的消息对象归一成 `MessageInfo`（WS 路径共用一份）。 */
+function normalizeRawMessage(rawMessage: RawRecord): MessageInfo {
+  const dbId = Number(rawMessage.db_id ?? rawMessage.id ?? NaN);
+  return {
+    db_id: Number.isFinite(dbId) && dbId > 0 ? dbId : null,
+    sender_id: Number(rawMessage.sender_id ?? 0),
+    sender_display_name: String(rawMessage.sender_display_name ?? ''),
+    content: String(rawMessage.content ?? ''),
+    // WS 实时路径也走同一份附件归一：漏了这里，发图后要刷新（走 HTTP 历史）才看得到图。
+    attachments: normalizeMessageAttachments(rawMessage.attachments),
+    time: String(rawMessage.send_time ?? ''),
+    seq: typeof rawMessage.seq === 'number' ? rawMessage.seq : 0,
+    insert_immediately: Boolean(rawMessage.insert_immediately),
+  };
+}
+
 export function normalizeWsEventPayload(payload: unknown): FrontendRealtimeEvent | null {  if (!payload || typeof payload !== 'object') {
     return null;
   }
@@ -331,19 +368,7 @@ export function normalizeWsEventPayload(payload: unknown): FrontendRealtimeEvent
       return null;
     }
 
-    const dbId = Number(gtMessage.db_id ?? gtMessage.id ?? NaN);
-
-    const message: MessageInfo = {
-      db_id: Number.isFinite(dbId) && dbId > 0 ? dbId : null,
-      sender_id: Number(gtMessage.sender_id ?? 0),
-      sender_display_name: String(gtMessage.sender_display_name ?? ''),
-      content: String(gtMessage.content ?? ''),
-      // WS 实时路径也走同一份附件归一：漏了这里，发图后要刷新（走 HTTP 历史）才看得到图。
-      attachments: normalizeMessageAttachments(gtMessage.attachments),
-      time: String(gtMessage.send_time ?? ''),
-      seq: typeof gtMessage.seq === 'number' ? gtMessage.seq : 0,
-      insert_immediately: Boolean(gtMessage.insert_immediately),
-    };
+    const message = normalizeRawMessage(gtMessage);
 
     return {
       type: eventType === 'message' ? 'message' : 'message_changed',
@@ -351,6 +376,51 @@ export function normalizeWsEventPayload(payload: unknown): FrontendRealtimeEvent
       roomId,
       roomName: String(gtRoom?.name ?? ''),
       message,
+    };
+  }
+
+  if (eventType === 'message_removed') {
+    // #716：`message_removed` 没有 `gt_message`：带的是删除后最新一条消息（可空）+ 权威未读数。
+    const gtRoom = raw.gt_room as RawRecord | undefined;
+    const teamId = Number(gtRoom?.team_id ?? 0);
+    const roomId = Number(gtRoom?.id ?? 0);
+    const messageId = Number(raw.message_id ?? 0);
+    // 三要素只要缺一个就判脏丢弃：缺 messageId 就不知道该从本地缓存与浮层里摘哪一条。
+    if (!Number.isFinite(teamId) || !Number.isFinite(roomId) || !Number.isFinite(messageId)
+      || teamId <= 0 || roomId <= 0 || messageId <= 0) {
+      return null;
+    }
+
+    const rawLatest = raw.latest_message as RawRecord | null | undefined;
+    const latestMessage = rawLatest && typeof rawLatest === 'object'
+      ? normalizeRawMessage(rawLatest)
+      : null;
+
+    const operatorUnreadRaw = Number(raw.operator_unread ?? 0);
+    const operatorUnread = Number.isFinite(operatorUnreadRaw) && operatorUnreadRaw > 0
+      ? operatorUnreadRaw
+      : 0;
+    const operatorReadIndexRaw = raw.operator_read_index;
+    const operatorReadIndex = typeof operatorReadIndexRaw === 'number' && Number.isFinite(operatorReadIndexRaw)
+      ? operatorReadIndexRaw
+      : null;
+    const currentTurnAgentIdRaw = Number(raw.current_turn_agent_id ?? 0);
+
+    return {
+      type: 'message_removed',
+      teamId,
+      roomId,
+      roomName: String(gtRoom?.name ?? ''),
+      messageId,
+      latestMessage,
+      operatorUnread,
+      operatorReadIndex,
+      agentReadIndex: normalizeAgentReadIndex(raw.agent_read_index),
+      state: String(raw.state ?? '').trim().toLowerCase(),
+      currentTurnAgentId: Number.isFinite(currentTurnAgentIdRaw) && currentTurnAgentIdRaw > 0
+        ? currentTurnAgentIdRaw
+        : null,
+      needScheduling: Boolean(raw.need_scheduling),
     };
   }
 

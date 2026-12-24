@@ -10,7 +10,7 @@ import ChatWorkingIndicator from './ChatWorkingIndicator.vue';
 import ImageLightbox from './ImageLightbox.vue';
 import { createResizeObserver, useResizeObserver } from '../../composables/useResizeObserver';
 import PendingMessageDock from './pending/PendingMessageDock.vue';
-import { buildPendingKey } from './pending/types';
+import { buildPendingKey, pickLatestRecallablePendingId } from './pending/types';
 import type { PendingMessageItem } from './pending/types';
 import { resolveMessageTailKey } from './messageTail';
 import {
@@ -37,6 +37,10 @@ const props = defineProps<{
   roomAgents?: number[];
   /** 房间内各 Agent 的读游标：{ [agentId]: 下一条待读的 seq }。 */
   agentReadIndex?: Record<string, number>;
+  /** #716：是否允许撤回待读消息（控制房门控，由 `room.tags` 含 `CONTROL` 决定）。 */
+  canRecall?: boolean;
+  /** #716：正在撤回中的消息 db_id（「撤回中…」与「立即引导中」双向互斥）。 */
+  recallingMessageIds?: number[];
 }>();
 
 const emit = defineEmits<{
@@ -44,6 +48,7 @@ const emit = defineEmits<{
   clickAgent: [agentId: number];
   loadOlderMessages: [];
   escalateMessage: [messageId: number];
+  recallMessage: [messageId: number];
 }>();
 
 const { t } = useI18n();
@@ -414,6 +419,18 @@ onBeforeUnmount(() => {
   streamRef.value?.removeEventListener('scroll', handleStreamScroll);
   pendingPrependAnchor = null;
 });
+
+/**
+ * #716：输入框聚焦时按 ↑ 触发撤回 —— 返回「最新一条可撤回的待读消息 db_id」。
+ *
+ * 判据（Operator 本人发出 + 已落库 + 不在撤回中）收在 `pending/types.ts` 的共用纯函数里，
+ * 与卡片上「撤回」按钮是否显示同源；没有可撤回的条目时返回 null（消费方不拦默认行为）。
+ */
+function recallLatestPendingId(): number | null {
+  return pickLatestRecallablePendingId(pendingItems.value, props.recallingMessageIds ?? []);
+}
+
+defineExpose({ recallLatestPendingId });
 </script>
 
 <template>
@@ -507,7 +524,10 @@ onBeforeUnmount(() => {
       ref="pendingDockRef"
       :items="pendingItems"
       :escalating-ids="escalatingMessageIds ?? []"
+      :can-recall="canRecall ?? false"
+      :recalling-ids="recallingMessageIds ?? []"
       @escalate="emit('escalateMessage', $event)"
+      @recall="emit('recallMessage', $event)"
       @click-sender="handlePendingSenderClick"
     />
     <ImageLightbox

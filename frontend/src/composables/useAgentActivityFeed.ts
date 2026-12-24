@@ -1,9 +1,13 @@
 import { computed, getCurrentInstance, nextTick, onUnmounted, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue';
 import { escalateMessageToImmediate, getAgentActivitiesPage } from '../api';
 import { connectionState } from '../appUiState';
+import { t as translate } from '../i18n';
 import { useAgentActivities } from '../realtime/selectors';
 import type { AgentActivity } from '../types';
+import { pickLatestRecallablePendingId } from '../components/chat/pending/types';
 import { useAgentPendingMessages } from './useAgentPendingMessages';
+import { usePendingMessageRecall } from './usePendingMessageRecall';
+import type { PendingRecallNoticeKind, RecalledMessageSnapshot } from './usePendingMessageRecall';
 import { useStickToBottom } from './useStickToBottom';
 
 /** 距顶多少 px 之内算「到顶」（可以要更早的一页）。 */
@@ -38,6 +42,10 @@ export function useAgentActivityFeed(options: {
   contentRef: Ref<HTMLElement | null>;
   onFollowChange?: (following: boolean) => void;
   onError?: () => string;
+  /** #716：待读消息撤回的场景化提示（`image` = 已撤回但需重新选图；`error` = 失败）。 */
+  onPendingRecallNotice?: (message: string, kind: PendingRecallNoticeKind) => void;
+  /** #716：待读消息撤回成功后的草稿回填时机（宿主决定空草稿才填与高度自适应）。 */
+  onPendingRecalled?: (snapshot: RecalledMessageSnapshot) => void;
 }) {
   const loadedActivities = ref<AgentActivity[]>([]);
   const loading = ref(false);
@@ -73,6 +81,19 @@ export function useAgentActivityFeed(options: {
   });
   const pendingItems = pendingState.pendingItems;
   const escalatingPendingIds = ref<number[]>([]);
+
+  /**
+   * #716：待读消息撤回（活动督导面板是控制房专属入口 ⇒ 默认 `canRecall = true`）。
+   * 撤回成功 / 幂等后的本地同步在共用控制器里；草稿回填与提示交给宿主（面板 → Dialog 输入框）。
+   */
+  const { recallingIds: recallingPendingIds, handleRecallMessage: handlePendingRecall } = usePendingMessageRecall({
+    teamId: () => toValue(options.teamId) ?? null,
+    roomId: () => pendingState.controlRoomId.value,
+    findMessage: (dbId) => pendingState.pendingMessages.value.find((message) => message.db_id === dbId) ?? null,
+    t: (key, params) => translate(key, params as Record<string, string | number> | undefined),
+    onNotice: (message, kind) => options.onPendingRecallNotice?.(message, kind),
+    onRecalled: (snapshot) => options.onPendingRecalled?.(snapshot),
+  });
 
   watch(
     () => pendingItems.value.length,
@@ -300,6 +321,19 @@ export function useAgentActivityFeed(options: {
     }
   }
 
+  /**
+   * #716：输入框聚焦时按 ↑ 触发撤回 —— 撤回**最新一条**可撤回的待读消息。
+   * 返回是否真的触发了（宿主据此决定要不要 `preventDefault`）。
+   */
+  function recallLatestPending(): boolean {
+    const dbId = pickLatestRecallablePendingId(pendingItems.value, recallingPendingIds.value);
+    if (dbId === null) {
+      return false;
+    }
+    void handlePendingRecall(dbId);
+    return true;
+  }
+
   watch(
     () => [isOpen.value, currentAgentId.value] as const,
     () => {
@@ -349,11 +383,14 @@ export function useAgentActivityFeed(options: {
     stickToBottom,
     pendingItems,
     escalatingPendingIds,
+    recallingPendingIds,
     notifyControlRoom: (roomId: number) => pendingState.notifyControlRoom(roomId),
     reload,
     loadOlder,
     handleScroll,
     handlePendingEscalate,
+    handlePendingRecall,
+    recallLatestPending,
     scrollToBottom,
   };
 }

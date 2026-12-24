@@ -25,6 +25,10 @@ const props = withDefaults(defineProps<{
   canEscalate?: boolean;
   /** 正在引导中的 db_id。 */
   escalatingIds?: number[];
+  /** #716：是否允许撤回（控制房门控；聊天页按 `room.tags` 含 `CONTROL` 传，活动督导面板直接启用）。 */
+  canRecall?: boolean;
+  /** #716：正在撤回中的 db_id（与「立即引导中」双向互斥）。 */
+  recallingIds?: number[];
   /** 是否 sticky 贴底。活动面板与聊天页都贴底，默认 true。 */
   sticky?: boolean;
 }>(), {
@@ -32,11 +36,14 @@ const props = withDefaults(defineProps<{
   visibleWhenCollapsed: 2,
   canEscalate: true,
   escalatingIds: () => [],
+  canRecall: false,
+  recallingIds: () => [],
   sticky: true,
 });
 
 const emit = defineEmits<{
   escalate: [dbId: number];
+  recall: [dbId: number];
   clickSender: [senderId: number];
 }>();
 
@@ -77,6 +84,14 @@ function isEscalating(item: PendingMessageItem): boolean {
   return props.escalatingIds.includes(dbId);
 }
 
+function isRecalling(item: PendingMessageItem): boolean {
+  const dbId = item.message.db_id;
+  if (dbId === null || dbId === undefined) {
+    return false;
+  }
+  return props.recallingIds.includes(dbId);
+}
+
 function handleToggle(item: PendingMessageItem): void {
   expandedKey.value = expandedKey.value === item.key ? null : item.key;
 }
@@ -87,6 +102,14 @@ function handleEscalate(item: PendingMessageItem): void {
     return;
   }
   emit('escalate', dbId);
+}
+
+function handleRecall(item: PendingMessageItem): void {
+  const dbId = item.message.db_id;
+  if (dbId === null || dbId === undefined) {
+    return;
+  }
+  emit('recall', dbId);
 }
 
 function handleClickSender(item: PendingMessageItem): void {
@@ -157,8 +180,11 @@ watch(
         :expanded="expandedKey === item.key"
         :can-escalate="canEscalate"
         :escalating="isEscalating(item)"
+        :can-recall="canRecall"
+        :recalling="isRecalling(item)"
         @toggle="handleToggle(item)"
         @escalate="handleEscalate(item)"
+        @recall="handleRecall(item)"
         @click-sender="handleClickSender(item)"
       />
     </div>

@@ -56,6 +56,8 @@ const roomSettingsOpen = ref(false);
  * `MobileChatPage` 共用同一份），这里只把 props 接进去。
  */
 const canOperatorCompose = computed(() => canOperatorComposeInRoom(props.currentRoom));
+/** #716：撤回只在控制房可用（Operator 与某个 Agent 的一对一控制房）。 */
+const isControlRoom = computed(() => props.currentRoom?.tags?.includes('CONTROL') ?? false);
 
 const composerNotice = computed(() => resolveComposerNotice({
   teamEnabled: props.teamEnabled,
@@ -207,6 +209,8 @@ const {
   handleImageDropUnsupported,
   handleSubmit,
   handleEscalateMessage,
+  recallingMessageIds,
+  handleRecallMessage,
 } = useRoomChatController({
   teamId: () => props.teamId,
   roomId: () => props.currentRoom?.room_id ?? null,
@@ -215,6 +219,8 @@ const {
   t: (key, params) => t(key, params ?? {}),
   sendFailedMessage: () => '消息发送失败。',
   onError: (msg) => emit('updateError', msg),
+  canRecall: () => isControlRoom.value,
+  findMessage: (dbId) => props.messages.find((item) => item.db_id === dbId) ?? null,
 });
 
 function openRoomSettings(): void {
@@ -287,12 +293,15 @@ onBeforeUnmount(() => {
       :can-send="canSendMessage"
       :image-notice="imageNotice"
       :escalating-message-ids="escalatingMessageIds"
+      :can-recall="isControlRoom"
+      :recalling-message-ids="recallingMessageIds"
       @update-draft="draft = $event"
       @submit="handleSubmit"
       @click-agent="emit('clickAgent', $event)"
       @click-working-agent="emit('clickWorkingAgent', $event)"
       @load-older-messages="emit('loadOlderMessages')"
       @escalate-message="handleEscalateMessage"
+      @recall-message="handleRecallMessage"
       @open-room-settings="openRoomSettings"
       @add-images="handleAddImages"
       @remove-image="handleRemoveImage"

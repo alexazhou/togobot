@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getAgentDetail, resumeAgent, stopAgent, superviseAgent } from '../../api';
 import { connectionState, showGlobalSuccessToast } from '../../appUiState';
@@ -21,6 +21,10 @@ import {
   useChatImageAttachments,
 } from '../../composables/useChatImageAttachments';
 import { handleClipboardImagePaste, pickImageFiles } from '../../utils/imageInput';
+import type {
+  PendingRecallNoticeKind,
+  RecalledMessageSnapshot,
+} from '../../composables/usePendingMessageRecall';
 import type { AgentDetail, AgentStatus } from '../../types';
 
 const { t } = useI18n();
@@ -51,6 +55,8 @@ const memoryPanelCount = ref(0);
 const superviseContent = ref('');
 const supervising = ref(false);
 const superviseError = ref('');
+/** #716：撤回成功但带图片附件的提示（「N 张图片需重新选择」），与发送失败提示分行显示。 */
+const superviseRecallNotice = ref('');
 const superviseFocused = ref(false);
 const superviseComposing = ref(false);
 const superviseTextareaRef = ref<HTMLTextAreaElement | null>(null);
@@ -343,6 +349,47 @@ function handleSuperviseEnter(e: KeyboardEvent): void {
   void sendSupervise();
 }
 
+/** #716：撤回的即时提示。`error` 类复用发送失败那一行，`image` 类单独一行（不是错误）。 */
+function handleSuperviseRecallNotice(message: string, kind: PendingRecallNoticeKind): void {
+  if (kind === 'image') {
+    superviseRecallNotice.value = message;
+    return;
+  }
+  superviseError.value = message;
+}
+
+/** #716：撤回成功 → 空草稿（且无待发图片）时回填原文并重算高度。 */
+function handleSuperviseRecalled(snapshot: RecalledMessageSnapshot): void {
+  if (superviseContent.value.trim() !== '' || superviseImages.items.value.length > 0) {
+    return;
+  }
+  if (!snapshot.content) {
+    return;
+  }
+  superviseContent.value = snapshot.content;
+  void nextTick(autoGrowSupervise);
+}
+
+/**
+ * #716：↑ 键触发撤回 —— 只在草稿全空、没挂待发图片、非输入法组词时接管；
+ * 面板里没有可撤回的待读消息时不拦默认行为（光标照常上移）。
+ */
+function handleSuperviseArrowUp(e: KeyboardEvent): void {
+  if (superviseComposing.value || e.isComposing || e.keyCode === 229) {
+    return;
+  }
+  if (superviseContent.value.trim() !== '') {
+    return;
+  }
+  if (superviseImages.items.value.length > 0) {
+    return;
+  }
+  const handled = activityPanelRef.value?.recallLatestPending?.() ?? false;
+  if (handled) {
+    e.preventDefault();
+  }
+}
+
 watch(
   () => [props.open, props.agentId, props.agentName],
   () => {
@@ -481,6 +528,8 @@ watch(
         :agent-id="agentId"
         :team-id="displayAgent?.team_id ?? null"
         @follow-change="isActivitiesFollowing = $event"
+        @recall-notice="handleSuperviseRecallNotice"
+        @recalled="handleSuperviseRecalled"
       />
       <AgentTaskPanel
         v-show="activeTab === 'tasks'"
@@ -542,6 +591,7 @@ watch(
               @compositionstart="superviseComposing = true"
               @compositionend="superviseComposing = false"
               @keydown.enter.exact="handleSuperviseEnter"
+              @keydown.up.exact="handleSuperviseArrowUp"
             />
             <div class="agent-supervise-section__actions">
               <input
@@ -575,6 +625,7 @@ watch(
           </button>
         </div>
         <p v-if="superviseImageNotice" class="agent-supervise-section__image-notice">{{ superviseImageNotice }}</p>
+        <p v-if="superviseRecallNotice" class="agent-supervise-section__image-notice">{{ superviseRecallNotice }}</p>
         <p v-if="superviseError" class="agent-supervise-section__error">{{ superviseError }}</p>
       </section>
     </template>

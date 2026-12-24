@@ -53,6 +53,34 @@ export function makeWsUrl(path: string): string {
 
 type HeaderInit = RequestInit['headers'];
 
+/**
+ * 业务错误（后端 400 等）：在普通 `Error` 上多带两项**可被判据读取**的字段。
+ *
+ * - `errorCode`：后端响应体的 `error_code`（取不到时为 `null`）。调用方要按错误码分流提示
+ *   （如撤回接口的 `message_already_read` / `message_not_found`）只能从错误对象上读——
+ *   `raiseForResponse` 解析完就地丢弃的话，错误码到调用方就没了。
+ * - `status`：HTTP 状态码。
+ *
+ * 继承 `Error`，`message` 仍是原来的 `Request failed: <status> <detail>`，既有按 message
+ * 判断的调用方与用例不受影响。
+ */
+export class ApiError extends Error {
+  readonly errorCode: string | null;
+  readonly status: number;
+
+  constructor(message: string, errorCode: string | null, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.errorCode = errorCode;
+    this.status = status;
+  }
+}
+
+/** 从异常里读后端业务错误码；非业务错误（网络异常 / 鉴权 / 后端不可用）返回 `null`。 */
+export function getApiErrorCode(error: unknown): string | null {
+  return error instanceof ApiError ? error.errorCode : null;
+}
+
 function mergeIntoLooseHeaders(target: Record<string, string>, extra: HeaderInit): void {
   if (!extra) {
     return;
@@ -164,10 +192,12 @@ async function raiseForResponse(
       detail: errorDetail,
     });
   }
-  throw new Error(
+  throw new ApiError(
     errorDetail
       ? `Request failed: ${response.status} ${errorDetail}`
       : `Request failed: ${response.status}`,
+    errorCode || null,
+    response.status,
   );
 }
 
@@ -251,8 +281,26 @@ async function readJsonResponse<T>(response: Response, displayUrl: string): Prom
   return response.json() as Promise<T>;
 }
 
-export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const { response, displayUrl } = await performFetch(path, init ?? {}, true);
+export interface JsonRequestOptions {
+  /**
+   * 调用方自己会给**场景化**提示时置 true：本层不再弹全局错误提示（与
+   * `BinaryRequestOptions.suppressGlobalError` 同一口径）。只影响提示，不影响请求、
+   * 错误解析与抛出的 `ApiError`。
+   */
+  suppressGlobalError?: boolean;
+}
+
+export async function requestJson<T>(
+  path: string,
+  init?: RequestInit,
+  options?: JsonRequestOptions,
+): Promise<T> {
+  const { response, displayUrl } = await performFetch(
+    path,
+    init ?? {},
+    true,
+    options?.suppressGlobalError ?? false,
+  );
   return readJsonResponse<T>(response, displayUrl);
 }
 
