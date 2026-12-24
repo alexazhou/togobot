@@ -8,7 +8,7 @@ import MobileBackButton from '../components/MobileBackButton.vue';
 import MobileBottomSheet from '../components/MobileBottomSheet.vue';
 import MobileMessageList from '../components/chat/MobileMessageList.vue';
 import PendingMessageDock from '../../components/chat/pending/PendingMessageDock.vue';
-import { buildPendingKey } from '../../components/chat/pending/types';
+import { buildPendingKey, pickLatestRecallablePendingId } from '../../components/chat/pending/types';
 import type { PendingMessageItem } from '../../components/chat/pending/types';
 import {
   isUnreadPrivateMessage as isUnreadByReadCursor,
@@ -192,12 +192,16 @@ const {
   handleSubmit,
   escalatingMessageIds,
   handleEscalateMessage,
+  recallingMessageIds,
+  handleRecallMessage,
 } = useRoomChatController({
   teamId,
   roomId: () => props.roomId,
   draft,
   canCompose: canOperatorCompose,
   t: (key, params) => t(key, params ?? {}),
+  canRecall: () => isControlRoom.value,
+  findMessage: (dbId) => messages.value.find((item) => item.db_id === dbId) ?? null,
   onSent: async () => {
     await nextTick();
     await listRef.value?.scrollToBottom(true);
@@ -272,6 +276,17 @@ function handlePendingSenderClick(senderId: number): void {
     return;
   }
   openAgentCard(senderId);
+}
+
+/**
+ * #716：输入框聚焦 + 空草稿按 ↑ → 撤回「最新一条可撤回的待读消息」。
+ * 判据与卡片「撤回」按钮同源（`pickLatestRecallablePendingId`）；没有可撤回者则什么都不做。
+ */
+function handleRecallKey(): void {
+  const dbId = pickLatestRecallablePendingId(pendingItems.value, recallingMessageIds.value);
+  if (dbId !== null) {
+    handleRecallMessage(dbId);
+  }
 }
 
 /**
@@ -480,7 +495,10 @@ watch(
       class="mx-chat-pending"
       :items="pendingItems"
       :escalating-ids="escalatingMessageIds"
+      :can-recall="isControlRoom"
+      :recalling-ids="recallingMessageIds"
       @escalate="handleEscalateMessage"
+      @recall="handleRecallMessage"
       @click-sender="handlePendingSenderClick"
     />
 
@@ -494,7 +512,9 @@ watch(
       :attachments="imageAttachments.items.value"
       :can-send="canSendMessage"
       :image-notice="imageNotice"
+      :can-recall-on-up="isControlRoom"
       @submit="handleSubmit"
+      @recall-key="handleRecallKey"
       @add-images="handleAddImages"
       @remove-image="handleRemoveImage"
       @retry-image="handleRetryImage"

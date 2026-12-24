@@ -51,6 +51,11 @@ const props = withDefaults(defineProps<{
    * #533 的范围只要对话页，督导区必须保持原样（同一个组件、两种形态，各自不变）。
    */
   chrome?: 'plain' | 'wechat';
+  /**
+   * #716：输入框聚焦且草稿为空时，按 ↑ 触发撤回（与 PC 输入框同一口径）。
+   * 仅控制房开启；其它房间保持原生行为。
+   */
+  canRecallOnUp?: boolean;
 }>(), {
   sending: false,
   sendError: '',
@@ -62,6 +67,7 @@ const props = withDefaults(defineProps<{
   canSend: undefined,
   imageNotice: undefined,
   chrome: 'plain',
+  canRecallOnUp: false,
 });
 
 const emit = defineEmits<{
@@ -69,6 +75,8 @@ const emit = defineEmits<{
   addImages: [files: File[]];
   removeImage: [localId: string];
   retryImage: [localId: string];
+  /** #716：空草稿下按 ↑ 请求撤回「最新一条可撤回的待读消息」。 */
+  recallKey: [];
 }>();
 
 const { t } = useI18n();
@@ -175,6 +183,10 @@ function submit(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'ArrowUp') {
+    handleArrowUpKey(event);
+    return;
+  }
   if (event.key !== 'Enter' || event.shiftKey) {
     return;
   }
@@ -184,6 +196,30 @@ function onKeydown(event: KeyboardEvent): void {
   }
   event.preventDefault();
   submit();
+}
+
+/**
+ * #716：↑ 键触发撤回（仅控制房 + 草稿全空 + 无待发图片 + 无修饰键）。
+ * 带修饰键的 ↑ 是选择/滚动之类的编辑器手势，不能抢；草稿非空时 ↑ 仍是普通的上移。
+ */
+function handleArrowUpKey(event: KeyboardEvent): void {
+  if (!props.canRecallOnUp) {
+    return;
+  }
+  if (event.isComposing || event.keyCode === 229) {
+    return;
+  }
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    return;
+  }
+  if (draft.value.trim() !== '') {
+    return;
+  }
+  if ((props.attachments?.length ?? 0) > 0) {
+    return;
+  }
+  event.preventDefault();
+  emit('recallKey');
 }
 
 function onInput(): void {

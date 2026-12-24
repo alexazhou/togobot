@@ -219,6 +219,105 @@ function markRoomAsReadInternal(teamId: number, roomId: number): void {
   );
 }
 
+/**
+ * #716：一条消息被撤回（HTTP 撤回成功后的本地幂等移除 + WS `message_removed` 共用）。
+ *
+ * 只动**真的存在的那一个 team 的房间表**：teamId 缺失（调用方拿不到团队）时按 roomId
+ * 在已装载的房间表里找；都找不到就不改列表（宁可不动，也不凭空造一个空 team 列表）。
+ * 房间已被服务端删除等边缘情况同样退化为「不动」。
+ */
+function resolveTeamIdOfRoom(roomId: number, preferred: number | null): number | null {
+  if (preferred !== null && (teamRoomsState.value[preferred] ?? []).some((room) => room.room_id === roomId)) {
+    return preferred;
+  }
+  for (const [teamKey, rooms] of Object.entries(teamRoomsState.value)) {
+    if (rooms.some((room) => room.room_id === roomId)) {
+      return Number(teamKey);
+    }
+  }
+  return null;
+}
+
+export type RoomMessageRemovedUpdate = {
+  teamId?: number | null;
+  roomId: number;
+  /** 被撤回消息的 db_id。 */
+  messageId: number;
+  /** 删除后房间内最新一条消息；null = 房间已空（会话列表预览置「暂无消息」）。 */
+  latestMessage: MessageInfo | null;
+  /** 后端重算的权威未读数（不是「当前值减 1」）。 */
+  operatorUnread: number;
+  /** 服务端回传的房间状态等；缺省（undefined）表示本次不改该字段。 */
+  state?: string;
+  currentTurnAgentId?: number | null;
+  needScheduling?: boolean;
+  agentReadIndex?: Record<string, number>;
+};
+
+/**
+ * 撤回后的会话列表与消息缓存联动（#716）。
+ *
+ * - 会话列表：用服务端给的**最新一条消息**算预览与时间（变空置「暂无消息」，不回退旧预览
+ *   残留已撤回消息的文本）；`unread` 用后端重算的 `operator_unread`，当前激活房间保持 0。
+ * - 消息缓存：只在**该房间已加载过**时删那一条（未加载过的房间不写消息缓存，否则会把
+ *   「没加载过」变成「加载过但只有 0 条」）。
+ */
+export function applyRoomMessageRemoved(update: RoomMessageRemovedUpdate): void {
+  removeRoomMessageLocally(update.roomId, update.messageId);
+
+  const teamId = resolveTeamIdOfRoom(update.roomId, update.teamId ?? null);
+  if (teamId === null) {
+    return;
+  }
+
+  const latest = update.latestMessage;
+  const latestSenderName = latest ? resolveMessageSenderDisplayName(teamId, latest.sender_id) : '';
+  updateTeamRooms(teamId, (rooms) =>
+    rooms.map((room) => {
+      if (room.room_id !== update.roomId) {
+        return room;
+      }
+      const isActiveRoom = activeTeamId.value === teamId && activeRoomId.value === update.roomId;
+      const unread = isActiveRoom ? 0 : update.operatorUnread;
+      return {
+        ...room,
+        preview: latest
+          ? formatPreview(latestSenderName, resolveMessagePreviewText(latest))
+          : t('message.noMessage'),
+        last_message_time: latest ? latest.time : '',
+        unread,
+        operator_unread: unread,
+        agent_read_index: update.agentReadIndex ?? room.agent_read_index,
+        ...(update.state !== undefined ? { state: update.state } : {}),
+        ...(update.needScheduling !== undefined ? { need_scheduling: update.needScheduling } : {}),
+        ...(update.currentTurnAgentId !== undefined ? { current_turn_agent_id: update.currentTurnAgentId } : {}),
+      };
+    }),
+  );
+}
+
+/**
+ * 从**已加载**的房间消息缓存里摘掉一条（#716）。
+ *
+ * 只处理已经加载过的房间（`roomMessagesState` 里没有该条目就直接返回 false）：未加载过的
+ * 房间不写消息缓存。重复调用幂等（第二条起返回 false）。
+ */
+export function removeRoomMessageLocally(roomId: number, messageId: number): boolean {
+  const entry = roomMessagesState.value[roomId];
+  if (!entry) {
+    return false;
+  }
+  const nextMessages = entry.messages.filter((message) => message.db_id !== messageId);
+  if (nextMessages.length === entry.messages.length) {
+    return false;
+  }
+  setRoomEntry(roomId, { messages: nextMessages });
+  if (activeRoomId.value === roomId) {
+    syncTotalMessageCount();
+  }
+  return true;
+}
+
 function trimAgentActivities(items: AgentActivity[]): void {
   if (items.length > MAX_AGENT_ACTIVITY_ITEMS) {
     items.splice(0, items.length - MAX_AGENT_ACTIVITY_ITEMS);
@@ -759,6 +858,22 @@ export function applyRealtimeEvent(event: FrontendRealtimeEvent): void {
     if (activeTeamId.value === event.teamId && activeRoomId.value === event.roomId) {
       syncTotalMessageCount();
     }
+    return;
+  }
+
+  if (event.type === 'message_removed') {
+    applyRoomMessageRemoved({
+      teamId: event.teamId,
+      roomId: event.roomId,
+      messageId: event.messageId,
+      latestMessage: event.latestMessage,
+      operatorUnread: event.operatorUnread,
+      // 空串（后端没带 state）时不覆盖本地状态：宁可不改，也不要写一个非法值进房间表。
+      state: event.state || undefined,
+      currentTurnAgentId: event.currentTurnAgentId,
+      needScheduling: event.needScheduling,
+      agentReadIndex: event.agentReadIndex,
+    });
     return;
   }
 

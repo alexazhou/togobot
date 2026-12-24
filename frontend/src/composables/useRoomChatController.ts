@@ -1,11 +1,13 @@
 import { computed, onBeforeUnmount, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue';
 import { escalateMessageToImmediate, postRoomMessage } from '../api';
 import { connectionState } from '../appUiState';
+import type { MessageInfo } from '../types';
 import {
   describeRejectedImages,
   uploadImagesForSend,
   useChatImageAttachments,
 } from './useChatImageAttachments';
+import { usePendingMessageRecall } from './usePendingMessageRecall';
 
 /**
  * 监听 WebSocket 从断线恢复到 `connected` 的转换并触发状态补拉（排除首次 `connecting -> connected`）。
@@ -38,6 +40,10 @@ export function useRoomChatController(options: {
   roomId: MaybeRefOrGetter<number | null>;
   draft: Ref<string>;
   canCompose?: MaybeRefOrGetter<boolean>;
+  /** #716：是否允许撤回待读消息（控制房门控）；省略 = 不允许。 */
+  canRecall?: MaybeRefOrGetter<boolean>;
+  /** #716：按 db_id 取本地那条消息（撤回前快照文本与附件数）；省略 = 拿不到快照。 */
+  findMessage?: (messageId: number) => MessageInfo | null;
   t: (key: string, params?: Record<string, unknown>) => string;
   sendFailedMessage?: () => string;
   onError?: (message: string) => void;
@@ -47,6 +53,8 @@ export function useRoomChatController(options: {
   const sendError = ref('');
   const escalatingMessageIds = ref<number[]>([]);
   const imageDropUnsupportedNotice = ref('');
+  /** #716：撤回带图消息后的「N 张图片需重新选择」提示（信息类，走图片提示位而不是错误位）。 */
+  const recallImageNotice = ref('');
   const imageAttachments = useChatImageAttachments();
 
   const isComposeAllowed = computed(() =>
@@ -61,6 +69,9 @@ export function useRoomChatController(options: {
     if (imageDropUnsupportedNotice.value) {
       return imageDropUnsupportedNotice.value;
     }
+    if (recallImageNotice.value) {
+      return recallImageNotice.value;
+    }
     return describeRejectedImages(imageAttachments.rejected.value, options.t);
   });
 
@@ -71,6 +82,7 @@ export function useRoomChatController(options: {
 
   function handleAddImages(files: File[]): void {
     imageDropUnsupportedNotice.value = '';
+    recallImageNotice.value = '';
     imageAttachments.addFiles(files);
   }
 
@@ -108,6 +120,7 @@ export function useRoomChatController(options: {
     sending.value = true;
     reportError('');
     imageDropUnsupportedNotice.value = '';
+    recallImageNotice.value = '';
 
     try {
       const uploadResult = await uploadImagesForSend(imageAttachments, currentTeamId, options.t);
@@ -152,6 +165,34 @@ export function useRoomChatController(options: {
     }
   }
 
+  /**
+   * #716：待读消息撤回。成功 / 幂等后本地同步由共用控制器做，草稿回填在这里按「空草稿
+   * 才填（文本空白且没有待发图片），已有草稿不覆盖」落地。
+   */
+  const { recallingIds: recallingMessageIds, handleRecallMessage } = usePendingMessageRecall({
+    teamId: options.teamId,
+    roomId: options.roomId,
+    canRecall: options.canRecall,
+    findMessage: (dbId) => options.findMessage?.(dbId) ?? null,
+    t: options.t,
+    onNotice: (message, kind) => {
+      if (kind === 'image') {
+        recallImageNotice.value = message;
+        return;
+      }
+      reportError(message);
+    },
+    onRecalled: (snapshot) => {
+      if (options.draft.value.trim() !== '' || imageAttachments.items.value.length > 0) {
+        return;
+      }
+      if (!snapshot.content) {
+        return;
+      }
+      options.draft.value = snapshot.content;
+    },
+  });
+
   onBeforeUnmount(() => {
     imageAttachments.dispose();
   });
@@ -163,11 +204,13 @@ export function useRoomChatController(options: {
     canSendMessage,
     imageNotice,
     escalatingMessageIds,
+    recallingMessageIds,
     handleAddImages,
     handleRemoveImage,
     handleRetryImage,
     handleImageDropUnsupported,
     handleSubmit,
     handleEscalateMessage,
+    handleRecallMessage,
   };
 }

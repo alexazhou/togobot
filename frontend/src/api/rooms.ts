@@ -190,6 +190,45 @@ export async function escalateMessageToImmediate(roomId: number, msgId: number):
   });
 }
 
+/**
+ * 撤回一条尚未被 Agent 读取的消息（#715 后端契约，`msgId` = 消息 `db_id`）。
+ *
+ * 成功 200 返回 10 键（`status` + `room_id` / `message_id` / `seq` / `latest_message` /
+ * `operator_unread` / `operator_read_index` / `agent_read_index` / `state` /
+ * `current_turn_agent_id` / `need_scheduling`），其中 `latest_message` 为删除后房间内
+ * `seq` 最大的那条消息（**房间已空时为 `null`**）。
+ *
+ * 错误 400 的 `error_code`：`room_not_found` / `room_not_ready` /
+ * `room_recall_not_supported` / `message_not_found`（含重复撤回、跨房，前端按幂等成功处理）/
+ * `message_recall_forbidden` / `message_already_read`。前端按错误码给出场景化提示，
+ * 所以走 `suppressGlobalError`（避免与场景提示弹两条），错误码由 `getApiErrorCode` 读。
+ */
+export type RecallRoomMessageResult = {
+  status: string;
+  room_id: number;
+  message_id: number;
+  seq: number | null;
+  /** 删除后房间内最新一条消息（与 `/rooms/last_messages.json` 元素同形）；房间已空时为 null。 */
+  latest_message: RawRoomLastMessageInfo | null;
+  /** 后端权威重算的 Operator 未读条数。 */
+  operator_unread: number;
+  /** Operator 读游标（下一条待读的 seq）；从未打开过房间时为 null。 */
+  operator_read_index: number | null;
+  agent_read_index: Record<string, number>;
+  /** 撤回并完成调度联动**之后**的房间状态名（如 `IDLE` / `SCHEDULING`）。 */
+  state: string;
+  current_turn_agent_id: number | null;
+  need_scheduling: boolean;
+};
+
+export async function recallRoomMessage(roomId: number, msgId: number): Promise<RecallRoomMessageResult> {
+  return requestJson<RecallRoomMessageResult>(
+    `/rooms/${roomId}/messages/${msgId}/recall.json`,
+    { method: 'POST' },
+    { suppressGlobalError: true },
+  );
+}
+
 export type RoomReadResult = {
   room_id: number;
   /** 持久化后的 Operator 读游标：下一条待读的 seq。 */

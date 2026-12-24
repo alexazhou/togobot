@@ -2,6 +2,10 @@
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAgentActivityFeed } from '../../composables/useAgentActivityFeed';
+import type {
+  PendingRecallNoticeKind,
+  RecalledMessageSnapshot,
+} from '../../composables/usePendingMessageRecall';
 import AgentActivityItem from './AgentActivityItem.vue';
 import PendingMessageDock from '../chat/pending/PendingMessageDock.vue';
 import ErrorBanner from '../ui/ErrorBanner.vue';
@@ -15,6 +19,10 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   followChange: [boolean];
+  /** #716：撤回的即时提示（图片需重选 / 已被读取 / 失败），由宿主决定显示在哪一行。 */
+  recallNotice: [message: string, kind: PendingRecallNoticeKind];
+  /** #716：撤回成功，附被撤回消息的快照（宿主在草稿为空时回填）。 */
+  recalled: [snapshot: RecalledMessageSnapshot];
 }>();
 
 const { t } = useI18n();
@@ -30,9 +38,12 @@ const {
   stickToBottom,
   pendingItems,
   escalatingPendingIds,
+  recallingPendingIds,
   notifyControlRoom,
   handleScroll: handleActivityListScroll,
   handlePendingEscalate,
+  handlePendingRecall,
+  recallLatestPending,
   scrollToBottom: scrollActivitiesToBottom,
 } = useAgentActivityFeed({
   agentId: () => props.agentId,
@@ -43,12 +54,14 @@ const {
   contentRef: activityContentRef,
   onFollowChange: (value) => emit('followChange', value),
   onError: () => t('agent.loadFailed'),
+  onPendingRecallNotice: (message, kind) => emit('recallNotice', message, kind),
+  onPendingRecalled: (snapshot) => emit('recalled', snapshot),
 });
 
 const activityFollowing = stickToBottom.following;
 const hasNewActivitiesBelow = stickToBottom.hasNewContent;
 
-defineExpose({ notifyControlRoom });
+defineExpose({ notifyControlRoom, recallLatestPending });
 </script>
 
 <template>
@@ -105,7 +118,10 @@ defineExpose({ notifyControlRoom });
       class="agent-activity-pending"
       :items="pendingItems"
       :escalating-ids="escalatingPendingIds"
+      :can-recall="true"
+      :recalling-ids="recallingPendingIds"
       @escalate="handlePendingEscalate"
+      @recall="handlePendingRecall"
     />
   </div>
 </template>

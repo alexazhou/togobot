@@ -1,4 +1,5 @@
 import type { MessageInfo } from '../../../types';
+import { OPERATOR_ID } from '../../../realtime/readCursor';
 
 /**
  * 待读浮层（聊天页）与待读区（Agent 活动面板）共用的数据结构。
@@ -38,4 +39,39 @@ export function buildPendingKey(message: MessageInfo, index = 0): string {
     return String(message.db_id);
   }
   return `${message.time}-${message.sender_id}-${index}`;
+}
+
+/**
+ * #716：这一条**本身**是否可撤回 —— 必须由 Operator 本人发出（`sender_id === -1`）且已落库
+ * （`db_id` 非空）。房间是否支持撤回（`CONTROL`）由调用方的 `canRecall` 另行门控：
+ * 两个条件缺一不可，所以拆成纯函数给卡片与键盘「↑ 撤回」共用同一份判据。
+ */
+export function isRecallablePendingMessage(message: Pick<MessageInfo, 'sender_id' | 'db_id'>): boolean {
+  return message.sender_id === OPERATOR_ID
+    && message.db_id !== null
+    && message.db_id !== undefined;
+}
+
+/**
+ * #716：输入框聚焦时按 ↑ 触发撤回 —— 取**最新一条**可撤回的待读消息（列表按 seq 升序，
+ * 从尾往前找）。跳过正在撤回中的那几条（连按 ↑ 依次撤回剩下的）。
+ *
+ * 取最新的而不是最早的：与待读浮层「我刚发的消息去哪了」同一口径。
+ */
+export function pickLatestRecallablePendingId(
+  items: readonly PendingMessageItem[],
+  recallingIds: readonly number[] = [],
+): number | null {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const message = items[index]?.message;
+    if (!message || !isRecallablePendingMessage(message)) {
+      continue;
+    }
+    const dbId = message.db_id;
+    if (dbId === null || dbId === undefined || recallingIds.includes(dbId)) {
+      continue;
+    }
+    return dbId;
+  }
+  return null;
 }

@@ -39,6 +39,8 @@ const contentRef = ref<HTMLElement | null>(null);
 const superviseDraft = ref('');
 const supervising = ref(false);
 const superviseError = ref('');
+/** #716：撤回成功但带图片附件的提示（「N 张图片需重新选择」），与发送失败提示分行显示。 */
+const superviseRecallNotice = ref('');
 
 /**
  * #528：督导指令也支持带图（设计 §3.2 —— 房间对话页与 Agent 督导页共用同一个 composer，
@@ -65,10 +67,13 @@ const {
   failed,
   pendingItems,
   escalatingPendingIds,
+  recallingPendingIds,
   notifyControlRoom,
   reload: load,
   handleScroll,
   handlePendingEscalate,
+  handlePendingRecall,
+  recallLatestPending,
   scrollToBottom,
 } = useAgentActivityFeed({
   agentId: () => props.agentId,
@@ -77,7 +82,29 @@ const {
   listRef,
   contentRef,
   onError: () => t('agent.loadFailed'),
+  onPendingRecallNotice: handleRecallNotice,
+  onPendingRecalled: handleRecalled,
 });
+
+/** #716：撤回的即时提示。`error` 类复用发送失败那一行，`image` 类单独一行（不是错误）。 */
+function handleRecallNotice(message: string, kind: 'image' | 'error'): void {
+  if (kind === 'image') {
+    superviseRecallNotice.value = message;
+    return;
+  }
+  superviseError.value = message;
+}
+
+/** #716：撤回成功 → 空草稿（且无待发图片）时回填原文（高度由 composer 的 watch(draft) 自己重算）。 */
+function handleRecalled(snapshot: { content: string; attachmentCount: number }): void {
+  if (superviseDraft.value.trim() !== '' || superviseImages.items.value.length > 0) {
+    return;
+  }
+  if (!snapshot.content) {
+    return;
+  }
+  superviseDraft.value = snapshot.content;
+}
 
 async function sendSupervise(): Promise<void> {
   const text = superviseDraft.value.trim();
@@ -161,7 +188,10 @@ onBeforeUnmount(() => {
       class="mx-activity-pending"
       :items="pendingItems"
       :escalating-ids="escalatingPendingIds"
+      :can-recall="true"
+      :recalling-ids="recallingPendingIds"
       @escalate="handlePendingEscalate"
+      @recall="handlePendingRecall"
     />
 
     <MobileChatComposer
@@ -171,10 +201,12 @@ onBeforeUnmount(() => {
       :send-error="superviseError"
       :attachments="superviseImages.items.value"
       :can-send="superviseCanSend"
-      :image-notice="superviseImageNotice"
+      :image-notice="superviseRecallNotice || superviseImageNotice"
+      :can-recall-on-up="true"
       :placeholder="t('agent.supervise.mobilePlaceholder')"
       :send-label="t('agent.supervise.send')"
       @submit="sendSupervise"
+      @recall-key="recallLatestPending"
       @add-images="superviseImages.addFiles"
       @remove-image="superviseImages.remove"
       @retry-image="handleRetryImage"

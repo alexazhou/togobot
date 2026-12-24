@@ -40,12 +40,18 @@ const props = withDefaults(defineProps<{
   canSend?: boolean;
   /** #527：图片相关的即时提示（被拒原因 / 桌面端拖拽不支持等），空串不显示。 */
   imageNotice?: string;
+  /**
+   * #716：输入框聚焦且草稿为空时，按 ↑ 触发撤回（对齐 Claude Code 的「↑ 取回」手感）。
+   * 仅控制房开启；其它房间保持浏览器原生行为（光标上移）。
+   */
+  canRecallOnUp?: boolean;
 }>(), {
   // 三元显式给 `undefined`：Boolean 类型 prop 缺席时 Vue 会自动转成 `false`，
   // 那样「未传 ⇒ 退化为有文字才可发」这条存量行为就永远走不到了。
   attachments: undefined,
   canSend: undefined,
   imageNotice: undefined,
+  canRecallOnUp: false,
 });
 
 const emit = defineEmits<{
@@ -59,6 +65,8 @@ const emit = defineEmits<{
   retryImage: [localId: string];
   /** #527：桌面端拖入图片时拿不到文件内容（只能拿到路径），提示改用粘贴/选图。 */
   imageDropUnsupported: [];
+  /** #716：空草稿下按 ↑ 请求撤回「最新一条可撤回的待读消息」。 */
+  recallKey: [];
 }>();
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
@@ -271,6 +279,30 @@ function handleEnterKey(e: KeyboardEvent): void {
   e.preventDefault();
   emit('submit');
 }
+
+/**
+ * #716：↑ 键触发撤回。
+ *
+ * 只在「本房间可撤回 + 草稿全空 + 没挂待发图片」时接管按键——草稿非空时 ↑ 仍是普通的光标
+ * / 多行上移（不抢编辑器默认行为），空草稿下也没别的可失去，才不会误伤用户。
+ * 是否真有可撤回的条目由上层（MessageStream）判定，那里没有就不拦默认行为。
+ */
+function handleArrowUpKey(e: KeyboardEvent): void {
+  if (!props.canRecallOnUp) {
+    return;
+  }
+  if (e.isComposing || e.keyCode === 229) {
+    return;
+  }
+  if (props.draft.trim() !== '') {
+    return;
+  }
+  if ((props.attachments?.length ?? 0) > 0) {
+    return;
+  }
+  e.preventDefault();
+  emit('recallKey');
+}
 </script>
 
 <template>
@@ -315,6 +347,7 @@ function handleEnterKey(e: KeyboardEvent): void {
         @compositionstart="emit('composingChange', true)"
         @compositionend="emit('composingChange', false)"
         @keydown.enter.exact="handleEnterKey"
+        @keydown.up.exact="handleArrowUpKey"
       ></textarea>
       <div class="composer-foot">
         <button
