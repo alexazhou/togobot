@@ -87,12 +87,13 @@
 ### 3.1 外部依赖管理
 通过类属性声明式开启依赖：
 - `requires_backend = True`: 自动在 `setup_class` 启动后端子进程，并在 `teardown_class` 关闭。
-- `requires_mock_llm = True`: 自动启动/关闭 `MockLLMServer`。
+- `requires_mock_llm = True`: 自动启动/关闭 Go `llm_mock_server`（`tests/go_mock.py::GoMockServer`，剧本在 `tests/api/mock/scripts/`）。
 
 ### 3.2 核心工具接口
 - `patch_infer(responses=None, handler=None)`: 上下文管理器，用于注入 Mock 推理结果。
 - `normalize_to_mock(data)`: 将简化的核心数据字典转换为 `MagicMock` 对象。
-- `set_mock_response(response)`: 向外部 `MockLLMServer` 发送预设响应。
+- `inject_mock_responses(responses, script_id=None)`: 往 Go mock 的**剧本级 FIFO 注入队列**压响应（`/_test/inject.json`）；队列是**按剧本**排队、不是按房间，别把它当「按房间隔离的预置」用。
+- `get_mock_requests()` / `wait_mock_requests(predicate, timeout=5.0)`: 读 mock 的 capture 记录（`/_test/requests`），记录里的 `matched_by == "inject"` 表示该次请求消费了注入。
 
 ---
 

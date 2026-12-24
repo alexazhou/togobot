@@ -1,0 +1,72 @@
+version: 1
+id: api-convergence-504
+# `tests/api/test_room_convergence_504` 专用：单房间 alice_private 的收敛用例。
+# 判据要求差集里的 mock 回复**以 `Mock LLM 在 ` 开头且含房间名 `alice_private`**
+# （该文件 `_MOCK_REPLY_PREFIX` / `_assert_turn_really_ran`），而 Go mock 的回复正文
+# 只能是固定串（不能把变量拼进文本），所以把房间名写死在这份剧本里。
+#
+# 行为与 `api-default.yaml` 完全同构（job_id 从**请求原文里最后一条** `job #N：` 提示取、
+# 「本轮新消息里有操作者才发言」的分支、按拒绝文案纠正 confirm 的 ④⑤、`default: true` 轮
+# 覆盖 output_count>=1 的后续回合）——理由与实测见那份文件的注释。
+rounds:
+  - default: true
+    input:
+      capture:
+        - name: jid
+          key: request.body
+          regex: '(?s)^.*(?:"content":\s*"|"text":\s*")job #(\d+)：'
+          group: 1
+    outputs:
+      # ① 新 job 提示 + 本轮新消息里有操作者发言（zh-CN）→ 发言 + 结束
+      - when:
+          - {key: request.json_body, path: "$.messages[-1].content", op: regex, expected: '^job #\d+：'}
+          - {key: request.json_body, path: "$.messages[-1].content", op: contains, expected: 'sender: 操作者'}
+        tool_calls:
+          - name: send_chat_msg
+            arguments:
+              room_name: alice_private
+              msg: 'Mock LLM 在 alice_private 的回复'
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+      # ② 同上（en）
+      - when:
+          - {key: request.json_body, path: "$.messages[-1].content", op: regex, expected: '^job #\d+：'}
+          - {key: request.json_body, path: "$.messages[-1].content", op: contains, expected: 'sender: OPERATOR'}
+        tool_calls:
+          - name: send_chat_msg
+            arguments:
+              room_name: alice_private
+              msg: 'Mock LLM 在 alice_private 的回复'
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+      # ③ 新 job 提示、本轮没有操作者发言 → 不发言，confirm 结束
+      - when:
+          - {key: request.json_body, path: "$.messages[-1].content", op: regex, expected: '^job #\d+：'}
+        tool_calls:
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+              confirm_no_need_talk: true
+      # ④ 「已发言却带了 confirm」被拒 → 不带 confirm 重试
+      - when:
+          - {key: request.json_body, path: "$.messages[-1].content", op: contains, expected: '不需要设置 confirm_no_need_talk=true'}
+        tool_calls:
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+      # ⑤ 「未发言也没带 confirm」被拒 → 带 confirm 重试
+      - when:
+          - {key: request.json_body, path: "$.messages[-1].content", op: contains, expected: '请设置 confirm_no_need_talk=true'}
+        tool_calls:
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+              confirm_no_need_talk: true
+      # ⑥ 兜底：续跑且本轮未发言 → confirm 结束
+      - tool_calls:
+          - name: finish_job
+            arguments:
+              job_id: {var: jid, as: int, default: 1}
+              confirm_no_need_talk: true

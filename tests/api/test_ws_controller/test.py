@@ -45,7 +45,7 @@ def _api_get(case, path: str) -> dict:
 
 @pytest.fixture
 def isolated_room(request):
-    """function 作用域的房间隔离：给出唯一房名，teardown 反注册并断言 key 已移除。
+    """function 作用域的房间隔离：给出唯一房名，teardown 清注入队列并断言已清空。
 
     **不能放到 setUpClass**：mock server 是 per-class 实例，而本 flaky 的根因正是
     「前序用例烘热了房间、吃掉了队列」这类**类内**污染，类级清理挡不住。
@@ -53,8 +53,8 @@ def isolated_room(request):
     case = request.instance
     name = f"turn_status_{uuid.uuid4().hex[:8]}"
     yield name
-    case.clear_mock_room(name)
-    assert name not in case.get_mock_room_queues(), "本用例的房间队列未反注册"
+    case.clear_mock_inject()
+    assert not case.mock_llm_server.inject_queues(), "本用例预置的注入响应未清干净"
     _delete_room(case, name)  # 临时房间也要删：同 worker 内用例串行共用 DB，残留会污染后续用例
 
 
@@ -184,20 +184,58 @@ class TestWsController(_ApiServiceCase):
                 assert "i18n" in matched["gt_agent"]
                 assert "team_name" not in matched
 
-    async def _mock_consume_records(self, session) -> list | None:
-        """读 mock 消费日志；量具未启用（MOCK_LLM_CONSUME_LOG=1）时返回 None。"""
-        url = f"http://127.0.0.1:{self.mock_llm_server.port}/consume_log"
-        async with session.get(url) as resp:
-            data = await resp.json()
-        return data.get("records") if data.get("enabled") else None
+    def _injected_records(self) -> list:
+        """capture 窗口里「命中注入」的请求记录（Go mock 没有 python mock 的 /consume_log）。
+
+        注入命中的记录 `matched_by == "inject"`，这就是「本次预置被谁吃掉了」的现场证据。
+        """
+        return [r for r in self.get_mock_requests() if r.get("matched_by") == "inject"]
+
+    async def _wait_team_quiescent(self, session, team_id: int, timeout: float = 15.0) -> None:
+        """等该团队**所有房间**都收敛到 idle，再往注入队列里放东西。
+
+        为什么必须等（#701 打回 B1 实测）：Go mock 的注入队列是**剧本级 FIFO**，不是按房间排队。
+        别的房间（general / 测试组，以及刚建好的隔离房间 initial_topic 那条 job）只要还有在途
+        job，它们的下一条 LLM 请求就会把本用例的注入取走 ⇒ 本房间的 job 得不到推进 ⇒ 8s 内收不到
+        任何带 `current_turn_agent_id` 的 room_status 帧。基线 Python mock 的 `set_mock_response(room=…)`
+        是**按房间隔离**的队列，所以没有这一步也不会被抢。
+        """
+        deadline = time.time() + timeout
+        pending: list[int] = []
+        while True:
+            async with session.get(f"{self.backend_base_url}/rooms/list.json?team_id={team_id}") as resp:
+                assert resp.status == 200
+                rooms = (await resp.json())["rooms"]
+            pending = []
+            for r in rooms:
+                rid = r["gt_room"]["id"]
+                async with session.get(
+                    f"{self.backend_base_url}/teams/{team_id}/rooms/{rid}/wait_idle.json?timeout_ms=500"
+                ) as resp:
+                    assert resp.status == 200
+                    data = await resp.json()
+                if data.get("status") != "idle":
+                    pending.append(rid)
+            if not pending:
+                return
+            if time.time() > deadline:
+                raise AssertionError(
+                    f"房间未在 {timeout}s 内收敛 ⇒ 注入会被别的房间的在途 job 取走：pending={pending}"
+                )
 
     async def test_ws_room_status_contains_current_turn_agent_id(self, isolated_room):
         """room_status 事件应携带 current_turn_agent_id，供前端自行匹配成员。
 
-        #428 方案 A：用例自带唯一房间（夹具 `isolated_room` 管注册/反注册），预置只投
-        该房间队列 ⇒ 预置不可能被别的房间取走（b1 用消费日志 `source=room` 证归属）。
+        #428 方案 A：用例自带唯一房间（夹具 `isolated_room` 管注入清理），预置一条注入
+        ⇒ 预置只可能被本用例打的那次请求消费（b1 用 capture 记录的 `matched_by == "inject"` 证它被消费了）。
         b2 防空转：只认「`agent_read_index` 已读到我这条 POST 消息（seq）」的 status 帧 ——
         即帧由本次 POST 触发，不靠「agent 与首轮不同」这类弱判据。
+
+        **b1 的归属证明（#701 打回 B1 后重做）**：Go mock 的注入是**剧本级 FIFO**，不是按房间排队，
+        所以「注入只有我们会发」不等于「注入只有我们房间的请求会取」。两道闸：
+          ① 注入前先等全团队所有房间收敛（`_wait_team_quiescent`）⇒ 没有别的在途 job 能抢；
+          ② 取到 `matched_by == "inject"` 的记录后，再要求**该次请求的 body 里带着本房间名**
+             （`处理房间【<room>】` 只出现在本房间的 job 提示里）⇒ 归属可证，不是「谁取到算谁」。
         """
         room_name = isolated_room
         content = "trigger room status event"
@@ -223,11 +261,16 @@ class TestWsController(_ApiServiceCase):
                 room_id = next(r["gt_room"]["id"] for r in (await resp.json())["rooms"]
                                if r["gt_room"]["name"] == room_name)
 
-            # 预置只投本房间队列：给定 room 同时声明隔离（认不出房间名的请求一律 500）。
-            # 只投第一条 `list_jobs`（b1 靠它证「本房间消费了自己的预置」）——之后队列耗尽，
-            # mock 回落到默认响应：自动推送的 send_chat_msg → finish_job 自行把回合走完。
-            self.set_mock_response({"tool_calls": [{"name": "list_jobs", "arguments": {}}]}, room=room_name)
-            assert room_name in self.get_mock_room_queues(), "房间队列未登记 ⇒ 隔离没生效"
+            # 先等所有房间收敛（含刚建房间 initial_topic 那条 job）再注入：注入是**剧本级 FIFO**，
+            # 别的房间的在途 job 会把它取走（打回 B1 的实测就是被 测试组 房间的 job #2 吃掉）。
+            await self._wait_team_quiescent(session, team_id)
+
+            # 预置一条注入：只投第一条 `list_jobs`（b1 靠它证「预置被本用例的请求消费掉了」）——
+            # 之后队列耗尽，请求回落到剧本的默认响应。
+            injected = self.inject_mock_responses(
+                [{"tool_calls": [{"name": "list_jobs", "arguments": {}}]}]
+            )
+            assert injected.get("pending") == 1, f"预置未入队 ⇒ 隔离没生效：{injected}"
 
             async with session.ws_connect(ws_url) as ws:
                 async with session.post(
@@ -266,22 +309,19 @@ class TestWsController(_ApiServiceCase):
                 assert matched["current_turn_agent_id"] > 0
                 assert max(int(v) for v in matched["agent_read_index"].values()) >= post_seq
 
-            # b1：本房间确实消耗了预置（source=room），且没有一条被全局队列取走。
-            # 帧在「开始调度」时就推了，本房间的 LLM 请求稍后才到 ⇒ 轮询等消费记录（不放宽断言）。
-            async def _ours():
-                recs = await self._mock_consume_records(session) or []
-                return [r for r in recs if r.get("room") == room_name and r.get("source") == "room"]
-            ours, deadline = [], time.monotonic() + 8
-            while not ours and time.monotonic() < deadline:
-                ours = await _ours()
-                if not ours:
-                    await asyncio.sleep(0.05)
-            records = await self._mock_consume_records(session)
-            if records is None:  # 配置守卫，不是行为判据（b1 的鉴别力全在下面的 assert ours）
-                pytest.fail("b1 需要消费日志，但 MOCK_LLM_CONSUME_LOG 被显式关闭了（默认是开的）")
-            assert ours, f"本房间没有消费自己的预置 ⇒ 隔离未生效：{records[-3:]}"
-            assert not [r for r in records if r.get("source") == "global" and r.get("room") == room_name], \
-                f"本房间的请求走了全局队列 ⇒ 串味：{records[-3:]}"
+            # b1：预置确实被消费了，且**取走它的请求就是本房间的 job**（Go mock：记录里
+            # `matched_by == "inject"`；归属靠 body 里出现 `处理房间【<本房间>】` 证，
+            # 光看「有一条 inject 记录」会被别的房间的在途 job 冒充）。
+            # 帧在「开始调度」时就推了，本房间的 LLM 请求稍后才到 ⇒ 轮询等注入被消费（不放宽断言）。
+            records = self.wait_mock_requests(
+                lambda recs: any(r.get("matched_by") == "inject" for r in recs), timeout=8.0
+            )
+            injected_records = self._injected_records()
+            assert injected_records, f"预置没被消费 ⇒ 隔离未生效：{records[-3:]}"
+            assert any(room_name in (r.get("body") or "") for r in injected_records), (
+                "注入被**别的房间**的请求取走了（注入是剧本级 FIFO，不是按房间排队）："
+                f"消费方={[((r.get('body') or '')[:120]) for r in injected_records]}"
+            )
 
 
 class TestWsOriginWhitelist(_ApiServiceCase):
