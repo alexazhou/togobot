@@ -1,5 +1,6 @@
 import type { AgentActivity, RoomState } from '../../../types';
 import { stripAnsi } from '../../../utils';
+import { getActivityEditDiff, omitReservedExtend, type ActivityEditDiff } from './activityEditDiff';
 import { formatDedicatedToolResult } from './toolResultFormat';
 import { roomDisplayName, type RoomOwnerAgent } from '../../../utils/roomDisplay';
 
@@ -52,6 +53,8 @@ export type ActivityView = {
   taskTitle: string;
   /** read_image 成功结果的图片数据；非图片工具/无数据时为 null（模板据此渲染图片块） */
   image: ActivityImage | null;
+  /** edit 成功且 `__extend.diff` 可解析时的 unified diff；否则 null，模板退回文本结果 */
+  editDiff: ActivityEditDiff | null;
   sendChatMsgContent: string;
   sendChatMsgError: string;
   sendChatMsgTruncated: boolean;
@@ -647,7 +650,7 @@ function resolveRawToolResult(t: Translate, activity: AgentActivity, toolName: s
     }
   }
 
-  const toolResult = activity.metadata?.tool_result;
+  const toolResult = omitReservedExtend(activity.metadata?.tool_result);
   if (toolResult == null) {
     return '';
   }
@@ -923,6 +926,7 @@ export function buildActivityView(input: ActivityViewInput): ActivityView {
     : '';
   const currentExitCode = executeBashResult ? getExecuteBashExitCode(activity) : '';
   const currentImage = getActivityImage(activity);
+  const currentEditDiff = getActivityEditDiff(activity);
   const resolvedToolResult = resolveActivityToolResult(t, activity, currentToolName);
   const currentToolResult = resolvedToolResult.text;
   const currentToolResultDedicated = resolvedToolResult.dedicated;
@@ -936,6 +940,7 @@ export function buildActivityView(input: ActivityViewInput): ActivityView {
   const expandedToolResult = activity.activity_type === 'tool_call'
     && currentToolName !== 'send_chat_msg'
     && (!isFinishTurnActivity || activity.status === 'failed')
+    && !currentEditDiff
     && Boolean(currentToolResult);
   const expandedMessage = activity.activity_type === 'tool_call' && currentToolName === 'send_chat_msg';
   const sendChatMsgContent = expandedMessage ? getSendMessageContent(t, activity) : '';
@@ -947,6 +952,7 @@ export function buildActivityView(input: ActivityViewInput): ActivityView {
   const expandedContent = activity.activity_type === 'chat_reply' || expandedMessage || expandedToolResult
     || hasExecuteBashDetails
     || Boolean(currentImage)
+    || Boolean(currentEditDiff)
     || (activity.activity_type === 'message_received' && receivedMessages.length > 0);
   const currentTaskTitle = getActivityTaskTitle(t, activity, currentToolName);
   const currentExecEnvBadge = execEnvBadgeText(t, activity);
@@ -1007,6 +1013,7 @@ export function buildActivityView(input: ActivityViewInput): ActivityView {
     showMetadataToolName: activity.activity_type !== 'tool_call' && Boolean(currentMetadataToolName),
     taskTitle: currentTaskTitle,
     image: currentImage,
+    editDiff: currentEditDiff,
     sendChatMsgContent,
     sendChatMsgError,
     sendChatMsgTruncated,

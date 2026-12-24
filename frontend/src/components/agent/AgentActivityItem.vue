@@ -6,6 +6,7 @@ import type { AgentActivity } from '../../types';
 import AgentActivityToken from './AgentActivityToken.vue';
 import ActivityBashResult from './activity/ActivityBashResult.vue';
 import ActivityChatReply from './activity/ActivityChatReply.vue';
+import ActivityEditDiff from './activity/ActivityEditDiff.vue';
 import ActivityReasoning from './activity/ActivityReasoning.vue';
 import ActivityReceivedMessages from './activity/ActivityReceivedMessages.vue';
 import ActivityToolResult from './activity/ActivityToolResult.vue';
@@ -47,6 +48,7 @@ const toolArgsParts = computed(() =>
       'agent-activity-item--message': activityView.expandedMessage,
       'agent-activity-item--tool-result': activityView.expandedToolResult,
       'agent-activity-item--bash-result': activityView.executeBashResult,
+      'agent-activity-item--edit-diff': Boolean(activityView.editDiff),
     }"
     :data-status="activity.status"
     :data-activity-type="activity.activity_type"
@@ -174,6 +176,10 @@ const toolArgsParts = computed(() =>
       :command="activityView.executeBashCommand"
       :stdout="activityView.stdout"
       :stderr="activityView.stderr"
+    />
+    <ActivityEditDiff
+      v-else-if="activityView.editDiff"
+      :diff="activityView.editDiff"
     />
     <ActivityToolResult
       v-else-if="activityView.expandedToolResult || activityView.image"
@@ -580,7 +586,8 @@ const toolArgsParts = computed(() =>
   order: 11;
 }
 
-.agent-activity-item--tool-result .agent-activity-item__row {
+.agent-activity-item--tool-result .agent-activity-item__row,
+.agent-activity-item--edit-diff .agent-activity-item__row {
   flex-wrap: nowrap;
   align-items: center;
 }

@@ -120,6 +120,9 @@
       "close": "Close",
       "alt": "Image read by the tool"
     },
+    "editDiff": {
+      "label": "File changes"
+    },
     "status": {
       "active": "Active",
       "idle": "Idle",

@@ -120,6 +120,9 @@
       "close": "关闭",
       "alt": "工具读取的图片"
     },
+    "editDiff": {
+      "label": "文件改动"
+    },
     "status": {
       "active": "忙碌",
       "idle": "空闲",
