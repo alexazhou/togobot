@@ -347,6 +347,17 @@ class AgentTurnRunner:
         await self._refresh_current_task_room_id()
         return prompt
 
+    @staticmethod
+    def _serialize_received_messages(messages: list[GtRoomMessage]) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        for m in messages:
+            entry: dict[str, Any] = {"sender": m.sender_display_name, "content": m.content}
+            attachments = getattr(m, "attachments", None)
+            if isinstance(attachments, list) and attachments:
+                entry["attachments"] = [dict(a) if isinstance(a, dict) else a for a in attachments]
+            items.append(entry)
+        return items
+
     async def _record_claimed_job_activity(self, claimed: ClaimedJob) -> None:
         """记录 Agent 收取消息 / 协作任务的观测活动（失败只记日志，不阻断回合）。"""
         try:
@@ -358,7 +369,7 @@ class AgentTurnRunner:
                     status=AgentActivityStatus.SUCCEEDED,
                     metadata=AgentActivityMeta(
                         task_room_id=claimed.room_id,
-                        messages=[{"sender": m.sender_display_name, "content": m.content} for m in others],
+                        messages=self._serialize_received_messages(others),
                     ),
                 )
             elif claimed.kind == ClaimedJobKind.TASK_DETAIL:
@@ -415,7 +426,7 @@ class AgentTurnRunner:
             GtAgentHistory.build(AgentMessage(role=OpenaiApiRole.USER, content=prompt))
         )
 
-        meta = self._base_metadata(messages=[{"sender": m.sender_display_name, "content": m.content} for m in others])
+        meta = self._base_metadata(messages=self._serialize_received_messages(others))
         await agentActivityService.add_activity(
             gt_agent=self.gt_agent,
             activity_type=AgentActivityType.MESSAGE_RECEIVED,

@@ -39,7 +39,7 @@ export type ActivityView = {
   execEnvBadge: string;
   execEnvBadgeTitle: string;
   taskRoomLabel: string;
-  receivedMessages: Array<{ sender: string; content: string }>;
+  receivedMessages: Array<{ sender: string; content: string; imageCount?: number }>;
   /** 是否渲染「收到的消息」块：把父模板里最后一处视图分支判断收回视图模型 */
   showReceivedMessages: boolean;
   exitCode: string;
@@ -422,15 +422,26 @@ export function getActivityTaskTitle(t: Translate, activity: AgentActivity, tool
   return '';
 }
 
-export function getReceivedMessages(activity: AgentActivity): Array<{ sender: string; content: string }> {
+export function getReceivedMessages(
+  activity: AgentActivity,
+): Array<{ sender: string; content: string; imageCount?: number }> {
   const messages = activity.metadata?.messages;
   if (!Array.isArray(messages)) {
     return [];
   }
-  return messages.filter(
-    (m): m is { sender: string; content: string } =>
-      m != null && typeof m.sender === 'string' && typeof m.content === 'string',
-  );
+  const result: Array<{ sender: string; content: string; imageCount?: number }> = [];
+  for (const m of messages) {
+    if (m == null || typeof m.sender !== 'string' || typeof m.content !== 'string') {
+      continue;
+    }
+    const rawCount = (m as { image_count?: unknown; attachments?: unknown }).image_count;
+    const attachments = (m as { attachments?: unknown }).attachments;
+    const imageCount = typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount > 0
+      ? Math.floor(rawCount)
+      : (Array.isArray(attachments) && attachments.length > 0 ? attachments.length : 0);
+    result.push(imageCount > 0 ? { sender: m.sender, content: m.content, imageCount } : { sender: m.sender, content: m.content });
+  }
+  return result;
 }
 
 export function getActivityToolCommand(activity: AgentActivity): string {

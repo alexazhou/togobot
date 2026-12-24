@@ -151,9 +151,25 @@ describe('#213 ③ view-model：9 种 Activity 类型的字段映射', () => {
   it('message_received：消息列表 + 任务房间标签，showReceivedMessages 为真', () => {
     const v = view({
       activity_type: 'message_received',
-      metadata: { messages: [{ sender: 'alice', content: 'hi' }], task_room_id: 9 },
+      metadata: {
+        messages: [
+          { sender: 'alice', content: 'hi' },
+          {
+            sender: 'bob',
+            content: '看图',
+            attachments: [
+              { resource_id: 1, filename: 'a.png', mime_type: 'image/png' },
+              { resource_id: 2, filename: 'b.png', mime_type: 'image/png' },
+            ],
+          },
+        ],
+        task_room_id: 9,
+      },
     });
-    expect(v.receivedMessages).toEqual([{ sender: 'alice', content: 'hi' }]);
+    expect(v.receivedMessages).toEqual([
+      { sender: 'alice', content: 'hi' },
+      { sender: 'bob', content: '看图', imageCount: 2 },
+    ]);
     expect(v.showReceivedMessages).toBe(true);
     expect(v.taskRoomLabel).toBe('agent.finishActionRoomLabel|{"room":"room-1-9"}');
   });

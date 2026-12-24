@@ -1886,3 +1886,15 @@ async def test_refresh_current_task_room_id_takes_first_running_room(turn_runner
     await turn_runner._refresh_current_task_room_id()
     assert turn_runner._current_task_room_id == 31
     assert turn_runner._base_metadata().task_room_id == 31
+
+
+def test_serialize_received_messages_includes_attachments_only_when_present():
+    """收到消息活动元数据：有附件时原样记录 attachments，纯文本不冗余写入。"""
+    plain = MagicMock(sender_display_name="alice", content="hi", attachments=[])
+    att1 = {"resource_id": 1, "filename": "a.png", "mime_type": "image/png"}
+    att2 = {"resource_id": 2, "filename": "b.png", "mime_type": "image/png"}
+    with_images = MagicMock(sender_display_name="bob", content="", attachments=[att1, att2])
+    assert AgentTurnRunner._serialize_received_messages([plain, with_images]) == [
+        {"sender": "alice", "content": "hi"},
+        {"sender": "bob", "content": "", "attachments": [att1, att2]},
+    ]

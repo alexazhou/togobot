@@ -578,4 +578,28 @@ describe('AgentActivityItem token 展示', () => {
     expect(tokenEl(wrapper).text()).not.toBe('↑ 80000 ↓ 30');
     expect(estimatedTokensEl(wrapper).exists()).toBe(false);
   });
+
+  it('message_received 带图片时展示 [图片] 提示（多张带 ×N），纯文本不展示', () => {
+    const wrapper = mountItem(activity({
+      activity_type: 'message_received',
+      status: 'succeeded',
+      metadata: {
+        messages: [
+          { sender: 'alice', content: '纯文本' },
+          { sender: 'bob', content: '看下截图', attachments: [{ resource_id: 1, filename: 'a.png', mime_type: 'image/png' }] },
+          {
+            sender: 'carol',
+            content: '',
+            attachments: [
+              { resource_id: 2, filename: 'b.png', mime_type: 'image/png' },
+              { resource_id: 3, filename: 'c.png', mime_type: 'image/png' },
+            ],
+          },
+        ],
+      },
+    }));
+
+    const tags = wrapper.findAll('[data-testid="received-message-image-tag"]');
+    expect(tags.map((t) => t.text())).toEqual(['[图片]', '[图片] ×2']);
+  });
 });
