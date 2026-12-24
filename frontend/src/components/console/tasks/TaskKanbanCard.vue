@@ -49,6 +49,12 @@ const handlerId = computed(() => props.task.current_owner_id ?? props.task.assig
 
 const isDone = computed(() => props.task.status === 'DONE');
 const isCancelled = computed(() => props.task.status === 'CANCELLED');
+const isPending = computed(() => props.task.status === 'PENDING');
+const isPaused = computed(() => props.task.status === 'ON_HOLD');
+/** ON_HOLD 时把暂停图标与进度环拆开展示：进度环按进行中口径画出当前阶段进度。 */
+const progressRingStatus = computed(() => (
+  props.task.status === 'ON_HOLD' ? 'IN_PROGRESS' : props.task.status
+));
 const handlerLabel = computed(() => props.agentLabels[handlerId.value] ?? `#${handlerId.value}`);
 const handlerAvatarUrl = computed(
   () => props.agentAvatars[handlerId.value] ?? getAgentAvatarUrl(handlerLabel.value),
@@ -126,8 +132,41 @@ function handleDragStart(event: DragEvent): void {
         </span>
       </div>
       <div class="task-kanban-card__badges">
+        <span
+          v-if="isPending"
+          class="task-kanban-card__pending-icon"
+          role="img"
+          :title="t('agent.taskStatus.PENDING')"
+          :aria-label="t('agent.taskStatus.PENDING')"
+          data-testid="card-pending-icon"
+        >
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M4.2 2.5h7.6M4.2 13.5h7.6M5.2 2.5v2.3L8 8l2.8-3.2V2.5M5.2 13.5v-2.3L8 8l2.8 3.2v2.3"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </span>
+        <span
+          v-else-if="isPaused"
+          class="task-kanban-card__paused-icon"
+          role="img"
+          :title="t('agent.taskStatus.ON_HOLD')"
+          :aria-label="t('agent.taskStatus.ON_HOLD')"
+          data-testid="card-paused-icon"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6" />
+            <rect x="9" y="8" width="2.2" height="8" rx="0.8" fill="currentColor" />
+            <rect x="12.8" y="8" width="2.2" height="8" rx="0.8" fill="currentColor" />
+          </svg>
+        </span>
         <TaskStatusRing
-          :status="task.status"
+          :status="progressRingStatus"
+          :label="t(`agent.taskStatus.${task.status}`)"
           :stage-total="task.stage_total"
           :stage-done="task.stage_done"
           :size="16"
@@ -207,6 +246,30 @@ function handleDragStart(event: DragEvent): void {
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
+}
+
+.task-kanban-card__pending-icon,
+.task-kanban-card__paused-icon {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--warning-text, #d97706);
+  flex: 0 0 auto;
+}
+
+.task-kanban-card__paused-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--status-warning, #f59e0b);
+}
+
+.task-kanban-card__pending-icon svg,
+.task-kanban-card__paused-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .task-kanban-card__title {

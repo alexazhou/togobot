@@ -373,7 +373,7 @@ describe('#624 卡片状态环（取代文字标签）', () => {
       ['IN_PROGRESS', 'running', '进行中'],
       ['WAIT_REVIEW', 'review', '待验收'],
       ['REVIEWING', 'review', '验收中'],
-      ['ON_HOLD', 'paused', '暂停'],
+      ['ON_HOLD', 'running', '暂停'],
       ['DONE', 'done', '已完成'],
       ['CANCELLED', 'cancelled', '已取消'],
     ];
@@ -388,6 +388,28 @@ describe('#624 卡片状态环（取代文字标签）', () => {
       // 原来的文字徽标确实不在了（不是「圆环 + 文字」两个都留）
       expect(wrapper.text(), status).not.toContain(label);
     }
+  });
+
+  it('等待依赖（PENDING）卡片显示等待图标，其他状态不显示', () => {
+    const pendingCard = mountCard(createTask({ id: 10, status: 'PENDING' }));
+    const icon = pendingCard.find('[data-testid="card-pending-icon"]');
+    expect(icon.exists()).toBe(true);
+    expect(icon.attributes('title')).toBe('等待依赖');
+
+    const todoCard = mountCard(createTask({ id: 11, status: 'TODO' }));
+    expect(todoCard.find('[data-testid="card-pending-icon"]').exists()).toBe(false);
+    expect(todoCard.find('[data-testid="card-paused-icon"]').exists()).toBe(false);
+  });
+
+  it('暂停（ON_HOLD）卡片拆分为独立的暂停图标 + 进度环', () => {
+    const pausedCard = mountCard(createTask({ id: 12, status: 'ON_HOLD', stage_total: 4, stage_done: 2 }));
+    const pausedIcon = pausedCard.find('[data-testid="card-paused-icon"]');
+    expect(pausedIcon.exists()).toBe(true);
+    expect(pausedIcon.attributes('title')).toBe('暂停');
+
+    const ring = pausedCard.find('[data-testid="card-status-ring"]');
+    expect(ring.exists()).toBe(true);
+    expect(ring.classes()).toContain('task-status-ring--running');
   });
 
   it('进行中：分段进度环（总段数=步骤数，已完成绿色，进行中蓝色）', () => {
