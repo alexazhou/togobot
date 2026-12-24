@@ -4,15 +4,17 @@ import logging
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from dal.db import gtRoomManager, gtRoomMessageManager, gtAgentManager
-from service import messageBus
+from dal.db import gtRoomManager, gtRoomMessageManager, gtAgentManager, gtScheduleJobManager
+from service import messageBus, scheduleJobService
 from util import configUtil, i18nUtil
 from util import assertUtil
 from model.dbModel.gtRoomMessage import GtRoomMessage
 from model.dbModel.gtTeam import GtTeam
 from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtRoom import GtRoom
-from constants import RoomState, MessageBusTopic, RoomType, SpecialAgent, OPERATOR_READ_INDEX_KEY
+from constants import (
+    RoomState, MessageBusTopic, RoomType, SpecialAgent, OPERATOR_READ_INDEX_KEY, ScheduleJobType,
+)
 from .messageStore import RoomMessageStore
 from .roomScheduler import RoomScheduler
 
@@ -318,6 +320,98 @@ class ChatRoom:
         messageBus.publish(MessageBusTopic.ROOM_MSG_CHANGED, gt_room=self.gt_room, gt_message=msg)
         logger.info("消息升级为 immediately: room=%s, db_id=%d", self.key, db_id)
 
+    async def recall_message(self, db_id: int) -> dict:
+        """撤回一条尚未被任何 AI 接收方读取的 Operator 消息（控制房能力）。
+
+        互斥与「先删 DB 再删内存」由 `RoomMessageStore.recall_message` 负责；本方法负责
+        调度联动、跨 await 后的未读复检，以及 `ROOM_MSG_REMOVED` 广播。
+
+        返回响应体（不含 `status`），与 WS `message_removed` 载荷同源（后者另加 `gt_room`/`event`）。
+        """
+        msg = await self._store.recall_message(db_id)
+
+        # 调度联动：仅对「撤回后已无任何未读」的 AI 接收方收敛；仍有未读则保持现有调度
+        ai_receivers = [aid for aid in self._agent_ids if aid > 0 and aid != msg.sender_id]
+        for agent_id in ai_receivers:
+            if await self.has_unread_messages(agent_id):
+                continue
+            await self._converge_after_recall(agent_id)
+
+        latest_message = await self._latest_message_for_event()
+        operator_read_index = self._effective_operator_read_index()
+        operator_unread = (
+            await gtRoomMessageManager.count_room_messages_since(self.room_id, operator_read_index)
+            if operator_read_index is not None else 0
+        )
+        result = {
+            "room_id": self.room_id,
+            "message_id": msg.id,
+            "seq": msg.seq,
+            "latest_message": latest_message,
+            "operator_unread": operator_unread,
+            "operator_read_index": operator_read_index,
+            "agent_read_index": self.export_agent_read_index_str(),
+            "state": self.state.name,
+            "current_turn_agent_id": self._build_current_turn_agent_id(),
+            "need_scheduling": self.state == RoomState.SCHEDULING,
+        }
+        messageBus.publish(MessageBusTopic.ROOM_MSG_REMOVED, gt_room=self.gt_room, **result)
+        return result
+
+    async def _converge_after_recall(self, agent_id: int) -> None:
+        """撤回后该 Agent 已无未读：CAS 取消未认领 room job，并把房间收敛回 IDLE。
+
+        判据与取消集合自洽：先 CAS 取消 `PENDING`/`NOTIFIED`/`FAILED`（`CLAIMABLE_JOB_STATUSES`），
+        再用同一个未完成口径（`PENDING`/`NOTIFIED`/`RUNNING`/`FAILED`）的 `find_unfinished_job`
+        确认只剩 `RUNNING` —— **不直接用 `has_unfinished_room_job()` 当判据**（含 `FAILED`，
+        取消完仍拿它判会卡在「不回 IDLE」）。
+        若 job 已被 `claim_job` 迁入 `RUNNING`（CAS 取消不到），放弃 IDLE 回退，
+        交给 `agentTurnRunner` 的 `ROOM_EMPTY` 分支安全收尾。
+        """
+        await scheduleJobService.cancel_room_jobs(
+            agent_id, self.room_id, reason="control room message recalled",
+        )
+        still_running = await gtScheduleJobManager.find_unfinished_job(
+            agent_id, ScheduleJobType.ROOM_MESSAGE, self.room_id,
+        )
+        if still_running is not None:
+            logger.info(
+                "撤回：room job 仍处于 %s，放弃 IDLE 回退交给 consumer 收尾: room=%s, agent_id=%s, job_id=%s",
+                still_running.status.name, self.key, agent_id, still_running.id,
+            )
+            return
+
+        converged = await self._scheduler.converge_after_recall(agent_id)
+        if converged:
+            # 显式落库：否则热重载后 activate() 按旧 speaker_index 误恢复成 SCHEDULING
+            await self.persist_state()
+
+        # 跨 await 复检（load-bearing）：`enqueue_room_job` 按未完成 job 去重，
+        # 撤回期间并发写入的新消息可能复用了刚被 CAS 取消的那条 PENDING job ⇒
+        # 概率上此时既无 job 也无调度；发现未读必须立即 wake_for_unread 重新拉起。
+        if await self.has_unread_messages(agent_id):
+            woke = await self.wake_for_unread(agent_id)
+            logger.info(
+                "撤回后复检发现新未读，重新拉起调度: room=%s, agent_id=%s, woken=%s",
+                self.key, agent_id, woke,
+            )
+
+    async def _latest_message_for_event(self) -> dict | None:
+        """删除后房间内 seq 最大的消息（与 `/rooms/last_messages.json` 元素同形）；无消息时 None。"""
+        rows = await gtRoomMessageManager.get_last_messages_by_room_ids([self.room_id])
+        if not rows:
+            return None
+        return rows[0].to_json()
+
+    def _effective_operator_read_index(self) -> int | None:
+        """Operator 读游标：运行时内存优先，其次持久化值（与 controller 侧解析口径一致）。"""
+        if self._operator_read_index is not None:
+            return self._operator_read_index
+        persisted = (self.gt_room.agent_read_index or {}).get(OPERATOR_READ_INDEX_KEY)
+        if isinstance(persisted, int) and persisted >= 0:
+            return persisted
+        return None
+
     def publish_read_status(self) -> None:
         """广播最新读游标，供前端把「已读」消息从浮动待读区移入主流。
 
@@ -358,7 +452,14 @@ class ChatRoom:
                         self._operator_read_index = None
                 else:
                     agent_only_index[str(key)] = value
-        self._store.inject(messages=messages, agent_read_index=agent_only_index)
+        # 删除尾部消息后重启：`max(seq) + 1` 可能低于已持久化的 Operator 读游标，
+        # 以 `operator_read_index ?? 0` 作为 `_next_seq` 的下界传进 store（与剩余消息
+        # 最大值、Agent 读游标取 max），避免新消息拿到已被读过/更小的 seq。
+        self._store.inject(
+            messages=messages,
+            agent_read_index=agent_only_index,
+            next_seq_floor=self._operator_read_index if self._operator_read_index is not None else 0,
+        )
         if speaker_index is not None:
             self._scheduler._current_speaker_index = speaker_index
 

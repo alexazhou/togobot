@@ -183,6 +183,24 @@ async def cancel_for_task(
     )
 
 
+async def cancel_room_jobs(
+    agent_id: int,
+    room_id: int,
+    *,
+    reason: str = "control room message recalled",
+) -> int:
+    """控制房消息撤回后，取消该 Agent 在这个房间下仍可认领的 room job（PENDING / NOTIFIED / FAILED）。"""
+    cancelled = await gtScheduleJobManager.cancel_room_jobs_for_room(
+        agent_id, room_id, error_message=reason,
+    )
+    if cancelled:
+        logger.info(
+            "调度任务已取消（房间消息撤回）: agent_id=%s, room_id=%s, count=%s",
+            agent_id, room_id, cancelled,
+        )
+    return cancelled
+
+
 # ---------------------------------------------------------------------------
 # 4. 只读查询
 # ---------------------------------------------------------------------------

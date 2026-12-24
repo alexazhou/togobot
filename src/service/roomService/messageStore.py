@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Dict, List
 
@@ -11,6 +12,7 @@ from model.dbModel.gtRoom import GtRoom
 from model.dbModel.gtRoomMessage import GtRoomMessage
 from service import messageBus
 from constants import MessageBusTopic
+from util import assertUtil
 
 
 class RoomMessageStore:
@@ -39,6 +41,10 @@ class RoomMessageStore:
         self._agent_seq_read: Dict[int, int] = {}  # agent_id -> 下一个待读的 seq（不含）
         self._next_seq: int = 0
         self._gt_room: GtRoom = gt_room
+        # 实例级互斥锁：串行化「读游标推进（含越窗 DB 补读）」与「撤回的准入判定 +
+        # 删 DB/删内存」、「立即引导」三类操作，避免撤回与读取交错导致漏读/误判未读。
+        # 不覆盖 `scheduleJobService.claim_job`（其唯一赢家由 DB 状态 CAS 决定）。
+        self._lock = asyncio.Lock()
 
     @property
     def _agent_ids(self) -> List[int]:
@@ -88,6 +94,11 @@ class RoomMessageStore:
             del self._messages[:overflow]
 
     async def _collect_unread(self, agent_id: int, *, advance: bool) -> List[GtRoomMessage]:
+        """取 agent_id 未读消息（持实例锁，串行化与撤回/立即引导的并发）。"""
+        async with self._lock:
+            return await self._collect_unread_locked(agent_id, advance=advance)
+
+    async def _collect_unread_locked(self, agent_id: int, *, advance: bool) -> List[GtRoomMessage]:
         """取 agent_id 未读消息的**统一内核**（三处对外方法共用，避免越界逻辑写三遍）。
 
         两条路径：
@@ -171,12 +182,27 @@ class RoomMessageStore:
         self,
         messages: List[GtRoomMessage] | None = None,
         agent_read_index: Dict[str, int] | None = None,
+        next_seq_floor: int | None = None,
     ) -> None:
         """从 DB 灌入历史消息与读游标（服务启动 / 房间重建时调用）。
 
         这是**旁路入口**：不写库、不广播，只重建内存态，因此不走
         `append_and_assign_seq`。排序与 `_next_seq` 在此显式计算，
         不依赖调用方传入顺序（DB 查询的排序条件不该成为内存不变量的一部分）。
+
+        `next_seq_floor`：跨重启下界（由 ChatRoom 传入 Operator 游标 `?? 0`）。
+        物理删除不重排 seq ⇒ 删掉尾部消息后重启，`max(seq) + 1` 会小于已持久化的
+        **Operator** 读游标（Operator 读过整段，不受「撤回只删未读」约束）；
+        `_next_seq` 取「剩余消息 `max(seq) + 1`」与 `next_seq_floor` 的最大值，
+        新消息才不会分配到 Operator 已读过的旧号。
+
+        为什么不把 Agent 读游标也算进最大值：撤回的前置条件是「所有 AI 接收方未读」
+        （`msg.seq >= agent_read_seq`），即已读消息永远不会被撤回 ⇒ 删尾后
+        `agent_read_seq <= max(seq) + 1` 恒成立，Agent 游标天然不需要抬。反过来
+        抬高它会改变「stale agent 游标跳过新消息」的既有行为（`agent_read_index`
+        被外部写成过大值时新消息不再被跳过，`tests/integration/test_team_service/
+        test_clear_team_data.py::test_stale_read_index_causes_agents_to_miss_initial_message`
+        钉住的就是这一行为），超出本特性边界。
         """
         if messages is not None:
             self._messages = list(messages)
@@ -193,6 +219,8 @@ class RoomMessageStore:
                 except (ValueError, TypeError):
                     pass  # 忽略无效的 key
             self._agent_seq_read = converted
+        if isinstance(next_seq_floor, int):
+            self._next_seq = max(self._next_seq, next_seq_floor)
 
     async def escalate_to_immediate(self, db_id: int) -> GtRoomMessage:
         """把一条已发出的普通消息升级为「立即注入」：只置标志位，不清空 seq、不移动位置、不排序。
@@ -201,34 +229,107 @@ class RoomMessageStore:
 
         拒绝条件：消息不存在或不属于本房间、SYSTEM 消息、房间内没有 AI 接收方 → ValueError；已被任一 AI 接收方读取 → RuntimeError。
         """
-        msg = next((m for m in self._messages if m.id == db_id), None)
-        if msg is None:
-            msg = await gtRoomMessageManager.get_room_message_by_id(db_id)
+        async with self._lock:
+            msg = await self._find_message_for_mutation(db_id)
             if msg is None:
                 raise ValueError(f"message db_id={db_id} not found")
-            # 按 id 查单条不带 room 条件，必须自行校验，否则可越权升级别的房间的消息
-            if msg.room_id != self._gt_room.id:
-                raise ValueError(
-                    f"message db_id={db_id} does not belong to room {self._gt_room.id}"
-                )
 
-        if msg.sender_id == int(SpecialAgent.SYSTEM.value):
-            raise ValueError(f"SYSTEM messages cannot be escalated, db_id={db_id}")
+            if msg.sender_id == int(SpecialAgent.SYSTEM.value):
+                raise ValueError(f"SYSTEM messages cannot be escalated, db_id={db_id}")
 
-        ai_receivers = [
-            aid for aid in self._agent_ids
-            if aid > 0 and aid != msg.sender_id
-        ]
-        if not ai_receivers:
-            raise ValueError(f"message has no AI recipient to escalate for, db_id={db_id}")
+            ai_receivers = [
+                aid for aid in self._agent_ids
+                if aid > 0 and aid != msg.sender_id
+            ]
+            if not ai_receivers:
+                raise ValueError(f"message has no AI recipient to escalate for, db_id={db_id}")
 
-        if msg.seq is not None:
-            for agent_id in ai_receivers:
-                if self._agent_seq_read.get(agent_id, 0) > msg.seq:
-                    raise RuntimeError(f"message db_id={db_id} already read by agent_id={agent_id}")
+            if msg.seq is not None:
+                for agent_id in ai_receivers:
+                    if self._agent_seq_read.get(agent_id, 0) > msg.seq:
+                        raise RuntimeError(f"message db_id={db_id} already read by agent_id={agent_id}")
 
-        msg.insert_immediately = True
+            msg.insert_immediately = True
+            return msg
+
+    async def _find_message_for_mutation(self, db_id: int) -> GtRoomMessage | None:
+        """按 id 取可变更消息：先查内存窗口，未命中走 DB 兜底并按 `room_id` 自校验。
+
+        按 id 查单条不带 room 条件（DAL 层口径），不校验就可越权改/删别的房间的消息。
+        不存在或跨房均返回 None，由调用方按各自错误类型抛出。
+        """
+        msg = next((m for m in self._messages if m.id == db_id), None)
+        if msg is not None:
+            return msg
+        msg = await gtRoomMessageManager.get_room_message_by_id(db_id)
+        if msg is None:
+            return None
+        if msg.room_id != self._gt_room.id:
+            # 按 id 查单条不带 room 条件，必须自行校验，否则可越权改/删别的房间的消息
+            logger.warning(
+                "拒绝跨房间消息操作: db_id=%s, msg.room_id=%s, room_id=%s",
+                db_id, msg.room_id, self._gt_room.id,
+            )
+            return None
         return msg
+
+    async def recall_message(self, db_id: int) -> GtRoomMessage:
+        """撤回一条尚未被任何 AI 接收方读取的 Operator 消息。
+
+        持实例锁完成「准入判定 → 先删 DB 再删内存 → 审计日志」：
+
+        - 消息不存在或不属于本房间 → `message_not_found`（窗口外走 DB 兜底并校验 `room_id`）；
+        - 发送者不是 Operator 或房间内没有 AI 接收方 → `message_recall_forbidden`；
+        - 任一 AI 接收方的读游标已越过该消息（`msg.seq < read_seq`）→ `message_already_read`。
+
+        返回被撤回的消息对象（供上层做调度联动与广播）。
+        """
+        async with self._lock:
+            msg = await self._find_message_for_mutation(db_id)
+            assertUtil.assertNotNull(
+                msg,
+                error_message=f"message message_id={db_id} not found in room {self._gt_room.id}",
+                error_code="message_not_found",
+            )
+            assert msg is not None  # for type checkers（assertNotNull 已保证）
+
+            operator_id = int(SpecialAgent.OPERATOR.value)
+            assertUtil.assertTrue(
+                msg.sender_id == operator_id,
+                error_message=f"only operator messages can be recalled: message_id={db_id}, sender_id={msg.sender_id}",
+                error_code="message_recall_forbidden",
+            )
+            ai_receivers = [
+                aid for aid in self._agent_ids
+                if aid > 0 and aid != msg.sender_id
+            ]
+            assertUtil.assertTrue(
+                bool(ai_receivers),
+                error_message=f"message has no AI recipient to recall for, message_id={db_id}",
+                error_code="message_recall_forbidden",
+            )
+            if msg.seq is not None:
+                for agent_id in ai_receivers:
+                    read_seq = self._agent_seq_read.get(agent_id, 0)
+                    assertUtil.assertTrue(
+                        msg.seq >= read_seq,
+                        error_message=(
+                            f"message already read: message_id={db_id}, seq={msg.seq}, "
+                            f"agent_id={agent_id}, read_seq={read_seq}"
+                        ),
+                        error_code="message_already_read",
+                    )
+
+            # 先删 DB：失败则异常上抛，内存窗口保持原样（不出现「内存没了 DB 还在」）
+            await gtRoomMessageManager.delete_room_message(db_id)
+            self._messages = [m for m in self._messages if m.id != db_id]
+
+            logger.info(
+                "房间消息已撤回（审计）: room_id=%s, message_id=%s, seq=%s, "
+                "operator_id=%s, has_attachments=%s",
+                self._gt_room.id, msg.id, msg.seq, msg.sender_id, bool(msg.attachments),
+            )
+            return msg
 
     def get_read_index(self) -> Dict[int, int]:
         """返回当前读取进度字典（供持久化使用）。"""

@@ -418,6 +418,32 @@ async def cancel_unclaimed_jobs_for_task(
     )
 
 
+async def cancel_room_jobs_for_room(
+    agent_id: int,
+    room_id: int,
+    *,
+    error_message: str = "control room message recalled",
+) -> int:
+    """CAS 取消 `(agent_id, ROOM_MESSAGE, room_id)` 下仍可认领的 job（PENDING / NOTIFIED / FAILED），返回取消条数。
+
+    口径用 `CLAIMABLE_JOB_STATUSES`：`FAILED` 虽无人执行，但仍会阻塞
+    `has_unfinished_job` 与后续去重（`find_unfinished_job` 按未完成口径查），不取消会留下
+    「房间已无未读却还挂着一条 job」的僵尸任务被重新认领重跑。`RUNNING` 不在集合内，
+    已被 `claim_job` 认领的 job 不会被这里改状态（由消费者自身收尾）。
+    """
+    return await (
+        GtScheduleJob
+        .update(status=ScheduleJobStatus.CANCELLED, error_message=error_message)
+        .where(
+            GtScheduleJob.agent_id == agent_id,
+            GtScheduleJob.job_type == ScheduleJobType.ROOM_MESSAGE,
+            GtScheduleJob.ref_id == room_id,
+            GtScheduleJob.status.in_(CLAIMABLE_JOB_STATUSES),  # type: ignore[attr-defined]
+        )
+        .aio_execute()
+    )
+
+
 async def get_running_jobs(agent_id: int) -> list[GtScheduleJob]:
     """获取 Agent 的 RUNNING 调度任务（用于启动恢复）。"""
     return await (

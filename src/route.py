@@ -229,6 +229,7 @@ application = tornado.web.Application([
     (r"/rooms/(\d+)/messages/send.json",            roomController.RoomMessagesHandler),
     (r"/rooms/(\d+)/read.json",                      roomController.RoomReadHandler),
     (r"/rooms/(\d+)/messages/(\d+)/escalate_to_immediate.json", roomController.EscalateMessageToImmediateHandler),
+    (r"/rooms/(\d+)/messages/(\d+)/recall.json", roomController.RecallMessageHandler),
 
     # WebSocket
     (r"/ws/events.json",                            wsController.EventsWsHandler),
