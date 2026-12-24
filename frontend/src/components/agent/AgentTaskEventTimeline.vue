@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { getAgentAvatarUrl } from '../../avatar';
 import type { AgentTaskEvent, AgentTaskEventKind, AgentTaskStatus } from '../../types';
 import { MIGRATION_CONTENT_PREFIX } from '../../types';
 import { formatBackendDateTime } from '../../utils';
@@ -58,6 +59,9 @@ function actorInitial(event: AgentTaskEvent): string {
 }
 
 function actorAvatarUrl(event: AgentTaskEvent): string | null {
+  if (event.actor_id === OPERATOR_ACTOR_ID) {
+    return getAgentAvatarUrl('OPERATOR');
+  }
   if (event.actor_id <= 0) {
     return null;
   }

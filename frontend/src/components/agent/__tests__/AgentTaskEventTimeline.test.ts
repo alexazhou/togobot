@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
 import AgentTaskEventTimeline from '../AgentTaskEventTimeline.vue';
+import { getAgentAvatarUrl } from '../../../avatar';
 import i18n from '../../../i18n';
 import type { AgentTaskEvent } from '../../../types';
 
@@ -160,7 +161,9 @@ describe('AgentTaskEventTimeline', () => {
     expect(avatars).toHaveLength(3);
 
     expect(avatars[0].classes()).not.toContain('avatar-lift');
+    expect(avatars[0].find('img').exists()).toBe(false);
     expect(avatars[1].classes()).not.toContain('avatar-lift');
+    expect(avatars[1].find('img').attributes('src')).toBe(getAgentAvatarUrl('OPERATOR'));
     expect(avatars[2].classes()).toContain('avatar-lift');
     expect(avatars[2].attributes('role')).toBe('button');
 
