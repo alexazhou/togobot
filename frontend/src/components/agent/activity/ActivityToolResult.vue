@@ -6,6 +6,7 @@
     <ActivityImageResult v-if="image" :image="image" />
     <div
       v-else-if="markdown"
+      ref="contentRef"
       class="agent-activity-item__tool-result agent-activity-item__tool-result--markdown"
       :class="{
         'agent-activity-item__tool-result--expanded': !collapsed,
@@ -17,6 +18,7 @@
     </div>
     <p
       v-else
+      ref="contentRef"
       class="agent-activity-item__tool-result"
       :class="{
         'agent-activity-item__tool-result--expanded': !collapsed,
@@ -33,7 +35,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import MarkdownContent from '../../ui/MarkdownContent.vue';
 import ActivityCollapseToggle from './ActivityCollapseToggle.vue';
 import ActivityImageResult from './ActivityImageResult.vue';
@@ -51,7 +53,42 @@ const props = withDefaults(defineProps<{
 });
 
 const collapsed = ref(true);
-const collapsible = computed(() => !props.image && isToolResultCollapsible(props.content));
+const contentRef = ref<HTMLElement | null>(null);
+const measuredOverflow = ref<boolean | null>(null);
+
+function measureOverflow(): void {
+  const el = contentRef.value;
+  if (!el || props.image || !collapsed.value) {
+    return;
+  }
+  // 真实浏览器有布局高度时以实际溢出为准，避免桌面宽屏 2 行文字因字数 > 120 误显展开按钮；
+  // jsdom 单测下 clientHeight === 0，保留 null 回落到文本启发式。
+  if (el.clientHeight > 0) {
+    measuredOverflow.value = el.scrollHeight > el.clientHeight + 2;
+  }
+}
+
+onMounted(() => {
+  void nextTick(measureOverflow);
+});
+
+watch(
+  () => [props.content, props.markdown, props.image] as const,
+  () => {
+    measuredOverflow.value = null;
+    void nextTick(measureOverflow);
+  },
+);
+
+const collapsible = computed(() => {
+  if (props.image) {
+    return false;
+  }
+  if (measuredOverflow.value !== null) {
+    return measuredOverflow.value;
+  }
+  return isToolResultCollapsible(props.content);
+});
 const isDedicated = computed(() => props.dedicated && !collapsible.value);
 </script>
 
@@ -95,16 +132,5 @@ const isDedicated = computed(() => props.dedicated && !collapsible.value);
   max-height: 10em;
   overflow: hidden;
   position: relative;
-}
-
-.agent-activity-item__tool-result--markdown.agent-activity-item__tool-result--collapsed::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 2.5em;
-  background: linear-gradient(transparent, color-mix(in srgb, var(--panel-bg) 94%, var(--surface-soft) 6%));
-  pointer-events: none;
 }
 </style>

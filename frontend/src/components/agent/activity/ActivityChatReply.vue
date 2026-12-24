@@ -64,15 +64,4 @@ const emit = defineEmits<{
   max-height: 10em;
   overflow: hidden;
 }
-
-.agent-activity-item__chat-reply--collapsed::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 2.5em;
-  background: linear-gradient(transparent, color-mix(in srgb, var(--panel-bg) 94%, var(--surface-soft) 6%));
-  pointer-events: none;
-}
 </style>
