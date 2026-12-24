@@ -152,6 +152,24 @@
   --border-activity-popover: color-mix(in srgb, var(--border-strong) 72%, var(--text-secondary) 28%);
   --activity-shadow-popover: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
   --activity-inset-highlight: rgba(255, 255, 255, 0.07);
+  /*
+   * #718 edit diff 卡片（`ActivityEditDiff.vue`）。
+   * 12-24 `9500b80f` 把这张卡片写死成白底浅色字（为了「默认展开 + 白底」的观感），
+   * 暗色主题下就成了一整块白：暗色界面上只有它会发光。
+   * 这里按主题各给一份取值：**浅色镜像原来的白底那组（一字不改）**，暗色给深色面。
+   * 暗色以 `--surface-panel-deep`（#07111c）为面：比所在的活动条目（#112337 档）更深一档，
+   * 卡片自己沉下去、不再浮起来。对比度实测见 `activityEditDiffTheme.test.ts`（正文 14.1:1、
+   * 行号 5.9:1、meta 6.2:1、增删行 9.6/8.2:1）。
+   */
+  --edit-diff-bg: var(--surface-panel-deep);
+  --edit-diff-text: var(--text-primary);
+  --edit-diff-line-no: #7d92a8;
+  --edit-diff-meta: var(--text-secondary);
+  --edit-diff-border: var(--border-subtle);
+  --edit-diff-add-bg: color-mix(in srgb, var(--state-success) 16%, var(--edit-diff-bg));
+  --edit-diff-add-text: color-mix(in srgb, var(--state-success) 50%, #ffffff);
+  --edit-diff-del-bg: color-mix(in srgb, var(--state-danger) 16%, var(--edit-diff-bg));
+  --edit-diff-del-text: color-mix(in srgb, var(--state-danger) 45%, #ffffff);
   --border-danger-item: #5b3848;
   --text-danger-muted: #d2b4c1;
   --text-danger-strong: #f3c4d5;
@@ -294,6 +312,16 @@
   --border-activity-popover: color-mix(in srgb, var(--panel-border) 84%, transparent);
   --activity-shadow-popover: 0 4px 20px rgba(0, 0, 0, 0.15), 0 2px 8px rgba(0, 0, 0, 0.1);
   --activity-inset-highlight: transparent;
+  /* #718：浅色**刻意保持原样**——镜像 `9500b80f` 定下的白底 + 浅色字那组取值，一个色值都不动。 */
+  --edit-diff-bg: #ffffff;
+  --edit-diff-text: #213244;
+  --edit-diff-line-no: #6a7d93;
+  --edit-diff-meta: #51647a;
+  --edit-diff-border: transparent;
+  --edit-diff-add-bg: color-mix(in srgb, var(--state-success) 16%, #ffffff);
+  --edit-diff-add-text: #1f7a45;
+  --edit-diff-del-bg: color-mix(in srgb, var(--state-danger) 16%, #ffffff);
+  --edit-diff-del-text: #b42318;
   --border-danger-item: #f5c2c7;
   --text-danger-muted: #842029;
   --text-danger-strong: #b02a37;
