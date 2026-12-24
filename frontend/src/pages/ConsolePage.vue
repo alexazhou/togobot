@@ -374,6 +374,7 @@ onBeforeUnmount(() => {
           :active="isTasksView"
           :agents="agents"
           :refresh-token="runtimeRefreshToken"
+          :agent-dialog-open="agentDetailOpen"
           @open-agent="openAgent"
         />
       </div>

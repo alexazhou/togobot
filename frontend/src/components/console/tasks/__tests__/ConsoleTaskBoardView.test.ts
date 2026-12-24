@@ -480,6 +480,28 @@ describe('ConsoleTaskBoardView · 目录 CRUD 与任务归类', () => {
 
     expect(wrapper.findComponent({ name: 'AgentTaskDetailModal' }).props('taskId')).toBeNull();
   });
+
+  it('从任务详情点头像打开 Agent 活动弹窗后关闭，自动回到该任务详情', async () => {
+    const wrapper = await mountView();
+
+    await wrapper.find('.task-kanban-card[data-task-id="103"]').trigger('click');
+    await flushPromises();
+    const modal = wrapper.findComponent({ name: 'AgentTaskDetailModal' });
+    expect(modal.props('taskId')).toBe(103);
+
+    modal.vm.$emit('open-agent', 2);
+    await flushPromises();
+
+    expect(wrapper.emitted('open-agent')).toEqual([[2]]);
+    expect(wrapper.findComponent({ name: 'AgentTaskDetailModal' }).props('taskId')).toBeNull();
+
+    await wrapper.setProps({ agentDialogOpen: true });
+    await flushPromises();
+    await wrapper.setProps({ agentDialogOpen: false });
+    await flushPromises();
+
+    expect(wrapper.findComponent({ name: 'AgentTaskDetailModal' }).props('taskId')).toBe(103);
+  });
 });
 
 describe('ConsoleTaskBoardView · 错误映射', () => {

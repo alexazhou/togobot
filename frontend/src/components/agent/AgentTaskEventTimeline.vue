@@ -22,6 +22,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'load-more': [];
   retry: [];
+  'open-agent': [agentId: number];
 }>();
 
 const { t } = useI18n();
@@ -67,6 +68,12 @@ function actorRoleClass(event: AgentTaskEvent): string {
   if (event.actor_id === OPERATOR_ACTOR_ID) return 'is-operator';
   if (event.actor_id === SYSTEM_ACTOR_ID) return 'is-system';
   return 'is-agent';
+}
+
+function handleAvatarOpen(event: AgentTaskEvent): void {
+  if (event.actor_id > 0) {
+    emit('open-agent', event.actor_id);
+  }
 }
 
 function statusLabel(status: AgentTaskStatus): string {
@@ -192,12 +199,24 @@ watch(
         >
           <div class="task-timeline__post-head">
             <div class="task-timeline__post-author">
-              <span class="task-timeline__avatar" :class="actorRoleClass(event)" aria-hidden="true">
+              <span
+                class="task-timeline__avatar"
+                :class="[actorRoleClass(event), { 'avatar-lift': event.actor_id > 0 }]"
+                :role="event.actor_id > 0 ? 'button' : undefined"
+                :tabindex="event.actor_id > 0 ? 0 : undefined"
+                :aria-hidden="event.actor_id > 0 ? undefined : 'true'"
+                :title="event.actor_id > 0 ? t('common.viewAgentStatus', { name: actorName(event) }) : undefined"
+                :aria-label="event.actor_id > 0 ? t('common.viewAgentStatus', { name: actorName(event) }) : undefined"
+                data-testid="timeline-actor-avatar"
+                @click.stop="handleAvatarOpen(event)"
+                @keydown.enter.stop.prevent="handleAvatarOpen(event)"
+              >
                 <img
                   v-if="actorAvatarUrl(event)"
                   class="task-timeline__avatar-img"
                   :src="actorAvatarUrl(event)!"
                   :alt="actorName(event)"
+                  draggable="false"
                 />
                 <template v-else>{{ actorInitial(event) }}</template>
               </span>

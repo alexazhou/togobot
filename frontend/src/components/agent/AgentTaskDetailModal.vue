@@ -47,6 +47,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: [];
+  'open-agent': [agentId: number];
 }>();
 
 const { t } = useI18n();
@@ -783,6 +784,7 @@ function requestClose(): void {
               :actor-avatar="actorAvatar"
               @load-more="loadEarlierEvents().catch(console.error)"
               @retry="taskId !== null && loadAll(taskId).catch(console.error)"
+              @open-agent="emit('open-agent', $event)"
             />
           </div>
 

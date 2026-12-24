@@ -148,4 +148,27 @@ describe('AgentTaskEventTimeline', () => {
     const wrapper = mountTimeline([]);
     expect(wrapper.text()).toContain('暂无事件记录。');
   });
+
+  it('Agent 头像带 avatar-lift 且点击触发 open-agent；系统/操作者头像不可点击', async () => {
+    const wrapper = mountTimeline([
+      event({ id: 1, actor_id: -2, to_status: 'TODO' }),
+      event({ id: 2, actor_id: -1, content: '人工评论' }),
+      event({ id: 3, actor_id: 42, content: '同事评论' }),
+    ]);
+
+    const avatars = wrapper.findAll('[data-testid="timeline-actor-avatar"]');
+    expect(avatars).toHaveLength(3);
+
+    expect(avatars[0].classes()).not.toContain('avatar-lift');
+    expect(avatars[1].classes()).not.toContain('avatar-lift');
+    expect(avatars[2].classes()).toContain('avatar-lift');
+    expect(avatars[2].attributes('role')).toBe('button');
+
+    await avatars[0].trigger('click');
+    await avatars[1].trigger('click');
+    expect(wrapper.emitted('open-agent')).toBeUndefined();
+
+    await avatars[2].trigger('click');
+    expect(wrapper.emitted('open-agent')).toEqual([[42]]);
+  });
 });

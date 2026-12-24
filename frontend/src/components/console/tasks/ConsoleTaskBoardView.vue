@@ -56,6 +56,8 @@ const props = defineProps<{
   agents: AgentInfo[];
   /** 父级要求强刷的令牌（WS 重连等）。 */
   refreshToken: number;
+  /** 父级 Agent 活动弹窗是否打开，用于在从任务详情跳转后关闭时恢复详情弹窗。 */
+  agentDialogOpen?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -566,13 +568,32 @@ async function handleMoveTask(payload: { taskId: number; folderId: number | null
   }
 }
 
+const pendingReturnTaskId = ref<number | null>(null);
+
 function openTaskDetail(task: AgentTask): void {
+  pendingReturnTaskId.value = null;
   selectedTaskId.value = task.id;
 }
 
 function closeTaskDetail(): void {
   selectedTaskId.value = null;
 }
+
+function handleOpenAgentFromDetail(agentId: number): void {
+  pendingReturnTaskId.value = selectedTaskId.value;
+  closeTaskDetail();
+  emit('open-agent', agentId);
+}
+
+watch(
+  () => props.agentDialogOpen,
+  (open, prevOpen) => {
+    if (prevOpen && !open && pendingReturnTaskId.value !== null) {
+      selectedTaskId.value = pendingReturnTaskId.value;
+      pendingReturnTaskId.value = null;
+    }
+  },
+);
 
 const createInitialFolderId = computed<number | null>(() => (
   typeof scope.value === 'number' ? scope.value : null
@@ -673,6 +694,7 @@ function handleTaskCreated(task: AgentTask): void {
     <AgentTaskDetailModal
       :task-id="selectedTaskId"
       @close="closeTaskDetail"
+      @open-agent="handleOpenAgentFromDetail"
     />
 
     <AgentTaskCreateModal
