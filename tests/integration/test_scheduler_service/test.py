@@ -16,7 +16,10 @@ import service.presetService as presetService
 import service.funcToolService as funcToolService
 import service.schedulerService as scheduler
 import service.taskService as taskService
-from dal.db import gtAgentManager, gtAgentTaskEventManager, gtScheduleJobManager, gtTaskFolderManager, gtTeamManager
+from dal.db import (
+    gtAgentManager, gtAgentTaskEventManager, gtAgentTaskManager,
+    gtScheduleJobManager, gtTaskFolderManager, gtTeamManager,
+)
 from model.dbModel.gtTaskFolder import GtTaskFolder
 from util import configUtil
 from service.agentService import Agent
@@ -33,6 +36,7 @@ from constants import (
     ScheduleJobStatus,
     ScheduleState,
     SpecialAgent,
+    TaskEventAction,
     TaskStatus,
 )
 from dal.db.gtScheduleJobManager import UNFINISHED_JOB_STATUSES
@@ -1170,6 +1174,70 @@ class TestTaskEventScheduling(ServiceTestCase):
         assert jobs[0].job_type == ScheduleJobType.TODO_TASK
         assert jobs[0].job_data.agent_task_id == task_id
         agents[bob].start_consumer_task.assert_called_once_with()
+
+    async def test_self_create_on_hold_does_not_produce_job(self, monkeypatch):
+        """自建自接但创建即搁置（`hold_on_create=True`）⇒ ON_HOLD 不是持棒态，不派 TODO_TASK job。
+
+        钉住 `_schedule_for_task_change` 里 `not taskService.needs_task_attention(task, owner_id)`
+        这一子句（d093ca60）：`CREATED` 属「非 comment/hold 的自操作」，只有持棒态才放行入队；
+        ON_HOLD 不在 `needs_task_attention` 的四个持棒态里，必须被该子句挡回，否则自己的一条
+        CREATED 事件会把搁置中的任务入队、把 Agent 误拉起（消费端随后还会按同一门禁取消它）。
+        """
+        agents = await self._enable_scheduler(monkeypatch)
+        team_id, _alice, bob = await self._agents_ids()
+        result = await taskService.create_task(
+            team_id=team_id, creator_id=bob, title="事件-自建即搁置",
+            stages=[bob], hold_on_create=True,
+        )
+        assert result["success"] is True, result
+        task_id = result["task_id"]
+        await self._drain_bus()
+
+        task = await gtAgentTaskManager.get_task(task_id)
+        assert task.status == TaskStatus.ON_HOLD
+        assert task.current_owner_id == bob
+        created_event = await gtAgentTaskEventManager.get_latest_event(task_id)
+        assert created_event is not None and created_event.actor_id == bob
+        assert created_event.action_type == TaskEventAction.CREATED
+        assert await self._all_jobs() == []
+        agents[bob].start_consumer_task.assert_not_called()
+
+    async def test_on_hold_self_stage_add_does_not_produce_job(self, monkeypatch):
+        """ON_HOLD 任务被持棒人自己做节点编排（STAGE_ADD，actor == owner）⇒ 不入队 job。
+
+        同上子句的另一条真实路径：`append_stages` 写 `to_status = task.status = ON_HOLD` 的
+        同态事件；缺了 `needs_task_attention` 子句，这条自操作会被当成「活跃自操作」入队 job。
+        """
+        agents = await self._enable_scheduler(monkeypatch)
+        team_id, alice, bob = await self._agents_ids()
+        result = await taskService.create_task(
+            team_id=team_id, creator_id=alice, title="事件-搁置中加签", stages=[alice],
+        )
+        assert result["success"] is True, result
+        task_id = result["task_id"]
+        await self._drain_bus()
+
+        held = await taskService.update_task(
+            team_id=team_id, caller_id=alice, task_id=task_id, action="hold", note="先搁置",
+        )
+        assert held["success"] is True, held
+        await self._drain_bus()
+        await self._clear_jobs()
+        self._reset_agents(agents)
+
+        added = await taskService.update_task(
+            team_id=team_id, caller_id=alice, task_id=task_id,
+            append_stages=[{"owner_id": bob, "node_type": "REVIEW", "name": "复核"}],
+        )
+        assert added["success"] is True, added
+        await self._drain_bus()
+
+        task = await gtAgentTaskManager.get_task(task_id)
+        assert task.status == TaskStatus.ON_HOLD
+        assert task.current_owner_id == alice
+        assert await self._all_jobs() == []
+        agents[alice].start_consumer_task.assert_not_called()
+        agents[bob].start_consumer_task.assert_not_called()
 
     async def test_claim_does_not_produce_job(self, monkeypatch):
         """认领事件（显式 claim / 系统 claim_task）不产生 job。"""
