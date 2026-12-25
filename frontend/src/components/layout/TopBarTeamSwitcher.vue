@@ -257,7 +257,7 @@ function optionLabel(team: TeamSummary): string {
 .team-switcher-button:hover {
   border-color: var(--interactive-focus-border);
   background: color-mix(in srgb, var(--interactive-selected) 40%, var(--surface-pill) 60%);
-  color: var(--text-primary);
+  color: var(--state-info);
 }
 
 .team-switcher-button__label {

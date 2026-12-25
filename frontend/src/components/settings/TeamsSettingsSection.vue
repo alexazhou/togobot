@@ -573,6 +573,7 @@ function formatDateTime(value: string): string {
 
 .team-card--disabled .ghost-button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--selected) 18%, var(--panel-bg) 82%);
+  color: var(--state-info);
 }
 
 .team-card-head,

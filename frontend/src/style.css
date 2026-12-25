@@ -106,6 +106,7 @@ textarea {
   border-color: var(--interactive-focus-border);
   background: var(--interactive-selected);
   transform: translateY(-1px);
+  color: var(--state-info);
 }
 
 .primary-button:disabled,

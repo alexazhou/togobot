@@ -206,6 +206,7 @@ function closeConfirmDialog(): void {
 
 .primary-button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--interactive-selected) 82%, var(--surface-panel) 18%);
+  color: var(--state-info);
 }
 
 .primary-button:disabled {

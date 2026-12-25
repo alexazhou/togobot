@@ -258,7 +258,7 @@ function formatRequestErrorDetail(toast: GlobalRequestErrorToast): string {
   padding: 0;
   line-height: 1;
   font-size: 1.08rem;
-  transition: transform 0.15s ease, background 0.15s ease;
+  transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease;
   isolation: isolate;
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--border-default) 72%, transparent),
@@ -305,6 +305,7 @@ function formatRequestErrorDetail(toast: GlobalRequestErrorToast): string {
 .global-error-toast__close:hover {
   transform: translateY(-1px);
   background: color-mix(in srgb, var(--state-danger) 10%, var(--surface-panel) 90%);
+  color: var(--state-danger);
 }
 
 .global-error-toast__close-icon {

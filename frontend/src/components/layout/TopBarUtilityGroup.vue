@@ -430,11 +430,12 @@ function closeLogoutConfirm(): void {
   color: var(--text-primary);
   cursor: pointer;
   outline: none;
-  transition: border-color 140ms ease, background 140ms ease;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
 }
 
 .lang-button:hover {
   border-color: var(--interactive-focus-border);
+  color: var(--state-info);
 }
 
 .lang-button:focus-visible {
