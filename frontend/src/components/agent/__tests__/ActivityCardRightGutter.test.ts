@@ -62,7 +62,7 @@ const TOOL_EXPANDED = `${TOOL_RESULT}--expanded`;
 const EDIT_DIFF = '.agent-activity-edit-diff';
 
 describe('#725 工具结果（ActivityToolResult）展开态改用尾部浮块', () => {
-  it('主诉：展开态不再给整块挂 padding-right 让位带；让位带只剩「折叠态」与「末块代码块」两条', () => {
+  it('主诉：展开态不再给整块挂 padding-right 让位带；让位带只剩「末块代码块」一条', () => {
     // 展开态整块（含 wrap）不许再有 padding-right
     expect(declOf(TOOL_RESULT_RULES, TOOL_RESULT)).not.toMatch(/padding-right:\s*[1-9]\d*px/);
     expect(declOf(TOOL_RESULT_RULES, '.agent-activity-item__tool-result-wrap')).not.toMatch(
@@ -72,17 +72,21 @@ describe('#725 工具结果（ActivityToolResult）展开态改用尾部浮块',
     const banded = selectorsWhere(TOOL_RESULT_RULES, /padding-right:\s*[1-9]\d*px/);
     expect(banded.length).toBeGreaterThanOrEqual(1);
     for (const selector of banded) {
-      // 只允许「折叠态（!:not(--expanded)）」与「markdown 末块是代码块」这两类
-      expect(selector, `${selector}：展开态不许再有整列让位带`).toMatch(
-        /tool-result-wrap--collapsible .*:not\(\.agent-activity-item__tool-result--expanded\)|markdown-code-block/,
-      );
+      // 只允许「markdown 末块是代码块」这一类（#731 起折叠态那条也让掉了）
+      expect(selector, `${selector}：只允许 markdown 末块代码块的让位带`).toMatch(/markdown-code-block/);
     }
-    // 折叠态的让位带必须真的还在（5 行裁切 / 10em 截断时箭头叠在末行上）
+  });
+
+  it('#731 折叠态也不再挂整列让位带（5 行裁切 / 10em 截断都用满卡片宽度）', () => {
     const collapsedBand = declOf(
       TOOL_RESULT_RULES,
       '.agent-activity-item__tool-result-wrap--collapsible .agent-activity-item__tool-result:not(.agent-activity-item__tool-result--expanded)',
     );
-    expect(collapsedBand).toMatch(/padding-right:\s*36px/);
+    expect(collapsedBand).not.toMatch(/padding-right:\s*[1-9]\d*px/);
+    // 折叠态也不许改用浮块 / 底部让位（Operator 21:20：不得压字不再作为要求）
+    expect(
+      declOf(TOOL_RESULT_RULES, `${TOOL_MD}${TOOL_RESULT}--collapsed`),
+    ).not.toMatch(/padding-bottom|padding-right/);
   });
 
   it('非 markdown 形态：展开态的浮块挂在 `<p>` 自身的 ::after 上（pre-wrap 自动折行）', () => {
@@ -146,13 +150,16 @@ describe('#725 工具结果（ActivityToolResult）展开态改用尾部浮块',
 });
 
 describe('#725 edit diff（ActivityEditDiff）展开态改底部让位', () => {
-  it('展开态不再有整块 padding-right：改为在底部给箭头让出 32px', () => {
+  it('#731 折叠态与展开态都不再有整列 padding-right：展开态只在底部给箭头让出 32px', () => {
     expect(declOf(EDIT_DIFF_RULES, EDIT_DIFF)).not.toMatch(/padding-right:\s*[1-9]\d*px/);
 
+    // #731：折叠态那条也让掉了 —— 整份样式里不再有 padding-right 让位带
     const banded = selectorsWhere(EDIT_DIFF_RULES, /padding-right:\s*[1-9]\d*px/);
-    // 只剩折叠态那一条
-    expect(banded).toEqual([`${EDIT_DIFF}--collapsible${EDIT_DIFF}--collapsed`]);
-    expect(declOf(EDIT_DIFF_RULES, banded[0])).toMatch(/padding-right:\s*36px/);
+    expect(banded).toEqual([]);
+    // 折叠态也不许改用底部让位 / 浮块
+    expect(
+      declOf(EDIT_DIFF_RULES, `${EDIT_DIFF}--collapsible${EDIT_DIFF}--collapsed`),
+    ).not.toMatch(/padding-bottom|padding-right/);
 
     const expanded = declOf(EDIT_DIFF_RULES, `${EDIT_DIFF}--collapsible:not(${EDIT_DIFF}--collapsed)`);
     // 32px = 手机端箭头视觉高（桌面 28px 也够），箭头贴底（bottom: 0）

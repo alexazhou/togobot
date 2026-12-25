@@ -112,21 +112,16 @@ const isDedicated = computed(() => props.dedicated && !collapsible.value);
 }
 
 /*
- * #725 展开态的右侧避让：不再给整块挂 `padding-right: 36px`。
- * 那条让位带常驻 —— 卡片越高，正文每一行都少用 36px，手机端看上去就是右侧空了一整列
- * （与 #719 在 ActivityChatReply / ActivityReasoning 修的是同一处缺陷）。
+ * #725 展开态的右侧避让：不再给整块挂 `padding-right: 36px`（与 #719 在 ActivityChatReply /
+ * ActivityReasoning 修的是同一处缺陷），改成「尾部浮块」：在正文末尾放一个 36×32 的浮块
+ * （= 箭头视觉宽 32px + right 2px 再留一点余量），浮块只有落在行内流里才会排进最后一个行盒 ——
+ * 于是只有与右下角箭头同高的末一两行收窄，上面的行全部吃满整宽。
  *
- * 改成「尾部浮块」：在正文末尾放一个 36×32 的浮块（= 箭头视觉宽 32px + right 2px 再留一点余量）。
- * 浮块只有落在行内流里才会排进最后一个行盒 —— 于是只有与右下角箭头同高的末一两行收窄，
- * 上面的行全部吃满整宽。
- *
- * 折叠态（5 行裁切 / markdown 的 10em 截断 + 箭头叠在末行上）保持原让位带不变；
- * 短结果（无箭头，`--dedicated` / 未裁切）不参与。
+ * #731：折叠态那条 `padding-right: 36px` 也让位带删掉（Operator 12-25 21:18 定：「应该把折叠态
+ * 这 36px 也去掉」）。折叠态（5 行裁切 / markdown 的 10em 截断）正文与展开态一样用满卡片宽度；
+ * 「不得压字」不再作为要求（Operator 21:20 口径），故折叠态不再加浮块 / 底部让位。
+ * 短结果（无箭头，`--dedicated` / 未裁切）本来就不参与。
  */
-.agent-activity-item__tool-result-wrap--collapsible
-  .agent-activity-item__tool-result:not(.agent-activity-item__tool-result--expanded) {
-  padding-right: 36px;
-}
 
 /* 非 markdown 形态：`<p>` 是 `white-space: pre-wrap` 的行内文本（自动折行），浮块挂在自身 `::after`。 */
 .agent-activity-item__tool-result--expanded:not(.agent-activity-item__tool-result--markdown)::after {
