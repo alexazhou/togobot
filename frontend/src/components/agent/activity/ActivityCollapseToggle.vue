@@ -39,7 +39,8 @@ import { useI18n } from 'vue-i18n';
  * - 尺寸/定位/命中区由父组件 `:deep(.agent-activity-item__chat-reply-toggle*)` 提供
  *   （与拆分前同一套选择器，见 activityStyleHitSet 判据）。
  *
- * 两处折叠共用：`ActivityChatReply`（发言/回复正文）与 `AgentActivityItem`（思考内容）。
+ * 四处折叠共用：`ActivityChatReply`、`ActivityReasoning`、`ActivityToolResult`、`ActivityEditDiff`。
+ * 2026-12-26（方案 B）：半透明（`opacity: 0.6`）+ 正文一律不让位。
  */
 const props = defineProps<{
   /** 折叠状态：true = 内容被折叠（按钮应显示「展开」） */
@@ -57,6 +58,10 @@ const label = computed(() => (props.collapsed ? t('common.expand') : t('common.c
 
 <style scoped>
 /* #620 折叠控件：右下角悬浮圆底图标按钮，折叠态与展开态都不另起一行。 */
+/*
+ * Operator 2026-12-26 定（方案 B）：箭头保留在正文右下角，但**不再让正文让位**（接受压字），
+ * 改成半透明 —— 压住末行右端时底下的字仍透得出来；悬停 / 聚焦时恢复不透明，方便看清点击目标。
+ */
 .agent-activity-item__chat-reply-toggle {
   position: absolute;
   right: 2px;
@@ -71,6 +76,7 @@ const label = computed(() => (props.collapsed ? t('common.expand') : t('common.c
   border-radius: 50%;
   background: var(--surface-activity-item);
   color: var(--accent);
+  opacity: 0.6;
   cursor: pointer;
   line-height: 0;
   z-index: 1;
@@ -79,6 +85,7 @@ const label = computed(() => (props.collapsed ? t('common.expand') : t('common.c
 .agent-activity-item__chat-reply-toggle:hover,
 .agent-activity-item__chat-reply-toggle:focus-visible {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
+  opacity: 1;
 }
 
 .agent-activity-item__collapse-icon {

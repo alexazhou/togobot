@@ -72,23 +72,11 @@ function formatLineNo(value: number | null): string {
 }
 
 /*
- * #725 右侧让位：与 #719（ActivityChatReply / ActivityReasoning）修的是同一处缺陷 ——
- * 展开态整块 `padding-right: 36px` 让 diff 面板右侧常驻一整列空白。
- *
- * 但 diff 不能照搬「尾部浮块」：`__body` 是 `pre`（行内不折行，靠 `overflow-x: auto` 横滚），
- * 每一行都是 `display: flex` 的 `__line`。浮块进不了 flex 子项的行盒，给末行加 padding 也收窄不了
- * 不折行的行盒（文字只会溢出到 padding 上，照样压在箭头下面）。所以展开态改为**在底部让出箭头
- * 那一行的高度**（32px，箭头高 32px 且贴底），把「一整列的常驻空白」换成「底部一条一次性空白」：
- * 面板重新用满整宽，箭头落在卡片表面的空带里，不压任何 diff 文本、也不裁字。
+ * Operator 2026-12-26 定（方案 B）：折叠箭头仍贴正文右下角，但**接受压字、一律不再让位** ——
+ * diff 面板折叠 / 展开两种状态都不再留让位带（#725 展开态的底部 32px 一并删除），
+ * 箭头做成半透明（见 ActivityCollapseToggle），压在末行右端也不挡阅读。
  * 配色（#718 的 `--edit-diff-*` token）一律未动。
- *
- * #731：折叠态那条 `padding-right: 36px` 也让位带删掉（Operator 12-25 21:18 定：「应该把折叠态
- * 这 36px 也去掉」）。折叠态 8 行截断时 diff 面板同样用满卡片宽度；「箭头不得压字」不再作为要求
- * （Operator 21:20 口径），故折叠态不加底部让位。
  */
-.agent-activity-edit-diff--collapsible:not(.agent-activity-edit-diff--collapsed) {
-  padding-bottom: 32px;
-}
 
 .agent-activity-edit-diff__body {
   margin: 0;

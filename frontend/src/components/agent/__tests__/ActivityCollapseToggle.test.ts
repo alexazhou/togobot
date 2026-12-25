@@ -141,113 +141,61 @@ describe('#614 #620 折叠控件落位（静态样式口径）', () => {
     expect(base).not.toContain('margin-left');
   });
 
-  it('#719 思考正文展开态的避让改成「尾部浮块」：不再整列留 36px 让位带', () => {
-    // ① 整列不留白（#625 起）：正文块自己没有 padding-right，展开态也不再挂让位带规则
+  it('方案 B：思考正文折叠 / 展开两种状态都不让位（无浮块、无让位带）', () => {
+    // Operator 2026-12-26 方案 B：箭头留在右下角、接受压字、一律不再让位。
+    // #646 折叠态 ::before 浮块、#719 展开态 ::after 尾部浮块都已删除。
     expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning'))
       .not.toMatch(/padding-right:\s*[1-9]\d*px/);
     expect(declarationsOf(REASONING_RULES, REASONING_EXPANDED)).toBe('');
+    const all = [...REASONING_RULES.values()].join('\n');
+    expect(all).not.toMatch(/\bfloat:\s*right/);
+    expect(all).not.toMatch(/shape-outside/);
+    expect(all).not.toMatch(/padding-left:\s*36px|padding-right:\s*36px|padding-bottom:\s*\d+px/);
 
-    // ② 也不能回到 #646 的「百分比高度浮块 + shape-outside」：那个浮块 `height: 100%` 取自正文块
-    //    高度，而它的 `shape-outside` 又反过来改变正文换行行数（末行被挤到下一行）——引擎按
-    //    「未缩进」的正文算盒子高度，多出来那一行不参与盒高，展开态正文就溢出块/卡片底边框。
-    expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning::before')).toBe('');
-
-    // ③ 折叠态那条浮块原样保留（#646）：块高被 `max-height` 钉死，浮块只给底部 32px 里的末行让位、
-    //    被挤出的行本来就被裁掉（不产生可见溢出）；保留它，折叠态可见行数 / 截断点、以及
-    //    `scrollHeight - clientHeight` 的「要不要给展开按钮」判定才与改前一致。
-    const collapsedFloat = declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning--collapsed::before');
-    expect(collapsedFloat).toContain('float: right');
-    expect(collapsedFloat).toContain('width: 36px');
-    expect(collapsedFloat).toContain('height: 100%');
-    expect(collapsedFloat).toMatch(/shape-outside:\s*inset\(calc\(100% - 32px\)\s+0\s+0\s+0\)/);
-
-    // ④ 展开态的避让改由正文块自身的 `::after` 尾部浮块承担：思考正文是 `white-space: pre-wrap`
-    //    的行内文本（没有子块），浮块排进最后一个行盒 ⇒ 只有与右下角箭头同高的那一两行收窄。
-    //    尺寸固定 36×32（不取自正文块高度），不会再出现 ② 那条反馈环。
-    const tail = declarationsOf(REASONING_RULES, REASONING_TAIL_FLOAT);
-    expect(tail).toContain('float: right');
-    expect(tail).toMatch(/width:\s*36px/);
-    expect(tail).toMatch(/height:\s*32px/);
-    expect(tail).not.toContain('height: 100%');
-    expect(tail).not.toContain('shape-outside');
-
-    // ⑤ 除「折叠态 ::before」「展开态 ::after」这两条外，整份样式里不许再出现浮块写法
-    for (const [selector, decl] of REASONING_RULES) {
-      if (
-        selector === '.agent-activity-item__reasoning--collapsed::before'
-        || selector === REASONING_TAIL_FLOAT
-      ) continue;
-      expect(decl, `${selector} 又写回了浮块`).not.toMatch(/\bfloat:\s*right/);
-      expect(decl, `${selector} 又写回了 shape-outside`).not.toMatch(/shape-outside/);
-    }
-
-    // ⑥ 浮块要盖得住右下角箭头：宽度 ≥ 箭头视觉宽（桌面 28 / 手机 32）+ right 偏移，高度 ≥ 手机端 32px
-    const base = declarationsOf(TOGGLE_RULES, '.agent-activity-item__chat-reply-toggle');
-    expect(base).toContain('bottom: 0');
-    const right = Number(base.match(/right:\s*(\d+)px/)?.[1] ?? '-1');
-    const tailW = Number(tail.match(/width:\s*(\d+)px/)?.[1] ?? '0');
-    const tailH = Number(tail.match(/height:\s*(\d+)px/)?.[1] ?? '0');
-    expect(right).toBeGreaterThanOrEqual(0);
-    expect(tailW).toBeGreaterThanOrEqual(right + 32);
-    expect(tailW).toBeGreaterThanOrEqual(36);
-    expect(tailH).toBeGreaterThanOrEqual(32);
-
-    // ⑦ 思考正文块仍是撑满剩余宽度的 flex 子项（长串不会把正文块顶宽；wrap 仍是 flex 容器）
+    // 折叠态截断与「撑满剩余宽度」的既有口径不变
+    expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning--collapsed'))
+      .toContain('max-height: 6em');
     expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning-wrap')).toContain('display: flex');
     expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning-wrap')).toContain('flex-direction: row');
     expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning')).toContain('flex: 1 1 auto');
     expect(declarationsOf(REASONING_RULES, '.agent-activity-item__reasoning')).toContain('min-width: 0');
   });
 
-  it('#719 发言正文展开态的避让改成「尾部浮块」：不再整列留 36px 让位带', () => {
-    // ① 未展开 / 短消息没有整列 padding-right；展开态也不再挂让位带规则
+  it('方案 B：发言正文折叠 / 展开两种状态都不让位（无浮块、无让位带）', () => {
     expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply'))
       .not.toMatch(/padding-right:\s*[1-9]\d*px/);
     expect(declarationsOf(CHAT_REPLY_RULES, CHAT_REPLY_EXPANDED)).toBe('');
+    const all = [...CHAT_REPLY_RULES.values()].join('\n');
+    expect(all).not.toMatch(/\bfloat:\s*right/);
+    expect(all).not.toMatch(/shape-outside/);
+    expect(all).not.toMatch(/display:\s*flow-root/);
+    expect(all).not.toMatch(/padding-right:\s*[1-9]\d*px|padding-bottom:\s*\d+px/);
 
-    // ② 不能再回到 #625 的 `::before` 浮块（#646 已证它让正文溢出卡片底边框），整份样式里也不许再有 shape-outside
-    expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply :deep(> .markdown-content)::before'))
-      .toBe('');
-    expect([...CHAT_REPLY_RULES.values()].join('\n')).not.toMatch(/shape-outside/);
-
-    // ③ 展开态的避让改由「尾部浮块」承担，且它只许挂在末块叶子的 `::after` 上（落在容器块上会被
-    //    排到容器之后、既不让位又多占 32px 高）。尺寸固定 36×32（不取自正文块高度）。
-    const floatSelectors = [...CHAT_REPLY_RULES.entries()]
-      .filter(([, decl]) => /\bfloat:\s*right/.test(decl))
-      .map(([selector]) => selector);
-    expect(floatSelectors.length).toBeGreaterThan(0);
-    for (const selector of floatSelectors) {
-      expect(selector, `浮块只许挂在末块叶子的 ::after 上：${selector}`)
-        .toMatch(/:deep\(> \.markdown-content >.*\)::after$/);
-      const decl = declarationsOf(CHAT_REPLY_RULES, selector);
-      expect(decl).toMatch(/width:\s*36px/);
-      expect(decl).toMatch(/height:\s*32px/);
-      expect(decl).not.toContain('height: 100%');
-    }
-
-    // ④ 箭头贴底（bottom: 0），浮块宽度要盖得住箭头视觉宽 + right 偏移（>= 36px）
-    const base = declarationsOf(TOGGLE_RULES, '.agent-activity-item__chat-reply-toggle');
-    expect(base).toContain('bottom: 0');
-    const right = Number(base.match(/right:\s*(\d+)px/)?.[1] ?? '-1');
-    const tailW = Number(declarationsOf(CHAT_REPLY_RULES, floatSelectors[0]).match(/width:\s*(\d+)px/)?.[1] ?? '0');
-    expect(right).toBeGreaterThanOrEqual(0);
-    expect(tailW).toBeGreaterThanOrEqual(right + 32);
-    expect(tailW).toBeGreaterThanOrEqual(36);
-
-    // ⑤ 正文子项仍是撑满剩余宽度的 flex 子项（长串 / 代码块不会把正文块顶宽）
+    // 正文子项仍是撑满剩余宽度的 flex 子项（长串 / 代码块不会把正文块顶宽）
     expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply')).toContain('display: flex');
     expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply :deep(> .markdown-content)'))
       .toContain('flex: 1 1 auto');
   });
 
-  it('视觉 28px 图标按钮 + 卡片底色圆底（压在正文末行上不糊字）', () => {
+  it('方案 B：箭头半透明（压在正文末行上也不挡阅读），悬停 / 聚焦恢复不透明', () => {
     const base = declarationsOf(TOGGLE_RULES, '.agent-activity-item__chat-reply-toggle');
     expect(base).toContain('width: 28px');
     expect(base).toContain('height: 28px');
     expect(base).toContain('color: var(--accent)');
     expect(base).toContain('background: var(--surface-activity-item)');
     expect(base).toContain('border-radius: 50%');
+
+    const opacity = Number(base.match(/opacity:\s*([0-9.]+)/)?.[1] ?? '1');
+    expect(opacity).toBeGreaterThan(0);
+    expect(opacity).toBeLessThan(1);
+
+    // 悬停 / 聚焦两条各写一份（splitSelectors 按顶层逗号拆开）
+    expect(declarationsOf(TOGGLE_RULES, '.agent-activity-item__chat-reply-toggle:hover'))
+      .toMatch(/opacity:\s*1\b/);
+    expect(declarationsOf(TOGGLE_RULES, '.agent-activity-item__chat-reply-toggle:focus-visible'))
+      .toMatch(/opacity:\s*1\b/);
   });
+
 
   it('两个承载块都是定位块（chat-reply 基础规则 + reasoning-wrap）', () => {
     expect(declarationsOf(CHAT_REPLY_RULES, '.agent-activity-item__chat-reply')).toContain('position: relative');
