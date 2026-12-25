@@ -375,6 +375,7 @@ onBeforeUnmount(() => {
 .model-select__button:focus-visible,
 .model-select.is-open .model-select__button {
   border-color: var(--focus-border);
+  color: var(--state-info);
 }
 
 .model-select__button:disabled {

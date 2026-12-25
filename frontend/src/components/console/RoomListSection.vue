@@ -1656,13 +1656,15 @@ function closeDeleteConfirm(): void {
   transition:
     border-color 0.18s ease,
     background 0.18s ease,
-    transform 0.18s ease;
+    transform 0.18s ease,
+    color 0.18s ease;
 }
 
 .room-add-button:hover:not(:disabled) {
   border-color: var(--interactive-focus-border);
   background: var(--interactive-selected);
   transform: translateY(-1px);
+  color: var(--state-info);
 }
 
 .room-add-button:disabled {

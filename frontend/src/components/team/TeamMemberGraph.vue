@@ -238,12 +238,14 @@ const {
   cursor: pointer;
   transition:
     border-color 0.16s ease,
-    background 0.16s ease;
+    background 0.16s ease,
+    color 0.16s ease;
 }
 
 :deep(.member-action-button:hover) {
   border-color: var(--focus-border);
   background: var(--selected);
+  color: var(--state-info);
 }
 
 :deep(.member-action-button--danger) {

@@ -155,6 +155,7 @@ onBeforeUnmount(() => {
 .custom-select__button:focus-visible,
 .custom-select.is-open .custom-select__button {
   border-color: var(--focus-border);
+  color: var(--state-info);
 }
 
 .custom-select__button:disabled {
