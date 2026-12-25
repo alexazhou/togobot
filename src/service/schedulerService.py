@@ -11,7 +11,7 @@ from service import (
     serviceUtil,
     taskService,
 )
-from dal.db import gtAgentManager, gtAgentTaskManager, gtTeamManager
+from dal.db import gtAgentManager, gtAgentTaskManager, gtScheduleJobManager, gtTeamManager
 from dal.db.gtScheduleJobManager import job_agent_task_id, job_room_id
 from constants import (
     AgentActivityStatus,
@@ -191,7 +191,7 @@ def cancel_agent_turn(agent_id: int) -> bool:
 async def _claim_next_valid_job_for_agent(agent_id: int) -> GtScheduleJob | None:
     """从队列挑选、校验并认领首条有效 Job（失效单直接取消跳过，不唤醒 Agent）。"""
     while True:
-        target = await scheduleJobService.pick_next_claimable(agent_id)
+        target = await gtScheduleJobManager.get_next_claimable_job(agent_id)
         if target is None:
             return None
 
@@ -233,7 +233,7 @@ async def _claim_next_valid_job_for_agent(agent_id: int) -> GtScheduleJob | None
 
 async def _resume_interrupted_job_for_agent(agent_id: int) -> GtScheduleJob | None:
     """续跑分支：取出被中断的失败/运行中 Job 并恢复为 RUNNING（跳过无未读新单校验）。"""
-    target = await scheduleJobService.pick_next_claimable(agent_id)
+    target = await gtScheduleJobManager.get_next_claimable_job(agent_id)
     if target is None:
         return None
     return await scheduleJobService.claim_job(target)
@@ -245,7 +245,7 @@ async def _handle_user_cancel_in_scheduler(agent, current_job: GtScheduleJob | N
     logger.info("Agent 任务被人工停止: %s(agent_id=%s)", agent.gt_agent.name, agent_id)
     await agent.abort_execution(is_user_cancel=True)
 
-    room_ids = await scheduleJobService.list_unfinished_room_ids(agent_id)
+    room_ids = await gtScheduleJobManager.list_unfinished_room_ids(agent_id)
     for rid in room_ids:
         room = chat_room.get_room(rid)
         if room is None:
@@ -284,7 +284,7 @@ async def _run_agent_worker(agent_id: int) -> None:
             if agent.is_closed:
                 break
 
-            if not await scheduleJobService.has_unfinished(agent_id):
+            if not await gtScheduleJobManager.has_unfinished_job(agent_id):
                 logger.info("无未完成任务，退出调度循环: %s(agent_id=%s)", agent.gt_agent.name, agent_id)
                 queue_drained = True
                 break
@@ -321,7 +321,7 @@ async def _run_agent_worker(agent_id: int) -> None:
 
         # lock-free drain-then-recheck：防止退出窗口内新入队的 Job 无人消费
         if queue_drained and agent.status not in (AgentStatus.FAILED, AgentStatus.CLOSED):
-            if await scheduleJobService.has_unfinished(agent_id):
+            if await gtScheduleJobManager.has_unfinished_job(agent_id):
                 logger.info(
                     "Agent 调度收尾时检测到未完成任务，自动续起调度: %s(agent_id=%s)",
                     agent.gt_agent.name, agent_id,
@@ -431,7 +431,7 @@ async def _start_agents_with_unfinished_jobs(team_name: str | None = None) -> No
         return
 
     agent_ids = [a.gt_agent.id for a in agents if a.gt_agent.id is not None]
-    active_ids = await scheduleJobService.get_active_agent_ids(agent_ids)
+    active_ids = await gtScheduleJobManager.get_agent_ids_with_unfinished_jobs(agent_ids)
     for agent in agents:
         if agent.gt_agent.id in active_ids:
             start_agent_worker(agent.gt_agent.id, allow_failed=True)

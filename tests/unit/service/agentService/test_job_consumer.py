@@ -5,6 +5,15 @@
 - `Agent` 自主管理状态机（只读 `status`）、单次 `_job_task` 生命周期与 `close()` 防护。
 """
 import asyncio
+from contextlib import contextmanager
+
+@contextmanager
+def _patch_job_mgr():
+    mgr = MagicMock()
+    with patch("service.scheduleJobService.gtScheduleJobManager", mgr), \
+         patch("service.schedulerService.gtScheduleJobManager", mgr):
+        yield mgr
+
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -76,7 +85,7 @@ def _job(job_id: int, status: ScheduleJobStatus = ScheduleJobStatus.RUNNING) -> 
 async def test_worker_exits_when_queue_empty(agent, mock_gt_agent, mock_turn_runner):
     """队列为空时不跑任何一轮行动，直接保持 IDLE。"""
     with patch("service.schedulerService.agentService.get_agent", return_value=agent), \
-         patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
+         _patch_job_mgr() as mock_manager:
         mock_manager.has_unfinished_job = AsyncMock(return_value=False)
         await schedulerService._run_agent_worker(mock_gt_agent.id)
 
@@ -90,7 +99,7 @@ async def test_worker_exits_when_interrupted_history_has_no_unfinished_job(agent
     """回归：残留活跃 History 但 DB 无未完成 Job 时，不进入续跑死循环，直接退出回 IDLE。"""
     mock_turn_runner.has_active_turn.return_value = True
     with patch("service.schedulerService.agentService.get_agent", return_value=agent), \
-         patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
+         _patch_job_mgr() as mock_manager:
         mock_manager.has_unfinished_job = AsyncMock(return_value=False)
         await schedulerService._run_agent_worker(mock_gt_agent.id)
 
@@ -104,7 +113,7 @@ async def test_worker_loops_until_queue_empty(agent, mock_gt_agent, mock_turn_ru
     j1, j2 = _job(11), _job(12)
     with patch("service.schedulerService.agentService.get_agent", return_value=agent), \
          patch("service.schedulerService._claim_next_valid_job_for_agent", new=AsyncMock(side_effect=[j1, j2])), \
-         patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
+         _patch_job_mgr() as mock_manager:
         mock_manager.has_unfinished_job = AsyncMock(side_effect=[True, True, False, False])
         await schedulerService._run_agent_worker(mock_gt_agent.id)
 
@@ -122,7 +131,7 @@ async def test_worker_marks_exact_job_failed_on_error(agent, mock_gt_agent, mock
 
     with patch("service.schedulerService.agentService.get_agent", return_value=agent), \
          patch("service.schedulerService._claim_next_valid_job_for_agent", new=AsyncMock(return_value=j1)), \
-         patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
+         _patch_job_mgr() as mock_manager:
         mock_manager.has_unfinished_job = AsyncMock(return_value=True)
         mock_manager.transition_job_status = AsyncMock(return_value=j1)
 
@@ -153,7 +162,7 @@ async def test_worker_failure_does_not_auto_restart(agent, mock_gt_agent, mock_t
 
     with patch("service.schedulerService.agentService.get_agent", return_value=agent), \
          patch("service.schedulerService._claim_next_valid_job_for_agent", new=AsyncMock(return_value=j1)), \
-         patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager, \
+         _patch_job_mgr() as mock_manager, \
          patch.object(schedulerService, "start_agent_worker") as mock_start:
         mock_manager.has_unfinished_job = AsyncMock(return_value=True)
         mock_manager.transition_job_status = AsyncMock(return_value=j1)
@@ -185,7 +194,7 @@ async def test_worker_restarts_when_job_arrives_during_drain(agent, mock_gt_agen
 
     with patch("service.schedulerService.agentService.get_agent", return_value=agent), \
          patch("service.schedulerService._claim_next_valid_job_for_agent", new=AsyncMock(return_value=_job(31))), \
-         patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager, \
+         _patch_job_mgr() as mock_manager, \
          patch.object(schedulerService, "start_agent_worker") as mock_start:
         mock_manager.has_unfinished_job = _has_unfinished
         await schedulerService._run_agent_worker(mock_gt_agent.id)
@@ -210,7 +219,7 @@ async def test_worker_recheck_restart_really_runs_new_worker_task(agent, mock_gt
 
     with patch("service.schedulerService.agentService.get_agent", return_value=agent), \
          patch("service.schedulerService._claim_next_valid_job_for_agent", new=AsyncMock(side_effect=[_job(41), _job(42)])), \
-         patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
+         _patch_job_mgr() as mock_manager:
         mock_manager.has_unfinished_job = _has_unfinished
         await schedulerService._run_agent_worker(mock_gt_agent.id)
         new_task = schedulerService._agent_workers.get(mock_gt_agent.id)
@@ -272,7 +281,7 @@ async def test_worker_handles_user_cancel_and_waits_job_task(agent, mock_gt_agen
          patch("service.schedulerService.agentService.get_agent_or_none", return_value=agent), \
          patch("service.schedulerService._claim_next_valid_job_for_agent", new=AsyncMock(return_value=j1)), \
          patch("service.schedulerService.agentActivityService.add_activity", new=AsyncMock()) as mock_sched_act, \
-         patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager, \
+         _patch_job_mgr() as mock_manager, \
          patch.object(schedulerService, "start_agent_worker") as mock_start:
         mock_manager.has_unfinished_job = AsyncMock(return_value=True)
         mock_manager.list_unfinished_room_ids = AsyncMock(return_value=[])
@@ -305,7 +314,7 @@ async def test_worker_reraises_non_human_cancelled_error(agent, mock_gt_agent, m
 
     with patch("service.schedulerService.agentService.get_agent", return_value=agent), \
          patch("service.schedulerService._claim_next_valid_job_for_agent", new=AsyncMock(return_value=j1)), \
-         patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
+         _patch_job_mgr() as mock_manager:
         mock_manager.has_unfinished_job = AsyncMock(return_value=True)
         with pytest.raises(asyncio.CancelledError):
             await schedulerService._run_agent_worker(mock_gt_agent.id)
@@ -322,7 +331,7 @@ async def test_agent_close_cancels_job_task_and_worker_exits_without_touching_db
 
     with patch("service.schedulerService.agentService.get_agent", return_value=agent), \
          patch("service.schedulerService._claim_next_valid_job_for_agent", new=AsyncMock(return_value=j1)), \
-         patch("service.scheduleJobService.gtScheduleJobManager") as mock_manager:
+         _patch_job_mgr() as mock_manager:
         mock_manager.has_unfinished_job = AsyncMock(return_value=True)
         mock_manager.transition_job_status = AsyncMock()
         await schedulerService._run_agent_worker(mock_gt_agent.id)

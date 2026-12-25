@@ -93,6 +93,7 @@ def inbox(monkeypatch):
         monkeypatch.setattr(target_mod, "gtAgentTaskManager", m.tasks)
         monkeypatch.setattr(target_mod, "roomService", room_stub)
     monkeypatch.setattr(sched_mod, "gtAgentTaskManager", m.tasks)
+    monkeypatch.setattr(sched_mod, "gtScheduleJobManager", m.jobs)
     monkeypatch.setattr(sched_mod, "chat_room", room_stub)
 
     for name, stub in (
@@ -851,6 +852,34 @@ async def test_finish_job_room_message_without_room_id_completes(inbox):
     result = await finish_job(job_id=142, _context=_ctx())
 
     assert result["success"] is True and result["status"] == "COMPLETED"
+
+
+async def test_finish_job_defaults_to_current_running_job_when_job_id_omitted(inbox):
+    running = _job(161, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
+    inbox.jobs.get_running_jobs = AsyncMock(return_value=[running])
+    inbox.jobs.transition_job_status = AsyncMock(
+        return_value=_job(161, status=ScheduleJobStatus.COMPLETED, job_data={"room_id": 11})
+    )
+    room = _room(11, name="总部", spoken=True)
+    inbox.room_map[11] = room
+
+    result = await finish_job(_context=_ctx())
+
+    assert result["success"] is True and result["job_id"] == 161
+    inbox.jobs.get_running_jobs.assert_awaited_once_with(AGENT_ID)
+    inbox.jobs.transition_job_status.assert_awaited_once_with(
+        161, ScheduleJobStatus.RUNNING, ScheduleJobStatus.COMPLETED,
+    )
+    room.handle_finish_request.assert_awaited_once_with(AGENT_ID)
+
+
+async def test_finish_job_without_job_id_fails_when_no_running_job(inbox):
+    inbox.jobs.get_running_jobs = AsyncMock(return_value=[])
+
+    result = await finish_job(_context=_ctx())
+
+    assert result["success"] is False and result["error_code"] == toolResult.INVALID_STATE
+    assert "没有正在处理（RUNNING）的 job" in result["message"]
 
 
 async def test_finish_job_cas_lost_reports_current_status(inbox):

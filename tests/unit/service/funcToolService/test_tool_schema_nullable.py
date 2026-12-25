@@ -280,6 +280,8 @@ OPTIONAL_WITH_DEFAULT: list[tuple[str, str]] = [
     ("modify_task_folder", "parent_id"),
     # #665 console `config ls`：`--section` 是 `Optional[str] = None`（省略/null = 看全部分段）。
     ("config_ls", "section"),
+    # finish_job：`job_id` 改为 Optional[int] = None（省略/null 时默认结束当前 RUNNING job）。
+    ("finish_job", "job_id"),
 ]
 
 
@@ -614,7 +616,8 @@ def test_field_lists_match_signatures() -> None:
     # #665：+1（`config_ls.section: Optional[str] = None`）⇒ 107 → 108。
     # #658：+1（`claim_job.job_id`）⇒ 108 → 109。
     # 下线 `claim_job`：−1（`claim_job.job_id`）⇒ 109 → 108。
-    assert len(OPTIONAL_WITH_DEFAULT) == 108
+    # `finish_job.job_id` 改为 Optional[int] = None：+1 ⇒ 108 → 109。
+    assert len(OPTIONAL_WITH_DEFAULT) == 109
 
 
 def test_field_lists_cover_every_optional_param() -> None:
@@ -1115,7 +1118,7 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # 交付树得 `2fc5dd76…`；两侧 flatten 后逐键比对 = 内容变更 1 项 `['create_task.description']` /
 # 新增 `[]` / 删除 `[]`。结构化快照 diff 同样只有这一条 `description`
 # （`tests/fixtures/tool_schema_snapshot.json` 已用 `scripts/tool_schema_snapshot.py --update` 更新）。
-BASELINE_TEXT_DIGEST = "d8ef3b10d9644fff5400221b5e63e8ed2e5351e86907d3653e52efe55b9482ed"
+BASELINE_TEXT_DIGEST = "3fa70a1e1c63e29ce7c2f47f9799fbb814c4f39995ead546b7b209e2d1eb6719"
 
 
 def _text_digest() -> tuple[str, int, int]:

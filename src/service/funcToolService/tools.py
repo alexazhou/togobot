@@ -36,7 +36,7 @@ from service.funcToolService.configTool import (  # noqa: F401
 from .toolSpec import Arg, ConsoleCommand, Target, tool
 from service.agentService.toolRegistry import validate_tool_allow_specs
 from constants import ScheduleJobStatus, ScheduleJobType
-from dal.db.gtScheduleJobManager import job_agent_task_id, job_room_id
+from dal.db.gtScheduleJobManager import UNFINISHED_JOB_STATUSES, job_agent_task_id, job_room_id
 from model.coreModel.jobModel import FinishJobReason, FinishJobResult
 from service import roleTemplateService, scheduleJobService, taskService
 from service.agentService import promptBuilder
@@ -3180,12 +3180,18 @@ async def list_jobs(_context: ToolCallContext = None) -> dict:
     """
     if _context is None:
         return toolResult.failure("当前没有可用的上下文。", toolResult.MISSING_CONTEXT)
-    jobs = await scheduleJobService.list_unfinished(_context.agent_id)
+    jobs = await gtScheduleJobManager.get_jobs_by_status(
+        _context.agent_id, UNFINISHED_JOB_STATUSES,
+    )
     return await promptBuilder.build_list_jobs_result(jobs)
 
 
 @tool(visibility=ToolVisibility.TOOL_ONLY)
-async def finish_job(job_id: int, confirm_no_need_talk: bool = False, _context: ToolCallContext = None) -> dict:
+async def finish_job(
+    job_id: Optional[int] = None,
+    confirm_no_need_talk: bool = False,
+    _context: ToolCallContext = None,
+) -> dict:
     """结束一条你当前正在处理（RUNNING）的 job，使它进入完成态。
 
     这是 job 进入完成态的唯一途径。协作任务 job 需先处理完任务（advance / reject / hold /
@@ -3193,30 +3199,39 @@ async def finish_job(job_id: int, confirm_no_need_talk: bool = False, _context: 
     （确实无需发言则传 confirm_no_need_talk=true）。结束后若队列还有未完成 job，系统会自动推送下一条。
 
     Args:
-        job_id: 要结束的 job id，必须是你当前正在处理（RUNNING）的 job。
+        job_id: 要结束的 job id（可选）。不传时默认结束你当前正在处理（RUNNING）的 job。
         confirm_no_need_talk: 本轮未在收到消息的房间发言、且确认无需发言时设 true；已在对应房间发言时不得设置（直接调用即可）。直接输出的文字不算房间发言（须用 send_chat_msg），用户看不到。
     """
     if _context is None:
         return toolResult.failure("当前没有可用的上下文。", toolResult.MISSING_CONTEXT)
 
     agent_id = _context.agent_id
-    job = await scheduleJobService.get_job(job_id)
-    if job is None:
-        res = FinishJobResult(ok=False, reason=FinishJobReason.NOT_FOUND, job_id=job_id)
-        return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.NOT_FOUND)
-    if job.agent_id != agent_id:
-        res = FinishJobResult(ok=False, reason=FinishJobReason.NOT_OWNER, job_id=job_id, job_type=job.job_type)
-        return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.PERMISSION_DENIED)
-    if job.status != ScheduleJobStatus.RUNNING:
-        res = FinishJobResult(
-            ok=False,
-            reason=FinishJobReason.INVALID_STATUS,
-            job_id=job.id,
-            job_type=job.job_type,
-            job_status=job.status,
-            job_error_message=job.error_message,
-        )
-        return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.INVALID_STATE)
+    if job_id is None:
+        running_jobs = await gtScheduleJobManager.get_running_jobs(agent_id)
+        if not running_jobs:
+            return toolResult.failure(
+                "finish_job 失败：当前没有正在处理（RUNNING）的 job。可调用 list_jobs 查看队列。",
+                toolResult.INVALID_STATE,
+            )
+        job = running_jobs[0]
+    else:
+        job = await scheduleJobService.get_job(job_id)
+        if job is None:
+            res = FinishJobResult(ok=False, reason=FinishJobReason.NOT_FOUND, job_id=job_id)
+            return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.NOT_FOUND)
+        if job.agent_id != agent_id:
+            res = FinishJobResult(ok=False, reason=FinishJobReason.NOT_OWNER, job_id=job_id, job_type=job.job_type)
+            return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.PERMISSION_DENIED)
+        if job.status != ScheduleJobStatus.RUNNING:
+            res = FinishJobResult(
+                ok=False,
+                reason=FinishJobReason.INVALID_STATUS,
+                job_id=job.id,
+                job_type=job.job_type,
+                job_status=job.status,
+                job_error_message=job.error_message,
+            )
+            return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.INVALID_STATE)
 
     room = None
     task = None

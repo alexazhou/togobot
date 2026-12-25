@@ -1,13 +1,11 @@
 """调度任务（ScheduleJob）最小领域服务：纯持久化工作队列状态机。
 
 严格零依赖其他业务 Service（不依赖 `roomService` / `taskService` / `agentService` / `agentActivityService`），
-只负责 `schedule_jobs` 表的入队去重、状态迁移与队列查询：
+只负责 `schedule_jobs` 表的入队去重与状态迁移（纯只读查询由调用方直调 `gtScheduleJobManager`）：
 1. **入队**：`enqueue_room_job` / `enqueue_task_job`
-2. **单条迁移**：`get_job` / `claim_job` / `complete_job` / `cancel_job`
+2. **单条迁移**：`get_job` / `claim_job` / `complete_job` / `fail_job` / `cancel_running_job` / `cancel_job`
 3. **批量迁移**：`mark_remaining_notified` / `consume_pending_notifications` /
-   `transition_agent_jobs_status` / `cancel_for_task`
-4. **只读查询**：`list_unfinished` / `pick_next_claimable` / `has_unfinished` /
-   `get_active_agent_ids` / `get_running_room_id` / `list_unfinished_room_ids`
+   `transition_agent_jobs_status` / `cancel_for_task` / `cancel_room_jobs`
 """
 from __future__ import annotations
 
@@ -213,38 +211,3 @@ async def cancel_room_jobs(
             agent_id, room_id, cancelled,
         )
     return cancelled
-
-
-# ---------------------------------------------------------------------------
-# 4. 只读查询
-# ---------------------------------------------------------------------------
-
-
-async def list_unfinished(agent_id: int) -> list[GtScheduleJob]:
-    """返回本人全部未完成 job（按 `id ASC`）。"""
-    return await gtScheduleJobManager.get_jobs_by_status(agent_id, UNFINISHED_JOB_STATUSES)
-
-
-async def pick_next_claimable(agent_id: int) -> GtScheduleJob | None:
-    """取队首应处理的 job：优先已有 `RUNNING`，否则最早的可认领 job（`PENDING/NOTIFIED/FAILED`）。"""
-    return await gtScheduleJobManager.get_next_claimable_job(agent_id)
-
-
-async def has_unfinished(agent_id: int) -> bool:
-    """Agent 是否仍有未完成（PENDING / NOTIFIED / RUNNING / FAILED）的调度任务。"""
-    return await gtScheduleJobManager.has_unfinished_job(agent_id)
-
-
-async def get_active_agent_ids(agent_ids: list[int]) -> set[int]:
-    """批量返回存在未完成调度任务的 agent_id 集合。"""
-    return await gtScheduleJobManager.get_agent_ids_with_unfinished_jobs(agent_ids)
-
-
-async def get_running_room_id(agent_id: int) -> int | None:
-    """取 Agent 当前 RUNNING job 关联的第一个房间 id（无则返回 None）。"""
-    return await gtScheduleJobManager.get_running_room_id(agent_id)
-
-
-async def list_unfinished_room_ids(agent_id: int) -> list[int]:
-    """取 Agent 全部未完成 job 涉及的房间 id 列表（保序去重）。"""
-    return await gtScheduleJobManager.list_unfinished_room_ids(agent_id)

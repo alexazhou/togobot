@@ -92,6 +92,8 @@ def mock_job_manager(monkeypatch):
     manager.update_job_status = AsyncMock()
     manager.transition_agent_jobs_status = AsyncMock(return_value=0)
     monkeypatch.setattr("service.scheduleJobService.gtScheduleJobManager", manager)
+    monkeypatch.setattr("service.agentService.agentTurnRunner.gtScheduleJobManager", manager)
+    monkeypatch.setattr("service.schedulerService.gtScheduleJobManager", manager)
     return manager
 
 

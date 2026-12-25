@@ -14,7 +14,7 @@ from constants import (
     DriverType, OpenaiApiRole, RoomType,
     ScheduleJobStatus, ScheduleJobType, TurnStepResult,
 )
-from dal.db import gtAgentTaskManager
+from dal.db import gtAgentTaskManager, gtScheduleJobManager
 from dal.db.gtScheduleJobManager import job_agent_task_id, job_room_id
 from model.coreModel.agentModel import AgentContextUsage
 from model.coreModel.jobModel import ClaimedJob, ClaimedJobKind
@@ -119,7 +119,7 @@ class AgentTurnRunner:
 
     async def _refresh_current_task_room_id(self) -> None:
         """刷新 `_current_task_room_id`：取当前 RUNNING job 的房间（无则 None）。"""
-        self._current_task_room_id = await scheduleJobService.get_running_room_id(self.gt_agent.id)
+        self._current_task_room_id = await gtScheduleJobManager.get_running_room_id(self.gt_agent.id)
 
     def _base_metadata(self, **extra) -> AgentActivityMeta:
         return build_activity_metadata(

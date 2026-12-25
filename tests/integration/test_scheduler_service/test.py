@@ -207,7 +207,8 @@ class TestSchedulerRun(ServiceTestCase):
             mock_task_manager.has_unfinished_job = AsyncMock(return_value=True)
             mock_task_manager.transition_job_status = AsyncMock(return_value=fake_job)
 
-            with patch.object(real_agent._turn_runner, "process_job", side_effect=RuntimeError("boom")):
+            with patch("service.schedulerService.gtScheduleJobManager", mock_task_manager), \
+                 patch.object(real_agent._turn_runner, "process_job", side_effect=RuntimeError("boom")):
                 await scheduler._run_agent_worker(real_agent.gt_agent.id)
 
         assert real_agent.status == AgentStatus.FAILED
@@ -229,7 +230,8 @@ class TestSchedulerRun(ServiceTestCase):
             mock_task_manager.has_unfinished_job = AsyncMock(return_value=True)
             mock_task_manager.transition_job_status = AsyncMock(return_value=fake_job)
 
-            with patch.object(real_agent._turn_runner, "process_job", side_effect=RuntimeError("boom")):
+            with patch("service.schedulerService.gtScheduleJobManager", mock_task_manager), \
+                 patch.object(real_agent._turn_runner, "process_job", side_effect=RuntimeError("boom")):
                 await scheduler._run_agent_worker(real_agent.gt_agent.id)
 
         assert real_agent.status == AgentStatus.FAILED
@@ -659,7 +661,7 @@ class TestScheduleGate(ServiceTestCase):
              patch("service.schedulerService.agentService.get_all_agents", return_value=[alice, bob, charlie]), \
              patch.object(scheduler, "start_agent_worker") as mock_start, \
              patch(
-                 "service.scheduleJobService.gtScheduleJobManager.get_agent_ids_with_unfinished_jobs",
+                 "service.schedulerService.gtScheduleJobManager.get_agent_ids_with_unfinished_jobs",
                  new_callable=AsyncMock,
                  return_value={1, 2},
              ) as mock_unfinished:
@@ -693,7 +695,8 @@ class TestScheduleGate(ServiceTestCase):
             mock_task_manager.create_job = AsyncMock()
             mock_task_manager.get_agent_ids_with_unfinished_jobs = AsyncMock(return_value={1})
 
-            await scheduler.start_scheduling(team_name=None)
+            with patch("service.schedulerService.gtScheduleJobManager", mock_task_manager):
+                await scheduler.start_scheduling(team_name=None)
 
         mock_task_manager.find_unfinished_job.assert_awaited_once_with(
             1, ScheduleJobType.ROOM_MESSAGE, 11,

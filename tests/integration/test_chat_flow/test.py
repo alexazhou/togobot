@@ -67,7 +67,9 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             )
             # 未完成 job 会遗留到后续用例被别的 consumer 认领（跨用例污染），
             # 这里钉死「每条用例收尾时队列是干净的」这一前置条件。
-            leftovers = await scheduleJobService.list_unfinished(agent.gt_agent.id)
+            leftovers = await gtScheduleJobManager.get_jobs_by_status(
+                agent.gt_agent.id, gtScheduleJobManager.UNFINISHED_JOB_STATUSES,
+            )
             assert not leftovers, (
                 f"用例结束遗留未完成调度任务: {name}, "
                 f"jobs={[(j.id, j.status.name) for j in leftovers]}"
