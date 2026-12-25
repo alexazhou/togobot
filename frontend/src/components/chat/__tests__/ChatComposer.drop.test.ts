@@ -46,7 +46,15 @@ function mountComposer(draft = '') {
     missingWarn: false,
     fallbackWarn: false,
     messages: {
-      zh: { chat: { inputPlaceholder: '输入消息', sendHint: 'Enter 发送', send: '发送' } },
+      zh: {
+        chat: {
+          inputPlaceholder: '输入消息',
+          sendHint: 'Enter 发送',
+          send: '发送',
+          imageDropHint: '松手添加图片',
+          fileDropHint: '松手插入文件路径',
+        },
+      },
     },
   });
 
@@ -56,11 +64,23 @@ function mountComposer(draft = '') {
   });
 }
 
-function makeDragEvent(type: string, files: Array<{ name: string }> = []): DragEvent {
+type FakeDragItem = { kind: string; type: string };
+
+function makeDragEvent(
+  type: string,
+  files: Array<{ name: string }> = [],
+  items?: FakeDragItem[],
+): DragEvent {
   const event = new Event(type, { bubbles: true, cancelable: true }) as DragEvent;
-  Object.defineProperty(event, 'dataTransfer', {
-    value: { files, types: files.length > 0 ? ['Files'] : ['text/plain'] },
-  });
+  const hasFiles = files.length > 0 || (items ?? []).some((item) => item.kind === 'file');
+  const dataTransfer: Record<string, unknown> = {
+    files,
+    types: hasFiles ? ['Files'] : ['text/plain'],
+  };
+  if (items !== undefined) {
+    dataTransfer.items = items;
+  }
+  Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
   return event;
 }
 
@@ -70,11 +90,12 @@ function lastDraft(wrapper: ReturnType<typeof mountComposer>): string | undefine
 }
 
 /**
- * 「输入框」= **textarea 本身**（#340 PM 裁定），不是 `.composer-editor` 整块。
+ * #734 起「输入框」= **`.composer-editor` 视觉高亮整块**（含预览条 / 底部提示 / 发送行），
+ * 不再是 textarea 本身（#340 的旧口径）；DOM 监听与 Tauri 命中判定都挂在同一元素上。
  * happy-dom 没有排版，rect 必须手动 stub。
  */
 const TEXTAREA_RECT = { left: 10, top: 20, width: 300, height: 120 };
-/** 整块容器（含底部提示/发送行）比 textarea 更大，用于验证「底部行不算命中」。 */
+/** 整块容器（含底部提示/发送行）：视觉高亮框 = 可松手热区。 */
 const EDITOR_RECT = { left: 10, top: 20, width: 300, height: 200 };
 /** 落在 TEXTAREA_RECT 内的物理坐标（DPR = 1）。 */
 const INSIDE = { x: 100, y: 100 };
@@ -164,6 +185,70 @@ describe('ChatComposer 拖入文件（浏览器形态）', () => {
 
     expect(event.defaultPrevented).toBe(false);
     expect(wrapper.emitted('updateDraft')).toBeUndefined();
+  });
+
+  it('#734：浏览器端优先完整路径（File.path 扩展属性）而不是文件名', async () => {
+    const wrapper = mountComposer();
+    const textarea = wrapper.find('textarea');
+    const file = { name: 'report.pdf', path: '/Users/alexa/Desktop/report.pdf' };
+    const event = makeDragEvent('drop', [file]);
+
+    textarea.element.dispatchEvent(event);
+    await flushPromises();
+
+    expect(lastDraft(wrapper)).toBe('/Users/alexa/Desktop/report.pdf');
+  });
+
+  it('#734：浏览器端可从 text/uri-list 取 file:// 完整路径（按文件名配对）', async () => {
+    const wrapper = mountComposer();
+    const textarea = wrapper.find('textarea');
+    const event = makeDragEvent('drop', [{ name: 'a b.txt' }]);
+    (event.dataTransfer as unknown as { getData: (format: string) => string }).getData = (format: string) => (
+      format === 'text/uri-list' ? 'file:///Users/alexa/Desktop/a%20b.txt' : ''
+    );
+
+    textarea.element.dispatchEvent(event);
+    await flushPromises();
+
+    expect(lastDraft(wrapper)).toBe('/Users/alexa/Desktop/a b.txt');
+  });
+
+  it('#734：dragover 按拖入类型展示提示文案（图片 vs 非图片），dragleave 清空', async () => {
+    const wrapper = mountComposer();
+    const editor = wrapper.find('.composer-editor').element;
+
+    editor.dispatchEvent(makeDragEvent('dragover', [], [{ kind: 'file', type: 'text/plain' }]));
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').text()).toBe('松手插入文件路径');
+
+    editor.dispatchEvent(makeDragEvent('dragover', [], [{ kind: 'file', type: 'image/png' }]));
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').text()).toBe('松手添加图片');
+
+    editor.dispatchEvent(makeDragEvent('dragover', [], [
+      { kind: 'file', type: 'image/png' },
+      { kind: 'file', type: '' },
+    ]));
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').text()).toBe('松手插入文件路径');
+
+    editor.dispatchEvent(makeDragEvent('dragleave'));
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').exists()).toBe(false);
+  });
+
+  it('#734：落在 .composer-editor 底部行（textarea 外）也能松手命中并插入', async () => {
+    const wrapper = mountComposer();
+    await flushPromises();
+    stubTextareaRect(wrapper);
+
+    const editor = wrapper.find('.composer-editor').element;
+    const event = makeDragEvent('drop', [{ name: 'foot.txt' }]);
+    editor.dispatchEvent(event);
+    await flushPromises();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(lastDraft(wrapper)).toBe('foot.txt');
   });
 });
 
@@ -272,7 +357,7 @@ describe('ChatComposer 拖入文件（Tauri 形态）', () => {
     expect(wrapper.emitted('updateDraft')).toBeUndefined();
   });
 
-  it('落在底部提示/发送行（textarea 之外、.composer-editor 之内）⇒ 不算命中，不插入', async () => {
+  it('#734 热区放宽到 .composer-editor 整块：落在底部提示/发送行也命中并插入', async () => {
     const wrapper = mountComposer();
     await flushPromises();
     stubTextareaRect(wrapper);
@@ -280,7 +365,87 @@ describe('ChatComposer 拖入文件（Tauri 形态）', () => {
     dragDropHandlers[0](dropEvent(['/tmp/foot.txt'], IN_EDITOR_FOOT));
     await flushPromises();
 
+    expect(lastDraft(wrapper)).toBe('/tmp/foot.txt');
+  });
+
+  it('#734 enter / over 命中高亮区时按拖入类型显示提示，移出容器 / leave / drop 清空', async () => {
+    const wrapper = mountComposer();
+    await flushPromises();
+    stubTextareaRect(wrapper);
+
+    // 图片路径 → imageDropHint
+    dragDropHandlers[0]({ payload: { type: 'enter', paths: ['/tmp/a.png'], position: INSIDE } });
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').text()).toBe('松手添加图片');
+
+    // over 仍在命中区 → 保持
+    dragDropHandlers[0]({ payload: { type: 'over', position: INSIDE } });
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').text()).toBe('松手添加图片');
+
+    // over 移出命中区 → 提示消失（不插入）
+    dragDropHandlers[0]({ payload: { type: 'over', position: OUTSIDE } });
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').exists()).toBe(false);
+
+    // over 移回 → 提示恢复
+    dragDropHandlers[0]({ payload: { type: 'over', position: INSIDE } });
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').text()).toBe('松手添加图片');
+
+    // leave → 清空
+    dragDropHandlers[0]({ payload: { type: 'leave' } });
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').exists()).toBe(false);
     expect(wrapper.emitted('updateDraft')).toBeUndefined();
+  });
+
+  it('#734 拖入非图片文件 → 显示「松手插入文件路径」；松手后插入并清空提示', async () => {
+    const wrapper = mountComposer();
+    await flushPromises();
+    stubTextareaRect(wrapper);
+
+    dragDropHandlers[0]({ payload: { type: 'enter', paths: ['/tmp/a.txt'], position: INSIDE } });
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').text()).toBe('松手插入文件路径');
+
+    dragDropHandlers[0](dropEvent(['/tmp/a.txt'], INSIDE));
+    await flushPromises();
+    expect(lastDraft(wrapper)).toBe('/tmp/a.txt');
+    expect(wrapper.find('.composer-drop-hint').exists()).toBe(false);
+  });
+
+  it('#734 enter 落点在命中区外 → 不显示提示；over 移入后才显示', async () => {
+    const wrapper = mountComposer();
+    await flushPromises();
+    stubTextareaRect(wrapper);
+
+    dragDropHandlers[0]({ payload: { type: 'enter', paths: ['/tmp/a.txt'], position: OUTSIDE } });
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').exists()).toBe(false);
+
+    dragDropHandlers[0]({ payload: { type: 'over', position: INSIDE } });
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').text()).toBe('松手插入文件路径');
+  });
+
+  it('#734 弹窗盖在输入框上方时，落点判未命中、不穿透插入', async () => {
+    const overlay = document.createElement('div');
+    overlay.className = 'agent-detail-overlay';
+    overlay.getBoundingClientRect = () => rectOf({ left: 0, top: 0, width: 1200, height: 800 });
+    document.body.appendChild(overlay);
+    try {
+      const wrapper = mountComposer();
+      await flushPromises();
+      stubTextareaRect(wrapper);
+
+      dragDropHandlers[0](dropEvent(['/tmp/a.txt'], INSIDE));
+      await flushPromises();
+
+      expect(wrapper.emitted('updateDraft')).toBeUndefined();
+    } finally {
+      overlay.remove();
+    }
   });
 
   it('拿不到 position ⇒ fail-closed，不插入', async () => {

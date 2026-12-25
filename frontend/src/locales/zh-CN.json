@@ -565,6 +565,7 @@
     "pendingCollapse": "收起",
     "imagePick": "选择图片",
     "imageDropHint": "松手添加图片",
+    "fileDropHint": "松手插入文件路径",
     "imageUploading": "上传中…",
     "imageUploadFailed": "上传失败",
     "imageRetry": "重试",

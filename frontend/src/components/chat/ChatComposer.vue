@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, type StyleValue } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { isDropInsideRect } from '../../utils/dropHitTest';
-import { buildDropText, insertDroppedText } from '../../utils/dropText';
+import { currentViewportSize, isDropInsideRect } from '../../utils/dropHitTest';
+import { buildDropText, extractBrowserDroppedFilePaths, insertDroppedText } from '../../utils/dropText';
+import { dropHintKindFromItems, dropHintKindFromPaths, type DropHintKind } from '../../utils/dropHintKind';
 import { isTauri } from '../../utils/platform';
 import type { PendingImageItem } from '../../composables/useChatImageAttachments';
 import { handleClipboardImagePaste, isImagePath, pickImageFiles, readTauriClipboardImage } from '../../utils/imageInput';
@@ -23,9 +24,13 @@ import ChatImagePreviewStrip from './ChatImagePreviewStrip.vue';
  *   同期监听 DOM `drop` 只为兜底 `preventDefault`，不做插入，避免双插。
  *
  * 落点判定（#340）：`onDragDropEvent` 是 webview 级事件，不带「命中哪个 DOM」，所以必须自己判——
- * 用 `payload.position`（物理像素）与输入框 `getBoundingClientRect()`（CSS 像素）按
+ * 用 `payload.position`（物理像素）与输入区 `getBoundingClientRect()`（CSS 像素）按
  * `devicePixelRatio` 换算后比较，**未命中就什么都不做**；position / rect / DPR 任一不可用一律
  * 视为未命中（fail-closed：宁可漏插，不可乱插）。浏览器侧 DOM `drop` 天然只在本输入框上触发。
+ *
+ * #734：两端热区统一为视觉高亮框 `.composer-editor` 整块（DOM 监听也挂同一元素）；Tauri
+ * `enter/over/leave` 驱动高亮与提示层，`drop` 时按类型分流；提示文案分图片/文件两套；
+ * 有打开的弹窗盖在输入框上方时判未命中（不穿透）。
  */
 const { t } = useI18n();
 
@@ -70,21 +75,73 @@ const emit = defineEmits<{
 }>();
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
+const editorRef = ref<HTMLElement | null>(null);
 let stopDragDropListener: (() => void) | null = null;
 
 /**
- * 桌面端拖放落点是否命中输入框（物理像素 ÷ DPR 后与 CSS 像素矩形比较，fail-closed）。
- *
- * 命中区域取 **textarea 本身**，不取 `.composer-editor` 整块：浏览器端 DOM `drop` 只挂在
- * textarea 上，若桌面端把底部提示/发送行也算命中，就又造出一个「拖到底部行：桌面插、浏览器不插」
- * 的不一致。要放宽必须两端一起放宽（属扩需求），不要单边改这一行。
+ * 盖在输入框上方、会挡住拖放落点的「弹窗/遮罩」选择器（#734 弹窗遮挡保护）。
+ * - `.ui-modal__overlay`：通用 ModalDialog；
+ * - `.agent-detail-overlay`：Agent 活动弹窗（AgentActivityDialogShell，Teleport 到 body）；
+ * - `[role="dialog"]`：大图预览、头像选择等其它打开的对话框。
  */
-function isDropInsideComposer(position: { x: number; y: number } | null | undefined): boolean {
-  const textarea = textareaRef.value;
-  if (!textarea) {
+const DIALOG_OVERLAY_SELECTOR = '[role="dialog"], .ui-modal__overlay, .agent-detail-overlay';
+
+/**
+ * #734：落点（CSS 像素）是否被一个打开的弹窗/遮罩盖住。
+ *
+ * 判据：存在匹配选择器、尺寸为正、矩形包含落点、且**不包含本输入框**的元素。
+ * （本输入框若就在弹窗内部 —— 例如弹窗里的聊天框 —— 弹窗不是「盖住它」的遮挡，不能误判。）
+ * 为什么按矩形而不按 `elementFromPoint`：无排版环境（单测）里它不可用，且矩形判定足够确定。
+ */
+function isBlockedByDialogOverlay(cssX: number, cssY: number): boolean {
+  if (typeof document === 'undefined' || !Number.isFinite(cssX) || !Number.isFinite(cssY)) {
     return false;
   }
-  return isDropInsideRect(position, textarea.getBoundingClientRect(), window.devicePixelRatio);
+  let overlays: HTMLElement[];
+  try {
+    overlays = Array.from(document.querySelectorAll<HTMLElement>(DIALOG_OVERLAY_SELECTOR));
+  } catch {
+    return false;
+  }
+  const editor = editorRef.value;
+  for (const overlay of overlays) {
+    if (editor && overlay.contains(editor)) {
+      continue;
+    }
+    const rect = overlay.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      continue;
+    }
+    const right = rect.left + rect.width;
+    const bottom = rect.top + rect.height;
+    if (cssX >= rect.left && cssX <= right && cssY >= rect.top && cssY <= bottom) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 桌面端拖放落点是否命中输入区（物理像素 ÷ DPR 后与 CSS 像素矩形比较，fail-closed）。
+ *
+ * #734：命中热区 = **视觉高亮框 `.composer-editor` 整块**（含图片预览条、底部提示/发送行）——
+ * 看到哪里高亮就能在哪里松手；DOM 侧 `@dragenter/@dragover/@dragleave/@drop` 也挂在同一元素上，
+ * 两端热区同源。弹窗盖在输入框上方时判未命中（不穿透到底部聊天框）。
+ * 坐标还带视口量纲校验（`currentViewportSize`），超出「窗口逻辑尺寸 × DPR」的物理坐标判未命中。
+ */
+function isDropInsideComposer(position: { x: number; y: number } | null | undefined): boolean {
+  const editor = editorRef.value ?? textareaRef.value;
+  if (!editor || !position) {
+    return false;
+  }
+  const dpr = window.devicePixelRatio;
+  if (!isDropInsideRect(position, editor.getBoundingClientRect(), dpr, currentViewportSize())) {
+    return false;
+  }
+  if (isBlockedByDialogOverlay(position.x / dpr, position.y / dpr)) {
+    return false;
+  }
+  return true;
 }
 
 /** 在聊天框光标处插入拖入项；桌面端传绝对路径，浏览器端传文件名。 */
@@ -179,7 +236,7 @@ function handleDrop(event: DragEvent): void {
     return;
   }
   event.preventDefault();
-  dropActive.value = false;
+  dropHintKind.value = null;
 
   if (isTauri()) {
     // 桌面端插入交给 onDragDropEvent（DOM 层拿不到真实文件路径），这里只阻止默认行为。
@@ -198,7 +255,9 @@ function handleDrop(event: DragEvent): void {
   }
   const rest = dropped.filter((file) => !images.includes(file));
   if (rest.length > 0) {
-    insertDroppedItems(rest.map((file) => file.name));
+    // #734：优先完整路径（File.path / text/uri-list 的 file:// URI / webkitRelativePath），
+    // 拿不到才回退文件名（纯浏览器从文件管理器拖入只有文件名，这是安全限制）。
+    insertDroppedItems(extractBrowserDroppedFilePaths(event.dataTransfer, rest));
   }
 }
 
@@ -206,21 +265,86 @@ function dragCarriesFiles(event: DragEvent): boolean {
   return Array.from(event.dataTransfer?.types ?? []).includes('Files');
 }
 
-/** 拖拽悬停高亮（产品 §3.1.3「展示清晰的投放高亮提示」）。 */
-const dropActive = ref(false);
+/**
+ * 拖拽悬停高亮 + 提示文案类型（#734：由布尔升级为三态）。
+ * - `'image'` → `chat.imageDropHint`（松手添加图片）
+ * - `'file'`  → `chat.fileDropHint`（松手插入文件路径）
+ * - `null`    → 未悬停 / 已离开 / 已松手，不显示提示层
+ */
+const dropHintKind = ref<DropHintKind>(null);
+const dropActive = computed(() => dropHintKind.value !== null);
 
 function handleDragOver(event: DragEvent): void {
   // 不让浏览器接管拖放，否则 drop 不会触发、松手还会跳去打开文件。
   if (dragCarriesFiles(event)) {
     event.preventDefault();
-    dropActive.value = true;
+    dropHintKind.value = dropHintKindFromItems(event.dataTransfer?.items);
   }
 }
 
-function handleDragLeave(): void {
-  dropActive.value = false;
+function handleDragLeave(event?: DragEvent): void {
+  // 在 editor 的子元素之间移动也会触发 dragleave（relatedTarget 仍在 editor 内）⇒ 不清空高亮。
+  const editor = editorRef.value;
+  const related = (event?.relatedTarget ?? null) as Node | null;
+  if (editor && related && editor.contains(related)) {
+    return;
+  }
+  dropHintKind.value = null;
 }
 
+/** 桌面端当前拖入项的类型（`enter` 时从 `payload.paths` 记录；`over` 只带坐标，沿用这份）。 */
+let tauriDragKind: DropHintKind = null;
+
+/** Tauri `onDragDropEvent` 全生命周期（#734：enter / over / leave 也驱动高亮与提示层）。 */
+function handleTauriDragDropEvent(event: {
+  payload?: { type?: string; paths?: string[]; position?: { x: number; y: number } };
+}): void {
+  const payload = event?.payload;
+  if (!payload || typeof payload.type !== 'string') {
+    return;
+  }
+
+  if (payload.type === 'leave') {
+    dropHintKind.value = null;
+    tauriDragKind = null;
+    return;
+  }
+
+  const inside = isDropInsideComposer(payload.position);
+
+  if (payload.type === 'enter') {
+    tauriDragKind = dropHintKindFromPaths(payload.paths ?? []);
+    dropHintKind.value = inside ? tauriDragKind : null;
+    return;
+  }
+
+  if (payload.type === 'over') {
+    dropHintKind.value = inside ? tauriDragKind : null;
+    return;
+  }
+
+  if (payload.type !== 'drop') {
+    return;
+  }
+
+  dropHintKind.value = null;
+  tauriDragKind = null;
+
+  // webview 级事件无落点信息，必须自己判：拖到侧边栏/设置页时不能插进聊天草稿。
+  if (!inside) {
+    return;
+  }
+
+  // #527：桌面端只能拿到绝对路径，读不到文件内容 ⇒ 图片走不通这条通道。
+  // 这里把图片路径**滤掉**，并抛事件让上层提示「请用粘贴或选图按钮」。
+  const paths = payload.paths ?? [];
+  const imagePaths = paths.filter((path) => isImagePath(path));
+  const restPaths = paths.filter((path) => !isImagePath(path));
+  if (imagePaths.length > 0) {
+    emit('imageDropUnsupported');
+  }
+  insertDroppedItems(restPaths);
+}
 
 onMounted(async () => {
   if (!isTauri()) {
@@ -232,22 +356,7 @@ onMounted(async () => {
     // 显式设成 false 后 Tauri 不再安装 drag_drop handler、事件通道不再发事件，
     // 而 DOM `drop` 在 Tauri 形态下又被 `handleDrop` 早退挡掉 ⇒ 拖入会**静默失效**。
     stopDragDropListener = await getCurrentWebview().onDragDropEvent((event) => {
-      if (event.payload.type !== 'drop') {
-        return;
-      }
-      // webview 级事件无落点信息，必须自己判：拖到侧边栏/设置页时不能插进聊天草稿。
-      if (!isDropInsideComposer(event.payload.position)) {
-        return;
-      }
-      // #527：桌面端只能拿到绝对路径，读不到文件内容 ⇒ 图片走不通这条通道。
-      // 这里把图片路径**滤掉**（否则会把 `C:\\xxx\\a.png` 当文本插进草稿），
-      // 并抛事件让上层提示「请用粘贴或选图按钮」。
-      const imagePaths = event.payload.paths.filter((path) => isImagePath(path));
-      const restPaths = event.payload.paths.filter((path) => !isImagePath(path));
-      if (imagePaths.length > 0) {
-        emit('imageDropUnsupported');
-      }
-      insertDroppedItems(restPaths);
+      handleTauriDragDropEvent(event as Parameters<typeof handleTauriDragDropEvent>[0]);
     });
   } catch (error) {
     console.warn('onDragDropEvent failed:', error);
@@ -322,12 +431,17 @@ function handleArrowUpKey(e: KeyboardEvent): void {
       <span class="composer-drag-zone__grip"></span>
     </button>
     <div
+      ref="editorRef"
       class="composer-editor"
       :class="{ 'is-drop-active': dropActive }"
       @dragenter="handleDragOver"
+      @dragover="handleDragOver"
       @dragleave="handleDragLeave"
+      @drop="handleDrop"
     >
-      <div v-if="dropActive" class="composer-drop-hint">{{ t('chat.imageDropHint') }}</div>
+      <div v-if="dropHintKind" class="composer-drop-hint">
+        {{ dropHintKind === 'image' ? t('chat.imageDropHint') : t('chat.fileDropHint') }}
+      </div>
       <ChatImagePreviewStrip
         :items="props.attachments ?? []"
         @remove="emit('removeImage', $event)"
@@ -341,9 +455,6 @@ function handleArrowUpKey(e: KeyboardEvent): void {
         @input="handleInput"
         @paste="handlePaste"
         @keydown="handleTextareaKeydown"
-        @dragover="handleDragOver"
-        @dragleave="handleDragLeave"
-        @drop="handleDrop"
         @compositionstart="emit('composingChange', true)"
         @compositionend="emit('composingChange', false)"
         @keydown.enter.exact="handleEnterKey"

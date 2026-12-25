@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getAgentDetail, resumeAgent, stopAgent, superviseAgent } from '../../api';
 import { connectionState, showGlobalSuccessToast } from '../../appUiState';
 import { displayName, formatConnectionState } from '../../utils';
+import { currentViewportSize, isDropInsideRect } from '../../utils/dropHitTest';
+import { dropHintKindFromItems, dropHintKindFromPaths, type DropHintKind } from '../../utils/dropHintKind';
+import { buildDropText, extractBrowserDroppedFilePaths, insertDroppedText } from '../../utils/dropText';
+import { isTauri } from '../../utils/platform';
 import { useAgentContextUsage, useAgentStatus } from '../../realtime/selectors';
 import { seedAgentContextUsage } from '../../realtime/runtimeStore';
 import AgentCardBase from './AgentCardBase.vue';
@@ -20,7 +24,7 @@ import {
   uploadImagesForSend,
   useChatImageAttachments,
 } from '../../composables/useChatImageAttachments';
-import { handleClipboardImagePaste, pickImageFiles } from '../../utils/imageInput';
+import { handleClipboardImagePaste, isImagePath, pickImageFiles } from '../../utils/imageInput';
 import type {
   PendingRecallNoticeKind,
   RecalledMessageSnapshot,
@@ -228,11 +232,23 @@ async function copyFailureMessage(): Promise<void> {
  * 团队 ID 取 Agent 详情里的 `team_id`（上传必须落在该团队下）。
  */
 const superviseImages = useChatImageAttachments();
+const superviseSectionRef = ref<HTMLElement | null>(null);
+/**
+ * #734：悬停提示类型（`'image'` 图片 / `'file'` 非图片 / `null` 未悬停）。
+ * 高亮 class 仍沿用 `is-image-drag`（样式不变），但拖入文件同样点亮。
+ */
+const superviseDropHintKind = ref<DropHintKind>(null);
+const superviseImageDropActive = computed(() => superviseDropHintKind.value !== null);
+/** #734：桌面端拖入图片路径时的说明（该通道只能拿到路径、读不到文件内容）。 */
+const superviseDropNotice = ref('');
+let stopSuperviseDropListener: (() => void) | null = null;
+
 onBeforeUnmount(() => {
   // #527：组件卸载时释放 blob 预览 URL，避免内存泄漏。
   superviseImages.dispose();
+  stopSuperviseDropListener?.();
+  stopSuperviseDropListener = null;
 });
-const superviseImageDropActive = ref(false);
 const superviseFileInputRef = ref<HTMLInputElement | null>(null);
 
 const superviseTeamId = computed(() => agent.value?.team_id ?? null);
@@ -251,12 +267,18 @@ function handleSupervisePaste(event: ClipboardEvent): void {
 function handleSuperviseDragOver(event: DragEvent): void {
   if (Array.from(event.dataTransfer?.types ?? []).includes('Files')) {
     event.preventDefault();
-    superviseImageDropActive.value = true;
+    superviseDropHintKind.value = dropHintKindFromItems(event.dataTransfer?.items);
   }
 }
 
-function handleSuperviseDragLeave(): void {
-  superviseImageDropActive.value = false;
+function handleSuperviseDragLeave(event?: DragEvent): void {
+  // 在 section 的子元素之间移动也会触发 dragleave（relatedTarget 仍在里面）⇒ 不清空高亮。
+  const section = superviseSectionRef.value;
+  const related = (event?.relatedTarget ?? null) as Node | null;
+  if (section && related && section.contains(related)) {
+    return;
+  }
+  superviseDropHintKind.value = null;
 }
 
 function handleSuperviseDrop(event: DragEvent): void {
@@ -265,12 +287,130 @@ function handleSuperviseDrop(event: DragEvent): void {
     return;
   }
   event.preventDefault();
-  superviseImageDropActive.value = false;
+  superviseDropHintKind.value = null;
+  superviseDropNotice.value = '';
   const images = pickImageFiles(files);
   if (images.length > 0) {
     superviseImages.addFiles(images);
   }
+  // #734：非图片文件不再丢弃 —— 转成路径/文件名插入督导草稿的光标处。
+  const rest = files.filter((file) => !images.includes(file));
+  if (rest.length > 0) {
+    insertSupervisePaths(extractBrowserDroppedFilePaths(event.dataTransfer, rest));
+  }
 }
+
+/** #734：把拖入项插到督导输入框当前光标处；插入后恢复光标并自适应高度。 */
+function insertSupervisePaths(items: readonly string[]): void {
+  const textarea = superviseTextareaRef.value;
+  const block = buildDropText(items);
+  if (!textarea || block.length === 0) {
+    return;
+  }
+
+  const { value, caret } = insertDroppedText(
+    superviseContent.value,
+    textarea.selectionStart ?? superviseContent.value.length,
+    textarea.selectionEnd ?? superviseContent.value.length,
+    block,
+    { skipIfAlreadyBeforeCaret: true },
+  );
+  if (value === superviseContent.value) {
+    return;
+  }
+  superviseContent.value = value;
+  void nextTick(() => {
+    const el = superviseTextareaRef.value;
+    if (!el) {
+      return;
+    }
+    el.focus();
+    el.setSelectionRange(caret, caret);
+    autoGrowSupervise();
+  });
+}
+
+/** 桌面端落点是否命中督导输入区（物理像素 ÷ DPR 后与 section rect 比较，fail-closed）。 */
+function isDropInsideSuperviseSection(position: { x: number; y: number } | null | undefined): boolean {
+  if (!props.open) {
+    return false;
+  }
+  const section = superviseSectionRef.value;
+  if (!section || !position) {
+    return false;
+  }
+  return isDropInsideRect(position, section.getBoundingClientRect(), window.devicePixelRatio, currentViewportSize());
+}
+
+/** 桌面端当前拖入项的类型（`enter` 从 `payload.paths` 记录；`over` 只带坐标，沿用这份）。 */
+let superviseTauriDragKind: DropHintKind = null;
+
+/** #734：Tauri `onDragDropEvent` 全生命周期 —— 高亮 / 提示文案 / 松手插入路径。 */
+function handleSuperviseTauriDragDrop(event: {
+  payload?: { type?: string; paths?: string[]; position?: { x: number; y: number } };
+}): void {
+  const payload = event?.payload;
+  if (!payload || typeof payload.type !== 'string') {
+    return;
+  }
+  if (!props.open) {
+    superviseDropHintKind.value = null;
+    superviseTauriDragKind = null;
+    return;
+  }
+  if (payload.type === 'leave') {
+    superviseDropHintKind.value = null;
+    superviseTauriDragKind = null;
+    return;
+  }
+
+  const inside = isDropInsideSuperviseSection(payload.position);
+
+  if (payload.type === 'enter') {
+    superviseTauriDragKind = dropHintKindFromPaths(payload.paths ?? []);
+    superviseDropNotice.value = '';
+    superviseDropHintKind.value = inside ? superviseTauriDragKind : null;
+    return;
+  }
+  if (payload.type === 'over') {
+    superviseDropHintKind.value = inside ? superviseTauriDragKind : null;
+    return;
+  }
+  if (payload.type !== 'drop') {
+    return;
+  }
+
+  superviseDropHintKind.value = null;
+  superviseTauriDragKind = null;
+  if (!inside) {
+    return;
+  }
+
+  const paths = payload.paths ?? [];
+  const imagePaths = paths.filter((path) => isImagePath(path));
+  const restPaths = paths.filter((path) => !isImagePath(path));
+  if (imagePaths.length > 0) {
+    // 桌面端拖入图片只能拿到路径、读不到内容 ⇒ 提示改用粘贴/选图（与主聊天框口径一致）。
+    superviseDropNotice.value = t('chat.imageDropUnsupported');
+  } else {
+    superviseDropNotice.value = '';
+  }
+  insertSupervisePaths(restPaths);
+}
+
+onMounted(async () => {
+  if (!isTauri()) {
+    return;
+  }
+  try {
+    const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+    stopSuperviseDropListener = await getCurrentWebview().onDragDropEvent((event) => {
+      handleSuperviseTauriDragDrop(event as Parameters<typeof handleSuperviseTauriDragDrop>[0]);
+    });
+  } catch (error) {
+    console.warn('onDragDropEvent failed:', error);
+  }
+});
 
 function openSuperviseImagePicker(): void {
   superviseFileInputRef.value?.click();
@@ -395,6 +535,9 @@ watch(
   () => {
     activeTab.value = 'activities';
     taskPanelCount.value = 0;
+    // #734：开关弹窗 / 换 Agent 时清掉拖拽高亮态，避免残留。
+    superviseDropHintKind.value = null;
+    superviseTauriDragKind = null;
     loadDetail().catch(console.error);
   },
   { immediate: true },
@@ -560,17 +703,23 @@ watch(
 
     <template #supervise>
       <section
+        ref="superviseSectionRef"
         class="agent-supervise-section"
         :class="{
           'is-following': isActivitiesFollowing && activeTab === 'activities',
           'is-image-drag': superviseImageDropActive,
         }"
+        @dragenter="handleSuperviseDragOver"
         @dragover="handleSuperviseDragOver"
         @dragleave="handleSuperviseDragLeave"
         @drop="handleSuperviseDrop"
       >
         <div class="agent-supervise-section__input-row">
           <div class="agent-supervise-section__editor" :class="{ 'is-focused': superviseFocused }">
+            <!-- #734：拖拽悬停提示层（按拖入类型切文案），与主聊天框一致 -->
+            <div v-if="superviseDropHintKind" class="agent-supervise-section__drop-hint">
+              {{ superviseDropHintKind === 'image' ? t('chat.imageDropHint') : t('chat.fileDropHint') }}
+            </div>
             <!-- #527：待发送图片预览条，与房间输入区共用同一组件 -->
             <ChatImagePreviewStrip
               :items="superviseImages.items.value"
@@ -625,6 +774,7 @@ watch(
           </button>
         </div>
         <p v-if="superviseImageNotice" class="agent-supervise-section__image-notice">{{ superviseImageNotice }}</p>
+        <p v-if="superviseDropNotice" class="agent-supervise-section__image-notice">{{ superviseDropNotice }}</p>
         <p v-if="superviseRecallNotice" class="agent-supervise-section__image-notice">{{ superviseRecallNotice }}</p>
         <p v-if="superviseError" class="agent-supervise-section__error">{{ superviseError }}</p>
       </section>
@@ -889,6 +1039,21 @@ watch(
 .agent-supervise-section.is-image-drag .agent-supervise-section__editor {
   outline: 1px dashed var(--accent);
   outline-offset: -1px;
+}
+
+/* #734：悬停提示层盖在输入框上（不拦指针，拖放事件仍落到 section） */
+.agent-supervise-section__drop-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  background: var(--surface-input);
+  pointer-events: none;
 }
 
 /* 选图按钮放在输入框内部右侧、垂直居中（不占行、不贴底）；textarea 右侧留出它的位置 */

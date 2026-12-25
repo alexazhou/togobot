@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isDropInsideRect } from '../dropHitTest';
+import { currentViewportSize, isDropInsideRect } from '../dropHitTest';
 
 /** 一个 200×100 的输入框矩形（CSS 像素）。 */
 const RECT = { left: 100, top: 50, width: 200, height: 100 };
@@ -64,5 +64,62 @@ describe('isDropInsideRect', () => {
     const scrolled = { left: -40, top: -20, width: 200, height: 100 };
     expect(isDropInsideRect({ x: 0, y: 0 }, scrolled, 1)).toBe(true);
     expect(isDropInsideRect({ x: -41, y: 0 }, scrolled, 1)).toBe(false);
+  });
+});
+
+describe('#734 isDropInsideRect 视口量纲校验（可选第 4 参）', () => {
+  const VIEWPORT = { width: 1024, height: 768 };
+
+  it('给了视口：坐标在「视口逻辑尺寸 × DPR」范围内照常判定', () => {
+    expect(isDropInsideRect({ x: 150, y: 100 }, RECT, 1, VIEWPORT)).toBe(true);
+    expect(isDropInsideRect({ x: 400, y: 200 }, RECT, 2, VIEWPORT)).toBe(true);
+  });
+
+  it('给了视口：物理坐标超出「视口 × DPR」⇒ 量纲不可信，判未命中', () => {
+    // 即使换成 CSS 后「正好」落在矩形内，也要按脏数据拒掉
+    expect(isDropInsideRect({ x: 5000, y: 100 }, RECT, 1, VIEWPORT)).toBe(false);
+    // DPR = 2 时上限是 2048 / 1536
+    expect(isDropInsideRect({ x: 2049, y: 200 }, RECT, 2, VIEWPORT)).toBe(false);
+    expect(isDropInsideRect({ x: 400, y: 1537 }, RECT, 2, VIEWPORT)).toBe(false);
+  });
+
+  it('给了视口：贴着窗口边缘留 1 CSS px 取整余量', () => {
+    expect(isDropInsideRect({ x: 1025, y: 100 }, RECT, 1, VIEWPORT)).toBe(false);
+    expect(isDropInsideRect({ x: 1024, y: 100 }, RECT, 1, { width: 1024, height: 768 })).toBe(false);
+    // y 轴方向验证余量：视口高 100、点 y=101 ⇒ 允许（余量 1）
+    const shortViewport = { width: 1024, height: 100 };
+    const tallRect = { left: 0, top: 0, width: 100, height: 200 };
+    expect(isDropInsideRect({ x: 50, y: 101 }, tallRect, 1, shortViewport)).toBe(true);
+    expect(isDropInsideRect({ x: 50, y: 102 }, tallRect, 1, shortViewport)).toBe(false);
+  });
+
+  it('给了视口：视口尺寸非法 ⇒ fail-closed', () => {
+    expect(isDropInsideRect({ x: 150, y: 100 }, RECT, 1, { width: 0, height: 768 })).toBe(false);
+    expect(isDropInsideRect({ x: 150, y: 100 }, RECT, 1, { width: 1024, height: -1 })).toBe(false);
+    expect(isDropInsideRect({ x: 150, y: 100 }, RECT, 1, { width: Number.NaN, height: 768 })).toBe(false);
+  });
+
+  it('不给视口（null / 省略）⇒ 保持 #340 行为，不做量纲校验', () => {
+    expect(isDropInsideRect({ x: 150, y: 100 }, RECT, 1, null)).toBe(true);
+    expect(isDropInsideRect({ x: 5000, y: 100 }, { left: 4990, top: 50, width: 100, height: 100 }, 1)).toBe(true);
+  });
+});
+
+describe('#734 currentViewportSize', () => {
+  it('返回当前窗口的 innerWidth / innerHeight', () => {
+    const size = currentViewportSize();
+    expect(size).not.toBeNull();
+    expect(size!.width).toBe(window.innerWidth);
+    expect(size!.height).toBe(window.innerHeight);
+  });
+
+  it('窗口尺寸非法（<= 0）⇒ null', () => {
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 0, configurable: true });
+    try {
+      expect(currentViewportSize()).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true });
+    }
   });
 });

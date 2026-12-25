@@ -7,6 +7,9 @@
  *
  * 兜底原则是 **fail-closed**：拿不到 position、rect 尺寸为 0、DPR 非法 ⇒ 一律判「未命中」。
  * 宁可漏插（用户再拖一次），也不能乱插（把路径塞进用户没打算插入的草稿里）。
+ *
+ * #734：可选传入视口逻辑尺寸做量纲一致性校验（物理坐标不可能超过 `窗口逻辑尺寸 × DPR`）。
+ * 有意**不**做成「按逻辑/物理两种解释都试一遍」：那会把命中区放大一个 DPR 倍，同样是乱插。
  */
 
 export type PhysicalPoint = { x: number; y: number };
@@ -18,21 +21,45 @@ export type CssRect = {
   height: number;
 };
 
+/** 视口逻辑尺寸（CSS 像素），对应 `window.innerWidth` / `window.innerHeight`。 */
+export type ViewportSize = {
+  width: number;
+  height: number;
+};
+
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+/** 当前视口逻辑尺寸；拿不到/非法返回 `null`（调用方按「无校验信息」处理）。 */
+export function currentViewportSize(): ViewportSize | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  if (!isFiniteNumber(width) || !isFiniteNumber(height) || width <= 0 || height <= 0) {
+    return null;
+  }
+  return { width, height };
 }
 
 /**
  * 物理像素坐标是否落在给定 CSS 像素矩形内（含边界）。
  *
- * @param position `payload.position`：物理像素；缺失/非法 ⇒ false
+ * @param position `payload.position`：**物理像素**；缺失/非法 ⇒ false
  * @param rect `getBoundingClientRect()` 的结果：CSS 像素；宽或高不为正 ⇒ false
  * @param devicePixelRatio `window.devicePixelRatio`；不为正/非法 ⇒ false
+ * @param viewport 可选的窗口逻辑尺寸（CSS 像素）。给定时先做**量纲一致性校验**：
+ *   `position` 是物理像素，最多到 `窗口逻辑尺寸 × DPR`；超出这个范围的坐标不可能是本次拖拽
+ *   在窗口内的物理坐标（平台/版本量纲不一致或脏数据）⇒ 直接判未命中（fail-closed）。
+ *   为 `null`/省略时跳过这条校验（保持 #340 的行为）。
  */
 export function isDropInsideRect(
   position: PhysicalPoint | null | undefined,
   rect: CssRect | null | undefined,
   devicePixelRatio: number | null | undefined,
+  viewport: ViewportSize | null | undefined = null,
 ): boolean {
   if (!position || !rect) {
     return false;
@@ -51,6 +78,23 @@ export function isDropInsideRect(
   }
   if (!isFiniteNumber(devicePixelRatio) || devicePixelRatio <= 0) {
     return false;
+  }
+
+  if (viewport) {
+    if (
+      !isFiniteNumber(viewport.width)
+      || !isFiniteNumber(viewport.height)
+      || viewport.width <= 0
+      || viewport.height <= 0
+    ) {
+      return false;
+    }
+    // 允许 1 CSS px 的取整余量：贴着窗口边缘的坐标在不同平台会有亚像素抖动。
+    const maxPhysicalX = viewport.width * devicePixelRatio + 1;
+    const maxPhysicalY = viewport.height * devicePixelRatio + 1;
+    if (position.x > maxPhysicalX || position.y > maxPhysicalY) {
+      return false;
+    }
   }
 
   const cssX = position.x / devicePixelRatio;

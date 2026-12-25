@@ -1,10 +1,13 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import AgentActivityDialog from '../AgentActivityDialog.vue';
 import i18n from '../../../i18n';
 
 /**
  * 追加指令输入框的键盘约定：与聊天输入框一致 —— Enter 发送、Shift+Enter 换行。
+ *
+ * #734：追加指令输入框的拖入文件（浏览器 + Tauri）也要能把非图片文件转路径插到光标处，
+ * 并按拖入类型（图片 / 非图片）显示不同提示文案。
  */
 const { getAgentDetailMock, superviseAgentMock } = vi.hoisted(() => ({
   getAgentDetailMock: vi.fn(),
@@ -16,6 +19,23 @@ vi.mock('../../../api', () => ({
   resumeAgent: vi.fn(),
   stopAgent: vi.fn(),
   superviseAgent: superviseAgentMock,
+}));
+
+type DragDropPayload = { type: string; paths?: string[]; position?: { x: number; y: number } };
+type DropPayloadHandler = (event: { payload: DragDropPayload }) => void;
+
+const { dragDropHandlers, unlistenMock } = vi.hoisted(() => ({
+  dragDropHandlers: [] as Array<DropPayloadHandler>,
+  unlistenMock: vi.fn(),
+}));
+
+vi.mock('@tauri-apps/api/webview', () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: (handler: DropPayloadHandler) => {
+      dragDropHandlers.push(handler);
+      return Promise.resolve(unlistenMock);
+    },
+  }),
 }));
 
 const childStubs = {
@@ -129,6 +149,236 @@ describe('AgentActivityDialog 追加指令输入框', () => {
     await flushPromises();
 
     expect(superviseAgentMock).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+});
+
+/* ------------------------------ #734 拖入文件 ------------------------------ */
+
+type FakeFile = { name: string; type?: string; path?: string; webkitRelativePath?: string };
+type FakeDragItem = { kind: string; type: string };
+
+function makeDragEvent(
+  type: string,
+  files: FakeFile[] = [],
+  items?: FakeDragItem[],
+): DragEvent {
+  const event = new Event(type, { bubbles: true, cancelable: true }) as DragEvent;
+  const hasFiles = files.length > 0 || (items ?? []).some((item) => item.kind === 'file');
+  const dataTransfer: Record<string, unknown> = {
+    files,
+    types: hasFiles ? ['Files'] : ['text/plain'],
+  };
+  if (items !== undefined) {
+    dataTransfer.items = items;
+  }
+  dataTransfer.getData = () => '';
+  Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+  return event;
+}
+
+function superviseSection(): HTMLElement {
+  const el = document.body.querySelector('.agent-supervise-section');
+  expect(el).not.toBeNull();
+  return el as HTMLElement;
+}
+
+const SECTION_RECT = { left: 10, top: 20, width: 400, height: 120 };
+const SECTION_INSIDE = { x: 100, y: 100 };
+const SECTION_OUTSIDE = { x: 900, y: 600 };
+
+function stubSectionRect(): void {
+  const section = superviseSection();
+  section.getBoundingClientRect = () => ({
+    ...SECTION_RECT,
+    x: SECTION_RECT.left,
+    y: SECTION_RECT.top,
+    right: SECTION_RECT.left + SECTION_RECT.width,
+    bottom: SECTION_RECT.top + SECTION_RECT.height,
+    toJSON: () => SECTION_RECT,
+  }) as DOMRect;
+}
+
+function enterTauriRuntime(): void {
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {}, configurable: true });
+}
+
+describe('#734 督导输入框拖入文件（浏览器形态）', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    dragDropHandlers.length = 0;
+    getAgentDetailMock.mockReset();
+    superviseAgentMock.mockReset();
+    getAgentDetailMock.mockResolvedValue({
+      id: 7,
+      name: '阿张',
+      i18n: {},
+      model: '',
+      status: 'idle',
+      exec_env: 'host',
+      current_container_id: null,
+      role_template_id: 3,
+    });
+    superviseAgentMock.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  });
+
+  it('拖入非图片文件 ⇒ 路径/文件名插入光标处（不再丢弃）', async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+
+    const el = superviseTextarea();
+    await typeInto(el, '看他');
+    el.setSelectionRange(2, 2);
+
+    const event = makeDragEvent('drop', [{ name: 'report.pdf' }]);
+    el.dispatchEvent(event);
+    await flushPromises();
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(superviseTextarea().value).toBe('看他\nreport.pdf');
+    wrapper.unmount();
+  });
+
+  it('拖入带 File.path 扩展属性的文件 ⇒ 优先插入完整路径', async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+
+    const el = superviseTextarea();
+    const event = makeDragEvent('drop', [{ name: 'report.pdf', path: '/Users/alexa/Desktop/report.pdf' }]);
+    el.dispatchEvent(event);
+    await flushPromises();
+
+    expect(superviseTextarea().value).toBe('/Users/alexa/Desktop/report.pdf');
+    wrapper.unmount();
+  });
+
+  it('dragover 按类型显示提示（图片 / 非图片），dragleave 清空高亮', async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+
+    const section = superviseSection();
+    section.dispatchEvent(makeDragEvent('dragover', [], [{ kind: 'file', type: 'text/plain' }]));
+    await flushPromises();
+    expect(section.classList.contains('is-image-drag')).toBe(true);
+    expect(document.body.querySelector('.agent-supervise-section__drop-hint')?.textContent?.trim())
+      .toBe('松手插入文件路径');
+
+    section.dispatchEvent(makeDragEvent('dragover', [], [{ kind: 'file', type: 'image/png' }]));
+    await flushPromises();
+    expect(document.body.querySelector('.agent-supervise-section__drop-hint')?.textContent?.trim())
+      .toBe('松手添加图片');
+
+    section.dispatchEvent(makeDragEvent('dragleave'));
+    await flushPromises();
+    expect(section.classList.contains('is-image-drag')).toBe(false);
+    expect(document.body.querySelector('.agent-supervise-section__drop-hint')).toBeNull();
+    wrapper.unmount();
+  });
+});
+
+describe('#734 督导输入框拖入文件（Tauri 形态）', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    dragDropHandlers.length = 0;
+    enterTauriRuntime();
+    getAgentDetailMock.mockReset();
+    superviseAgentMock.mockReset();
+    getAgentDetailMock.mockResolvedValue({
+      id: 7,
+      name: '阿张',
+      i18n: {},
+      model: '',
+      status: 'idle',
+      exec_env: 'host',
+      current_container_id: null,
+      role_template_id: 3,
+    });
+    superviseAgentMock.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  });
+
+  it('enter / over 命中督导区时显示提示，drop 插入绝对路径并清空提示', async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    stubSectionRect();
+    expect(dragDropHandlers).toHaveLength(1);
+
+    dragDropHandlers[0]({ payload: { type: 'enter', paths: ['/tmp/a.txt'], position: SECTION_INSIDE } });
+    await flushPromises();
+    expect(superviseSection().classList.contains('is-image-drag')).toBe(true);
+    expect(document.body.querySelector('.agent-supervise-section__drop-hint')?.textContent?.trim())
+      .toBe('松手插入文件路径');
+
+    dragDropHandlers[0]({ payload: { type: 'over', position: SECTION_OUTSIDE } });
+    await flushPromises();
+    expect(document.body.querySelector('.agent-supervise-section__drop-hint')).toBeNull();
+
+    dragDropHandlers[0]({ payload: { type: 'over', position: SECTION_INSIDE } });
+    await flushPromises();
+    expect(document.body.querySelector('.agent-supervise-section__drop-hint')?.textContent?.trim())
+      .toBe('松手插入文件路径');
+
+    dragDropHandlers[0]({ payload: { type: 'drop', paths: ['/tmp/a.txt'], position: SECTION_INSIDE } });
+    await flushPromises();
+    expect(superviseTextarea().value).toBe('/tmp/a.txt');
+    expect(document.body.querySelector('.agent-supervise-section__drop-hint')).toBeNull();
+    expect(superviseSection().classList.contains('is-image-drag')).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('拖入图片路径 ⇒ 高亮提示为图片文案；drop 时不插草稿并提示改用粘贴/选图', async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    stubSectionRect();
+
+    dragDropHandlers[0]({ payload: { type: 'enter', paths: ['/tmp/b.png'], position: SECTION_INSIDE } });
+    await flushPromises();
+    expect(document.body.querySelector('.agent-supervise-section__drop-hint')?.textContent?.trim())
+      .toBe('松手添加图片');
+
+    dragDropHandlers[0]({ payload: { type: 'drop', paths: ['/tmp/b.png'], position: SECTION_INSIDE } });
+    await flushPromises();
+
+    expect(superviseTextarea().value).toBe('');
+    expect(document.body.textContent).toContain('桌面端暂不支持拖拽图片');
+    wrapper.unmount();
+  });
+
+  it('落点在督导区外 ⇒ 不插入、不显示提示', async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    stubSectionRect();
+
+    dragDropHandlers[0]({ payload: { type: 'enter', paths: ['/tmp/a.txt'], position: SECTION_OUTSIDE } });
+    await flushPromises();
+    expect(document.body.querySelector('.agent-supervise-section__drop-hint')).toBeNull();
+
+    dragDropHandlers[0]({ payload: { type: 'drop', paths: ['/tmp/a.txt'], position: SECTION_OUTSIDE } });
+    await flushPromises();
+    expect(superviseTextarea().value).toBe('');
+    wrapper.unmount();
+  });
+
+  it('leave 清空高亮与提示', async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    stubSectionRect();
+
+    dragDropHandlers[0]({ payload: { type: 'enter', paths: ['/tmp/a.txt'], position: SECTION_INSIDE } });
+    await flushPromises();
+    expect(superviseSection().classList.contains('is-image-drag')).toBe(true);
+
+    dragDropHandlers[0]({ payload: { type: 'leave' } });
+    await flushPromises();
+    expect(superviseSection().classList.contains('is-image-drag')).toBe(false);
+    expect(document.body.querySelector('.agent-supervise-section__drop-hint')).toBeNull();
     wrapper.unmount();
   });
 });
