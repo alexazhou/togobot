@@ -38,7 +38,7 @@ from service.agentService.toolRegistry import validate_tool_allow_specs
 from constants import ScheduleJobStatus, ScheduleJobType
 from dal.db.gtScheduleJobManager import job_agent_task_id, job_room_id
 from model.coreModel.jobModel import FinishJobReason, FinishJobResult
-from service import scheduleJobService, taskService
+from service import roleTemplateService, scheduleJobService, taskService
 from service.agentService import promptBuilder
 from service.thirdPartyService.result import ThirdPartySearchResult
 from util import configUtil, i18nUtil, workspaceUtil
@@ -3064,34 +3064,10 @@ async def delete_role_template(role_name: str, _context: ToolCallContext = None)
         role_name: 要删除的角色模板名称
     """
 
-    normalized_name = role_name.strip()
-    template = await gtRoleTemplateManager.get_role_template_by_name(normalized_name)
-    if template is None:
-        return toolResult.failure(f"未找到角色模板: {role_name}", toolResult.NOT_FOUND)
-    if template.type == RoleTemplateType.SYSTEM:
-        return toolResult.failure(f"SYSTEM 角色模板 {template.name} 不允许通过工具删除。", toolResult.PERMISSION_DENIED)
-
-    referenced_agents = list(
-        await GtAgent.select()
-        .where(GtAgent.role_template_id == template.id)
-        .order_by(GtAgent.team_id, GtAgent.name)
-        .aio_execute()
-    )
-    if referenced_agents:
-        agents = [{"name": agent.name, "team_id": agent.team_id} for agent in referenced_agents]
-        agent_names = ", ".join(agent["name"] for agent in agents)
-        return {
-            "success": False,
-            "message": f"角色模板 {template.name} 正在被以下 Agent 使用，无法删除: {agent_names}",
-            "agents": agents,
-        }
-
-    await gtRoleTemplateManager.delete_role_template(template.id)
-    return {
-        "success": True,
-        "message": f"已删除角色模板 {template.name}。",
-        "role_template": {"id": template.id, "name": template.name},
-    }
+    # 薄适配器：业务规则（SYSTEM 校验 / 引用校验 / 执行删除）只在
+    # `roleTemplateService.delete_role_template_by_name` 一份实现，console `role rm`
+    # 与直接调用本工具走的是同一条路径；工具层不查库、不拼业务规则。
+    return await roleTemplateService.delete_role_template_by_name(role_name)
 
 
 async def _resolve_effective_immediate(
