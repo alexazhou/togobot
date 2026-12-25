@@ -114,7 +114,6 @@ class RoomScheduler:
         if was_scheduling:
             logger.info("房间 %s 停止调度", self._key)
             self.publish_status(current_turn_agent_id=None)
-        return None
 
     async def _find_next_dispatchable(self, *, start_offset: int) -> int | None:
         """从 (current_speaker_index + start_offset) 开始顺时针扫描一圈 agent_ids，
@@ -123,7 +122,8 @@ class RoomScheduler:
         """
         n = len(self._gt_room.agent_ids)
         if n == 0:
-            return self._enter_idle()
+            self._enter_idle()
+            return None
 
         base = self._current_speaker_index if self._current_speaker_index is not None else 0
         for step in range(n):
@@ -133,7 +133,8 @@ class RoomScheduler:
                 self._round_count += 1
 
             if self._exceeds_max_rounds():
-                return self._enter_idle()
+                self._enter_idle()
+                return None
 
             agent_id = self._gt_room.agent_ids[idx]
             if await self._is_dispatchable(agent_id):
@@ -141,7 +142,8 @@ class RoomScheduler:
                 self._state = RoomState.SCHEDULING
                 return agent_id
 
-        return self._enter_idle()
+        self._enter_idle()
+        return None
 
     # ─── turn 生命周期 ──────────────────────────────────────
 
