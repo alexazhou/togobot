@@ -629,15 +629,16 @@
         }
       },
       "job_id": {
-        "description": "要结束的 job id，必须是你当前正在处理（RUNNING）的 job。",
+        "description": "要结束的 job id（可选）。不传时默认结束你当前正在处理（RUNNING）的 job。",
         "schema": {
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       }
     },
-    "required": [
-      "job_id"
-    ]
+    "required": []
   },
   "get_agent_info": {
     "description": "查询成员，返回 ID、name、display_name、角色 `role_template`、状态与所在部门。\n详情（单查）另含：模型（`model` / `effective_model`）、在职状态 `employ_status`、\n驱动 `driver`、授权面 `allow_tools` / `allow_skills`、所在房间 `rooms` 与 `can_wake_up`；\n`allow_tools` / `allow_skills` 为 `null` 表示未显式配置（默认授予 / 全部技能）。",

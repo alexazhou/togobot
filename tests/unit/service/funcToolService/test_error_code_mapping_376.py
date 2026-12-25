@@ -8,6 +8,9 @@
 #661（T6）：`finish_action` 兼容壳删除 ⇒ 98 → 95（`MISSING_CONTEXT` −2 / `INVALID_STATE` −1，
 两处上下文文案与「无 RUNNING job」那处随壳一起消失）。
 
+`finish_job.job_id` 改可选（不传时默认结束当前 RUNNING job）⇒ 95 → 96
+（新增「不传 job_id 且当前没有 RUNNING job」一处 `INVALID_STATE`）。
+
 为什么用 **AST 扫源码**而不是逐条调函数：
 1. 66 处散在两个文件、分布在几十个函数里，逐条调需要各自的 DB/上下文替身，
    成本高且判据会淹没在 mock 里；
@@ -80,7 +83,8 @@ EXPECTED_CODES = {
     #   （`wake_up_agent` 队列为空、`finish_action` 兼容壳无 RUNNING job）。
     # #661（T6）：−1（`finish_action` 兼容壳「无 RUNNING job」那处随壳删除）⇒ 10 → 9。
     # 下线 `claim_job`：−3 ⇒ 9 → 6
-    "INVALID_STATE": 6,  # 房间成员不足 2 人 + job 状态 5 处
+    # `finish_job.job_id` 改可选：不传 job_id 且当前无 RUNNING job ⇒ 新增一处 INVALID_STATE ⇒ 6 → 7
+    "INVALID_STATE": 7,  # 房间成员不足 2 人 + job 状态 5 处 + finish_job 无 RUNNING job 1 处
     # #453：新增码。成员名多命中 ⇒ 换通道（`--member-id`），与 `NOT_FOUND`（去找名字）
     # 是两种不同的自纠动作，所以独立成码（改善文档 §5 / #376「一码一动作」口径）。
     "AMBIGUOUS_MEMBER": 1,
@@ -151,7 +155,7 @@ def _bare_failure_dicts() -> list[tuple[str, str]]:
 
 
 def test_converged_code_distribution() -> None:
-    """九类已收敛的 95 处（#467 前为 66、#652 后为 69、#668 后为 70、#658 后为 98、#661 后为 95），按最终码分组后的处数必须与裁定一致。
+    """九类已收敛的 96 处（#467 前为 66、#652 后为 69、#668 后为 70、#658 后为 98、#661 后为 95、`finish_job` 可选 job_id 后为 96），按最终码分组后的处数必须与裁定一致。
 
     `AGENT_NOT_FAILED` **不计入九类分布**：它是 B5 专项（wake 对非 FAILED 成员），
     不属于 §二 B4 点名的那九类场景；混进来会让"九类 70 处"这个口径说不清。

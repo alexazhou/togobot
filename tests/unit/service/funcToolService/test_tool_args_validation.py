@@ -1051,7 +1051,8 @@ async def test_null_injection_exhaustive_table() -> None:
     #   两个真必填）。
     # #658：78 → 80（`confirm_job.job_id` 真必填 + `confirm_job.confirm_no_need_talk: bool = False`）。
     # #661（T6）：80 → 79（`finish_action.confirm_no_need_talk: bool = False` 随壳删除）。
-    assert p1_required == 79, p1_required
+    # `finish_job.job_id` 改可选（`Optional[int] = None`）⇒ 79 → 78（该参数转入应放行侧）。
+    assert p1_required == 78, p1_required
     # #417：99 → 92（−2 create_task.status/reviewer_id、−3 list_tasks.assignee/reviewer/scope、
     #   +2 list_tasks.view/owner_id、−4 update_task 四个 v2 参数、+1 update_task.action、
     #   −1 `create_task.stages` 转必填）
@@ -1064,7 +1065,8 @@ async def test_null_injection_exhaustive_table() -> None:
     # #665：107 → 108（`config_ls.section: Optional[str] = None`）。
     # #658：108 → 109（`claim_job.job_id: Optional[int] = None`）。
     # 下线 `claim_job`：109 → 108。
-    assert p1_optional == 108, p1_optional
+    # `finish_job.job_id: Optional[int] = None` ⇒ 108 → 109。
+    assert p1_optional == 109, p1_optional
     # #417：数组参数 20 → 19（`update_task.clear_fields` 删除）
     # #453：19 → 21（room ls 的两个数组参数）。
     assert p2 == 21, f"P2={p2}"
@@ -1104,6 +1106,7 @@ async def test_null_injection_exhaustive_table() -> None:
     # #661（T6）重定基线：63 + 79 + 109 + 21 + 0 = **272**（`finish_action` 兼容壳删除：
     #   p0 −1、p1_required −1）。
     # 下线 `claim_job`：62 + 79 + 108 + 21 + 0 = 270（p0 −1、p1_optional −1）。
+    # `finish_job.job_id` 改可选：62 + 78 + 109 + 21 + 0 = 270（required −1、optional +1，总数不变）。
     assert total == 270, total
     assert not mismatched, f"{len(mismatched)} 处不符预期：\n" + "\n".join(mismatched)
 
