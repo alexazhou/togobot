@@ -529,6 +529,7 @@ async function handleSave(): Promise<void> {
 .save-button:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--state-success) 58%, var(--interactive-focus-border) 42%);
   background: color-mix(in srgb, var(--state-success) 24%, var(--surface-panel) 76%);
+  color: var(--state-success);
 }
 
 @media (max-width: 640px) {

@@ -575,3 +575,72 @@ class TestRoleTemplateTools(ServiceTestCase):
 
         assert not result["success"]
         assert "不允许通过工具删除" in result["message"]
+
+    async def test_delete_role_template_blocks_offboard_referencer(self) -> None:
+        """引用模板的**离岗** Agent 同样挡住删除（不看在职/离岗）。
+
+        回归保护：引用查询下沉到 `gtAgentManager.get_agents_by_role_template` 时
+        若顺手加了 `employ_status` 过滤（`get_agent` 默认就只查在职，很容易照抄），
+        离岗 Agent 库里那条 `role_template_id` 就会变成指向已删模板的孤儿引用。
+        """
+        template = await gtRoleTemplateManager.save_role_template(
+            GtRoleTemplate(
+                name="in_use_by_offboard",
+                soul="bound to offboard bob",
+                type=RoleTemplateType.USER,
+            )
+        )
+        bob = await gtAgentManager.get_agent(self.team_id, "bob")
+        assert bob is not None
+        prev_role_template_id, prev_status = bob.role_template_id, bob.employ_status
+        bob.role_template_id = template.id
+        bob.employ_status = EmployStatus.OFF_BOARD
+        await gtAgentManager.save_agent(bob)
+        try:
+            result = await delete_role_template("in_use_by_offboard")
+
+            assert not result["success"], result
+            assert result["agents"] == [{"name": "bob", "team_id": self.team_id}], result
+            assert "bob" in result["message"], result
+            assert await gtRoleTemplateManager.get_role_template_by_name("in_use_by_offboard") is not None
+        finally:
+            bob.role_template_id = prev_role_template_id
+            bob.employ_status = prev_status
+            await gtAgentManager.save_agent(bob)
+            await gtRoleTemplateManager.delete_role_template(template.id)
+
+    async def test_get_agents_by_role_template_orders_referencers(self) -> None:
+        """DAL 按 `(team_id, name)` 稳定列出引用者——拒绝文案里的名单顺序靠它。
+
+        文案里 `alice, bob` 的顺序不是随手拼的：本类 setup 里两个 Agent 同 team，
+        `name` 升序即 `alice` 在前，与 `order_by(team_id, name)` 一致。
+        """
+        template = await gtRoleTemplateManager.save_role_template(
+            GtRoleTemplate(
+                name="referenced_by_two",
+                soul="bound to alice and bob",
+                type=RoleTemplateType.USER,
+            )
+        )
+        alice = await gtAgentManager.get_agent(self.team_id, "alice")
+        bob = await gtAgentManager.get_agent(self.team_id, "bob")
+        assert alice is not None and bob is not None
+        prev_bindings = [(alice, alice.role_template_id), (bob, bob.role_template_id)]
+        for agent, _ in prev_bindings:
+            agent.role_template_id = template.id
+            await gtAgentManager.save_agent(agent)
+        try:
+            referencers = await gtAgentManager.get_agents_by_role_template(template.id)
+
+            assert [(a.team_id, a.name) for a in referencers] == [
+                (self.team_id, "alice"),
+                (self.team_id, "bob"),
+            ], referencers
+
+            result = await delete_role_template("referenced_by_two")
+            assert result["message"].endswith("alice, bob"), result
+        finally:
+            for agent, previous in prev_bindings:
+                agent.role_template_id = previous
+                await gtAgentManager.save_agent(agent)
+            await gtRoleTemplateManager.delete_role_template(template.id)

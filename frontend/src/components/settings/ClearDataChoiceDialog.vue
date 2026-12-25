@@ -534,5 +534,6 @@ function close() {
 .secondary-button--danger:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--state-danger) 62%, var(--interactive-focus-border) 38%);
   background: color-mix(in srgb, var(--state-danger) 26%, var(--surface-elevated) 74%);
+  color: var(--state-danger);
 }
 </style>

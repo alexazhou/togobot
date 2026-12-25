@@ -159,6 +159,6 @@ defineExpose({ openCreate, openEdit });
 <style scoped>
 /* Inherit from existing styles */
 :deep(.select-skin .custom-select__button) { min-height: 40px; height: 40px; padding: 0 12px; border-radius: 12px; font-size: 0.88rem; border-color: var(--panel-border); background: var(--panel-bg); }
-:deep(.select-skin .custom-select__button:hover), :deep(.select-skin.is-open .custom-select__button) { border-color: var(--focus-border); }
+:deep(.select-skin .custom-select__button:hover), :deep(.select-skin.is-open .custom-select__button) { border-color: var(--focus-border); color: var(--state-info); }
 :deep(.select-skin .custom-select__option) { min-height: 38px; padding: 0 12px; font-size: 0.88rem; border-radius: 8px; }
 </style>

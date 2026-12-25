@@ -33,8 +33,15 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[4] / "src"
 TASK_SERVICE = SRC / "service" / "taskService.py"
 TOOLS = SRC / "service" / "funcToolService" / "tools.py"
-#: 扫描面：taskService 与 tools（scheduleJobService 只返回结构化结果，错误码在 tools.py 统一组装）
-SCAN_PATHS = (TASK_SERVICE, TOOLS)
+#: #732：`delete_role_template` 的「查模板 → 校验 SYSTEM → 查引用 → 删除」下沉到
+#: `roleTemplateService`，那 2 处带码失败出口（`NOT_FOUND` / `PERMISSION_DENIED`）与
+#: 1 处裸失败字典（被引用拒绝）随实现一起搬过去。扫描面同步加入该文件——**只是换文件，
+#: 处数不变**（NOT_FOUND 32 / PERMISSION_DENIED 11 / backlog 37 照旧），与 #658 把
+#: `jobInbox.py` 加入扫描面同一做法。若哪天这些出口又被改写/降级，本文件仍会红。
+ROLE_TEMPLATE_SERVICE = SRC / "service" / "roleTemplateService.py"
+#: 扫描面：taskService / tools / roleTemplateService
+#: （scheduleJobService 只返回结构化结果，错误码在 tools.py 统一组装）
+SCAN_PATHS = (TASK_SERVICE, TOOLS, ROLE_TEMPLATE_SERVICE)
 
 #: 九类 70 处（#668：+1，「自己所在房间」过滤需要调用者身份）的最终码分布（4 处已有具体码的记在 `KEPT_SPECIFIC` 里）
 #: #467：删掉「`tag=CONTROL` 无身份」出口后总处数 70 → 69，`MISSING_CONTEXT` 25 → 24。

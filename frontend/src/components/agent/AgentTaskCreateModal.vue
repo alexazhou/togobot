@@ -591,6 +591,7 @@ async function handleSubmit(): Promise<void> {
 
 .task-create-modal__folder-btn:hover:not(:disabled) {
   border-color: var(--focus-border);
+  color: var(--state-info);
 }
 
 .task-create-modal__folder-btn:disabled {

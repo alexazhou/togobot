@@ -365,11 +365,13 @@ const scheduleTooltip = computed(() => {
   transition:
     border-color 140ms ease,
     background 140ms ease,
+    color 140ms ease,
     opacity 140ms ease;
 }
 
 .schedule-tooltip__action:hover:not(:disabled) {
   background: color-mix(in srgb, var(--interactive-selected) 72%, var(--surface-pill) 28%);
+  color: var(--state-info);
 }
 
 .schedule-tooltip__action:disabled {

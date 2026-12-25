@@ -167,9 +167,9 @@
   --edit-diff-meta: var(--text-secondary);
   --edit-diff-border: var(--border-subtle);
   --edit-diff-add-bg: color-mix(in srgb, var(--state-success) 16%, var(--edit-diff-bg));
-  --edit-diff-add-text: color-mix(in srgb, var(--state-success) 50%, #ffffff);
+  --edit-diff-add-text: #4ade80;
   --edit-diff-del-bg: color-mix(in srgb, var(--state-danger) 16%, var(--edit-diff-bg));
-  --edit-diff-del-text: color-mix(in srgb, var(--state-danger) 45%, #ffffff);
+  --edit-diff-del-text: #ff6b6b;
   --border-danger-item: #5b3848;
   --text-danger-muted: #d2b4c1;
   --text-danger-strong: #f3c4d5;

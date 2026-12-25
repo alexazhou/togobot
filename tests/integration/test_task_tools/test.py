@@ -10,6 +10,7 @@
 import json
 import os
 import sys
+import uuid
 
 import pytest
 
@@ -200,6 +201,88 @@ class TestTaskTools(ServiceTestCase):
         )
         assert page2["total"] == 4
         assert page2["count"] == 2
+
+    # ─── #730：事件带 actor_name（四种 actor 口径与 get_task_event 一致）──────────
+
+    async def _task_with_four_actor_kinds(self):
+        """造一条含四类 actor 事件的任务：正常 agent / 系统 / Operator / 查不到的 id。
+
+        独立 team 隔离，避免和其他用例的 team_id=1 数据串扰。
+        """
+        team = await gtTeamManager.save_team(
+            GtTeam(name=f"actor_name_team_730_{uuid.uuid4().hex[:8]}")
+        )
+        await gtAgentManager.batch_save_agents(
+            team.id,
+            [GtAgent(
+                team_id=team.id,
+                name="actor_named_730",
+                role_template_id=0,
+                i18n={"display_name": {"zh-CN": "小马哥730", "en": "小马哥730"}},
+            )],
+        )
+        agent = await gtAgentManager.get_agent(team.id, "actor_named_730")
+        assert agent is not None and agent.display_name == "小马哥730"
+
+        task = GtAgentTask(
+            team_id=team.id,
+            title="actor name task",
+            assignee_id=agent.id,
+            creator_id=agent.id,
+            status=TaskStatus.TODO,
+            current_stage=0,
+            current_owner_id=agent.id,
+        )
+        task = await create_task_with_event(task)  # 创建事件 actor = 正常 agent
+        await transition_task(
+            task,
+            actor_id=SpecialAgent.SYSTEM.value,
+            from_status=TaskStatus.TODO,
+            to_status=TaskStatus.IN_PROGRESS,
+            content="系统推进",
+        )
+        await gtAgentTaskEventManager.append_event(task.id, SpecialAgent.OPERATOR.value, content="人类指示")
+        await gtAgentTaskEventManager.append_event(task.id, 999999, content="已删除的 Agent")
+
+        ctx = ToolCallContext(agent_id=agent.id, team_id=team.id, tool_name="")
+        return agent, task, ctx
+
+    def _assert_four_actor_names(self, events, agent):
+        """四种 actor 的 `actor_name` 取值断言 + `actor_id` 未被替换。"""
+        assert len(events) == 4
+        by_actor = {event["actor_id"]: event for event in events}
+        assert by_actor[agent.id]["actor_name"] == agent.display_name == "小马哥730"
+        assert by_actor[SpecialAgent.SYSTEM.value]["actor_name"] == "系统"
+        assert by_actor[SpecialAgent.OPERATOR.value]["actor_name"] == "Operator"
+        assert by_actor[999999]["actor_name"] == "Agent#999999"
+        for event in events:
+            assert isinstance(event["actor_id"], int)
+            assert isinstance(event["actor_name"], str) and event["actor_name"]
+
+    async def test_get_task_detail_events_carry_actor_id_and_actor_name(self):
+        """`get_task_detail.events` 每条同时含 `actor_id` 与 `actor_name`（四类 actor）。"""
+        agent, task, ctx = await self._task_with_four_actor_kinds()
+
+        res = await tools.get_task_detail(task_id=task.id, event_limit=10, _context=ctx)
+
+        assert res["success"] is True
+        events = res["task"]["events"]
+        self._assert_four_actor_names(events, agent)
+        # 与单条接口 get_task_event 的口径逐条对齐
+        for event in events:
+            single = await tools.get_task_event(event_id=event["id"], _context=ctx)
+            assert single["success"] is True
+            assert single["event"]["actor_name"] == event["actor_name"]
+
+    async def test_list_task_events_events_carry_actor_id_and_actor_name(self):
+        """`list_task_events.events` 每条同时含 `actor_id` 与 `actor_name`（四类 actor）。"""
+        agent, task, ctx = await self._task_with_four_actor_kinds()
+
+        res = await tools.list_task_events(task_id=task.id, _context=ctx)
+
+        assert res["success"] is True
+        assert res["count"] == 4 and res["total"] == 4
+        self._assert_four_actor_names(res["events"], agent)
 
     async def test_get_task_event_returns_full_single_event_with_actor_name(self):
         """按事件 id 取单条事件：字段完整、状态转字符串、actor_name 为展示名。

@@ -1424,12 +1424,12 @@ function requestClose(): void {
   font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .task-detail-modal__action-btn:hover {
   border-color: var(--focus-border);
-  color: var(--text-strong);
+  color: var(--state-info);
 }
 
 .task-detail-modal__action-btn--primary {
@@ -1528,6 +1528,12 @@ function requestClose(): void {
   border: 1px solid var(--panel-border);
   background: transparent;
   color: var(--text-secondary);
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.task-action-modal__cancel:hover:not(:disabled) {
+  border-color: var(--focus-border);
+  color: var(--state-info);
 }
 
 .task-action-modal__confirm {

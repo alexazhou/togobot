@@ -140,6 +140,6 @@ const { t } = useI18n();
 .secondary-button--danger:focus-visible:not(:disabled) {
   border-color: color-mix(in srgb, var(--state-danger) 76%, transparent);
   background: color-mix(in srgb, var(--state-danger) 36%, var(--surface-elevated) 64%);
-  color: var(--text-primary);
+  color: var(--state-danger);
 }
 </style>

@@ -80,13 +80,12 @@ function formatLineNo(value: number | null): string {
  * 不折行的行盒（文字只会溢出到 padding 上，照样压在箭头下面）。所以展开态改为**在底部让出箭头
  * 那一行的高度**（32px，箭头高 32px 且贴底），把「一整列的常驻空白」换成「底部一条一次性空白」：
  * 面板重新用满整宽，箭头落在卡片表面的空带里，不压任何 diff 文本、也不裁字。
- * 折叠态（8 行截断 + 箭头叠在末行上）保持原让位带不变。
  * 配色（#718 的 `--edit-diff-*` token）一律未动。
+ *
+ * #731：折叠态那条 `padding-right: 36px` 也让位带删掉（Operator 12-25 21:18 定：「应该把折叠态
+ * 这 36px 也去掉」）。折叠态 8 行截断时 diff 面板同样用满卡片宽度；「箭头不得压字」不再作为要求
+ * （Operator 21:20 口径），故折叠态不加底部让位。
  */
-.agent-activity-edit-diff--collapsible.agent-activity-edit-diff--collapsed {
-  padding-right: 36px;
-}
-
 .agent-activity-edit-diff--collapsible:not(.agent-activity-edit-diff--collapsed) {
   padding-bottom: 32px;
 }

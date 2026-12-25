@@ -592,6 +592,7 @@ onBeforeUnmount(() => {
 .pending-message-action:hover:not(:disabled) {
   border-color: var(--interactive-focus-border);
   background: color-mix(in srgb, var(--interactive-selected) 18%, var(--surface-panel) 82%);
+  color: var(--state-info);
 }
 
 .pending-message-action:disabled {
