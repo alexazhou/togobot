@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { buildDropText, insertDroppedText } from '../dropText';
+import {
+  buildDropText,
+  decodeFileUri,
+  dropPathBasename,
+  extractBrowserDroppedFilePaths,
+  insertDroppedText,
+} from '../dropText';
 
 describe('buildDropText', () => {
   it('单个文件名原样返回，不带前后换行', () => {
@@ -107,5 +113,88 @@ describe('insertDroppedText 双插保护（skipIfAlreadyBeforeCaret）', () => {
     expect(
       insertDroppedText('/tmp/a.txt', 0, 10, '/tmp/a.txt', { skipIfAlreadyBeforeCaret: true }),
     ).toEqual({ value: '/tmp/a.txt', caret: 10 });
+  });
+});
+
+describe('#734 decodeFileUri', () => {
+  it('POSIX file:// URI 还原为本地路径（含空格与中文的百分号编码）', () => {
+    expect(decodeFileUri('file:///Users/alexa/Desktop/a%20b.txt')).toBe('/Users/alexa/Desktop/a b.txt');
+    expect(decodeFileUri('file:///Users/alexa/%E6%96%87%E4%BB%B6/%E6%8A%A5%E5%91%8A.pdf')).toBe(
+      '/Users/alexa/文件/报告.pdf',
+    );
+  });
+
+  it('Windows 盘符形态 file:///C:/... 还原为反斜杠路径', () => {
+    expect(decodeFileUri('file:///C:/foo/bar.ts')).toBe('C:\\foo\\bar.ts');
+  });
+
+  it('非 file:// 或空路径 ⇒ null', () => {
+    expect(decodeFileUri('https://example.com/a.txt')).toBeNull();
+    expect(decodeFileUri('file:///')).toBeNull();
+    expect(decodeFileUri('')).toBeNull();
+  });
+});
+
+describe('#734 dropPathBasename', () => {
+  it('兼容 / 与 \\ 分隔符', () => {
+    expect(dropPathBasename('/Users/alexa/a b.txt')).toBe('a b.txt');
+    expect(dropPathBasename('C:\\foo\\bar.ts')).toBe('bar.ts');
+    expect(dropPathBasename('plain.txt')).toBe('plain.txt');
+  });
+});
+
+describe('#734 extractBrowserDroppedFilePaths', () => {
+  const mkFile = (props: { name: string; path?: string; webkitRelativePath?: string }) => (
+    props as unknown as File
+  );
+
+  const mkTransfer = (uriList: string) => ({
+    getData: (format: string) => (format === 'text/uri-list' ? uriList : ''),
+  }) as unknown as DataTransfer;
+
+  it('File.path 扩展属性优先于 text/uri-list 与文件名', () => {
+    const files = [mkFile({ name: 'report.pdf', path: '/Users/alexa/Desktop/report.pdf' })];
+    expect(extractBrowserDroppedFilePaths(mkTransfer('file:///other/report.pdf'), files)).toEqual([
+      '/Users/alexa/Desktop/report.pdf',
+    ]);
+  });
+
+  it('text/uri-list 里的 file:// 路径按文件名配对（跳过注释行）', () => {
+    const uriList = [
+      '# comment',
+      'file:///Users/alexa/Desktop/a%20b.txt',
+      'file:///C:/foo/bar.ts',
+    ].join('\r\n');
+    const files = [mkFile({ name: 'a b.txt' }), mkFile({ name: 'bar.ts' })];
+    expect(extractBrowserDroppedFilePaths(mkTransfer(uriList), files)).toEqual([
+      '/Users/alexa/Desktop/a b.txt',
+      'C:\\foo\\bar.ts',
+    ]);
+  });
+
+  it('同一份 uri 不会被重复配对（第二条同名文件回退文件名）', () => {
+    const files = [mkFile({ name: 'a.txt' }), mkFile({ name: 'a.txt' })];
+    expect(extractBrowserDroppedFilePaths(mkTransfer('file:///tmp/a.txt'), files)).toEqual([
+      '/tmp/a.txt',
+      'a.txt',
+    ]);
+  });
+
+  it('没有 file:// URI 时回退 webkitRelativePath，再回退 file.name', () => {
+    const files = [
+      mkFile({ name: 'c.ts', webkitRelativePath: 'src/utils/c.ts' }),
+      mkFile({ name: 'plain.txt' }),
+    ];
+    expect(extractBrowserDroppedFilePaths(mkTransfer(''), files)).toEqual(['src/utils/c.ts', 'plain.txt']);
+    expect(extractBrowserDroppedFilePaths(null, files)).toEqual(['src/utils/c.ts', 'plain.txt']);
+  });
+
+  it('getData 抛异常时不影响回退', () => {
+    const throwing = {
+      getData: () => {
+        throw new Error('denied');
+      },
+    } as unknown as DataTransfer;
+    expect(extractBrowserDroppedFilePaths(throwing, [mkFile({ name: 'x.txt' })])).toEqual(['x.txt']);
   });
 });

@@ -7,6 +7,9 @@
  *
  * 所以两端「行为」一致（光标处插入、多文件逐行、行边界干净、不触发跳转），
  * 但「内容强度」不同：桌面给绝对路径，浏览器给文件名。
+ *
+ * #734：浏览器端若能拿到完整路径就先取完整路径（`File.path` 扩展属性 / `text/uri-list` 的
+ * `file://` URI / `webkitRelativePath`），拿不到才回退文件名 —— 见 `extractBrowserDroppedFilePaths`。
  */
 
 export type DropInsertResult = {
@@ -74,4 +77,117 @@ export function insertDroppedText(
     value: `${before}${leading}${text}${trailing}${after}`,
     caret: start + leading.length + text.length + trailing.length,
   };
+}
+
+/**
+ * #734：把 `file://` URI（来自 `text/uri-list`）还原成本地路径；不是 `file://` 或解析失败返回 `null`。
+ *
+ * - POSIX：`file:///Users/a%20b/c.ts` → `/Users/a b/c.ts`
+ * - Windows：`file:///C:/foo/bar.ts` → `C:\foo\bar.ts`
+ */
+export function decodeFileUri(rawUri: string): string | null {
+  const uri = rawUri.trim();
+  if (!/^file:\/\//i.test(uri)) {
+    return null;
+  }
+
+  let pathname: string;
+  try {
+    pathname = new URL(uri).pathname;
+  } catch {
+    pathname = uri.replace(/^file:\/\/(?:localhost)?/i, '');
+  }
+  if (pathname.length === 0) {
+    return null;
+  }
+
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  if (decoded.length === 0 || decoded === '/') {
+    return null;
+  }
+
+  // Windows 盘符形态：`/C:/dir/file.ts` → `C:\dir\file.ts`
+  if (/^\/[A-Za-z]:[\\/]/.test(decoded)) {
+    return decoded.slice(1).replace(/\//g, '\\');
+  }
+  return decoded;
+}
+
+/** 取路径最后一段（兼容 `/` 与 `\`）。 */
+export function dropPathBasename(path: string): string {
+  const parts = path.split(/[/\\]/);
+  return parts[parts.length - 1] ?? path;
+}
+
+/** 从 `text/uri-list` 里解析出所有 `file://` 本地路径（跳过注释行与非法 URI）。 */
+function listFileUriPaths(dataTransfer: DataTransfer | null | undefined): string[] {
+  let raw = '';
+  try {
+    raw = dataTransfer?.getData?.('text/uri-list') ?? '';
+  } catch {
+    raw = '';
+  }
+  if (typeof raw !== 'string' || raw.length === 0) {
+    return [];
+  }
+  const paths: string[] = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0 || trimmed.startsWith('#')) {
+      continue;
+    }
+    const decoded = decodeFileUri(trimmed);
+    if (decoded !== null) {
+      paths.push(decoded);
+    }
+  }
+  return paths;
+}
+
+/** 运行环境（自定义 WebView / 兼容层）可能挂在 `File` 上的绝对路径扩展属性。 */
+function readDroppedFilePath(file: File): string | null {
+  const candidate = (file as { path?: unknown }).path;
+  return typeof candidate === 'string' && candidate.trim().length > 0 ? candidate : null;
+}
+
+/**
+ * #734：浏览器端拖入的非图片文件 → 待插入路径列表（逐项与 `files` 对齐）。
+ *
+ * 优先取完整路径，拿不到再退化（纯浏览器从 Finder/Explorer 拖入只有文件名，这是安全限制）：
+ * 1. `File.path` 扩展属性（非空字符串）；
+ * 2. `text/uri-list` 里的 `file://` URI（IDE / 文件管理器常带），按**文件名**与 `files` 配对；
+ * 3. `file.webkitRelativePath || file.name`。
+ */
+export function extractBrowserDroppedFilePaths(
+  dataTransfer: DataTransfer | null | undefined,
+  files: readonly File[],
+): string[] {
+  const uriPaths = listFileUriPaths(dataTransfer);
+  const usedUriIndexes = new Set<number>();
+
+  return files.map((file) => {
+    const direct = readDroppedFilePath(file);
+    if (direct !== null) {
+      return direct;
+    }
+
+    const matchedIndex = uriPaths.findIndex(
+      (candidate, index) => !usedUriIndexes.has(index) && dropPathBasename(candidate) === file.name,
+    );
+    if (matchedIndex >= 0) {
+      usedUriIndexes.add(matchedIndex);
+      return uriPaths[matchedIndex] as string;
+    }
+
+    const relative = (file as { webkitRelativePath?: unknown }).webkitRelativePath;
+    if (typeof relative === 'string' && relative.trim().length > 0) {
+      return relative;
+    }
+    return file.name;
+  });
 }

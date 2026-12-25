@@ -565,6 +565,7 @@
     "pendingCollapse": "Collapse",
     "imagePick": "Choose image",
     "imageDropHint": "Drop to attach image",
+    "fileDropHint": "Drop to insert file path",
     "imageUploading": "Uploading…",
     "imageUploadFailed": "Upload failed",
     "imageRetry": "Retry",
