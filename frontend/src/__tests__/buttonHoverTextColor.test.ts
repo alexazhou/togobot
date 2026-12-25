@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -230,5 +230,60 @@ describe('#729 同类按钮 hover 文字统一转语义强调色', () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+/**
+ * #729 复验 D1：`.ghost-button.text-danger`（删除按钮）的 hover 文字被通用按钮 hover 的
+ * `--state-info` 盖成蓝色（(0,3,0) 压过 scoped `.text-danger` 的 (0,2,0)）。
+ * 规则收在 `style.css` 的通用按钮类层（Operator 12-25 21:29：「放到通用按钮类中统一来实现」）。
+ */
+function collectDangerCombos(): Array<{ file: string; base: string }> {
+  const hits: Array<{ file: string; base: string }> = [];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir) as string[]) {
+      const full = `${dir}/${name}`;
+      if (statSync(full).isDirectory()) {
+        if (name !== '__tests__') walk(full);
+        continue;
+      }
+      if (!name.endsWith('.vue')) continue;
+      const source = readFileSync(full, 'utf8');
+      for (const matched of source.matchAll(/class="([^"]*)"/g)) {
+        const classes = matched[1].split(/\s+/);
+        if (!classes.includes('text-danger')) continue;
+        for (const base of ['secondary-button', 'ghost-button']) {
+          if (classes.includes(base)) hits.push({ file: full, base: `.${base}` });
+        }
+      }
+    }
+  };
+  walk('src');
+  return hits;
+}
+
+describe('#729 danger 组合按钮 hover 不被通用按钮的 --state-info 覆盖', () => {
+  it('style.css 的通用按钮类里有一条 `.text-danger` 组合的 --state-danger hover 规则', () => {
+    for (const base of ['.secondary-button', '.ghost-button']) {
+      const hover = declOf('src/style.css', `${base}.text-danger:hover:not(:disabled)`);
+      expect(hover, `src/style.css 缺少 ${base}.text-danger 的 hover 规则`).not.toBe('');
+      expect(colorOf(hover)).toBe('var(--state-danger)');
+      // 只钉文字色，不许顺手把通用按钮的边框/底色反馈改掉
+      expect(hover).not.toMatch(/border-color|background/);
+    }
+  });
+
+  it('模板里现存的 ghost-button / secondary-button + .text-danger 组合全部被这条覆盖', () => {
+    const hits = collectDangerCombos();
+    expect(hits.length).toBeGreaterThanOrEqual(3);
+    const uncovered = hits.filter(({ base }) => colorOf(declOf('src/style.css', `${base}.text-danger:hover:not(:disabled)`)) !== 'var(--state-danger)');
+    expect(uncovered).toEqual([]);
+  });
+
+  it('TeamCreateSection 的 scoped .secondary-button:hover 不再写中性灰 color（交回通用按钮类统一给）', () => {
+    const file = 'src/components/settings/TeamCreateSection.vue';
+    const hover = declOf(file, '.secondary-button:hover:not(:disabled)');
+    expect(colorOf(hover), `${file} 的 scoped hover 又写了 color`).toBeNull();
+    expect(hover).not.toMatch(/--text-(primary|secondary|strong)/);
   });
 });

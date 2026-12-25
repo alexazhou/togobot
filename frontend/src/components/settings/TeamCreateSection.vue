@@ -229,9 +229,13 @@ function closeConfirmDialog(): void {
   transition: all 140ms ease;
 }
 
+/*
+ * #729：这里原来还写了 `color: var(--text-primary)`（中性提亮），scoped 优先级 (0,4,0) 压住
+ * `style.css` 里通用按钮类的 `color: var(--state-info)`，导致全站 `.secondary-button` hover 都转强调蓝、
+ * 唯独本页不变色。只保留本页自己的边框色，文字色交回通用按钮类统一给。
+ */
 .secondary-button:hover:not(:disabled) {
   border-color: var(--focus-border);
-  color: var(--text-primary);
 }
 
 .secondary-button:disabled {

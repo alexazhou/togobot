@@ -109,6 +109,17 @@ textarea {
   color: var(--state-info);
 }
 
+/*
+ * danger 变体：`.text-danger` 是组件自带的 scoped 工具类（`color: #e5484d`，优先级 (0,2,0)），
+ * 上面那条通用按钮 hover（(0,3,0)）会在 hover 时把红字盖成 `--state-info` ——
+ * 删除按钮 hover 由红变蓝（#729 复验 D1）。规则收在通用按钮类里：同一层一条，
+ * 不逐处钉色（Operator 12-25 21:29：「放到通用按钮类中统一来实现，不要写很多重复的 css」）。
+ */
+.secondary-button.text-danger:hover:not(:disabled),
+.ghost-button.text-danger:hover:not(:disabled) {
+  color: var(--state-danger);
+}
+
 .primary-button:disabled,
 .secondary-button:disabled,
 .ghost-button:disabled {
