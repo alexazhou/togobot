@@ -37,7 +37,8 @@ import json
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Iterator, List, Sequence, get_args, get_origin
+from types import UnionType
+from typing import Any, Iterator, List, Sequence, Union, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
@@ -253,6 +254,59 @@ def format_config_path(segments: Sequence[PathSegment]) -> str:
         else:
             out = seg.key
     return out
+
+
+def _strip_optional_annotation(annotation: Any) -> Any:
+    """`Optional[X]` / `X | None` → `X`（其它注解原样返回）。"""
+    if get_origin(annotation) in (Union, UnionType):
+        remaining = [arg for arg in get_args(annotation) if arg is not type(None)]
+        if len(remaining) == 1:
+            return remaining[0]
+    return annotation
+
+
+def _dict_value_annotation(annotation: Any) -> Any:
+    """`dict[str, X]` → `X`（字典的值注解）；不是字典注解返回 None。"""
+    if get_origin(annotation) is dict:
+        args = get_args(annotation)
+        return args[1] if len(args) == 2 else Any
+    return None
+
+
+def model_list_item_indexes(path: str) -> tuple[int, ...]:
+    """`path` 里「按 `name` 寻址的列表项段」的段下标（0-based，从第 1 段起算）。
+
+    模型列表字段（`list[<BaseModel>]`，如 `llm_providers`、`llm_providers.*.models`）的
+    **下一段**就是该项的 `name`（与 `resolve_config_path` 按 `name` 匹配同口径），这里叫
+    「列表项段」。`config ls` 文本模式据此把列表项抽成缩进分组标题（`qwen:` /
+    `models.deepseek-flash:`），不再重复打印全路径与 `.name = xxx`。
+
+    例：`llm_providers.default.models["mimo-v2.6-pro"].protocol` → `(1, 3)`。
+    路径不合法、或走到标量 / 非模型结构时，返回已经确定的前缀结果（不抛错）。
+    """
+    try:
+        segments = parse_config_path(path)
+    except ConfigServiceError:
+        return ()
+    indexes: list[int] = []
+    annotation: Any = SettingConfig
+    for index, segment in enumerate(segments):
+        annotation = _strip_optional_annotation(annotation)
+        if _is_model_annotation(annotation):
+            info = annotation.model_fields.get(segment.key)
+            if info is None:
+                break
+            annotation = info.annotation
+            continue
+        if _is_model_list_annotation(annotation):
+            indexes.append(index)
+            annotation = get_args(annotation)[0]
+            continue
+        dict_value = _dict_value_annotation(annotation)
+        if dict_value is None:
+            break
+        annotation = dict_value
+    return tuple(indexes)
 
 
 def resolve_config_path(setting: SettingConfig, segments: Sequence[PathSegment]) -> Any:
