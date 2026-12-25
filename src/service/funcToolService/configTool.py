@@ -64,26 +64,94 @@ def _section_to_dict(section: configService.ConfigSection) -> dict:
     }
 
 
-def _format_entry_line(entry: configService.ConfigEntry) -> str:
-    """一行：`<路径> = <脱敏值>  [custom|default]`，按路径深度缩进（step2 §6.2）。
+#: 一层缩进（`config ls` 文本模式：#736 起按「列表项分组」而非路径段数缩进）。
+_INDENT_UNIT = "  "
 
-    缩进只用规范路径的段数（`parse_config_path` 与 `format_config_path` 互逆）——
-    供应商字段 2 段、模型字段 5 段（含 `models` 与模型名），列表型分段因此「按供应商与
-    模型缩进展开」；`general` / 标量段的字段 1 段，统一一级缩进。
+#: 敏感项未设置时的文本（已设置统一 `configService.MASKED_PLACEHOLDER`）。
+_UNSET_SENSITIVE_TEXT = "<未设置>"
+
+
+def _format_masked_value_text(value: Any) -> str:
+    """文本模式的值：敏感项统一 `***`（与 `MASKED_PLACEHOLDER` 对齐），其余沿用服务层口径。
+
+    点分敏感项（`api_key` / `token` / `extra_headers` 单项）与整张 `extra_headers` 都是
+    `mask_config_tree` 产出的脱敏对象，这里一律出 `***`，不再出 `<已设置>` /
+    `<已设置（N 项：...）>`（#736 范式 5）。
     """
-    depth = len(configService.parse_config_path(entry.path))
-    value_text = configService.format_config_value_text(entry.value)
-    return f"{'  ' * depth}{entry.path} = {value_text}  [{entry.source}]"
+    if isinstance(value, dict) and value.get("sensitive") is True:
+        return configService.MASKED_PLACEHOLDER if value.get("is_set") else _UNSET_SENSITIVE_TEXT
+    return configService.format_config_value_text(value)
+
+
+def _is_empty_value(value: Any) -> bool:
+    """「空值」判据：敏感项看 `is_set`，容器看是否为空，标量看 `None` / 空串。
+
+    只用来判「`default` 来源是否还值得打印」（#736 范式 3）；`False` / `0` 不算空。
+    """
+    if isinstance(value, dict):
+        if value.get("sensitive") is True:
+            return not value.get("is_set")
+        return not value
+    if isinstance(value, (list, tuple, str)):
+        return not value
+    return value is None
+
+
+def _render_section_lines(section: configService.ConfigSection) -> list[str]:
+    """把一个分段渲染成 `config ls` 文本行——五条通用范式，零特判（#736）。
+
+    1. **剥段名前缀**：分段头 `[<section>]` 已标明分段，行内路径去掉第 1 段 `<section>`；
+    2. **列表项抽作分组标题**：按 `name` 寻址的模型列表项（`llm_providers.<供应商>`、
+       `...models.<模型>`）单独出一行 `<相对路径>:`，其下字段再内缩一层、只写相对该列表项的
+       字段路径；列表项自身的 `name` 叶不再重复打印（它就是分组标题）；
+    3. **隐藏空默认**：`source == default` 且值为空（`None` / `{}` / `[]` / `""` / 未设置
+       敏感项）的行不打印；
+    4. **只标 `[default]`**：`custom` 不带尾标，只有落到系统默认值的非空项标 `  [default]`；
+    5. **敏感项出 `***`**（`_format_masked_value_text`）。
+
+    缩进只由「分组层级」决定（分组行 = 父层级 + 1，其字段再 + 1），不再按路径段数叠加。
+    """
+    lines = [f"[{section.name}]"]
+    #: 当前已打开的分组链（每个元素是该列表项相对分段根的段 key 元组，由外到内）。
+    open_groups: list[tuple[str, ...]] = []
+    for entry in section.entries:
+        if entry.source == configService.SOURCE_DEFAULT and _is_empty_value(entry.value):
+            continue
+        segments = configService.parse_config_path(entry.path)
+        stripped = 1 if len(segments) > 1 and segments[0].key == section.name else 0
+        segments = segments[stripped:]
+        item_indexes = [
+            index - stripped for index in configService.model_list_item_indexes(entry.path)
+        ]
+        if item_indexes and item_indexes[-1] == len(segments) - 2 and segments[-1].key == "name":
+            continue
+        chain = [tuple(segment.key for segment in segments[: index + 1]) for index in item_indexes]
+        shared = 0
+        while shared < len(open_groups) and shared < len(chain) and open_groups[shared] == chain[shared]:
+            shared += 1
+        open_groups = open_groups[:shared]
+        for depth in range(shared, len(chain)):
+            parent_end = item_indexes[depth - 1] + 1 if depth else 0
+            label = configService.format_config_path(segments[parent_end : item_indexes[depth] + 1])
+            lines.append(f"{_INDENT_UNIT * (depth + 1)}{label}:")
+            open_groups.append(chain[depth])
+        field_start = item_indexes[-1] + 1 if item_indexes else 0
+        value_text = _format_masked_value_text(entry.value)
+        suffix = "  [default]" if entry.source == configService.SOURCE_DEFAULT else ""
+        lines.append(
+            f"{_INDENT_UNIT * (len(chain) + 1)}"
+            f"{configService.format_config_path(segments[field_start:])} = {value_text}{suffix}"
+        )
+    return lines
 
 
 def _render_sections_text(sections: Sequence[configService.ConfigSection]) -> str:
-    """`config ls` 文本模式：按分段分组，每行 `<路径> = <脱敏值>  [custom|default]`。"""
+    """`config ls` 文本模式：分段之间空行分隔，段内走 `_render_section_lines` 的分组缩进。"""
     lines: list[str] = []
     for index, section in enumerate(sections):
         if index:
             lines.append("")
-        lines.append(f"[{section.name}]")
-        lines.extend(_format_entry_line(entry) for entry in section.entries)
+        lines.extend(_render_section_lines(section))
     return "\n".join(lines)
 
 
@@ -108,7 +176,8 @@ def _render_sections_text(sections: Sequence[configService.ConfigSection]) -> st
 def config_ls(section: Optional[str] = None, json: bool = False) -> dict:
     """列出当前生效的系统配置（敏感项已脱敏，只读）。
 
-    按 `setting.json` 顶层分段分组：默认返回文本（每行 `<路径> = <脱敏值>  [custom|default]`），
+    按 `setting.json` 顶层分段分组：默认返回文本（分段头 `[<分段>]`，段内剥掉分段名前缀、
+    列表项抽成分组行并内缩、隐藏空默认、只标 `[default]`、敏感项出 `***`）；
     `--json` 返回结构化 `sections`；`--section` 只看指定分段。
 
     Args:

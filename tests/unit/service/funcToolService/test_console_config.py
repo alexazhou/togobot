@@ -205,20 +205,41 @@ async def test_console_config_ls_text_via_two_hops(loaded_config) -> None:
     assert "[auth]" in lines
     assert "[default_models]" in lines
     assert "[third_party_services]" in lines
-    # 每行 `<路径> = <脱敏值>  [custom|default]`
-    assert "llm_providers.default.api_key = <已设置>  [custom]" in message
-    assert "auth.token = <已设置>  [custom]" in message
-    assert "llm_providers.default.enable = true  [default]" in message
-    assert "llm_providers.default.models[\"glm-5.4\"].temperature = 0.4  [custom]" in message
-    # 两种来源标记都要真的出现（判据不能只靠个别行）
-    assert "[custom]" in message and "[default]" in message
-    # 缩进按路径深度展开（供应商字段比顶层标量深、模型字段比供应商深）
-    indent = {line.strip(): len(line) - len(line.lstrip(" ")) for line in lines if " = " in line}
-    top = indent["language = en  [custom]"]
-    provider = indent["llm_providers.default.name = default  [custom]"]
-    model = indent['llm_providers.default.models["glm-5.4"].name = glm-5.4  [custom]']
-    assert provider > top
-    assert model > provider
+    # #736 范式 1：分段头已标明分段，段内路径不再重复 `<section>.` 前缀
+    assert not any(line.strip().startswith(("llm_providers.", "default_models.")) for line in lines)
+    # #736 范式 2：按 name 寻址的模型列表项抽作分组行，其下只写相对该列表项的字段路径
+    assert "  default:" in lines
+    assert '    models["glm-5.4"]:' in lines
+    assert "    models.plain-model:" in lines
+    assert "    type = openai" in lines
+    assert "      protocol = openai" in lines
+    assert "    urls.openai = https://api.example.com/v1/chat/completions" in lines
+    # 列表项自身的 `name` 叶不再重复打印（它就是分组标题）
+    assert "name = glm-5.4" not in message and "name = default" not in message
+    # #736 范式 3：空默认值不打印（plain-model 未设 temperature / 所有模型未设 thinking_default）
+    assert "temperature = 0.4" in message  # glm-5.4 显式设了 → 仍打印（custom，无尾标）
+    assert message.count("temperature") == 1  # plain-model 的空默认不打印
+    assert "thinking_default" not in message
+    assert "context_config" in message  # glm-5.4 设了模型级 context_config → 仍打印
+    assert "plain-model" in message
+    # #736 范式 4：custom 不带尾标，只有落到默认值的非空项标 `  [default]`
+    assert "    enable = true  [default]" in lines
+    assert "[custom]" not in message
+    # #736 范式 5：敏感项统一 `***`（不再 `<已设置>`，也不列 header 键名）
+    assert "    api_key = ***" in lines
+    assert "  token = ***" in lines
+    assert "      extra_headers = ***" in lines
+    assert "<已设置>" not in message
+    assert "Authorization" not in message and "User-Agent" not in message
+    # 两种来源标记都按新口径出现（判据不能只靠个别行）
+    assert "[default]" in message
+    # 缩进只按分组层级展开（分段字段 2 空格、列表项字段 4、嵌套模型字段 6）
+    indent = {line.strip(): len(line) - len(line.lstrip(" ")) for line in lines if line.strip()}
+    assert indent["language = en"] == 2
+    assert indent["default:"] == 2
+    assert indent["type = openai"] == 4
+    assert indent['models["glm-5.4"]:'] == 4
+    assert indent["protocol = openai"] == 6
 
     _assert_no_secret_leak(result)
 
