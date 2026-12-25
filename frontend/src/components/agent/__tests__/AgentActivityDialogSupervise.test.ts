@@ -131,4 +131,36 @@ describe('AgentActivityDialog 追加指令输入框', () => {
     expect(superviseAgentMock).not.toHaveBeenCalled();
     wrapper.unmount();
   });
+
+  it('发送失败或撤回失败的错误提示在关闭重开弹窗后清空，重新输入时也清空', async () => {
+    superviseAgentMock.mockRejectedValueOnce(new Error('消息撤回失败'));
+    const wrapper = mountDialog();
+    await flushPromises();
+
+    const el = superviseTextarea();
+    await typeInto(el, '测试指令');
+    pressEnter(el);
+    await flushPromises();
+
+    expect(document.body.querySelector('.agent-supervise-section__error')?.textContent).toBe('消息撤回失败');
+
+    // 重新输入应清空错误
+    await typeInto(el, '新指令');
+    await flushPromises();
+    expect(document.body.querySelector('.agent-supervise-section__error')).toBeNull();
+
+    // 再次触发错误后关闭再打开弹窗，错误应被清空
+    superviseAgentMock.mockRejectedValueOnce(new Error('消息撤回失败'));
+    pressEnter(el);
+    await flushPromises();
+    expect(document.body.querySelector('.agent-supervise-section__error')?.textContent).toBe('消息撤回失败');
+
+    await wrapper.setProps({ open: false });
+    await flushPromises();
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    expect(document.body.querySelector('.agent-supervise-section__error')).toBeNull();
+
+    wrapper.unmount();
+  });
 });

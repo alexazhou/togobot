@@ -300,6 +300,7 @@ async function sendSupervise(): Promise<void> {
 
   supervising.value = true;
   superviseError.value = '';
+  superviseRecallNotice.value = '';
   try {
     // 上传失败：保留草稿与已选图片，已成功项有缓存，重试不重传。
     const uploadResult = await uploadImagesForSend(superviseImages, superviseTeamId.value, t);
@@ -329,6 +330,11 @@ async function sendSupervise(): Promise<void> {
   } finally {
     supervising.value = false;
   }
+}
+
+function handleSuperviseInput(): void {
+  superviseError.value = '';
+  autoGrowSupervise();
 }
 
 function autoGrowSupervise(): void {
@@ -395,6 +401,8 @@ watch(
   () => {
     activeTab.value = 'activities';
     taskPanelCount.value = 0;
+    superviseError.value = '';
+    superviseRecallNotice.value = '';
     loadDetail().catch(console.error);
   },
   { immediate: true },
@@ -586,7 +594,7 @@ watch(
               :disabled="supervising"
               @focus="superviseFocused = true"
               @blur="superviseFocused = false"
-              @input="autoGrowSupervise"
+              @input="handleSuperviseInput"
               @paste="handleSupervisePaste"
               @compositionstart="superviseComposing = true"
               @compositionend="superviseComposing = false"
