@@ -18,7 +18,7 @@ import type { Translate } from './activityViewModel';
  *   （失败回执只显示 `message`），避免"专用排版把错误信息吞了"。
  */
 
-/** 走专用排版的工具名（8 个 `get_*` + `list_tasks`）。 */
+/** 走专用排版的工具名（8 个 `get_*` + `list_tasks` + `list_task_events`）。 */
 export const DEDICATED_TOOL_RESULT_TOOLS = [
   'get_task_detail',
   'get_agent_info',
@@ -29,6 +29,7 @@ export const DEDICATED_TOOL_RESULT_TOOLS = [
   'get_task_event',
   'get_time',
   'list_tasks',
+  'list_task_events',
   'update_task',
   'create_task',
   'finish_job',
@@ -162,6 +163,30 @@ function idText(value: unknown): string {
   return raw === '' ? DASH : `#${raw}`;
 }
 
+/**
+ * 事件 actor 标签：**id 与 name 同时可见**（#730）。
+ *
+ * 有展示名 ⇒ `小马哥(#6)`；无展示名（老数据/未解析）⇒ 退化成 `#6`；
+ * 只有名字没有 id ⇒ 只给名字（不写 `小马哥(—)`）。
+ */
+function actorLabel(name: unknown, id: unknown): string {
+  const label = oneLine(name);
+  const idPart = idText(id);
+  if (label === '') {
+    return idPart;
+  }
+  return idPart === DASH ? label : `${label}(${idPart})`;
+}
+
+/**
+ * 事件时间线的一行（`get_task_detail` 与 `list_task_events` 共用同一排版）。
+ * `#4361 CLAIM · 小马哥(#6) · 2026-12-25 02:19:13 · 内容摘要`
+ */
+function eventTimelineLine(event: Rec): string {
+  const action = oneLine(event.action_type) || DASH;
+  return `- **${idText(event.id)} ${action} · ${actorLabel(event.actor_name, event.actor_id)} · ${timeText(event.created_at)}** · ${clip(event.content, 80)}`;
+}
+
 /** 名单：`小明、小美`（空名单写 `—`）。 */
 function nameList(values: unknown): string {
   const names = list(values).map((item) => oneLine(item)).filter((item) => item !== '');
@@ -236,8 +261,7 @@ function formatGetTaskDetail(t: Translate, payload: Rec): string | null {
     lines.push('');
     lines.push(`#### ${t('agent.taskEventsLabel')}（${t('agent.taskEventsTotal', { count: eventsTotal })}）`);
     for (const event of events) {
-      const action = oneLine(event.action_type) || DASH;
-      lines.push(`- **${idText(event.id)} ${action} · ${idText(event.actor_id)} · ${timeText(event.created_at)}** · ${clip(event.content, 80)}`);
+      lines.push(eventTimelineLine(event));
     }
   } else {
     const lastNote = oneLine(task.last_note);
@@ -492,6 +516,31 @@ function formatGetTaskEvent(t: Translate, payload: Rec): string | null {
   return lines.join('\n');
 }
 
+/**
+ * `list_task_events`：`{success, events: [...], count, total}`（#730）。
+ *
+ * 事件时间线每条与 `get_task_detail` 同一排版：同时显示事件 id、动作、**actor 名与 id**、
+ * 时间、内容摘要。结构对不上（`events` 不是数组）⇒ 返回 `null` 交回通用路径。
+ */
+function formatListTaskEvents(t: Translate, payload: Rec): string | null {
+  if (!Array.isArray(payload.events)) {
+    return null;
+  }
+  const events = list(payload.events).map((item) => rec(item));
+  const total = typeof payload.total === 'number' ? payload.total : events.length;
+  const lines: string[] = [
+    `#### ${t('agent.taskEventsLabel')}（${t('agent.taskEventsTotal', { count: total })}）`,
+  ];
+  if (events.length === 0) {
+    lines.push(t('agent.taskEventsEmpty'));
+    return lines.join('\n');
+  }
+  for (const event of events) {
+    lines.push(eventTimelineLine(event));
+  }
+  return lines.join('\n');
+}
+
 /** `list_tasks`：`{success, tasks: [...], count, total, limit, view?}`（简单版：一条任务一行）。 */
 function formatListTasks(t: Translate, payload: Rec): string | null {
   const tasks = list(payload.tasks).map((item) => rec(item));
@@ -628,6 +677,8 @@ export function formatDedicatedToolResult(
       return formatGetTaskEvent(t, payload);
     case 'list_tasks':
       return formatListTasks(t, payload);
+    case 'list_task_events':
+      return formatListTaskEvents(t, payload);
     case 'update_task':
     case 'create_task':
       return formatTaskMutation(t, payload);

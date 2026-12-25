@@ -624,6 +624,22 @@ def _serialize_event(event, *, truncate_content: bool = True) -> dict:
     return data
 
 
+async def _serialize_events_with_actor(events, *, truncate_content: bool = True) -> list[dict]:
+    """事件列表序列化：`_serialize_event` 的每个字段 + `actor_name`（新增字段，不动既有字段）。
+
+    `actor_name` 的取值口径与 `get_task_event` 的 `_resolve_actor_name` **完全一致**
+    （系统 / Operator / agent `display_name` / 查不到时的 `Agent#<id>`）。
+    列表场景一次批量解析（`_resolve_actor_names`，按去重后的 actor 集合解析），
+    避免逐条查库；为新增字段，不改任何既有字段语义。
+    """
+    serialized = [_serialize_event(e, truncate_content=truncate_content) for e in events]
+    names = await _resolve_actor_names([getattr(e, "actor_id", None) for e in events])
+    for data, event in zip(serialized, events):
+        actor_id = getattr(event, "actor_id", None)
+        data["actor_name"] = names.get(actor_id, f"Agent#{actor_id}")
+    return serialized
+
+
 def _publish_event_appended(team_id: int, task: GtAgentTask, event) -> None:
     """任务事件写入后统一推送（**service 层唯一出口**；dal 不碰 messageBus）。
 
@@ -2258,9 +2274,9 @@ async def get_task(
 
     # 挂载事件时间线摘要（按 id 降序）、事件总数与两个派生属性。
     events = await gtAgentTaskEventManager.list_events(task_id, limit=event_limit)
-    task_dict["events"] = [
-        _serialize_event(e, truncate_content=truncate_content) for e in events
-    ]
+    task_dict["events"] = await _serialize_events_with_actor(
+        events, truncate_content=truncate_content,
+    )
     task_dict["events_total"] = await gtAgentTaskEventManager.count_events(task_id)
     task_dict["last_note"] = last_note(events, truncate_content=truncate_content)
     task_dict["current_block_reason"] = await current_block_reason(
@@ -2305,6 +2321,35 @@ async def get_task(
     task_dict["stages_missing"] = stages_missing
 
     return {"success": True, "task": task_dict}
+
+
+async def _resolve_actor_names(actor_ids: Sequence[Optional[int]]) -> dict[int, str]:
+    """批量解析事件 actor 的展示名（**口径必须与 `_resolve_actor_name` 完全一致**）。
+
+    - `SpecialAgent.SYSTEM` →「系统」；`SpecialAgent.OPERATOR` →「Operator」（都不查 Agent 表）；
+    - 其余 → 该 Agent 的 `display_name`（一次 `_resolve_display_names` 批量查，不逐条）；
+    - 查不到（已删除 / 不存在）→ 占位名 `Agent#<id>`。
+
+    返回 `{actor_id: name}`（只含能解析的 id，调用方兜底 `Agent#<id>`）。
+    两处实现的口径一致性由 `tests/unit/service/test_task_service.py` 的对照用例钉住。
+    """
+    ids = [int(i) for i in dict.fromkeys(actor_ids) if i is not None]
+    if not ids:
+        return {}
+    names: dict[int, str] = {}
+    regular: list[int] = []
+    for actor_id in ids:
+        if actor_id == SpecialAgent.SYSTEM.value:
+            names[actor_id] = "系统"
+        elif actor_id == SpecialAgent.OPERATOR.value:
+            names[actor_id] = "Operator"
+        else:
+            regular.append(actor_id)
+    if regular:
+        display_names = await _resolve_display_names(regular)
+        for actor_id in regular:
+            names[actor_id] = display_names.get(actor_id, f"Agent#{actor_id}")
+    return names
 
 
 async def _resolve_actor_name(actor_id: int) -> str:
@@ -2356,8 +2401,8 @@ async def list_task_events(
     需要完整原文请用 `get_task_event`）；Web 接口应传 False。
 
     Returns:
-        dict: success / events（本页，按 id 降序）/ count（本页条数）/
-              total（该任务事件**总数**，跨页）/ ；失败时 message。
+        dict: success / events（本页，按 id 降序，每条含 `actor_id` 与 `actor_name`）/
+              count（本页条数）/ total（该任务事件**总数**，跨页）/ ；失败时 message。
     """
     task = await gtAgentTaskManager.get_task(task_id)
     if task is None:
@@ -2369,9 +2414,7 @@ async def list_task_events(
     total = await gtAgentTaskEventManager.count_events(task_id)
     return {
         "success": True,
-        "events": [
-            _serialize_event(e, truncate_content=truncate_content) for e in events
-        ],
+        "events": await _serialize_events_with_actor(events, truncate_content=truncate_content),
         "count": len(events),
         "total": total,
     }

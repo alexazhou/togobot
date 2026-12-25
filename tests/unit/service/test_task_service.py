@@ -2281,6 +2281,102 @@ async def test_get_task_event_unknown_actor_falls_back_to_id(task_manager_mock, 
     assert result["event"]["actor_name"] == "Agent#99"
 
 
+# ---------------------------------------------------------------------------
+# #730：get_task_detail（= get_task）与 list_task_events 的事件也带 actor_name
+# ---------------------------------------------------------------------------
+
+_EVENT_KEYS_WITH_CONTENT = {
+    "id", "task_id", "actor_id", "content", "from_status", "to_status",
+}
+
+
+@pytest.mark.asyncio
+async def test_get_task_events_include_actor_name_for_all_four_actor_kinds(
+    task_manager_mock, event_manager_mock, agent_manager_mock,
+):
+    """`get_task_detail`（= `get_task`）的 events 每条同时含 `actor_id` 与 `actor_name`。
+
+    四种 actor 取值口径与 `get_task_event` 一致：系统 / Operator / agent display_name /
+    查不到时的 `Agent#<id>`；且**只新增字段**，既有字段（`actor_id` 等）一字未改。
+    """
+    task_manager_mock.get_task = AsyncMock(return_value=_build_task(id=1, team_id=1))
+    agent_manager_mock.get_agents_by_ids = AsyncMock(
+        return_value=[SimpleNamespace(id=7, display_name="阿张")]
+    )
+    event_manager_mock.list_events = AsyncMock(return_value=[
+        _build_event(id=14, task_id=1, actor_id=SpecialAgent.SYSTEM.value, content="系统推进"),
+        _build_event(id=13, task_id=1, actor_id=SpecialAgent.OPERATOR.value, content="人类指示"),
+        _build_event(id=12, task_id=1, actor_id=7, content="阿张动手"),
+        _build_event(id=11, task_id=1, actor_id=99, content="已删除的 Agent"),
+    ])
+
+    with patch("playhouse.shortcuts.model_to_dict", side_effect=_model_to_dict_with_content):
+        result = await taskService.get_task(team_id=1, task_id=1)
+
+    events = result["task"]["events"]
+    assert [e["actor_name"] for e in events] == ["系统", "Operator", "阿张", "Agent#99"]
+    assert [e["actor_id"] for e in events] == [
+        SpecialAgent.SYSTEM.value, SpecialAgent.OPERATOR.value, 7, 99,
+    ]
+    for event in events:
+        assert _EVENT_KEYS_WITH_CONTENT.issubset(set(event))
+
+
+@pytest.mark.asyncio
+async def test_list_task_events_include_actor_name_for_all_four_actor_kinds(
+    task_manager_mock, event_manager_mock, agent_manager_mock,
+):
+    """`list_task_events` 的 events 同样每条带 `actor_name`（与 `get_task_event` 同口径）。"""
+    task_manager_mock.get_task = AsyncMock(return_value=_build_task(id=1, team_id=1))
+    agent_manager_mock.get_agents_by_ids = AsyncMock(
+        return_value=[SimpleNamespace(id=7, display_name="阿张")]
+    )
+    event_manager_mock.list_events = AsyncMock(return_value=[
+        _build_event(id=14, task_id=1, actor_id=SpecialAgent.SYSTEM.value),
+        _build_event(id=13, task_id=1, actor_id=SpecialAgent.OPERATOR.value),
+        _build_event(id=12, task_id=1, actor_id=7),
+        _build_event(id=11, task_id=1, actor_id=99),
+    ])
+    event_manager_mock.count_events = AsyncMock(return_value=4)
+
+    with patch("playhouse.shortcuts.model_to_dict", side_effect=_model_to_dict_with_content):
+        result = await taskService.list_task_events(team_id=1, task_id=1)
+
+    events = result["events"]
+    assert [e["actor_name"] for e in events] == ["系统", "Operator", "阿张", "Agent#99"]
+    assert [e["actor_id"] for e in events] == [
+        SpecialAgent.SYSTEM.value, SpecialAgent.OPERATOR.value, 7, 99,
+    ]
+    # 批量解析：一次 get_agents_by_ids 覆盖去重后的全部普通 actor（不逐条 get_agent_by_id）
+    agent_manager_mock.get_agents_by_ids.assert_awaited_once_with([7, 99])
+    agent_manager_mock.get_agent_by_id.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_resolve_actor_names_matches_single_resolver(agent_manager_mock):
+    """批量 `_resolve_actor_names` 与单条 `_resolve_actor_name` 对四类 actor 逐一对齐。"""
+    agent_manager_mock.get_agents_by_ids = AsyncMock(
+        return_value=[SimpleNamespace(id=7, display_name="阿张")]
+    )
+    agent_manager_mock.get_agent_by_id = AsyncMock(
+        side_effect=lambda agent_id: SimpleNamespace(display_name="阿张") if agent_id == 7 else None
+    )
+    ids = [SpecialAgent.SYSTEM.value, SpecialAgent.OPERATOR.value, 7, 99]
+
+    batch = await taskService._resolve_actor_names(ids)
+
+    assert batch == {-2: "系统", -1: "Operator", 7: "阿张", 99: "Agent#99"}
+    for actor_id in ids:
+        assert batch[actor_id] == await taskService._resolve_actor_name(actor_id)
+
+
+@pytest.mark.asyncio
+async def test_serialize_events_with_actor_empty_list_does_not_query_agents(agent_manager_mock):
+    """空事件列表：不查 Agent 表（不产生无谓查询）。"""
+    assert await taskService._serialize_events_with_actor([]) == []
+    agent_manager_mock.get_agents_by_ids.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_claim_task_sets_in_progress_with_system_actor(task_manager_mock, event_manager_mock):
     """认领置位：TODO 的 assignee 认领 ⇒ TODO→IN_PROGRESS（SYSTEM 身份）。"""
