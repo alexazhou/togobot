@@ -281,7 +281,7 @@ async def _run_agent_worker(agent_id: int) -> None:
     try:
         while True:
             current_job = None
-            if agent.status == AgentStatus.CLOSED:
+            if agent.is_closed:
                 break
 
             if not await scheduleJobService.has_unfinished(agent_id):
@@ -298,7 +298,8 @@ async def _run_agent_worker(agent_id: int) -> None:
                 queue_drained = True
                 break
 
-            if agent.status == AgentStatus.CLOSED:
+            # 认领期间可能被并发 close()，必须复检
+            if agent.is_closed:
                 break
 
             current_job = job_to_run

@@ -83,6 +83,11 @@ class Agent:
         return self._status == AgentStatus.ACTIVE
 
     @property
+    def is_closed(self) -> bool:
+        """检查 Agent 是否已关闭（CLOSED）。`_status` 会被并发改动，需复检处统一走本属性。"""
+        return self._status == AgentStatus.CLOSED
+
+    @property
     def host_managed_turn_loop(self) -> bool:
         """是否使用 host-managed turn loop（支持运行中即时消息插入）。"""
         return self.driver.host_managed_turn_loop
@@ -162,12 +167,13 @@ class Agent:
 
         返回 True 表示已执行，返回 False 表示因 Agent 已 CLOSED 早退未执行。
         """
-        if self._status == AgentStatus.CLOSED:
+        if self.is_closed:
             return False
 
         # 内部等待手动 compact 结束（不对外暴露 compact 互斥细节）
         await self._turn_runner.wait_compact_idle()
-        if self._status == AgentStatus.CLOSED:
+        # 等待期间可能被并发 close()，必须复检
+        if self.is_closed:
             return False
 
         await self._set_status(AgentStatus.ACTIVE)
