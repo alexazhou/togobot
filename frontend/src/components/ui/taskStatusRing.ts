@@ -138,10 +138,10 @@ export function taskStatusRingModel(
 
   const todoDash = todoRingDash(stageTotal);
   const todoDoneDash = todoDoneRingDash(stageTotal, stageDone, todoDash);
-  const runningTrackDash = continuousTrackDash(stageTotal);
-  const runningDoneDash = leadingArcDash(stageTotal, stageDone);
+  const runningTrackDash = todoDash;
+  const runningDoneDash = todoDoneDash;
   const runningActiveDash = runningTrackDash !== null && stageTotal !== null && stageDone < stageTotal
-    ? leadingArcDash(stageTotal, stageDone + 1)
+    ? todoDoneRingDash(stageTotal, stageDone + 1, runningTrackDash)
     : null;
 
   return {
@@ -155,8 +155,8 @@ export function taskStatusRingModel(
     runningActiveDash,
     runningDoneDash,
     runningDash: runningTrackDash === null ? 'legacy' : runningDoneDash,
-    reviewDash: continuousTrackDash(stageTotal),
-    reviewDoneDash: leadingArcDash(stageTotal, stageDone),
+    reviewDash: todoDash,
+    reviewDoneDash: todoDoneDash,
   };
 }
 
@@ -193,25 +193,4 @@ function todoDoneRingDash(
     parts.push(i < stageDone - 1 ? String(SEGMENT_GAP) : RING_CIRCUMFERENCE.toFixed(2));
   }
   return parts.join(' ');
-}
-
-function continuousTrackDash(stageTotal: number | null): string | null {
-  if (stageTotal === null || stageTotal > MAX_SEGMENTS) {
-    return null;
-  }
-  return `${RING_CIRCUMFERENCE.toFixed(2)} 0`;
-}
-
-/**
- * 前 `count` 段的连续弧长 `stroke-dasharray`（各段无缝连接，用于验收态与进行中态）。
- */
-function leadingArcDash(stageTotal: number | null, count: number): string | null {
-  if (stageTotal === null || stageTotal > MAX_SEGMENTS || count <= 0) {
-    return null;
-  }
-  if (count >= stageTotal) {
-    return `${RING_CIRCUMFERENCE.toFixed(2)} 0`;
-  }
-  const arc = RING_CIRCUMFERENCE * (count / stageTotal);
-  return `${arc.toFixed(2)} ${RING_CIRCUMFERENCE.toFixed(2)}`;
 }

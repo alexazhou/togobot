@@ -401,18 +401,21 @@ describe('#624 卡片状态环（取代文字标签）', () => {
     expect(todoCard.find('[data-testid="card-paused-icon"]').exists()).toBe(false);
   });
 
-  it('暂停（ON_HOLD）由状态环自己画暂停态，不再另挂独立暂停图标（#722）', () => {
+  it('暂停（ON_HOLD）卡片同时显示暂停图标与进度环', () => {
     const pausedCard = mountCard(createTask({ id: 12, status: 'ON_HOLD', stage_total: 4, stage_done: 2 }));
-    // 只有一个暂停标识：环本身就是暂停图形，旁边不再有第二个图标
-    expect(pausedCard.find('[data-testid="card-paused-icon"]').exists()).toBe(false);
+    const pausedIcon = pausedCard.find('[data-testid="card-paused-icon"]');
+    expect(pausedIcon.exists()).toBe(true);
+    expect(pausedIcon.attributes('title')).toBe('暂停');
 
     const ring = pausedCard.find('[data-testid="card-status-ring"]');
     expect(ring.exists()).toBe(true);
     expect(ring.classes()).toContain('task-status-ring--paused');
     expect(ring.attributes('aria-label')).toBe('暂停');
-    expect(ring.findAll('svg path')).toHaveLength(1);
-    // 暂停态不画进度分段（没有 dasharray 圆环）
-    expect(ring.findAll('svg circle').map((c) => c.attributes('stroke-dasharray') ?? '')).toEqual(['']);
+    // 同时保留进度分段环
+    const ringSvgCircles = ring.findAll('svg circle');
+    expect(ringSvgCircles).toHaveLength(2);
+    expect(ringSvgCircles[0].attributes('stroke-dasharray')).toBeTruthy();
+    expect(ringSvgCircles[1].attributes('stroke')).toBe('#16a34a');
   });
 
   it('进行中：分段进度环（总段数=步骤数，已完成绿色，进行中蓝色）', () => {
@@ -436,17 +439,18 @@ describe('#624 卡片状态环（取代文字标签）', () => {
     expect(ringCircles(legacy)[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
   });
 
-  it('#643 待验收 / 验收中：卡片各段无缝连接，已完成段深绿、进行中段浅绿', () => {
+  it('待验收 / 验收中：卡片分段留间隔 + 深灰底轨，已完成段深绿、进行中段浅绿', () => {
     for (const status of ['WAIT_REVIEW', 'REVIEWING'] as const) {
       const card = mountCard(createTask({ id: 6, status, stage_total: 3, stage_done: 2 }));
       const circles = ringCircles(card);
       expect(circles, status).toHaveLength(3);
       const [seg, gap] = dashNumbers(circles[0].attributes('stroke-dasharray'));
-      expect(gap, status).toBe(0);
-      expect(seg, status).toBeCloseTo(CIRC, 2);
+      expect(gap, status).toBeGreaterThan(0);
+      expect(Math.round(CIRC / (seg + gap)), status).toBe(3);
+      expect(circles[0].attributes('opacity'), status).toBeUndefined();
       expect(circles[1].attributes('stroke'), status).toBe('#4ade80');
       expect(circles[2].attributes('stroke'), status).toBe('#16a34a');
-      expect(dashNumbers(circles[2].attributes('stroke-dasharray'))[0], status).toBeCloseTo(CIRC * (2 / 3), 2);
+      expect(dashNumbers(circles[2].attributes('stroke-dasharray')), status).toHaveLength(4);
     }
 
     const legacy = mountCard(createTask({ id: 7, status: 'WAIT_REVIEW' }));

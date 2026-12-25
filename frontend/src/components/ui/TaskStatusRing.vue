@@ -87,8 +87,8 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
       />
     </svg>
 
-    <!-- 待开始 / 等待依赖：分段圆环（#581：段数 = 节点总数；#643 起含创建节点；已完成段深绿）；拿不到节点数时退回虚线圆 -->
-    <svg v-else-if="model.tone === 'todo'" viewBox="0 0 24 24" aria-hidden="true">
+    <!-- 待开始 / 等待依赖 / 暂停：分段圆环（#581：段数 = 节点总数；#643 起含创建节点；已完成段深绿）；拿不到节点数时退回虚线圆 -->
+    <svg v-else-if="model.tone === 'todo' || model.tone === 'paused'" viewBox="0 0 24 24" aria-hidden="true">
       <circle
         cx="12"
         cy="12"
@@ -114,7 +114,7 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
       />
     </svg>
 
-    <!-- 待验收 / 验收中：按段数画（已完成段深绿、进行中段浅绿、未开始段浅灰） -->
+    <!-- 待验收 / 验收中：分段进度环（已完成段深绿、进行中段浅绿、未开始段深灰 + 间隔） -->
     <svg v-else-if="model.tone === 'review'" viewBox="0 0 24 24" aria-hidden="true">
       <template v-if="model.reviewDash">
         <circle
@@ -125,8 +125,8 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
           stroke="var(--text-tertiary)"
           stroke-width="2.8"
           :stroke-dasharray="model.reviewDash"
+          :stroke-dashoffset="model.segmentDashOffset"
           transform="rotate(-90 12 12)"
-          opacity="0.32"
         />
         <circle
           v-if="model.runningActiveDash"
@@ -137,6 +137,7 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
           stroke="#4ade80"
           stroke-width="2.8"
           :stroke-dasharray="model.runningActiveDash"
+          :stroke-dashoffset="model.segmentDashOffset"
           transform="rotate(-90 12 12)"
         />
         <circle
@@ -148,6 +149,7 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
           stroke="#16a34a"
           stroke-width="2.8"
           :stroke-dasharray="model.reviewDoneDash"
+          :stroke-dashoffset="model.segmentDashOffset"
           transform="rotate(-90 12 12)"
         />
       </template>
@@ -157,19 +159,7 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
       </template>
     </svg>
 
-    <!-- 暂停：竖暂停条 -->
-    <svg v-else-if="model.tone === 'paused'" viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6" />
-      <path
-        d="M10 8.4v7.2M14 8.4v7.2"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-      />
-    </svg>
-
-    <!-- 进行中：分段进度环（总段数 = 步骤数；已完成段深绿，进行中段浅绿，未开始段浅灰） -->
+    <!-- 进行中：分段进度环（总段数 = 步骤数；已完成段深绿，进行中段浅绿，未开始段深灰 + 间隔） -->
     <svg v-else viewBox="0 0 24 24" aria-hidden="true">
       <template v-if="model.runningTrackDash">
         <circle
@@ -180,8 +170,8 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
           stroke="var(--text-tertiary)"
           stroke-width="2.8"
           :stroke-dasharray="model.runningTrackDash"
+          :stroke-dashoffset="model.segmentDashOffset"
           transform="rotate(-90 12 12)"
-          opacity="0.32"
         />
         <circle
           v-if="model.runningActiveDash"
@@ -192,6 +182,7 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
           stroke="#4ade80"
           stroke-width="2.8"
           :stroke-dasharray="model.runningActiveDash"
+          :stroke-dashoffset="model.segmentDashOffset"
           transform="rotate(-90 12 12)"
         />
         <circle
@@ -203,6 +194,7 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
           stroke="#16a34a"
           stroke-width="2.8"
           :stroke-dasharray="model.runningDoneDash"
+          :stroke-dashoffset="model.segmentDashOffset"
           transform="rotate(-90 12 12)"
         />
       </template>
@@ -255,7 +247,7 @@ const statusLabel = computed(() => props.label || t(`agent.taskStatus.${props.st
 }
 
 .task-status-ring--paused {
-  color: var(--state-warning);
+  color: var(--text-tertiary);
 }
 
 .task-status-ring--done {

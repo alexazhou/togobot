@@ -52,6 +52,7 @@ const handlerId = computed(() => props.task.current_owner_id ?? props.task.assig
 const isDone = computed(() => props.task.status === 'DONE');
 const isCancelled = computed(() => props.task.status === 'CANCELLED');
 const isPending = computed(() => props.task.status === 'PENDING');
+const isPaused = computed(() => props.task.status === 'ON_HOLD');
 const handlerLabel = computed(() => props.agentLabels[handlerId.value] ?? `#${handlerId.value}`);
 const handlerAvatarUrl = computed(
   () => props.agentAvatars[handlerId.value] ?? getAgentAvatarUrl(handlerLabel.value),
@@ -131,7 +132,7 @@ function handleDragStart(event: DragEvent): void {
       <div class="task-kanban-card__badges">
         <span
           v-if="isPending"
-          class="task-kanban-card__pending-icon"
+          class="task-kanban-card__status-icon task-kanban-card__pending-icon"
           role="img"
           :title="t('agent.taskStatus.PENDING')"
           :aria-label="t('agent.taskStatus.PENDING')"
@@ -144,6 +145,23 @@ function handleDragStart(event: DragEvent): void {
               stroke-width="1.4"
               stroke-linecap="round"
               stroke-linejoin="round"
+            />
+          </svg>
+        </span>
+        <span
+          v-else-if="isPaused"
+          class="task-kanban-card__status-icon task-kanban-card__paused-icon"
+          role="img"
+          :title="t('agent.taskStatus.ON_HOLD')"
+          :aria-label="t('agent.taskStatus.ON_HOLD')"
+          data-testid="card-paused-icon"
+        >
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M5.5 3.5v9M10.5 3.5v9"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
             />
           </svg>
         </span>
@@ -231,9 +249,9 @@ function handleDragStart(event: DragEvent): void {
   flex: 0 0 auto;
 }
 
-.task-kanban-card__pending-icon {
-  width: 15px;
-  height: 15px;
+.task-kanban-card__status-icon {
+  width: 16px;
+  height: 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -241,7 +259,7 @@ function handleDragStart(event: DragEvent): void {
   flex: 0 0 auto;
 }
 
-.task-kanban-card__pending-icon svg {
+.task-kanban-card__status-icon svg {
   width: 100%;
   height: 100%;
   display: block;

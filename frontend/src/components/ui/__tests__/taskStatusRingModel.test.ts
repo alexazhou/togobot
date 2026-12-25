@@ -101,17 +101,23 @@ describe('#624 状态指示环模型 · 未开始：段数 = 节点数', () => {
 });
 
 describe('状态指示环模型 · 进行中：分段进度（总段数=步骤数，已完成绿色，进行中蓝色）', () => {
-  it('done=0 时无完成段，第 1 段为进行中（activeDash 为 1/4 弧长，doneDash 为 null）', () => {
+  it('done=0 时无完成段，第 1 段为进行中（activeDash 含第 1 段，doneDash 为 null）', () => {
     const model = taskStatusRingModel('IN_PROGRESS', 4, 0);
-    expect(model.runningTrackDash).toBe(`${RING_CIRCUMFERENCE.toFixed(2)} 0`);
+    const [seg, gap] = dashNumbers(model.runningTrackDash);
+    expect(gap).toBeCloseTo(SEGMENT_GAP, 2);
+    expect(Math.round(RING_CIRCUMFERENCE / (seg + gap))).toBe(4);
     expect(model.runningDoneDash).toBeNull();
-    expect(dashNumbers(model.runningActiveDash)[0]).toBeCloseTo(RING_CIRCUMFERENCE * 0.25, 2);
+    expect(dashNumbers(model.runningActiveDash)).toHaveLength(2);
+    expect(dashNumbers(model.runningActiveDash)[0]).toBeCloseTo(seg, 2);
   });
 
-  it('done=2 / total=4 时前 2 段完成（2/4 弧长），前 3 段含进行中（3/4 弧长）', () => {
+  it('done=2 / total=4 时前 2 段完成，前 3 段含进行中（均带间隔）', () => {
     const half = taskStatusRingModel('IN_PROGRESS', 4, 2);
-    expect(dashNumbers(half.runningDoneDash)[0]).toBeCloseTo(RING_CIRCUMFERENCE * 0.5, 2);
-    expect(dashNumbers(half.runningActiveDash)[0]).toBeCloseTo(RING_CIRCUMFERENCE * 0.75, 2);
+    const [seg] = dashNumbers(half.runningTrackDash);
+    expect(dashNumbers(half.runningDoneDash)).toHaveLength(4);
+    expect(dashNumbers(half.runningDoneDash)[0]).toBeCloseTo(seg, 2);
+    expect(dashNumbers(half.runningActiveDash)).toHaveLength(6);
+    expect(dashNumbers(half.runningActiveDash)[0]).toBeCloseTo(seg, 2);
 
     const full = taskStatusRingModel('IN_PROGRESS', 4, 4);
     expect(full.runningDoneDash).toBe(full.runningTrackDash);
@@ -151,27 +157,27 @@ describe('状态指示环模型 · 进行中：分段进度（总段数=步骤�
   });
 });
 
-describe('#643 验收（待验收 / 验收中）：各段无缝连接，已完成段按 stage_done 占比区分', () => {
-  it('底环为整圆（无分段缝隙）', () => {
+describe('验收（待验收 / 验收中）：分段间隔，已完成段按 stage_done 占比区分', () => {
+  it('底环按节点数分段留间隔', () => {
     for (const total of [2, 3, 4]) {
       const model = taskStatusRingModel('WAIT_REVIEW', total, 1);
       const [seg, gap] = dashNumbers(model.reviewDash);
-      expect(gap, `节点数 ${total}`).toBe(0);
-      expect(seg, `节点数 ${total}`).toBeCloseTo(RING_CIRCUMFERENCE, 2);
+      expect(gap, `节点数 ${total}`).toBeCloseTo(SEGMENT_GAP, 2);
+      expect(Math.round(RING_CIRCUMFERENCE / (seg + gap)), `节点数 ${total}`).toBe(total);
     }
   });
 
-  it('已完成段画前 stage_done / stage_total 连续弧长', () => {
+  it('已完成段画前 stage_done 段（带分段间隔）', () => {
     const model = taskStatusRingModel('WAIT_REVIEW', 3, 2);
+    const [seg] = dashNumbers(model.reviewDash);
     const values = dashNumbers(model.reviewDoneDash);
-    expect(values).toHaveLength(2);
-    expect(values[0]).toBeCloseTo(RING_CIRCUMFERENCE * (2 / 3), 2);
-    expect(values[1]).toBeCloseTo(RING_CIRCUMFERENCE, 2);
+    expect(values).toHaveLength(4);
+    expect(values[0]).toBeCloseTo(seg, 2);
+    expect(values[1]).toBeCloseTo(SEGMENT_GAP, 2);
 
     const one = dashNumbers(taskStatusRingModel('WAIT_REVIEW', 3, 1).reviewDoneDash);
     expect(one).toHaveLength(2);
-    expect(one[0]).toBeCloseTo(RING_CIRCUMFERENCE * (1 / 3), 2);
-    expect(one[1]).toBeCloseTo(RING_CIRCUMFERENCE, 2);
+    expect(one[0]).toBeCloseTo(seg, 2);
   });
 
   it('全部完成（stage_done == stage_total）⇒ 整圈完成', () => {

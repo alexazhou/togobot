@@ -66,8 +66,10 @@ describe('#624 TaskStatusRing · 8 个状态', () => {
     const todo = mountRing({ status: 'TODO' });
     expect(circles(todo)).toHaveLength(1);
     expect(circles(todo)[0].attributes('stroke-dasharray')).toBeTruthy();
-    // paused：空心圆 + 暂停条
-    expect(mountRing({ status: 'ON_HOLD' }).findAll('svg path')).toHaveLength(1);
+    // paused：分段圆环（保留进度展示，不再用独立暂停圆替代）
+    const paused = mountRing({ status: 'ON_HOLD', stageTotal: 4, stageDone: 2 });
+    expect(circles(paused)).toHaveLength(2);
+    expect(circles(paused)[0].attributes('stroke-dasharray')).toBeTruthy();
     // running：分段底环 + 进行中蓝段 + 已完成绿段（3 circle）
     expect(circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 2 }) )).toHaveLength(3);
     // review：分段底环 + 进行中蓝段 + 已完成绿段（3 circle）
@@ -77,17 +79,17 @@ describe('#624 TaskStatusRing · 8 个状态', () => {
   });
 });
 
-describe('#643 TaskStatusRing · 验收态（各段无缝连接）', () => {
-  it('底环为整圆（无分段缝隙）', () => {
+describe('TaskStatusRing · 验收态（分段间隔 + 深灰底轨）', () => {
+  it('底环按段数留间隔，不带淡色 opacity', () => {
     const wrapper = mountRing({ status: 'WAIT_REVIEW', stageTotal: 3, stageDone: 1 });
     const list = circles(wrapper);
     const [seg, gap] = dashNumbers(list[0].attributes('stroke-dasharray'));
-    expect(gap).toBe(0);
-    expect(seg).toBeCloseTo(CIRC, 2);
-    expect(list[0].attributes('opacity')).toBe('0.32');
+    expect(gap).toBeCloseTo(SEGMENT_GAP, 2);
+    expect(Math.round(CIRC / (seg + gap))).toBe(3);
+    expect(list[0].attributes('opacity')).toBeUndefined();
   });
 
-  it('已完成段深绿（#15803d）、进行中段浅绿（#4ade80）、未开始段浅灰（--text-tertiary）', () => {
+  it('已完成段深绿（#16a34a）、进行中段浅绿（#4ade80）、未开始段深灰（--text-tertiary）', () => {
     const wrapper = mountRing({ status: 'REVIEWING', stageTotal: 3, stageDone: 2 });
     const list = circles(wrapper);
     expect(list).toHaveLength(3);
@@ -95,10 +97,9 @@ describe('#643 TaskStatusRing · 验收态（各段无缝连接）', () => {
     expect(list[1].attributes('stroke')).toBe('#4ade80');
     expect(list[2].attributes('stroke')).toBe('#16a34a');
     const done = dashNumbers(list[2].attributes('stroke-dasharray'));
-    expect(done).toHaveLength(2);
-    expect(done[0]).toBeCloseTo(CIRC * (2 / 3), 2);
-    expect(done[1]).toBeCloseTo(CIRC, 2);
-    // 已完成层不写 opacity（实色），与淡色底环区分
+    expect(done).toHaveLength(4);
+    expect(done[1]).toBeCloseTo(SEGMENT_GAP, 2);
+    expect(list[2].attributes('stroke-dashoffset')).toBe(list[0].attributes('stroke-dashoffset'));
     expect(list[2].attributes('opacity')).toBeUndefined();
   });
 
@@ -118,7 +119,7 @@ describe('#643 TaskStatusRing · 验收态（各段无缝连接）', () => {
     }
   });
 
-  it('已完成段与底环均为连续整圆口径（无分段缝隙）', () => {
+  it('已完成段与底环均为分段间隔口径', () => {
     const review = circles(mountRing({ status: 'REVIEWING', stageTotal: 3, stageDone: 3 }));
     expect(review).toHaveLength(2);
     expect(review[1].attributes('stroke-dasharray')).toBe(review[0].attributes('stroke-dasharray'));
@@ -151,18 +152,21 @@ describe('#624 TaskStatusRing · 进度（stage_total / stage_done）', () => {
     expect(circles(mountRing({ status: 'TODO', stageTotal: 12 }))[0].attributes('stroke-dasharray')).toBe('3.4 3.2');
   });
 
-  it('进行中：总段数=步骤数，完成段深绿（#15803d），进行中段浅绿（#4ade80），未开始段浅灰', () => {
+  it('进行中：总段数=步骤数，完成段深绿（#16a34a），进行中段浅绿（#4ade80），未开始段深灰 + 间隔', () => {
     const zeroDone = circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 0 }));
     expect(zeroDone).toHaveLength(2);
     expect(zeroDone[0].attributes('stroke')).toBe('var(--text-tertiary)');
+    expect(zeroDone[0].attributes('opacity')).toBeUndefined();
     expect(zeroDone[1].attributes('stroke')).toBe('#4ade80');
 
     const half = circles(mountRing({ status: 'IN_PROGRESS', stageTotal: 4, stageDone: 2 }));
     expect(half).toHaveLength(3);
     expect(half[1].attributes('stroke')).toBe('#4ade80');
     expect(half[2].attributes('stroke')).toBe('#16a34a');
-    expect(dashNumbers(half[1].attributes('stroke-dasharray'))[0]).toBeCloseTo(CIRC * 0.75, 2);
-    expect(dashNumbers(half[2].attributes('stroke-dasharray'))[0]).toBeCloseTo(CIRC * 0.5, 2);
+    expect(dashNumbers(half[1].attributes('stroke-dasharray'))).toHaveLength(6);
+    expect(dashNumbers(half[2].attributes('stroke-dasharray'))).toHaveLength(4);
+    expect(half[1].attributes('stroke-dashoffset')).toBe(half[0].attributes('stroke-dashoffset'));
+    expect(half[2].attributes('stroke-dashoffset')).toBe(half[0].attributes('stroke-dashoffset'));
   });
 
   it('进行中：拿不到阶段数 ⇒ 回退旧的 70% 弧', () => {
