@@ -1624,6 +1624,9 @@ function closeDeleteConfirm(): void {
   display: -webkit-box;
   -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
+  /* 长连续 token（commit SHA、URL 等）会被整体挤到下一行，单行 clamp 就只剩开头两个字；
+     `word-break: break-all` 才让 `-webkit-line-clamp` 在 token 内部断行（`overflow-wrap: anywhere` 在 -webkit-box 下不生效） */
+  word-break: break-all;
 }
 
 .placeholder {
