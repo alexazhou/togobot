@@ -233,6 +233,24 @@ async def get_agents_by_ids(agent_ids: list[int]) -> list[GtAgent]:
     return [agent_map[aid] for aid in agent_ids if aid in agent_map]
 
 
+async def get_agents_by_role_template(role_template_id: int) -> list[GtAgent]:
+    """查询引用了指定角色模板的全部 Agent（**不限在职/离岗**）。
+
+    全局查询（不按 team 过滤）：角色模板是全团队共享的资源，任一 team、任一
+    `employ_status` 的 Agent 引用它都构成引用——离岗 Agent 的记录仍在库里，
+    放行删除就会留下指向不存在模板的孤儿 role_template_id（`role_template_id`
+    是普通 IntegerField，数据库层没有外键约束，只能由应用层兜住）。
+
+    排序固定 `(team_id, name)`：拒绝删除时要把引用者列进提示文案，顺序需可复现。
+    """
+    return list(
+        await GtAgent.select()
+        .where(GtAgent.role_template_id == role_template_id)
+        .order_by(GtAgent.team_id, GtAgent.name)
+        .aio_execute()
+    )
+
+
 async def batch_save_agents(team_id: int, agents: list[GtAgent]) -> None:
     """批量保存成员：有 id 则更新，无 id 则插入。"""
     if len(agents) == 0:
