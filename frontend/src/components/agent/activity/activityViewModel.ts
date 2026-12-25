@@ -620,7 +620,7 @@ export type ActivityToolResult = {
 };
 
 /**
- * 工具结果展示的唯一入口：先试**专用排版**（`get_*` 8 个 + `list_tasks`，见
+ * 工具结果展示的唯一入口：先试**专用排版**（`get_*` 8 个 + `list_tasks` + `list_task_events`，见
  * `toolResultFormat.ts`），没命中再回落到通用展平路径。
  *
  * 两条路的预算与截断提示完全一致（都过 `truncatePreview(…, 2000)`）；区别只在文本形态，
