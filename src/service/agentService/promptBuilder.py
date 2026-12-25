@@ -170,18 +170,32 @@ def render_message_content(content: str, attachments: list[dict] | None) -> str:
 # ─── 3. 房间消息与队列 Prompt ──────────────────────────────
 
 
-def _filter_room_messages(
+OWN_MESSAGE_MAX_CHARS = 20
+OWN_MESSAGE_OMITTED_SUFFIX = "...（自己的消息，已省略）"
+
+
+def _format_own_message_content(content: str, attachments: list[dict] | None) -> str:
+    """压缩 Agent 自己的消息正文：前 20 字 + 省略标记（附件提示行原样保留）。"""
+    prefix = (content or "")[:OWN_MESSAGE_MAX_CHARS]
+    compressed_body = f"{prefix}{OWN_MESSAGE_OMITTED_SUFFIX}"
+    return render_message_content(compressed_body, attachments)
+
+
+def _format_room_messages(
     messages: list[GtRoomMessage],
-    exclude_agent_id: int,
+    self_agent_id: int,
 ) -> list[dict]:
     return [
         {
             "sender": msg.sender_display_name,
             "sendTime": format_time(msg.send_time),
-            "content": render_message_content(msg.content, msg.attachments),
+            "content": (
+                _format_own_message_content(msg.content, msg.attachments)
+                if msg.sender_id == self_agent_id
+                else render_message_content(msg.content, msg.attachments)
+            ),
         }
         for msg in messages
-        if msg.sender_id != exclude_agent_id
     ]
 
 
@@ -190,9 +204,9 @@ def build_room_messages_yaml(
     messages: list[GtRoomMessage],
     exclude_agent_id: int,
 ) -> str:
-    """构建纯房间未读消息 YAML 块（不含任何外层提示语），自动过滤自身消息。"""
-    filtered = _filter_room_messages(messages, exclude_agent_id)
-    return to_yaml_filter({"roomName": room_name, "messages": filtered})
+    """构建纯房间未读消息 YAML 块（不含任何外层提示语），保留自身消息并压缩为前 20 字摘要。"""
+    formatted = _format_room_messages(messages, exclude_agent_id)
+    return to_yaml_filter({"roomName": room_name, "messages": formatted})
 
 
 def build_turn_update_prompt(
@@ -200,15 +214,15 @@ def build_turn_update_prompt(
     messages: list[GtRoomMessage],
     exclude_agent_id: int,
 ) -> str:
-    """构建 turn update prompt（运行中补充消息），不含 ROOM_TURN_BEGIN 语义，自动过滤自己的消息。
+    """构建 turn update prompt（运行中补充消息），不含 ROOM_TURN_BEGIN 语义，自身消息压缩为前 20 字摘要。
 
     Args:
         room_name: 房间名称
         messages: 消息列表
-        exclude_agent_id: 需要过滤掉的 agent_id（通常为当前 Agent 自己）
+        exclude_agent_id: 当前 Agent 自己的 agent_id
     """
-    filtered = _filter_room_messages(messages, exclude_agent_id)
-    return render_prompt("turn_update.j2", room_name=room_name, messages=filtered)
+    formatted = _format_room_messages(messages, exclude_agent_id)
+    return render_prompt("turn_update.j2", room_name=room_name, messages=formatted)
 
 
 def build_job_queue_prompt(
@@ -518,10 +532,7 @@ def build_finish_job_success(res: FinishJobResult) -> dict:
         target = f"【{res.room_name}】" if res.room_name else f"【房间#{res.room_id}】"
         summary = f"{target}房间消息"
         if res.room_name:
-            message = (
-                f"{summary}处理完成，房间轮次已推进"
-                f"{'（私聊未读消息已触发下一轮）' if res.woken_unread else ''}。"
-            )
+            message = f"{summary}处理完成，房间轮次已推进。"
         else:
             message = f"{summary}处理完成。"
     return {

@@ -181,8 +181,11 @@ class TestRoomTurnLogic(ServiceTestCase):
         charlie_id = await self._get_agent_id("charlie")
 
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(alice_id)
             await room.handle_finish_request(alice_id)
+            await room.get_unread_messages(bob_id)
             await room.handle_finish_request(bob_id)
+            await room.get_unread_messages(charlie_id)
             await room.handle_finish_request(charlie_id)
 
         assert room.state == RoomState.IDLE
@@ -193,8 +196,6 @@ class TestRoomTurnLogic(ServiceTestCase):
 
             assert room.state == RoomState.SCHEDULING
             assert room._round_count == 0
-            # alice(唤醒者)被 _should_skip 跳过并加入 skip set
-            assert room._round_skipped_set == {alice_id}
             assert room.get_current_turn_agent_id() == bob_id
 
             turn_calls = [
@@ -248,12 +249,14 @@ class TestRoomTurnLogic(ServiceTestCase):
         alice_id = await self._get_agent_id("alice")
         bob_id = await self._get_agent_id("bob")
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(alice_id)
             await room.handle_finish_request(alice_id)
-            # 仅 alice 跳过，bob 尚未发言 -> 仍在调度
+            # 仅 alice 读完跳过，bob 仍有未读 -> 仍在调度
             assert room.state == RoomState.SCHEDULING
 
+            await room.get_unread_messages(bob_id)
             await room.handle_finish_request(bob_id)
-            # alice + bob 均跳过，本轮结束 -> IDLE
+            # alice + bob 均已读完无新消息 -> IDLE
             assert room.state == RoomState.IDLE
 
     async def test_all_skip_no_further_turn_events(self):
@@ -269,7 +272,9 @@ class TestRoomTurnLogic(ServiceTestCase):
         alice_id = await self._get_agent_id("alice")
         bob_id = await self._get_agent_id("bob")
         with patch("service.messageBus.publish") as mock_publish:
+            await room.get_unread_messages(alice_id)
             await room.handle_finish_request(alice_id)
+            await room.get_unread_messages(bob_id)
             await room.handle_finish_request(bob_id)
 
             turn_calls = [
@@ -278,7 +283,7 @@ class TestRoomTurnLogic(ServiceTestCase):
                 and c[1].get("need_scheduling")
             ]
             # start_scheduling 时已发布 alice 的初始事件（在 mock 外），
-            # mock 内：finish alice -> bob 事件，finish bob -> 全员跳过，不再发布
+            # mock 内：finish alice -> bob 事件，finish bob -> 全员无未读，不再发布
             agent_ids_notified = [c[1]["current_turn_agent_id"] for c in turn_calls]
             assert agent_ids_notified == [bob_id]
 
@@ -294,13 +299,15 @@ class TestRoomTurnLogic(ServiceTestCase):
         room = roomService.get_room_by_key(room_key)
         assert await room.activate_scheduling()
 
+        alice_id = await self._get_agent_id("alice")
+        bob_id = await self._get_agent_id("bob")
         with patch("service.messageBus.publish"):
-            await room.handle_finish_request(await self._get_agent_id("alice"))
-            await room.handle_finish_request(await self._get_agent_id("bob"))
+            await room.get_unread_messages(alice_id)
+            await room.handle_finish_request(alice_id)
+            await room.get_unread_messages(bob_id)
+            await room.handle_finish_request(bob_id)
 
         assert room.state == RoomState.IDLE
-        # 全员跳过，未发生回到首位，_round_count 停留在 0
-        assert room._round_count == 0
         assert room._round_count < room._max_rounds
 
         # 即便 _round_count 远小于 _max_rounds，OPERATOR 发消息依然能唤醒房间
@@ -324,7 +331,9 @@ class TestRoomTurnLogic(ServiceTestCase):
         alice_id = await self._get_agent_id("alice")
         bob_id = await self._get_agent_id("bob")
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(alice_id)
             await room.handle_finish_request(alice_id)
+            await room.get_unread_messages(bob_id)
             await room.handle_finish_request(bob_id)
 
         assert room.state == RoomState.IDLE
@@ -417,6 +426,7 @@ class TestRoomTurnLogic(ServiceTestCase):
         alice_id = await self._get_agent_id("alice")
         bob_id = await self._get_agent_id("bob")
         with patch("service.messageBus.publish") as mock_publish:
+            await room.get_unread_messages(alice_id)
             await room.handle_finish_request(alice_id)
             turn_calls = [
                 c for c in mock_publish.call_args_list
@@ -426,6 +436,7 @@ class TestRoomTurnLogic(ServiceTestCase):
             assert [c[1]["current_turn_agent_id"] for c in turn_calls] == [bob_id]
 
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(bob_id)
             await room.handle_finish_request(bob_id)
 
         assert room.state == RoomState.IDLE
@@ -470,11 +481,12 @@ class TestRoomTurnLogic(ServiceTestCase):
 
         alice_id = await self._get_agent_id("alice")
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(alice_id)
             await room.add_message(alice_id, "hello from alice")
             ok = await room.handle_finish_request(alice_id)
             assert ok is True
 
-        # alice 完成发言 → OPERATOR 跳过 → alice 触发 _last_speaker_id skip → 全员跳过 → IDLE
+        # alice 读完初始消息并发言结束 → OPERATOR 跳过 → alice 无他人未读 → IDLE
         assert room.state == RoomState.IDLE
 
     async def test_operator_alias_matches_on_turn_checks(self):
@@ -511,6 +523,7 @@ class TestRoomTurnLogic(ServiceTestCase):
 
         alice_id = await self._get_agent_id("alice")
         with patch("service.messageBus.publish") as mock_publish:
+            await room.get_unread_messages(alice_id)
             await room.add_message(alice_id, "hello from alice")
             ok = await room.handle_finish_request(alice_id)
             assert ok is True
@@ -526,8 +539,7 @@ class TestRoomTurnLogic(ServiceTestCase):
 
     async def test_skip_set_resets_each_round(self):
         """
-        测试点：每轮的跳过记录互不干扰——第一轮全员跳过停止后，
-        OPERATOR 唤醒后 skip_set 已重置，第二轮部分跳过不应再次停止。
+        测试点：第一轮全员已读停止后，OPERATOR 唤醒房间，第二轮仅一人读完跳过时房间仍继续调度另一人。
         """
         room_name = "skip_reset"
         agents = ["alice", "bob", "OPERATOR"]
@@ -538,32 +550,30 @@ class TestRoomTurnLogic(ServiceTestCase):
         alice_id = await self._get_agent_id("alice")
         bob_id = await self._get_agent_id("bob")
         with patch("service.messageBus.publish"):
-            # 第一轮：全员跳过 -> IDLE
+            # 第一轮：全员已读跳过 -> IDLE
+            await room.get_unread_messages(alice_id)
             await room.handle_finish_request(alice_id)
+            await room.get_unread_messages(bob_id)
             await room.handle_finish_request(bob_id)
         assert room.state == RoomState.IDLE
 
         with patch("service.messageBus.publish"):
-            # OPERATOR 发消息唤醒房间，skip_set 重置，bob 继续（保留 index）
+            # OPERATOR 发消息唤醒房间，从 index 0 (alice) 开始
             await room.add_message(room.OPERATOR_MEMBER_ID, "I'm back")
         assert room.state == RoomState.SCHEDULING
 
         with patch("service.messageBus.publish"):
-            # 第二轮：只有 bob 跳过，alice 未跳过（skip_set 已重置）
-            await room.handle_finish_request(bob_id)
+            # 第二轮：alice 读完跳过，bob 仍有未读，继续调度 bob
+            await room.get_unread_messages(alice_id)
+            await room.handle_finish_request(alice_id)
 
-        # 第二轮不是全员跳过，房间应继续调度
         assert room.state == RoomState.SCHEDULING
+        assert room.get_current_turn_agent_id() == bob_id
 
     async def test_idle_wakeup_by_current_speaker_index_agent_after_max_rounds(self):
         """
         回归测试：群聊完成最大轮次进入 IDLE 后，任意 Agent 发消息都能唤醒房间，
-        且从发送者的下一位开始调度。
-
-        Bug 路径：on_message 先检查 sender_id == current_id，若 IDLE 时恰好指针停在发送者，
-        则只设置 current_turn_has_content=True 并返回 None，房间永远不离开 IDLE 状态。
-
-        复现条件：[alice, bob] max_rounds=1 → 完成后 IDLE → alice 发消息 → 应唤醒并调度 bob
+        且在发送者自身无他人未读时直接调度下一位。
         """
         room_name = "idle_wakeup_current_max_rounds"
         agents = ["alice", "bob"]
@@ -577,20 +587,22 @@ class TestRoomTurnLogic(ServiceTestCase):
 
         # 完成 max_rounds=1：alice 发言 -> bob 发言 -> 绕回首位 round_count=1 >= 1 -> IDLE
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(alice_id)
             await room.add_message(alice_id, "hello")
             await room.handle_finish_request(alice_id)
+            await room.get_unread_messages(bob_id)
             await room.add_message(bob_id, "world")
             await room.handle_finish_request(bob_id)
 
         assert room.state == RoomState.IDLE
 
-        # alice 发一条跨房间消息到此 IDLE 群聊，应唤醒并调度 alice 的下一位 bob
+        # alice 已读完历史消息后再发跨房间消息，应唤醒并直接调度 bob
+        await room.get_unread_messages(alice_id)
         with patch("service.messageBus.publish") as mock_publish:
             await room.add_message(alice_id, "a message from alice in another room")
 
             assert room.state == RoomState.SCHEDULING
             assert room._round_count == 0
-            assert room._round_skipped_set == {alice_id}
 
             turn_calls = [
                 c for c in mock_publish.call_args_list
@@ -618,8 +630,10 @@ class TestRoomTurnLogic(ServiceTestCase):
         bob_id = await self._get_agent_id("bob")
 
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(alice_id)
             await room.handle_finish_request(alice_id)  # alice skip
-            await room.handle_finish_request(bob_id)    # bob skip -> all skipped -> IDLE
+            await room.get_unread_messages(bob_id)
+            await room.handle_finish_request(bob_id)    # bob skip -> all read -> IDLE
 
         assert room.state == RoomState.IDLE
         # 进入 IDLE 后 _current_speaker_index 为 None，get_current_turn_agent_id() 返回 index 0 (alice)
@@ -632,8 +646,6 @@ class TestRoomTurnLogic(ServiceTestCase):
             # 房间应从 IDLE 唤醒进入 SCHEDULING，从 index 0 (alice) 开始
             assert room.state == RoomState.SCHEDULING
             assert room._round_count == 0
-            # bob 的唤醒消息视为本轮已发言，即使他不是轮转起点也要记入跳过集合
-            assert room._round_skipped_set == {bob_id}
 
             turn_calls = [
                 c for c in mock_publish.call_args_list
@@ -646,9 +658,6 @@ class TestRoomTurnLogic(ServiceTestCase):
     async def test_idle_wakeup_by_sender_schedules_next_agent(self):
         """
         测试点：IDLE 房间中，A 主动发言后下一个应直接调度到 B，不需要 A 再 finish。
-
-        发送者的消息视为其本轮发言，on_message 唤醒时从发送者的下一位开始调度。
-        场景：[alice(0), bob(1), charlie(2)]，跑完 1 轮 IDLE → alice 发消息 → bob 被调度。
         """
         room_name = "idle_wakeup_next_is_b"
         agents = ["alice", "bob", "charlie"]
@@ -663,16 +672,20 @@ class TestRoomTurnLogic(ServiceTestCase):
 
         # 跑完 1 轮进入 IDLE
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(alice_id)
             await room.add_message(alice_id, "hello")
             await room.handle_finish_request(alice_id)
+            await room.get_unread_messages(bob_id)
             await room.add_message(bob_id, "hi")
             await room.handle_finish_request(bob_id)
+            await room.get_unread_messages(charlie_id)
             await room.add_message(charlie_id, "hey")
             await room.handle_finish_request(charlie_id)
 
         assert room.state == RoomState.IDLE
 
-        # alice 在房间主动发言，应直接唤醒并调度 bob（alice 的下一位）
+        # alice 读完历史后再主动发言，应直接唤醒并调度 bob（alice 的下一位）
+        await room.get_unread_messages(alice_id)
         with patch("service.messageBus.publish") as mock_publish:
             await room.add_message(alice_id, "a new topic")
 
@@ -689,10 +702,9 @@ class TestRoomTurnLogic(ServiceTestCase):
 
     async def test_sliding_window_skip_stop(self):
         """
-        测试点：滑动窗口跳过判定。
-        自最后一位发言者之后，其余所有 AI Agent 都跳过一次时，应立即停止调度（无需再唤醒最后发言者确认）。
-        场景1：Alice 发言 -> Bob 跳过 -> Charlie 跳过 -> 立即停止（不再唤醒 Alice）。
-        场景2：Alice 发言 -> Bob 跳过 -> Charlie 发言（重置跳过窗口）-> Alice 跳过 -> Bob 跳过 -> 立即停止（不再唤醒 Charlie）。
+        测试点：基于未读游标的收敛判定。
+        场景1：Alice 发言 -> Bob 读完跳过 -> Charlie 读完跳过 -> 立即停止（不再唤醒 Alice）。
+        场景2：Alice 发言 -> Bob 读完跳过 -> Charlie 发言 -> Alice 读完跳过 -> Bob 读完跳过 -> 立即停止。
         """
         room_name = "test_sliding"
         agents = ["alice", "bob", "charlie"]
@@ -704,33 +716,40 @@ class TestRoomTurnLogic(ServiceTestCase):
         bob_id = await self._get_agent_id("bob")
         charlie_id = await self._get_agent_id("charlie")
         with patch("service.messageBus.publish"):
-            # 场景1：Alice 发言 -> Bob 跳过 -> Charlie 跳过 -> 立即停止
+            # 场景1：Alice 发言 -> Bob 读完跳过 -> Charlie 读完跳过 -> 立即停止
+            await room.get_unread_messages(alice_id)
             await room.add_message(alice_id, "hello")
-            await room.handle_finish_request(alice_id)  # skipped={alice}, pos -> 1 (bob)
+            await room.handle_finish_request(alice_id)  # pos -> 1 (bob)
             assert room.state == RoomState.SCHEDULING
 
-            await room.handle_finish_request(bob_id)    # skipped={alice, bob}, pos -> 2 (charlie)
+            await room.get_unread_messages(bob_id)
+            await room.handle_finish_request(bob_id)    # pos -> 2 (charlie)
             assert room.state == RoomState.SCHEDULING
 
-            await room.handle_finish_request(charlie_id)  # skipped={alice, bob, charlie} -> 立即停止
+            await room.get_unread_messages(charlie_id)
+            await room.handle_finish_request(charlie_id)  # 全员无他人未读 -> 立即停止
             assert room.state == RoomState.IDLE
 
-            # 场景2：重新唤醒后，Alice 发言 -> Bob 跳过 -> Charlie 发言（重置跳过窗口）-> Alice 跳过 -> Bob 跳过 -> 立即停止
-            await room.add_message(alice_id, "topic 2")  # 从 IDLE 唤醒 -> skipped={alice}, pos -> 1 (bob)
-            await room.handle_finish_request(bob_id)       # skipped={alice, bob}, pos -> 2 (charlie)
+            # 场景2：重新唤醒后，Alice 发言 -> Bob 读完跳过 -> Charlie 发言 -> Alice 读完跳过 -> Bob 读完跳过 -> 立即停止
+            await room.add_message(alice_id, "topic 2")  # 从 IDLE 唤醒 -> pos -> 1 (bob)
+            await room.get_unread_messages(bob_id)
+            await room.handle_finish_request(bob_id)       # pos -> 2 (charlie)
             assert room.state == RoomState.SCHEDULING
 
+            await room.get_unread_messages(charlie_id)
             await room.add_message(charlie_id, "reply from charlie")
-            await room.handle_finish_request(charlie_id)   # charlie 发言，重置 skipped={charlie}, pos -> 0 (alice)
+            await room.handle_finish_request(charlie_id)   # charlie 发言 -> pos -> 0 (alice)
             assert room.state == RoomState.SCHEDULING
 
-            await room.handle_finish_request(alice_id)     # skipped={charlie, alice}, pos -> 1 (bob)
+            await room.get_unread_messages(alice_id)
+            await room.handle_finish_request(alice_id)     # pos -> 1 (bob)
             assert room.state == RoomState.SCHEDULING
 
-            await room.handle_finish_request(bob_id)       # skipped={charlie, alice, bob} -> 立即停止
+            await room.get_unread_messages(bob_id)
+            await room.handle_finish_request(bob_id)       # 全员无他人未读 -> 立即停止
 
         assert room.state == RoomState.IDLE
-        assert room._round_count == 1
+        assert room._current_speaker_index is None
 
     async def test_private_room_wakeup_by_index_0(self):
         """
@@ -791,14 +810,16 @@ class TestRoomTurnLogic(ServiceTestCase):
 
         # 第一轮正常发言，让 persist_state 把 speaker_index 写入 DB（非 NULL 值）
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(alice_id)
             await room.add_message(alice_id, "hello")
-            await room.handle_finish_request(alice_id)  # has_content=True → 正常流 → persist
+            await room.handle_finish_request(alice_id)
         # 验证 DB 已有非 NULL 值
         _, db_speaker = await gtRoomManager.get_room_state(room_id)
         assert db_speaker is not None, "前置条件：DB 应已有非 NULL speaker_index"
 
-        # bob 跳过 → 自 alice 发言后其余成员均已跳过 → _stop_if_done 立即触发
+        # bob 读完跳过 → 全员无他人未读 → 立即切回 IDLE 并持久化
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(bob_id)
             ok = await room.handle_finish_request(bob_id)
         assert ok is True
         assert room.state == RoomState.IDLE
@@ -824,13 +845,15 @@ class TestRoomTurnLogic(ServiceTestCase):
         bob_id = await self._get_agent_id("bob")
 
         with patch("service.messageBus.publish") as mock_publish:
+            await room.get_unread_messages(alice_id)
             await room.add_message(alice_id, "hello bob")
             await room.handle_finish_request(alice_id)  # alice 发言，推进到 bob
             assert room.state == RoomState.SCHEDULING
             assert room.get_current_turn_agent_id() == bob_id
 
             mock_publish.reset_mock()
-            await room.handle_finish_request(bob_id)    # bob 跳过 → 立即 IDLE，不再调度 alice
+            await room.get_unread_messages(bob_id)
+            await room.handle_finish_request(bob_id)    # bob 读完跳过 → 立即 IDLE，不再调度 alice
 
         assert room.state == RoomState.IDLE
         scheduling_calls = [
@@ -854,7 +877,9 @@ class TestRoomTurnLogic(ServiceTestCase):
         bob_id = await self._get_agent_id("bob")
 
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(alice_id)
             await room.handle_finish_request(alice_id)
+            await room.get_unread_messages(bob_id)
             await room.handle_finish_request(bob_id)
         assert room.state == RoomState.IDLE
 
@@ -862,9 +887,9 @@ class TestRoomTurnLogic(ServiceTestCase):
             await room.add_message(bob_id, "hello alice")
             assert room.state == RoomState.SCHEDULING
             assert room.get_current_turn_agent_id() == alice_id
-            assert room._round_skipped_set == {bob_id}
 
             mock_publish.reset_mock()
+            await room.get_unread_messages(alice_id)
             await room.handle_finish_request(alice_id)
 
         assert room.state == RoomState.IDLE
@@ -888,7 +913,9 @@ class TestRoomTurnLogic(ServiceTestCase):
         bob_id = await self._get_agent_id("bob")
 
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(alice_id)
             await room.handle_finish_request(alice_id)
+            await room.get_unread_messages(bob_id)
             await room.handle_finish_request(bob_id)
         assert room.state == RoomState.IDLE
 
@@ -896,6 +923,7 @@ class TestRoomTurnLogic(ServiceTestCase):
             await room.add_message(bob_id, "hello alice")
             assert room.get_current_turn_agent_id() == alice_id
 
+            await room.get_unread_messages(alice_id)
             await room.add_message(alice_id, "hi bob")
             await room.handle_finish_request(alice_id)
 

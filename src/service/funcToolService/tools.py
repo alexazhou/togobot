@@ -3280,7 +3280,6 @@ async def finish_job(job_id: int, confirm_no_need_talk: bool = False, _context: 
         )
         return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.INVALID_STATE)
 
-    woken = False
     if job.job_type == ScheduleJobType.ROOM_MESSAGE and room is not None:
         ok = await room.handle_finish_request(agent_id)
         if not ok:
@@ -3290,7 +3289,6 @@ async def finish_job(job_id: int, confirm_no_need_talk: bool = False, _context: 
                 "current_turn_id=%s, room=%s",
                 agent_id, current_id, room.name,
             )
-        woken = await room.wake_for_unread(agent_id)
 
     return promptBuilder.build_finish_job_success(
         FinishJobResult(
@@ -3303,7 +3301,6 @@ async def finish_job(job_id: int, confirm_no_need_talk: bool = False, _context: 
             task_title=task.title if task is not None else "",
             room_id=room_id,
             room_name=room.name if room is not None else "",
-            woken_unread=woken,
         )
     )
 

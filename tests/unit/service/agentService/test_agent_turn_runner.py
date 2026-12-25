@@ -214,9 +214,9 @@ async def test_safe_boundary_scans_all_private_rooms(turn_runner):
     turn_runner._inject_immediate_messages = AsyncMock()
 
     ctrl_room = MagicMock(spec=ChatRoom)
-    ctrl_room.has_unread_immediate_messages = AsyncMock(return_value=False)
+    ctrl_room.has_unread_immediate_messages_from_other = AsyncMock(return_value=False)
     private_room = MagicMock(spec=ChatRoom)
-    private_room.has_unread_immediate_messages = AsyncMock(return_value=True)
+    private_room.has_unread_immediate_messages_from_other = AsyncMock(return_value=True)
 
     turn_runner.driver = MagicMock()
     turn_runner.driver.turn_setup = SimpleNamespace(max_retries=1, hint_prompt="")

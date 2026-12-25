@@ -16,7 +16,7 @@ from constants import (
     RoomState, MessageBusTopic, RoomType, SpecialAgent, OPERATOR_READ_INDEX_KEY, ScheduleJobType,
 )
 from .messageStore import RoomMessageStore
-from .roomScheduler import RoomScheduler
+from .roomScheduler import RoomScheduler, notify_room_schedule
 
 logger = logging.getLogger("service.roomService")
 
@@ -44,12 +44,21 @@ class ChatRoom:
         # `agent_read_index` 字典里（#516 的存储口径）。
         self._operator_read_index: int | None = None
         self._store = RoomMessageStore(gt_room=room)
+        # 基于回合基准序号的发言门禁（替代旧 _turn_speakers / current_turn_has_content）：
+        # - _last_spoken_seq[agent_id] 记录该 agent 在本房间最后一次落库消息的 seq；
+        # - _turn_baseline_seq[agent_id] / _default_turn_baseline_seq 记录当前回合起点基准 seq；
+        # - 只有 last_spoken_seq >= baseline 才算本回合已发言，安全边界插话只推读游标不改基准线。
+        self._last_spoken_seq: Dict[int, int] = {}
+        self._turn_baseline_seq: Dict[int, int] = {}
+        self._default_turn_baseline_seq: int = 0
         self._scheduler = RoomScheduler(
             room_key=self.key,
             gt_room=room,
             # 持久化/广播用的是「房间读游标」整体（Agent + Operator），
             # 因此注入合并后的导出函数，而不是 store 的裸字典。
             get_read_index=self.export_agent_read_index,
+            has_unread_messages_from_other=self.has_unread_messages_from_other,
+            on_turn_reset=self._reset_turn_baseline,
         )
 
     # ─── 属性 delegation ─────────────────────────────────────
@@ -79,34 +88,22 @@ class ChatRoom:
     def _round_count(self) -> int:
         return self._scheduler._round_count
 
-    @property
-    def _round_skipped_set(self) -> set[int]:
-        return self._scheduler._current_round_skipped_set
+    def _reset_turn_baseline(self, baseline_seq: int | None = None) -> None:
+        """将全房间回合发言基准线推进到指定 seq（默认当前 _next_seq），使此前历史发言失效。"""
+        self._default_turn_baseline_seq = (
+            self._store._next_seq if baseline_seq is None else baseline_seq
+        )
+        self._turn_baseline_seq.clear()
 
-    @property
-    def current_turn_has_content(self) -> bool:
-        return self._scheduler.current_turn_has_content
-
-    @current_turn_has_content.setter
-    def current_turn_has_content(self, value: bool) -> None:
-        self._scheduler.current_turn_has_content = value
+    def mark_turn_baseline(self, agent_id: int) -> None:
+        """认领房间任务读取未读后，将该 agent 的回合基准线对齐到当前 _next_seq。"""
+        self._turn_baseline_seq[agent_id] = self._store._next_seq
 
     def has_spoken_in_turn(self, agent_id: int) -> bool:
-        """本 agent 自上一次换人以来，是否在本房间写过消息（#307 判定源）。"""
-        return self._scheduler.has_spoken(agent_id)
-
-    async def wake_for_unread(self, agent_id: int) -> bool:
-        """Turn 结束后，若私聊房间处于 IDLE 且该 agent 仍有未读消息，直接唤醒该 agent。"""
-        if (
-            self.room_type == RoomType.PRIVATE
-            and self.state == RoomState.IDLE
-            and agent_id > 0
-            and agent_id in self._agent_ids
-            and await self.has_unread_messages(agent_id)
-        ):
-            await self._scheduler.wake_for_unread(agent_id)
-            return True
-        return False
+        """本 agent 在本回合内是否在本房间发过言（基于最后发言序号与回合基准序号比较）。"""
+        last_seq = self._last_spoken_seq.get(agent_id, -1)
+        baseline = self._turn_baseline_seq.get(agent_id, self._default_turn_baseline_seq)
+        return last_seq >= baseline
 
     async def peek_latest_other_message(self, agent_id: int) -> tuple[str, str, bool]:
         """只读预览本房间最新一条他人未读消息（不推进读游标），返回 `(sender, content, has_attachments)`。"""
@@ -226,11 +223,11 @@ class ChatRoom:
         """只读预览未读消息（不推进读游标，供队列摘要展示用）。"""
         return await self._store.peek_unread(agent_id)
 
-    async def has_unread_immediate_messages(self, agent_id: int) -> bool:
-        return await self._store.has_unread_immediate_messages(agent_id)
+    async def has_unread_immediate_messages_from_other(self, agent_id: int) -> bool:
+        return await self._store.has_unread_immediate_messages_from_other(agent_id)
 
-    async def has_unread_messages(self, agent_id: int) -> bool:
-        return await self._store.has_unread_messages(agent_id)
+    async def has_unread_messages_from_other(self, agent_id: int) -> bool:
+        return await self._store.has_unread_messages_from_other(agent_id)
 
     async def add_message(self, sender_id: int, content: str, send_time: datetime | None = None, *,
                           insert_immediately: bool = False,
@@ -294,25 +291,22 @@ class ChatRoom:
 
         next_agent_id = None
         # 调度推进不再区分 immediate / queued：两者走同一条 on_message。
-        # - 房间 IDLE 时，on_message 会把状态切到 SCHEDULING 并返回下一位 AI
-        #   ⇒ 普通消息和立即注入消息都能唤醒房间。
-        # - 房间已在 SCHEDULING 且当前发言人是 AI 时，sender 是 OPERATOR，
-        #   on_message 天然返回 None，不会打断当前 Turn。
+        # - 房间 IDLE 时，on_message 会重置基准线为 message.seq 并顺时针选首位有他人未读的 AI；
+        # - 房间已在 SCHEDULING 时，不改变持棒人、不额外建任务。
         if state != RoomState.INIT and update_turn_state and self._agent_ids:
-            next_agent_id = await self._scheduler.on_message(sender_id)
+            next_agent_id = await self._scheduler.on_message(sender_id, baseline_seq=message.seq)
 
-        # #307：消息一旦落地就记「该 agent 本轮在本房间发过言」——**必须在 on_message 之后**，
-        # 因为 on_message 在「非 SCHEDULING / IDLE 唤醒」分支会清空本轮记录；否则此处会被它擦掉。
-        # finish_job 的判定读这条记录，而不是 `current_turn_has_content`（后者是「调度器当前
-        # turn 有没有内容」，房间不在该 agent 的 turn 上时会假 False，造成误报）。
-        if sender_id != self.SYSTEM_MEMBER_ID:
-            self._scheduler.mark_spoken(sender_id)
+        # 在 on_message 之后记录发言序号：即使是从 IDLE 唤醒房间的那条消息，
+        # message.seq == baseline_seq，has_spoken_in_turn(sender_id) 仍为 True。
+        if sender_id != self.SYSTEM_MEMBER_ID and message.seq is not None:
+            self._last_spoken_seq[sender_id] = message.seq
 
         if state == RoomState.INIT:
             return
         if next_agent_id is not None:
             await self._scheduler.persist_state()
-            self._scheduler.publish_status(next_agent_id, need_scheduling=True)
+            self._scheduler.publish_status(next_agent_id)
+            await notify_room_schedule(next_agent_id, self.room_id)
 
     async def escalate_message_to_immediate(self, db_id: int) -> None:
         msg = await self._store.escalate_to_immediate(db_id)
@@ -330,12 +324,29 @@ class ChatRoom:
         """
         msg = await self._store.recall_message(db_id)
 
-        # 调度联动：仅对「撤回后已无任何未读」的 AI 接收方收敛；仍有未读则保持现有调度
+        # 调度联动：仅对「撤回后已无任何他人未读」的 AI 接收方收敛；仍有未读则保持现有调度
         ai_receivers = [aid for aid in self._agent_ids if aid > 0 and aid != msg.sender_id]
         for agent_id in ai_receivers:
-            if await self.has_unread_messages(agent_id):
+            if await self.has_unread_messages_from_other(agent_id):
                 continue
-            await self._converge_after_recall(agent_id)
+            await scheduleJobService.cancel_room_jobs(
+                agent_id, self.room_id, reason="control room message recalled",
+            )
+            still_running = await gtScheduleJobManager.find_unfinished_job(
+                agent_id, ScheduleJobType.ROOM_MESSAGE, self.room_id,
+            )
+            if still_running is not None:
+                logger.info(
+                    "撤回：room job 仍处于 %s，放弃 IDLE 回退交给 consumer 收尾: room=%s, agent_id=%s, job_id=%s",
+                    still_running.status.name, self.key, agent_id, still_running.id,
+                )
+                continue
+            if self.state == RoomState.SCHEDULING:
+                next_id = await self._scheduler._find_next_dispatchable(start_offset=0)
+                await self.persist_state()
+                if next_id is not None:
+                    self._scheduler.publish_status(next_id)
+                    await notify_room_schedule(next_id, self.room_id)
 
         latest_message = await self._latest_message_for_event()
         operator_read_index = self._effective_operator_read_index()
@@ -357,44 +368,6 @@ class ChatRoom:
         }
         messageBus.publish(MessageBusTopic.ROOM_MSG_REMOVED, gt_room=self.gt_room, **result)
         return result
-
-    async def _converge_after_recall(self, agent_id: int) -> None:
-        """撤回后该 Agent 已无未读：CAS 取消未认领 room job，并把房间收敛回 IDLE。
-
-        判据与取消集合自洽：先 CAS 取消 `PENDING`/`NOTIFIED`/`FAILED`（`CLAIMABLE_JOB_STATUSES`），
-        再用同一个未完成口径（`PENDING`/`NOTIFIED`/`RUNNING`/`FAILED`）的 `find_unfinished_job`
-        确认只剩 `RUNNING` —— **不直接用 `has_unfinished_room_job()` 当判据**（含 `FAILED`，
-        取消完仍拿它判会卡在「不回 IDLE」）。
-        若 job 已被 `claim_job` 迁入 `RUNNING`（CAS 取消不到），放弃 IDLE 回退，
-        交给 `agentTurnRunner` 的 `ROOM_EMPTY` 分支安全收尾。
-        """
-        await scheduleJobService.cancel_room_jobs(
-            agent_id, self.room_id, reason="control room message recalled",
-        )
-        still_running = await gtScheduleJobManager.find_unfinished_job(
-            agent_id, ScheduleJobType.ROOM_MESSAGE, self.room_id,
-        )
-        if still_running is not None:
-            logger.info(
-                "撤回：room job 仍处于 %s，放弃 IDLE 回退交给 consumer 收尾: room=%s, agent_id=%s, job_id=%s",
-                still_running.status.name, self.key, agent_id, still_running.id,
-            )
-            return
-
-        converged = await self._scheduler.converge_after_recall(agent_id)
-        if converged:
-            # 显式落库：否则热重载后 activate() 按旧 speaker_index 误恢复成 SCHEDULING
-            await self.persist_state()
-
-        # 跨 await 复检（load-bearing）：`enqueue_room_job` 按未完成 job 去重，
-        # 撤回期间并发写入的新消息可能复用了刚被 CAS 取消的那条 PENDING job ⇒
-        # 概率上此时既无 job 也无调度；发现未读必须立即 wake_for_unread 重新拉起。
-        if await self.has_unread_messages(agent_id):
-            woke = await self.wake_for_unread(agent_id)
-            logger.info(
-                "撤回后复检发现新未读，重新拉起调度: room=%s, agent_id=%s, woken=%s",
-                self.key, agent_id, woke,
-            )
 
     async def _latest_message_for_event(self) -> dict | None:
         """删除后房间内 seq 最大的消息（与 `/rooms/last_messages.json` 元素同形）；无消息时 None。"""
@@ -419,7 +392,7 @@ class ChatRoom:
         `current_turn_agent_id` 参数缺省即 None，直接调用会把前端正在工作的
         指示器（workingAgent）冲掉，看起来像 Agent 突然停了。
         """
-        self._scheduler.publish_status(self._build_current_turn_agent_id(), need_scheduling=False)
+        self._scheduler.publish_status(self._build_current_turn_agent_id())
 
 
     # ─── 运行时状态注入与导出 ─────────────────────────────────

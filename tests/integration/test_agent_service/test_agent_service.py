@@ -476,7 +476,7 @@ class TestSyncRoomSkipsOwnMessages(_agentServiceCase):
     """
 
     async def test_sync_room_skips_own_messages(self):
-        """同步时应过滤 agent 自己发过的消息，避免历史自回灌。"""
+        """同步时保留自身消息并压缩为前 20 字 + 省略标记，同时完整展示他人/系统消息。"""
         await self.create_room(TEAM, "general", ["alice"])
         room = roomService.get_room_by_key(f"general@{TEAM}")
         await room.activate_scheduling()
@@ -486,10 +486,10 @@ class TestSyncRoomSkipsOwnMessages(_agentServiceCase):
         await room.add_message(alice_id, "i am talking")
 
         synced_count = await alice.job_consumer._turn_runner._inject_immediate_messages(room)
-        # 只应有初始公告，不应有自己的消息
+        # 含初始系统公告与压缩后的自身消息
         assert synced_count == 1
         assert len(alice.job_consumer._turn_runner._history) == 1
-        assert "talking" not in alice.job_consumer._turn_runner._history[0].content
+        assert "i am talking...（自己的消息，已省略）" in alice.job_consumer._turn_runner._history[0].content
 
 
 class TestAgentHistoryCrossRoom(_agentServiceCase):

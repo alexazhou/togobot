@@ -153,7 +153,9 @@ class TestTurnScheduling(ServiceTestCase):
         bob_id = await self._get_agent_id("bob")
 
         await room.activate_scheduling()
+        await room.get_unread_messages(alice_id)
         await room.handle_finish_request(alice_id)
+        await room.get_unread_messages(bob_id)
         await room.handle_finish_request(bob_id)
         assert room.state == RoomState.IDLE
         _, persisted_speaker = await gtRoomManager.get_room_state(room.room_id)
@@ -175,7 +177,7 @@ class TestTurnScheduling(ServiceTestCase):
                 state=RoomState.IDLE,
                 current_turn_agent_id=None,
                 need_scheduling=False,
-                agent_read_index={},
+                agent_read_index={str(alice_id): 1, str(bob_id): 1},
             )
 
     async def test_activate_restored_scheduling_room_resumes_at_persisted_speaker(self):
@@ -214,12 +216,12 @@ class TestTurnScheduling(ServiceTestCase):
                 gt_room=restored.gt_room,
                 state=RoomState.SCHEDULING,
                 current_turn_agent_id=bob_id,
-                need_scheduling=False,
+                need_scheduling=True,
                 agent_read_index={},
             )
 
-    async def test_idle_wakeup_via_finish_request_persists_speaker_index(self):
-        """私聊尾唤醒（IDLE 下调用 handle_finish_request）应将新的 speaker_index 持久化到 DB。"""
+    async def test_idle_wakeup_via_message_persists_speaker_index(self):
+        """私聊房间从 IDLE 被新消息唤醒时，应将新的 speaker_index 持久化到 DB。"""
         from constants import RoomType
         from dal.db import gtRoomManager
 
@@ -228,11 +230,12 @@ class TestTurnScheduling(ServiceTestCase):
         alice_id = await self._get_agent_id("alice")
 
         await room.activate_scheduling()
+        await room.get_unread_messages(alice_id)
         await room.handle_finish_request(alice_id)
         assert room.state == RoomState.IDLE
         assert (await gtRoomManager.get_room_state(room.room_id))[1] is None
 
-        await room._scheduler.wake_for_unread(alice_id)
+        await room.add_message(room.OPERATOR_MEMBER_ID, "新消息唤醒")
         assert room.state == RoomState.SCHEDULING
         assert (await gtRoomManager.get_room_state(room.room_id))[1] == 1
 

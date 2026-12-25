@@ -65,19 +65,19 @@ def _reset() -> None:
 
 
 def _unsubscribe() -> None:
-    """收窄的启动回滚：``startup()`` 只申请「订阅」这一项资源，失败时只退订。
+    """收窄的启动回滚：``startup()`` 只申请「订阅 / 钩子注册」资源，失败时只清理它们。
 
     回滚动作刻意不越出 ``startup`` 的申请范围（不退订之外的停 consumer/遍历房间属 ``shutdown`` 职责），
     保持 on_error 与「启动失败必回滚自身已申请资源」一一对应；幂等。
     """
-    messageBus.unsubscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _on_room_status_changed)
+    chat_room.set_room_schedule_hook(None)
     messageBus.unsubscribe(MessageBusTopic.TASK_EVENT_APPENDED, _on_task_event_appended)
 
 
 @serviceUtil.service_start_wrapper(s_status, on_error=_unsubscribe)
 async def startup() -> None:
-    """初始化调度器，订阅事件。需在 team 恢复完成后手动调用 start_schedule() 开启调度。"""
-    messageBus.subscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _on_room_status_changed)
+    """初始化调度器，注册房间同步调度钩子并订阅任务事件。需在 team 恢复完成后手动调用 start_schedule() 开启调度。"""
+    chat_room.set_room_schedule_hook(_on_room_schedule)
     messageBus.subscribe(MessageBusTopic.TASK_EVENT_APPENDED, _on_task_event_appended)
 
 
@@ -177,37 +177,25 @@ async def ensure_job(
     return job
 
 
-# ─── 房间事件源（ROOM_STATUS_CHANGED）─────────────────────────────
+# ─── 房间同步调度钩子（set_room_schedule_hook）───────────────────
 
 
-async def _on_room_status_changed(msg: EventBusMessage) -> None:
-    """订阅 ROOM_STATUS_CHANGED：need_scheduling=True 时经 `ensure_job` 落库并在需要时拉起。
+async def _on_room_schedule(agent_id: int, room_id: int) -> None:
+    """房间同步调度钩子：经 `ensure_job` 落库并在需要时拉起 Agent 消费协程。
 
-    去重口径 = step2_technical.md §3.1 的「未完成 job」统一口径（PENDING / NOTIFIED /
-    RUNNING / FAILED），**含 `RUNNING`**，不再收窄成未认领三态。含 `RUNNING` 不会吞掉
-    新房间轮次：房间 job 的结束点只有 Agent 的 `confirm_job`（先 CAS 迁 `COMPLETED`，
-    再 `handle_finish_request` 推进房间轮次 / 私聊未读尾唤醒），轮次推进发出的下一条
-    `need_scheduling=True` 事件一定落在 `COMPLETED` 之后 ⇒ 不命中未完成口径 ⇒ 自然落新
-    job；同一轮次内重复到达的事件则只刷新 `task_data`（房间来源没有 updated_at /
-    latest_event ⇒ 不写库），不堆出第二条 job。
-    回归证据：`tests/api/test_room_controller/test.py::TestRoomControllerPrivate::
-    test_post_message_to_private_room`（私聊发消息 → Agent 回复，会走真实轮次推进）通过；
-    pin 用例见 `tests/integration/test_scheduler_service/test.py::
-    test_running_room_job_absorbs_new_room_event`。
+    去重口径 = 「未完成 job」统一口径（PENDING / NOTIFIED / RUNNING / FAILED），**含 `RUNNING`**。
+    房间 job 的结束点只有 Agent 的 `finish_job`（先 CAS 迁 `COMPLETED`，再 `handle_finish_request`
+    顺时针推进房间轮次），因此新触发的调度钩子一定落在旧 job `COMPLETED` 之后，不会吞掉私聊连续多轮；
+    同一轮次内重复触发则被 `ensure_job` 幂等吸收，不堆出第二条 job。
     """
-    if not msg.payload["need_scheduling"]:
-        return
-
     if configUtil.get_app_config().setting.demo_mode.read_only:
         return
 
-    agent_id: int = msg.payload["current_turn_agent_id"]
-    room_id: int = msg.payload["gt_room"].id
+    assert SpecialAgent.value_of(agent_id) is None, (
+        f"must not schedule special agents: agent_id={agent_id}, room_id={room_id}"
+    )
 
-    assert SpecialAgent.value_of(agent_id) is None, \
-        f"need_scheduling=True must not be set for special agents: agent_id={agent_id}, room_id={room_id}"
-
-    # KeyError 语义保留（有用例断言）：Agent 未注册时在落库前直接抛出。
+    # KeyError 语义保留：Agent 未注册时在落库前直接抛出。
     agentService.get_agent(agent_id)
 
     await ensure_job(

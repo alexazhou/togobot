@@ -206,8 +206,9 @@ class TestGetOrCreateControlRoom(ServiceTestCase):
         # 激活后 OPERATOR 被跳过，bob 立即被调度
         assert room.state == RoomState.SCHEDULING
 
-        # bob 完成本轮（无内容）→ all AI skipped → 房间进入 IDLE
+        # bob 读完初始消息并结束本轮 → 无未读 → 房间进入 IDLE
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(bob_id)
             ok = await room.handle_finish_request(bob_id)
             assert ok is True
         assert room.state == RoomState.IDLE

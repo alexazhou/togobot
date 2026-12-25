@@ -1,25 +1,42 @@
-"""房间调度状态机，管理发言位、轮次、跳过窗口和状态转换。"""
+"""房间调度状态机：基于他人未读消息游标与持棒指针的精简状态机。"""
 
 from __future__ import annotations
 
 import logging
-from typing import Callable, Dict, Optional
+from typing import Awaitable, Callable, Dict, Optional
 
-from constants import EmployStatus, RoomState, RoomType, SpecialAgent
+from constants import EmployStatus, MessageBusTopic, RoomState, RoomType, SpecialAgent
 from dal.db import gtAgentManager, gtRoomManager
 from model.dbModel.gtRoom import GtRoom
 from service import messageBus
-from constants import MessageBusTopic
 from util import configUtil
 
 logger = logging.getLogger("service.roomService")
+
+RoomScheduleHook = Callable[[int, int], Awaitable[None]]  # (agent_id, room_id) -> None
+_room_schedule_hook: RoomScheduleHook | None = None
+
+
+def set_room_schedule_hook(hook: RoomScheduleHook | None) -> None:
+    """注册或清除房间调度同步钩子（由 schedulerService.startup / _unsubscribe 调用）。"""
+    global _room_schedule_hook
+    _room_schedule_hook = hook
+
+
+async def notify_room_schedule(agent_id: int, room_id: int) -> None:
+    """同步通知调度器为 (agent_id, room_id) 入队并拉起 ROOM_MESSAGE job。"""
+    if _room_schedule_hook is not None:
+        await _room_schedule_hook(agent_id, room_id)
 
 
 class RoomScheduler:
     """房间调度状态机。
 
     ChatRoom 持有 RoomScheduler 实例，将调度逻辑委托给它。
-    通过构造函数注入 gt_room（用于发布事件）和 get_read_index（用于持久化）。
+    核心不变量：
+    - 仅维护 3 个状态字段：`_state`、`_current_speaker_index`、`_round_count`；
+    - 他人未读消息（`has_unread_messages_from_other`）是调度的唯一真值；
+    - 激活后 `_current_speaker_index is not None` ⇔ `SCHEDULING`，`None` ⇔ `IDLE`。
     """
 
     OPERATOR_MEMBER_ID = int(SpecialAgent.OPERATOR.value)
@@ -31,30 +48,20 @@ class RoomScheduler:
         room_key: str,
         gt_room: GtRoom,
         get_read_index: Callable[[], Dict[int, int]],
+        has_unread_messages_from_other: Callable[[int], Awaitable[bool]],
+        on_turn_reset: Callable[[int | None], None] | None = None,
     ):
         self._key: str = room_key
         self._gt_room: GtRoom = gt_room
         self._get_read_index = get_read_index
+        self._has_unread_messages_from_other = has_unread_messages_from_other
+        self._on_turn_reset = on_turn_reset
 
         self._current_speaker_index: int | None = None
         self._round_count: int = 0
-        self._current_round_skipped_set: set[int] = set()
-        self.current_turn_has_content: bool = False
         self._state: RoomState = RoomState.INIT
-        self._last_speaker_id: int | None = None
-        # #307：自上一次换人以来，在本房间**写过消息**的 agent。
-        # 与 `current_turn_has_content` 的区别：后者是「调度器当前 turn 有没有内容」，
-        # 房间一旦不在该 agent 的 turn 上（IDLE 唤醒 / 人工停止 / 已推进到下一位），
-        # 它会被清零，而 agent 的消息其实已经落库 ⇒ confirm_job 误报「未发言」。
-        # 判定「本 agent 本轮有没有发言」必须用这个集合，而不是那个布尔。
-        self._turn_speakers: set[int] = set()
 
     # ─── 外部可读属性 ──────────────────────────────────────
-
-    @property
-    def _ai_agent_ids(self) -> list[int]:
-        """可参与发言轮转的 AI Agent 列表（仅正整数 ID）。"""
-        return [aid for aid in self._gt_room.agent_ids if aid > 0]
 
     @property
     def state(self) -> RoomState:
@@ -65,27 +72,81 @@ class RoomScheduler:
         """当前发言人索引（供持久化等外部使用）。IDLE 时为 None。"""
         return self._current_speaker_index
 
+    def _reset_turn_baseline(self, baseline_seq: int | None = None) -> None:
+        if self._on_turn_reset is not None:
+            self._on_turn_reset(baseline_seq)
+
     def set_current_speaker_index(self, index: int | None = None) -> None:
-        """从持久化数据恢复发言位，重置跳过窗口。"""
+        """从持久化数据恢复发言位，重置轮次计数与发言基准线。"""
         self._round_count = 0
         if index is not None and 0 <= index < len(self._gt_room.agent_ids):
             self._current_speaker_index = index
         else:
             self._current_speaker_index = None
-        self._current_round_skipped_set = set()
-        self.current_turn_has_content = False
-        self._turn_speakers.clear()
-        self._last_speaker_id = None
+        self._reset_turn_baseline(None)
 
     def _effective_max_rounds(self) -> int:
         if self._gt_room.max_rounds is not None:
             return self._gt_room.max_rounds
         return configUtil.get_app_config().setting.default_room_max_rounds
 
+    def _exceeds_max_rounds(self) -> bool:
+        """仅对 GROUP 房间且 max_rounds > 0 生效；PRIVATE / 控制房不受轮次上限截断。"""
+        if self._gt_room.type != RoomType.GROUP:
+            return False
+        max_rounds = self._effective_max_rounds()
+        return max_rounds > 0 and self._round_count >= max_rounds
+
+    async def _is_dispatchable(self, agent_id: int) -> bool:
+        """一个成员可被调度的充要条件：正整数 AI + 非离职（OFF_BOARD） + 有他人未读消息。"""
+        if agent_id <= 0:
+            return False
+        gt_agent = await gtAgentManager.get_agent_by_id(agent_id)
+        if gt_agent is not None and gt_agent.employ_status == EmployStatus.OFF_BOARD:
+            return False
+        return await self._has_unread_messages_from_other(agent_id)
+
+    def _enter_idle(self) -> None:
+        """将房间切回 IDLE 并发布状态事件（若此前处于 SCHEDULING）。"""
+        was_scheduling = self._state == RoomState.SCHEDULING
+        self._current_speaker_index = None
+        self._state = RoomState.IDLE
+        if was_scheduling:
+            logger.info("房间 %s 停止调度", self._key)
+            self.publish_status(current_turn_agent_id=None)
+        return None
+
+    async def _find_next_dispatchable(self, *, start_offset: int) -> int | None:
+        """从 (current_speaker_index + start_offset) 开始顺时针扫描一圈 agent_ids，
+        返回第一个「正整数 AI + 非 OFF_BOARD + has_unread_messages_from_other(agent_id) == True」的成员 ID。
+        若群聊达到 max_rounds 或全员均无他人未读消息，切回 IDLE 并返回 None。
+        """
+        n = len(self._gt_room.agent_ids)
+        if n == 0:
+            return self._enter_idle()
+
+        base = self._current_speaker_index if self._current_speaker_index is not None else 0
+        for step in range(n):
+            idx = (base + start_offset + step) % n
+            # 绕回起点时轮次 +1（首次从 IDLE 唤醒 start_offset=0 起跑不计绕回）
+            if (base + start_offset + step) >= n and idx == 0:
+                self._round_count += 1
+
+            if self._exceeds_max_rounds():
+                return self._enter_idle()
+
+            agent_id = self._gt_room.agent_ids[idx]
+            if await self._is_dispatchable(agent_id):
+                self._current_speaker_index = idx
+                self._state = RoomState.SCHEDULING
+                return agent_id
+
+        return self._enter_idle()
+
     # ─── turn 生命周期 ──────────────────────────────────────
 
     async def handle_finish_request(self, caller_agent_id: int) -> bool:
-        """处理 Agent 的结束发言请求：校验 → 记录跳过 → 推进 → 持久化 + 发布。"""
+        """处理 Agent 的结束发言请求：校验 → 重置基准线 → 顺时针推进 → 持久化 + 广播 + 同步调度。"""
         if self._state == RoomState.INIT:
             logger.warning("房间 %s 仍处于 INIT，收到结束行动请求", self._key)
         if self._state != RoomState.SCHEDULING:
@@ -94,32 +155,24 @@ class RoomScheduler:
         current_id = self.get_current_turn_agent_id()
         current_name = gtAgentManager.get_agent_name(current_id)
         if caller_agent_id != current_id:
-            logger.warning("房间 %s 拒绝结束行动申请：agent=%s 并非当前发言人 agent=%s",
-                           self._key, gtAgentManager.get_agent_name(caller_agent_id), current_name)
+            logger.warning(
+                "房间 %s 拒绝结束行动申请：agent=%s 并非当前发言人 agent=%s",
+                self._key, gtAgentManager.get_agent_name(caller_agent_id), current_name,
+            )
             return False
 
         logger.info(
-            "房间 %s 由 agent=%s 结束行动 (has_content=%s, speaker_index=%s/%d, turn_count=%d)",
+            "房间 %s 由 agent=%s 结束行动 (speaker_index=%s/%d, round_count=%d)",
             self._key, current_name,
-            self.current_turn_has_content, self._current_speaker_index, len(self._gt_room.agent_ids), self._round_count,
+            self._current_speaker_index, len(self._gt_room.agent_ids), self._round_count,
         )
 
-        if self.current_turn_has_content:
-            # 本轮有新发言：此前他人的跳过记录已过期，且发言者本人无需因无人接话而再被唤醒确认
-            self._current_round_skipped_set = {current_id}
-        else:
-            self._current_round_skipped_set.add(current_id)
-
-        if self._stop_if_done():
-            await self.persist_state()
-            return True
-
-        self._last_speaker_id = caller_agent_id
-        self._go_next_agent()
-        next_id = await self._advance_to_first_dispatchable()
+        self._reset_turn_baseline(None)
+        next_id = await self._find_next_dispatchable(start_offset=1)
         await self.persist_state()
         if next_id is not None:
-            self.publish_status(next_id, need_scheduling=True)
+            self.publish_status(next_id)
+            await notify_room_schedule(next_id, self._gt_room.id)
         return True
 
     def enter_idle_from_init(self) -> None:
@@ -130,88 +183,41 @@ class RoomScheduler:
     async def activate(self) -> None:
         """激活：退出 INIT 冻结态，按持久化的 speaker_index 还原为 IDLE 或 SCHEDULING。
 
-        只还原房间自身状态并广播状态同步（``need_scheduling=False``），**不经消息总线
-        派发调度**：启动/重载期的「对齐缺失 job」与「拉起停下未跑完的 Agent」由
-        ``schedulerService.start_scheduling`` 的 m+n 两阶段统一完成（B318）。
-        这里若仍置 ``need_scheduling=True``，会对每个房间走一次运行期事件路径，
-        既退化成 O(m×k) 空转，又与「运行期不自动拉起 FAILED」的守卫冲突。
+        仅还原房间状态并广播，不调用 `_room_schedule_hook`：启动/重载期的 job 对账与拉起
+        由 `schedulerService.start_scheduling -> reconcile` 统一完成。
         """
         if self._current_speaker_index is None:
             self._state = RoomState.IDLE
-            self.publish_status(current_turn_agent_id=None, need_scheduling=False)
+            self.publish_status(current_turn_agent_id=None)
             return
 
         self._state = RoomState.SCHEDULING
-        next_id = await self._advance_to_first_dispatchable()
+        next_id = await self._find_next_dispatchable(start_offset=0)
         if next_id is not None:
-            self.publish_status(current_turn_agent_id=next_id, need_scheduling=False)
+            self.publish_status(current_turn_agent_id=next_id)
 
     def cancel_current_turn(self) -> None:
-        """人工停止 → IDLE。"""
+        """人工停止 → IDLE（保留真实读游标）。"""
         if self._state != RoomState.SCHEDULING:
             return
-        self.current_turn_has_content = False
-        self._turn_speakers.clear()
+        self._reset_turn_baseline(None)
         self._current_speaker_index = None
         self._state = RoomState.IDLE
         logger.info("房间 %s 当前 turn 被人工停止，切回 IDLE 等待新消息唤醒", self._key)
         self.publish_status(current_turn_agent_id=None)
 
-    async def wake_for_unread(self, agent_id: int) -> None:
-        """从 IDLE 显式唤醒指定 AI Agent 处理未读消息。"""
-        logger.info("房间 %s 从 IDLE 显式唤醒 agent=%s 处理未读消息",
-                    self._key, gtAgentManager.get_agent_name(agent_id))
-        self._last_speaker_id = None
-        self._round_count = 0
-        self._current_round_skipped_set = set()
-        self.current_turn_has_content = False
-        self._turn_speakers.clear()
-        self._state = RoomState.SCHEDULING
-        self._current_speaker_index = self._gt_room.agent_ids.index(agent_id)
-        next_id = await self._advance_to_first_dispatchable()
-        await self.persist_state()
-        if next_id is not None:
-            self.publish_status(next_id, need_scheduling=True)
-
-    async def converge_after_recall(self, agent_id: int) -> bool:
-        """消息撤回后已无未读：把该 Agent 记入本轮跳过集合，走正常收敛路径退回 IDLE。
-
-        **不复用 `cancel_current_turn()`**：那是「人工停止」的语义（清空本轮发言记录、
-        不落库）。这里只是把 agent 视为「本轮无需发言」，由 `_advance_to_first_dispatchable()`
-        在停止条件满足时经 `_stop_if_done()` 切回 IDLE 并广播 `current_turn_agent_id=None`。
-        返回最终是否处于 IDLE。
-        """
+    async def on_message(self, sender_id: int, *, baseline_seq: int | None = None) -> Optional[int]:
+        """收到消息时更新调度状态：仅在非 SCHEDULING（IDLE）时从头顺时针选首位待调度 Agent。"""
         if self._state != RoomState.SCHEDULING:
-            return self._state == RoomState.IDLE
-        self._current_round_skipped_set.add(agent_id)
-        next_id = await self._advance_to_first_dispatchable()
-        if next_id is not None:
-            # 仍有可调度对象（如群聊其他成员）：保持 SCHEDULING，交给它继续
-            self.publish_status(next_id, need_scheduling=True)
-            return False
-        return self.is_idle()
-
-    async def on_message(self, sender_id: int) -> Optional[int]:
-        """收到消息时更新调度状态，必要时返回下一位待调度 Agent。"""
-        if self._state != RoomState.SCHEDULING:
-            logger.info("检测到房间 %s 的活动 (agent=%s)，重置轮次计数器并唤醒房间",
-                        self._key, gtAgentManager.get_agent_name(sender_id))
-            self._last_speaker_id = sender_id if sender_id > 0 else None
+            logger.info(
+                "检测到房间 %s 的活动 (agent=%s)，重置轮次计数器并唤醒房间",
+                self._key, gtAgentManager.get_agent_name(sender_id),
+            )
+            self._reset_turn_baseline(baseline_seq)
             self._round_count = 0
-            self._current_round_skipped_set = set()
-            # 唤醒消息视为发送方本轮已发言。发送方若不在轮转起点，初始推进不会把他记进
-            # 跳过集合；其余成员随后都跳过时，发送方会被再调度一次空轮次。
-            if sender_id > 0:
-                self._current_round_skipped_set.add(sender_id)
-            self.current_turn_has_content = False
-            self._turn_speakers.clear()
-            self._state = RoomState.SCHEDULING
             self._current_speaker_index = None
-            return await self._advance_to_first_dispatchable()
+            return await self._find_next_dispatchable(start_offset=0)
 
-        current_id = self.get_current_turn_agent_id()
-        if sender_id == current_id:
-            self.current_turn_has_content = True
         return None
 
     def is_idle(self) -> bool:
@@ -222,93 +228,12 @@ class RoomScheduler:
         idx = self._current_speaker_index if self._current_speaker_index is not None else 0
         return self._gt_room.agent_ids[idx]
 
-    def _go_next_agent(self) -> None:
-        cur = self._current_speaker_index if self._current_speaker_index is not None else 0
-        self._current_speaker_index = (cur + 1) % len(self._gt_room.agent_ids)
-        if self._current_speaker_index == 0:
-            self._round_count += 1
-        self.current_turn_has_content = False
-        self._turn_speakers.clear()
-
-    def mark_spoken(self, agent_id: int) -> None:
-        """记录「该 agent 本轮在本房间写过消息」（#307 的判定源）。"""
-        self._turn_speakers.add(agent_id)
-
-    def has_spoken(self, agent_id: int) -> bool:
-        """该 agent 自上一次换人以来，是否在本房间写过消息。"""
-        return agent_id in self._turn_speakers
-
-    async def _should_skip(self) -> bool:
-        """当前发言人是否应被自动跳过并继续推进。
-        - OPERATOR 始终跳过
-        - 与上一位发言人相同时跳过（避免同一人连续发言，含唤醒者在首位的情况）
-        - 明确已离职（OFF_BOARD）的成员跳过（非部门房保留历史成员快照，不参与调度；
-          若成员不存在则返回 False，交由后续调度路径 Fail-fast 暴露数据问题）
-        """
-        current = self.get_current_turn_agent_id()
-        if current <= 0:
-            return True
-        if self._last_speaker_id is not None and current == self._last_speaker_id:
-            return True
-        gt_agent = await gtAgentManager.get_agent_by_id(current)
-        if gt_agent is not None and gt_agent.employ_status == EmployStatus.OFF_BOARD:
-            return True
-        return False
-
-    def _should_stop(self) -> bool:
-        """当前是否已达到停止调度的条件。"""
-        ai_ids = set(self._ai_agent_ids)
-        all_skipped = bool(ai_ids and ai_ids.issubset(self._current_round_skipped_set))
-        if self._gt_room.type == RoomType.PRIVATE:
-            # 私聊停止条件 1：所有 AI 成员均已跳过发言
-            if all_skipped:
-                return True
-            return False
-        if self._gt_room.type == RoomType.GROUP:
-            # 群聊停止条件 1：已完成最大轮次（_go_next_agent 末位绕回时 round_count 自增至 max_rounds）
-            max_rounds = self._effective_max_rounds()
-            if max_rounds > 0 and self._round_count >= max_rounds:
-                return True
-            # 群聊停止条件 2：所有 AI 成员均已跳过发言
-            return all_skipped
-        return False
-
-    async def _advance_to_first_dispatchable(self) -> Optional[int]:
-        """从当前发言位向前推进，找到下一个可调度的 Agent。"""
-        if self._current_speaker_index is None:
-            self._current_speaker_index = 0
-        while True:
-            if self._stop_if_done():
-                return None
-
-            agent_id = self.get_current_turn_agent_id()
-
-            if await self._should_skip():
-                self._current_round_skipped_set.add(agent_id)
-                self._go_next_agent()
-                continue
-
-            return agent_id
-
-    def _stop_if_done(self) -> bool:
-        """若已到终止条件，切换到 IDLE 并广播，返回 True；否则返回 False。"""
-        if not self._should_stop():
-            return False
-        self._current_speaker_index = None
-        self._state = RoomState.IDLE
-        logger.info("房间 %s 停止调度", self._key)
-        self.publish_status(current_turn_agent_id=None)
-        return True
-
     # ─── 外部动作 ───────────────────────────────────────────
 
-    def publish_status(self, current_turn_agent_id: int | None = None, *,
-                       need_scheduling: bool = False) -> None:
+    def publish_status(self, current_turn_agent_id: int | None = None) -> None:
         """广播房间状态，不推送 INIT 状态。
 
-        payload 中始终附带 `agent_read_index`（key 为 str）：前端靠它判断
-        「哪些 Operator 消息已被 Agent 读取」，从而在浮动待读区与主消息流之间搬消息。
-        不附带的话，前端只能等下一次 room_status 全量刷新，读到的消息会一直挂着「排队中」。
+        payload 中始终附带 `agent_read_index`（key 为 str）及派生字段 `need_scheduling`。
         """
         if self._state == RoomState.INIT:
             return
@@ -317,7 +242,7 @@ class RoomScheduler:
             gt_room=self._gt_room,
             state=self._state,
             current_turn_agent_id=current_turn_agent_id,
-            need_scheduling=need_scheduling,
+            need_scheduling=self._state == RoomState.SCHEDULING,
             agent_read_index={str(k): v for k, v in self._get_read_index().items()},
         )
 

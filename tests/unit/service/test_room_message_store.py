@@ -194,43 +194,43 @@ class TestGetUnread:
 
 
 # --------------------------------------------------------------------------- #
-# 3. 未读判定：has_unread_messages / has_unread_immediate_messages 必须排除自身
+# 3. 未读判定：has_unread_messages_from_other / has_unread_immediate_messages_from_other 必须排除自身
 # --------------------------------------------------------------------------- #
 class TestHasUnreadMessages:
-    """has_unread_messages：只判断，不推进游标；必须排除自己发的消息。"""
+    """has_unread_messages_from_other：只判断，不推进游标；必须排除自己发的消息。"""
 
     async def test_false_when_no_messages(self, mock_room):
         store = RoomMessageStore(gt_room=mock_room)
-        assert await store.has_unread_messages(AGENT_ID) is False
+        assert await store.has_unread_messages_from_other(AGENT_ID) is False
 
     async def test_true_for_unread_other_message(self, mock_room):
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=2))
-        assert await store.has_unread_messages(AGENT_ID) is True
+        assert await store.has_unread_messages_from_other(AGENT_ID) is True
 
     async def test_false_after_read(self, mock_room):
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=2))
         await store.get_unread(agent_id=AGENT_ID)
-        assert await store.has_unread_messages(AGENT_ID) is False
+        assert await store.has_unread_messages_from_other(AGENT_ID) is False
 
     async def test_false_for_own_message_only(self, mock_room):
         """AI 自己刚发言时不能误判为「还有未读」，否则 Turn 结束会空转。"""
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=AGENT_ID))
-        assert await store.has_unread_messages(AGENT_ID) is False
+        assert await store.has_unread_messages_from_other(AGENT_ID) is False
 
     async def test_true_when_own_message_followed_by_other(self, mock_room):
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=AGENT_ID))
         await store.append_and_assign_seq(_msg(sender_id=2))
-        assert await store.has_unread_messages(AGENT_ID) is True
+        assert await store.has_unread_messages_from_other(AGENT_ID) is True
 
     async def test_does_not_advance_cursor(self, mock_room):
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=2))
-        await store.has_unread_messages(AGENT_ID)
-        await store.has_unread_messages(AGENT_ID)
+        await store.has_unread_messages_from_other(AGENT_ID)
+        await store.has_unread_messages_from_other(AGENT_ID)
         assert store.get_read_index() == {}
         assert len(await store.get_unread(agent_id=AGENT_ID)) == 1
 
@@ -238,42 +238,42 @@ class TestHasUnreadMessages:
         mock_room.agent_ids = [1, 2]
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=2))
-        assert await store.has_unread_messages(1) is True
-        assert await store.has_unread_messages(2) is False
+        assert await store.has_unread_messages_from_other(1) is True
+        assert await store.has_unread_messages_from_other(2) is False
 
 
 class TestHasUnreadImmediateMessages:
-    """has_unread_immediate_messages：语义是「有 immediate 消息还没被读」。"""
+    """has_unread_immediate_messages_from_other：语义是「有 immediate 消息还没被读」。"""
 
     async def test_false_when_no_messages(self, mock_room):
         store = RoomMessageStore(gt_room=mock_room)
-        assert await store.has_unread_immediate_messages(AGENT_ID) is False
+        assert await store.has_unread_immediate_messages_from_other(AGENT_ID) is False
 
     async def test_false_for_regular_unread_messages(self, mock_room):
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=2, insert_immediately=False))
-        assert await store.has_unread_immediate_messages(AGENT_ID) is False
+        assert await store.has_unread_immediate_messages_from_other(AGENT_ID) is False
 
     async def test_true_for_unread_immediate_message(self, mock_room):
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=2, insert_immediately=True))
-        assert await store.has_unread_immediate_messages(AGENT_ID) is True
+        assert await store.has_unread_immediate_messages_from_other(AGENT_ID) is True
 
     async def test_false_after_read(self, mock_room):
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=2, insert_immediately=True))
         await store.get_unread(agent_id=AGENT_ID)
-        assert await store.has_unread_immediate_messages(AGENT_ID) is False
+        assert await store.has_unread_immediate_messages_from_other(AGENT_ID) is False
 
     async def test_false_for_own_immediate_message(self, mock_room):
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=AGENT_ID, insert_immediately=True))
-        assert await store.has_unread_immediate_messages(AGENT_ID) is False
+        assert await store.has_unread_immediate_messages_from_other(AGENT_ID) is False
 
     async def test_does_not_advance_cursor(self, mock_room):
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=2, insert_immediately=True))
-        assert await store.has_unread_immediate_messages(AGENT_ID) is True
+        assert await store.has_unread_immediate_messages_from_other(AGENT_ID) is True
         assert store.get_read_index() == {}
 
 
@@ -491,9 +491,9 @@ class TestMarkAllRead:
         store = RoomMessageStore(gt_room=mock_room)
         await store.append_and_assign_seq(_msg(sender_id=3, insert_immediately=True))
         store.mark_all_read()
-        assert await store.has_unread_messages(1) is False
-        assert await store.has_unread_immediate_messages(1) is False
-        assert await store.has_unread_messages(2) is False
+        assert await store.has_unread_messages_from_other(1) is False
+        assert await store.has_unread_immediate_messages_from_other(1) is False
+        assert await store.has_unread_messages_from_other(2) is False
 
 
 # --------------------------------------------------------------------------- #

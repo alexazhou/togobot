@@ -261,6 +261,11 @@ class AgentTurnRunner:
             if room is None:
                 await scheduleJobService.cancel_job(target, reason=f"room not found (room_id={room_id})")
                 continue
+            if not await room.has_unread_messages_from_other(agent_id):
+                await scheduleJobService.cancel_job(target, reason="no unread messages from other")
+                if room.current_turn_agent_id == agent_id:
+                    await room.handle_finish_request(agent_id)
+                continue
             claimed = await scheduleJobService.claim_job(target)
             if claimed is None:
                 continue
@@ -269,6 +274,7 @@ class AgentTurnRunner:
     async def _load_claimed_room_job(self, job: GtScheduleJob, room: ChatRoom) -> ClaimedJob:
         agent_id = self.gt_agent.id
         new_msgs = await room.get_unread_messages(agent_id)
+        room.mark_turn_baseline(agent_id)
         if new_msgs:
             room.publish_read_status()
         others = [m for m in new_msgs if m.sender_id != agent_id]
@@ -451,7 +457,7 @@ class AgentTurnRunner:
             if self._history.is_safe_for_immediate_insert():
                 await self._notify_pending_jobs()
                 for priv_room in roomService.get_private_rooms_for_agent(self.gt_agent.team_id, self.gt_agent.id):
-                    if await priv_room.has_unread_immediate_messages(self.gt_agent.id):
+                    if await priv_room.has_unread_immediate_messages_from_other(self.gt_agent.id):
                         await self._inject_immediate_messages(priv_room)
 
             result = await self._advance_step(tools, tool_choice=next_tool_choice)

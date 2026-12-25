@@ -41,7 +41,7 @@ def _make_agent_stub(agent_id: int, status: EmployStatus) -> SimpleNamespace:
 def _make_room(agent_ids: list[int], speaker_index: int | None, room_type: RoomType = RoomType.PRIVATE) -> ChatRoom:
     room = ChatRoom(team=MagicMock(name="team1"), room=_fake_gt_room(agent_ids, room_type))
     room._runtime_state_ready = True
-    room._store._messages = [SimpleNamespace(seq=0)]  # 非空历史，走 activate() 分支
+    room._store._messages = [SimpleNamespace(seq=0, sender_id=int(SpecialAgent.SYSTEM.value))]  # 非空历史，走 activate() 分支
     room._store.get_read_index = MagicMock(return_value={})
     room.rebuild_state_from_history(speaker_index)
     return room

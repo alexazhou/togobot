@@ -271,9 +271,9 @@ class TestImmediateMessages(ServiceTestCase):
         bob_id = await self._get_agent_id("bob")
 
         await room.add_message(alice_id, "即时消息", insert_immediately=True)
-        assert await room.has_unread_immediate_messages(bob_id) is True
+        assert await room.has_unread_immediate_messages_from_other(bob_id) is True
         # 自己发的不算未读
-        assert await room.has_unread_immediate_messages(alice_id) is False
+        assert await room.has_unread_immediate_messages_from_other(alice_id) is False
 
     async def test_has_unread_immediate_messages_false_for_regular_message(self):
         room = await self._prepare_room("imm_regular_room", ["alice", "bob"])
@@ -281,7 +281,7 @@ class TestImmediateMessages(ServiceTestCase):
         bob_id = await self._get_agent_id("bob")
 
         await room.add_message(alice_id, "普通消息")
-        assert await room.has_unread_immediate_messages(bob_id) is False
+        assert await room.has_unread_immediate_messages_from_other(bob_id) is False
 
     async def test_has_unread_immediate_messages_false_after_read(self):
         room = await self._prepare_room("imm_read_room", ["alice", "bob"],
@@ -291,7 +291,7 @@ class TestImmediateMessages(ServiceTestCase):
 
         await room.add_message(alice_id, "即时消息", insert_immediately=True)
         await room.get_unread_messages(bob_id)
-        assert await room.has_unread_immediate_messages(bob_id) is False
+        assert await room.has_unread_immediate_messages_from_other(bob_id) is False
 
     async def test_immediate_downgraded_in_group_room(self):
         """非私聊房间不支持立即注入，降级为普通消息（标志位不落库）。"""
@@ -311,9 +311,11 @@ class TestImmediateMessages(ServiceTestCase):
         alice_id = await self._get_agent_id("alice")
         bob_id = await self._get_agent_id("bob")
 
-        # 私聊：两名 AI 都「无内容结束」→ 全部进入 skipped 集合 → 房间转入 IDLE
+        # 私聊：两名 AI 依次读完初始消息并结束 → 全员无未读 → 房间转入 IDLE
         with patch("service.messageBus.publish"):
+            await room.get_unread_messages(alice_id)
             assert await room.handle_finish_request(alice_id) is True
+            await room.get_unread_messages(bob_id)
             assert await room.handle_finish_request(bob_id) is True
 
         assert room.state == RoomState.IDLE

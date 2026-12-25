@@ -78,4 +78,3 @@ class FinishJobResult:
     can_cancel: bool = False
     room_id: int | None = None
     room_name: str = ""
-    woken_unread: bool = False

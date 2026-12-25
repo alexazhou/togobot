@@ -165,22 +165,19 @@ def _room(
     room.OPERATOR_MEMBER_ID = OPERATOR_ID
     room.has_spoken_in_turn = MagicMock(return_value=spoken)
     room.get_unread_messages = AsyncMock(return_value=list(unread or []))
-    room.has_unread_messages = AsyncMock(return_value=unread_any)
+    has_other_unread = bool(unread_any or any(m.sender_id != AGENT_ID for m in (unread or [])))
+    room.has_unread_messages_from_other = AsyncMock(return_value=has_other_unread)
     room.get_agent_ids = MagicMock(return_value=list(members))
     room._agent_ids = list(members)
     room._scheduler = MagicMock()
-    room._scheduler.wake_for_unread = AsyncMock()
     room.get_current_turn_agent_id = MagicMock(return_value=AGENT_ID)
+    room.current_turn_agent_id = AGENT_ID if state == RoomState.SCHEDULING else None
     room.handle_finish_request = AsyncMock(return_value=finish_ok)
     room.peek_unread_messages = AsyncMock(return_value=list(unread or []))
-
-    async def _wake(aid: int) -> bool:
-        return await ChatRoom.wake_for_unread(room, aid)
 
     async def _peek_latest(aid: int) -> tuple[str, str, bool]:
         return await ChatRoom.peek_latest_other_message(room, aid)
 
-    room.wake_for_unread = AsyncMock(side_effect=_wake)
     room.peek_latest_other_message = AsyncMock(side_effect=_peek_latest)
     return room
 
@@ -459,20 +456,23 @@ async def test_auto_claim_takes_earliest_unclaimed_and_returns_room_messages(inb
     )
 
 
-async def test_auto_claim_room_message_without_new_unread_returns_room_empty(inbox):
+async def test_auto_claim_room_message_without_new_unread_cancels_before_claim(inbox):
     pending = _job(61, status=ScheduleJobStatus.NOTIFIED, job_data={"room_id": 11})
-    inbox.jobs.get_next_claimable_job = AsyncMock(return_value=pending)
+    inbox.jobs.get_next_claimable_job = AsyncMock(side_effect=[pending, None])
     inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(61, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
+        return_value=_job(61, status=ScheduleJobStatus.CANCELLED, job_data={"room_id": 11})
     )
-    inbox.room_map[11] = _room(11, name="总部", unread=[_msg(AGENT_ID, "阿张", "我自己发的")])
+    room = _room(11, name="总部", unread=[_msg(AGENT_ID, "阿张", "我自己发的")])
+    inbox.room_map[11] = room
 
     result = await inbox.claim_first_valid(AGENT_ID)
 
-    assert result is not None
-    assert (result.job_id, result.kind, result.room_name) == (61, ClaimedJobKind.ROOM_EMPTY, "总部")
-    payload = promptBuilder.build_claimed_job_payload(result)
-    assert payload["kind"] == "room_empty"
+    assert result is None
+    inbox.jobs.transition_job_status.assert_awaited_once_with(
+        61, ScheduleJobStatus.NOTIFIED, ScheduleJobStatus.CANCELLED,
+        error_message="no unread messages from other",
+    )
+    room.handle_finish_request.assert_awaited_once_with(AGENT_ID)
     inbox.prompts.build_room_messages_yaml.assert_not_called()
     inbox.activity.assert_not_awaited()
 
@@ -798,8 +798,6 @@ async def test_finish_job_room_message_completes_and_advances_room_turn(inbox):
     assert result["success"] is True and result["status"] == "COMPLETED"
     assert "房间轮次已推进" in result["message"]
     room.handle_finish_request.assert_awaited_once_with(AGENT_ID)
-    room.has_unread_messages.assert_not_awaited()
-    assert "私聊未读消息已触发下一轮" not in result["message"]
 
 
 async def test_finish_job_room_message_finish_refused_still_completes(inbox):
@@ -816,27 +814,6 @@ async def test_finish_job_room_message_finish_refused_still_completes(inbox):
 
     assert result["success"] is True and result["status"] == "COMPLETED"
     room.get_current_turn_agent_id.assert_called_once_with()
-
-
-async def test_finish_job_room_message_wakes_next_turn_on_private_unread(inbox):
-    inbox.jobs.get_job = AsyncMock(
-        return_value=_job(133, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
-    )
-    inbox.jobs.transition_job_status = AsyncMock(
-        return_value=_job(133, status=ScheduleJobStatus.COMPLETED, job_data={"room_id": 11})
-    )
-    room = _room(
-        11, name="私聊", spoken=True, room_type=RoomType.PRIVATE, state=RoomState.IDLE,
-        unread_any=True, members=(OPERATOR_ID, AGENT_ID),
-    )
-    inbox.room_map[11] = room
-
-    result = await finish_job(job_id=133, _context=_ctx())
-
-    assert result["success"] is True
-    assert room.handle_finish_request.await_args_list == [call(AGENT_ID)]
-    room._scheduler.wake_for_unread.assert_awaited_once_with(AGENT_ID)
-    assert "私聊未读消息已触发下一轮" in result["message"]
 
 
 async def test_finish_job_room_message_room_gone_skips_talk_gate(inbox):

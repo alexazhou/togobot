@@ -171,11 +171,7 @@ class TestSchedulerRun(ServiceTestCase):
                 job_data={"room_id": room.room_id},
             ))
             mock_task_manager.find_unfinished_job = AsyncMock(return_value=None)
-            msg = EventBusMessage(
-                topic=MessageBusTopic.ROOM_STATUS_CHANGED,
-                payload=_make_scheduling_payload(room, alice.gt_agent.id),
-            )
-            await scheduler._on_room_status_changed(msg)
+            await scheduler._on_room_schedule(alice.gt_agent.id, room.room_id)
 
             # scheduler 内部只做委派，给一个短暂让渡时间以保持测试时序稳定。
             await asyncio.sleep(0.5)
@@ -258,26 +254,16 @@ class TestSchedulerRun(ServiceTestCase):
                 job_data={"room_id": room.room_id},
             ))
             mock_task_manager.find_unfinished_job = AsyncMock(return_value=None)
-            msg = EventBusMessage(
-                topic=MessageBusTopic.ROOM_STATUS_CHANGED,
-                payload=_make_scheduling_payload(room, alice.gt_agent.id),
-            )
-            await scheduler._on_room_status_changed(msg)
+            await scheduler._on_room_schedule(alice.gt_agent.id, room.room_id)
 
         alice.start_consumer_task.assert_called_once_with()
 
-    async def test_need_scheduling_false_skips_scheduling(self, monkeypatch):
-        """need_scheduling=False 时不应创建任务（特殊成员、IDLE 等场景均由 roomService 设置该标志）。"""
+    async def test_on_room_schedule_rejects_special_agent(self, monkeypatch):
+        """特殊成员（如 OPERATOR）不得进入房间同步调度钩子。"""
         await scheduler.startup()
 
-        with patch("service.scheduleJobService.gtScheduleJobManager") as mock_task_manager:
-            msg = EventBusMessage(
-                topic=MessageBusTopic.ROOM_STATUS_CHANGED,
-                payload={"need_scheduling": False},
-            )
-            await scheduler._on_room_status_changed(msg)
-
-        mock_task_manager.create_job.assert_not_called()
+        with pytest.raises(AssertionError, match="special agents"):
+            await scheduler._on_room_schedule(int(SpecialAgent.OPERATOR.value), 1)
 
     async def test_duplicate_room_event_is_skipped(self, monkeypatch):
         """同一房间连续触发两次调度事件，第二次应被跳过。"""
@@ -317,15 +303,11 @@ class TestSchedulerRun(ServiceTestCase):
                 job_data={"room_id": room.room_id},
                 status=ScheduleJobStatus.NOTIFIED,
             ))
-            msg = EventBusMessage(
-                topic=MessageBusTopic.ROOM_STATUS_CHANGED,
-                payload=_make_scheduling_payload(room, alice.gt_agent.id),
-            )
-            await scheduler._on_room_status_changed(msg)
+            await scheduler._on_room_schedule(alice.gt_agent.id, room.room_id)
 
             # 已存在同房间未完成 job 时，create_job 不应被调用
             create_call_count = mock_task_manager.create_job.call_count
-            await scheduler._on_room_status_changed(msg)
+            await scheduler._on_room_schedule(alice.gt_agent.id, room.room_id)
 
             assert mock_task_manager.create_job.call_count == create_call_count
             # 房间来源没有 updated_at / latest_event 可刷新 ⇒ 不写 job_data，也不重复拉起
@@ -369,11 +351,7 @@ class TestSchedulerRun(ServiceTestCase):
                 job_type=ScheduleJobType.ROOM_MESSAGE,
                 job_data={"room_id": 13},
             ))
-            msg = EventBusMessage(
-                topic=MessageBusTopic.ROOM_STATUS_CHANGED,
-                payload=_make_scheduling_payload(room, alice.gt_agent.id),
-            )
-            await scheduler._on_room_status_changed(msg)
+            await scheduler._on_room_schedule(alice.gt_agent.id, room.room_id)
 
         mock_task_manager.find_unfinished_job.assert_awaited_once_with(
             1, ScheduleJobType.ROOM_MESSAGE, 13,
@@ -426,16 +404,8 @@ class TestSchedulerRun(ServiceTestCase):
                 GtScheduleJob(id=2, agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE, job_data={"room_id": r2.room_id}),
             ])
             mock_task_manager.find_unfinished_job = AsyncMock(return_value=None)
-            msg_r1 = EventBusMessage(
-                topic=MessageBusTopic.ROOM_STATUS_CHANGED,
-                payload=_make_scheduling_payload(r1, alice.gt_agent.id),
-            )
-            msg_r2 = EventBusMessage(
-                topic=MessageBusTopic.ROOM_STATUS_CHANGED,
-                payload=_make_scheduling_payload(r2, alice.gt_agent.id),
-            )
-            await scheduler._on_room_status_changed(msg_r1)
-            await scheduler._on_room_status_changed(msg_r2)
+            await scheduler._on_room_schedule(alice.gt_agent.id, r1.room_id)
+            await scheduler._on_room_schedule(alice.gt_agent.id, r2.room_id)
 
         assert mock_task_manager.create_job.call_count == 2
 
@@ -470,13 +440,9 @@ class TestSchedulerRun(ServiceTestCase):
         _patch_scheduler_rooms(monkeypatch, room)
         await scheduler.startup()
         _force_schedule_running()
-        msg = EventBusMessage(
-            topic=MessageBusTopic.ROOM_STATUS_CHANGED,
-            payload=_make_scheduling_payload(room, 1),
-        )
         with patch("service.schedulerService.agentService.get_agent", side_effect=KeyError("not found")):
             with pytest.raises(KeyError, match="not found"):
-                await scheduler._on_room_status_changed(msg)
+                await scheduler._on_room_schedule(1, room.room_id)
 
     async def test_on_agent_turn_general_exception(self, monkeypatch):
         """验证获取 Agent 发生通用异常时会直接抛出。"""
@@ -498,13 +464,9 @@ class TestSchedulerRun(ServiceTestCase):
         _patch_scheduler_rooms(monkeypatch, room)
         await scheduler.startup()
         _force_schedule_running()
-        msg = EventBusMessage(
-            topic=MessageBusTopic.ROOM_STATUS_CHANGED,
-            payload=_make_scheduling_payload(room, 1),
-        )
         with patch("service.schedulerService.agentService.get_agent", side_effect=RuntimeError("unexpected")):
             with pytest.raises(RuntimeError, match="unexpected"):
-                await scheduler._on_room_status_changed(msg)
+                await scheduler._on_room_schedule(1, room.room_id)
 
     async def test_stop_agent_task_non_existent(self):
         """停止不存在的 agent task 不应报错。"""
@@ -585,15 +547,7 @@ class TestScheduleGate(ServiceTestCase):
                 id=1, agent_id=1, job_type=ScheduleJobType.ROOM_MESSAGE,
                 job_data={"room_id": 1}, status=ScheduleJobStatus.PENDING,
             ))
-            msg = EventBusMessage(
-                topic=MessageBusTopic.ROOM_STATUS_CHANGED,
-                payload={
-                    "need_scheduling": True,
-                    "gt_room": SimpleNamespace(id=1),
-                    "current_turn_agent_id": 1,
-                },
-            )
-            await scheduler._on_room_status_changed(msg)
+            await scheduler._on_room_schedule(1, 1)
 
         mock_task_manager.create_job.assert_awaited_once()
         alice.start_consumer_task.assert_not_called()
@@ -654,17 +608,13 @@ class TestScheduleGate(ServiceTestCase):
                 job_type=ScheduleJobType.ROOM_MESSAGE,
                 job_data={"room_id": room.room_id},
             ))
-            msg = EventBusMessage(
-                topic=MessageBusTopic.ROOM_STATUS_CHANGED,
-                payload=_make_scheduling_payload(room, alice.gt_agent.id),
-            )
             # 1) 已有同房未完成任务时：不重复创建，也不拉起 consumer
-            await scheduler._on_room_status_changed(msg)
+            await scheduler._on_room_schedule(alice.gt_agent.id, room.room_id)
             mock_task_manager.create_job.assert_not_called()
             alice.start_consumer_task.assert_not_called()
 
             # 2) 新来的房间任务：正常落库排队（PENDING），但仍不拉起 FAILED agent 的 consumer
-            await scheduler._on_room_status_changed(msg)
+            await scheduler._on_room_schedule(alice.gt_agent.id, room.room_id)
             mock_task_manager.create_job.assert_awaited_once()
             alice.start_consumer_task.assert_not_called()
 
@@ -1542,20 +1492,23 @@ class TestTaskEventScheduling(ServiceTestCase):
         agents[bob].start_consumer_task.assert_called_once_with()
 
     async def test_unsubscribe_and_reset_unsubscribe_all_topics(self, monkeypatch):
-        """`_unsubscribe` / `_reset` 退订干净（无残留、无重复订阅），重新 startup 后恢复且只投递一次。"""
+        """`_unsubscribe` / `_reset` 退订事件并清除房间调度钩子，重新 startup 后恢复且只投递一次。"""
+        from service.roomService import roomScheduler as rs_mod
+
         agents = await self._enable_scheduler(monkeypatch)
         team_id, alice, bob = await self._agents_ids()
 
         subscribed = (
-            (MessageBusTopic.ROOM_STATUS_CHANGED, scheduler._on_room_status_changed),
             (MessageBusTopic.TASK_EVENT_APPENDED, scheduler._on_task_event_appended),
         )
         for topic, cb in subscribed:
             assert messageBus._subscribers.get(topic, []).count(cb) == 1
+        assert rs_mod._room_schedule_hook is scheduler._on_room_schedule
 
         scheduler._unsubscribe()
         for topic, cb in subscribed:
             assert cb not in messageBus._subscribers.get(topic, [])
+        assert rs_mod._room_schedule_hook is None
 
         # 退订之后任务事件不再被处理：不产生 job
         result = await taskService.create_task(team_id=team_id, creator_id=alice, title="事件-退订后", stages=[bob])
@@ -1568,10 +1521,12 @@ class TestTaskEventScheduling(ServiceTestCase):
         scheduler.shutdown()
         for topic, cb in subscribed:
             assert cb not in messageBus._subscribers.get(topic, [])
+        assert rs_mod._room_schedule_hook is None
 
-        # 重新 startup：恢复订阅且每个主题只注册一次（无重复投递）
+        # 重新 startup：恢复订阅与钩子且每个主题只注册一次（无重复投递）
         await scheduler.startup()
         scheduler._schedule_state = ScheduleState.RUNNING
+        assert rs_mod._room_schedule_hook is scheduler._on_room_schedule
         for topic, cb in subscribed:
             assert messageBus._subscribers.get(topic, []).count(cb) == 1
 

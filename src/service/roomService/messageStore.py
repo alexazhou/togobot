@@ -153,21 +153,17 @@ class RoomMessageStore:
         """只读预览 agent_id 未读的消息，不推进读游标。"""
         return await self._collect_unread(agent_id, advance=False)
 
-    async def has_unread_messages(self, agent_id: int) -> bool:
+    async def has_unread_messages_from_other(self, agent_id: int) -> bool:
         """是否存在 agent_id 尚未读取的**他人**消息（只读，不推进游标）。
 
         必须排除自己发的消息：AI 自己刚发言完 seq 前进了一格，若把自身消息算作未读，
-        调用方（Turn 结束的尾唤醒、安全边界）会误判「还有事要做」而空转。
+        调度器会误判「还有事要做」而空转唤醒自己。
         """
         rows = await self._collect_unread(agent_id, advance=False)
         return any(m.sender_id != agent_id for m in rows)
 
-    async def has_unread_immediate_messages(self, agent_id: int) -> bool:
+    async def has_unread_immediate_messages_from_other(self, agent_id: int) -> bool:
         """是否存在 agent_id 尚未读取的**他人立即注入**消息（只读，不推进游标）。
-
-        替代旧 `has_pending_immediate_messages`。旧实现判断的是「队列里有没有
-        seq=NULL 的 immediate 消息」，即「还没注入」；新实现判断的是「有条 immediate
-        消息还没被读」——语义从「待注入」变成「待读取」，与 seq 解耦。
 
         **窗口外的 immediate 消息靠本方法的越界补读分支才能被发现**：escalate 的
         DB fallback 把窗口外消息置位后，若这里不补读，AI 永远收不到，升级形同失效。

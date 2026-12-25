@@ -65,17 +65,18 @@ def test_build_turn_update_prompt_includes_time_for_every_message():
     assert "sendTime: '2024-01-01 09:31:42'" in result
 
 
-def test_build_turn_update_prompt_filters_own_messages():
+def test_build_turn_update_prompt_compresses_own_messages():
     msgs = [_msg(1, "Self", "own msg"), _msg(2, "Alice", "their msg")]
     result = promptBuilder.build_turn_update_prompt("testRoom", msgs, exclude_agent_id=1)
-    assert "own msg" not in result
+    assert "own msg...（自己的消息，已省略）" in result
     assert "their msg" in result
 
 
-def test_build_turn_update_prompt_empty_messages_after_filter():
-    """只有自己的消息时，过滤后 messages 为空列表。"""
-    result = promptBuilder.build_turn_update_prompt("testRoom", [_msg(1, "Self", "x")], exclude_agent_id=1)
-    assert "messages: []" in result
+def test_build_turn_update_prompt_truncates_long_own_message_to_20_chars():
+    long_text = "一二三四五六七八九十一二三四五六七八九十超过二十字的部分"
+    result = promptBuilder.build_turn_update_prompt("testRoom", [_msg(1, "Self", long_text)], exclude_agent_id=1)
+    assert "一二三四五六七八九十一二三四五六七八九十...（自己的消息，已省略）" in result
+    assert "超过二十字的部分" not in result
 
 
 def test_build_turn_update_prompt_multiline_content_uses_block_style():
@@ -1037,7 +1038,7 @@ def test_build_room_messages_yaml_has_no_private_supplement_header():
     assert "roomName: 首席助手" in out
     assert "sender: 操作者" in out
     assert "content: 很好" in out
-    assert "我的消息" not in out
+    assert "我的消息...（自己的消息，已省略）" in out
 
 
 def test_build_job_queue_prompt_single_room_job_is_minimal():

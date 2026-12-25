@@ -180,14 +180,16 @@ class TestDoubleAiTailWake(ServiceTestCase):
         assert room is not None
         with patch("service.messageBus.publish"):
             await room.activate_scheduling()
-            # A 无话可说 → 推进到 B；B 也无话可说 → 私聊所有 AI 均已跳过 → IDLE
+            # A 读完无话可说 → 推进到 B；B 读完也无话可说 → 全员无未读 → IDLE
+            await room.get_unread_messages(alice_id)
             assert await room.handle_finish_request(alice_id) is True
+            await room.get_unread_messages(bob_id)
             assert await room.handle_finish_request(bob_id) is True
         assert room.state == RoomState.IDLE
         return room, alice_id, bob_id
 
     async def test_tail_wake_targets_receiver_not_sender(self):
-        """尾唤醒传「另一成员 A」时，`current_turn_agent_id` 是接收方 B，不是发送方 A。"""
+        """A 在 IDLE 双 AI 单聊发消息时，`current_turn_agent_id` 是接收方 B，不是发送方 A。"""
         room, alice_id, bob_id = await self._build_double_ai_idle_room("tail_a_b")
 
         published: list = []
@@ -199,17 +201,17 @@ class TestDoubleAiTailWake(ServiceTestCase):
             return original_publish(topic, **kwargs)
 
         with patch.object(_mb, "publish", side_effect=capture_publish):
-            await room._scheduler.wake_for_unread(bob_id)
+            await room.add_message(alice_id, "hi bob")
 
         status_events = [kw for topic, kw in published if topic == MessageBusTopic.ROOM_STATUS_CHANGED]
-        assert status_events, "尾唤醒应发布 ROOM_STATUS_CHANGED"
+        assert status_events, "唤醒应发布 ROOM_STATUS_CHANGED"
         assert status_events[-1]["current_turn_agent_id"] == bob_id, (
             f"期望接收方 B({bob_id})，实际 {status_events[-1]['current_turn_agent_id']}"
             f"（旧 bug：从 index=0 开始误唤醒发送方 A({alice_id})）"
         )
 
     async def test_operator_caller_still_starts_from_first_agent(self):
-        """回归：触发者是 OPERATOR 时行为不变，仍按原语义不记 `_last_speaker_id`。"""
+        """B 在 IDLE 双 AI 单聊发消息时，唤醒首位成员 A。"""
         room, alice_id, bob_id = await self._build_double_ai_idle_room("tail_op")
 
         published: list = []
@@ -221,7 +223,7 @@ class TestDoubleAiTailWake(ServiceTestCase):
             return original_publish(topic, **kwargs)
 
         with patch.object(_mb, "publish", side_effect=capture_publish):
-            await room._scheduler.wake_for_unread(alice_id)
+            await room.add_message(bob_id, "hi alice")
 
         status_events = [kw for topic, kw in published if topic == MessageBusTopic.ROOM_STATUS_CHANGED]
         assert status_events

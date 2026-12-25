@@ -263,21 +263,16 @@ class TestControlRoomRecall(ServiceTestCase):
             injected["msg"] = room.messages[-1]
             return cancelled
 
-        # 真实订阅者（`schedulerService._on_room_status_changed` → `ensure_job` 的落库段）：
-        # need_scheduling=True ⇒ `enqueue_room_job`，去重口径 = 未完成 job（真实 DB 去重）。
-        async def _ensure_job_on_status(msg):
-            if msg.payload.get("need_scheduling") is not True:
-                return
-            await scheduleJobService.enqueue_room_job(
-                msg.payload["current_turn_agent_id"], msg.payload["gt_room"].id,
-            )
+        # 同步调度钩子（与 schedulerService._on_room_schedule 同源：调用 enqueue_room_job）。
+        async def _ensure_job_on_schedule(aid: int, rid: int) -> None:
+            await scheduleJobService.enqueue_room_job(aid, rid)
 
         seen: list[tuple] = []
 
         def _record(msg):
             seen.append((msg.topic, msg.payload))
 
-        messageBus.subscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _ensure_job_on_status)
+        roomService.set_room_schedule_hook(_ensure_job_on_schedule)
         messageBus.subscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _record)
         messageBus.subscribe(MessageBusTopic.ROOM_MSG_REMOVED, _record)
         new_job = None
@@ -286,16 +281,11 @@ class TestControlRoomRecall(ServiceTestCase):
                 chat_room_module.scheduleJobService, "cancel_room_jobs", new=_cancel_then_new_message,
             ):
                 result = await room.recall_message(target.id)
-            # 消息总线回调经 call_soon 投递 ⇒ 等新 job 真实落库
-            for _ in range(300):
-                new_job = await gtScheduleJobManager.find_unfinished_job(
-                    agent_id, ScheduleJobType.ROOM_MESSAGE, room.room_id,
-                )
-                if new_job is not None:
-                    break
-                await asyncio.sleep(0.01)
+            new_job = await gtScheduleJobManager.find_unfinished_job(
+                agent_id, ScheduleJobType.ROOM_MESSAGE, room.room_id,
+            )
         finally:
-            messageBus.unsubscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _ensure_job_on_status)
+            roomService.set_room_schedule_hook(None)
             messageBus.unsubscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _record)
             messageBus.unsubscribe(MessageBusTopic.ROOM_MSG_REMOVED, _record)
 
@@ -321,7 +311,7 @@ class TestControlRoomRecall(ServiceTestCase):
         assert removed_events[0]["need_scheduling"] is True
         assert removed_events[0]["latest_message"]["id"] == injected["msg"].id
         # 新消息确实未读
-        assert await room.has_unread_messages(agent_id) is True
+        assert await room.has_unread_messages_from_other(agent_id) is True
 
     # ─── 5. 窗口外 DB 兜底 + 跨房自校验 ─────────────────────────────────
 

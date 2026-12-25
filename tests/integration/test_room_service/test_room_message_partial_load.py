@@ -267,10 +267,10 @@ class TestRoomMessagePartialLoad(ServiceTestCase):
         row = await gtRoomMessageManager.get_room_message_by_id(target_id)
         assert row is not None and row.insert_immediately is True, "DB 必须已置位"
 
-        assert await room.has_unread_immediate_messages(alice_id) is True, (
+        assert await room.has_unread_immediate_messages_from_other(alice_id) is True, (
             "窗口外的 immediate 消息必须能被 AI 侧发现（靠越界补读）"
         )
-        assert await room.has_unread_messages(alice_id) is True
+        assert await room.has_unread_messages_from_other(alice_id) is True
         # 全量未读里也包含它，且顺序正确
         unread = await room.get_unread_messages(alice_id)
         assert target_id in [m.id for m in unread]

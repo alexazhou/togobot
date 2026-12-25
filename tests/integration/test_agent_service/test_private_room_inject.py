@@ -77,11 +77,12 @@ class TestPrivateRoomInjectionDuringGroupTurn(ServiceTestCase):
         assert room is not None
         with patch("service.messageBus.publish"):
             await room.activate_scheduling()
-            # 推到 IDLE，模拟「两人当前都没话说」
+            # 推到 IDLE，模拟「两人读完初始消息且都没话说」
+            await room.get_unread_messages(alice.id)
             await room.handle_finish_request(alice.id)
+            await room.get_unread_messages(bob.id)
             await room.handle_finish_request(bob.id)
         assert room.state == RoomState.IDLE
-        await room.get_unread_messages(alice.id)  # 消费历史未读，避免干扰断言
         return room, alice, bob
 
     async def _run_loop_once(self, agent_id: int):
@@ -109,7 +110,7 @@ class TestPrivateRoomInjectionDuringGroupTurn(ServiceTestCase):
             await room.add_message(bob.id, "M2-立即注入", insert_immediately=True)
             await room.add_message(bob.id, "M3-普通")
 
-        assert await room.has_unread_immediate_messages(alice.id) is True
+        assert await room.has_unread_immediate_messages_from_other(alice.id) is True
 
         alice_agent = agentService.get_agent(alice.id)
         history = alice_agent.job_consumer._turn_runner._history
@@ -117,7 +118,7 @@ class TestPrivateRoomInjectionDuringGroupTurn(ServiceTestCase):
 
         await self._run_loop_once(alice.id)
 
-        assert await room.has_unread_messages(alice.id) is False, (
+        assert await room.has_unread_messages_from_other(alice.id) is False, (
             "单聊房间的 immediate 触发后应连带收取全部未读，不能漏到下一轮"
         )
         injected = "\n".join(item.content or "" for item in history[before:])
@@ -131,12 +132,12 @@ class TestPrivateRoomInjectionDuringGroupTurn(ServiceTestCase):
 
         with patch("service.messageBus.publish"):
             await room.add_message(bob.id, "普通单聊消息")
-        assert await room.has_unread_messages(alice.id) is True
-        assert await room.has_unread_immediate_messages(alice.id) is False
+        assert await room.has_unread_messages_from_other(alice.id) is True
+        assert await room.has_unread_immediate_messages_from_other(alice.id) is False
 
         await self._run_loop_once(alice.id)
 
-        assert await room.has_unread_messages(alice.id) is True, (
+        assert await room.has_unread_messages_from_other(alice.id) is True, (
             "普通单聊消息不应在 turn 的安全边界被提前读取"
         )
 
@@ -148,7 +149,7 @@ class TestPrivateRoomInjectionDuringGroupTurn(ServiceTestCase):
             await room.add_message(bob.id, "紧急纠偏", insert_immediately=True)
 
         await self._run_loop_once(alice.id)
-        assert await room.has_unread_messages(alice.id) is False
+        assert await room.has_unread_messages_from_other(alice.id) is False
 
         alice_agent = agentService.get_agent(alice.id)
         turn_runner = alice_agent.job_consumer._turn_runner
@@ -169,7 +170,7 @@ class TestPrivateRoomInjectionDuringGroupTurn(ServiceTestCase):
         with patch("service.messageBus.publish", side_effect=capture_publish):
             await room.add_message(bob.id, "紧急叫停", insert_immediately=True)
 
-        assert await room.has_unread_immediate_messages(alice.id) is True
+        assert await room.has_unread_immediate_messages_from_other(alice.id) is True
         scheduling_events = [
             e for e in status_events
             if e[0] == MessageBusTopic.ROOM_STATUS_CHANGED and e[1].get("need_scheduling") is True
