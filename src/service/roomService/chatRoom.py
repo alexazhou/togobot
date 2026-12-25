@@ -16,7 +16,7 @@ from constants import (
     RoomState, MessageBusTopic, RoomType, SpecialAgent, OPERATOR_READ_INDEX_KEY, ScheduleJobType,
 )
 from .messageStore import RoomMessageStore
-from .roomScheduler import RoomScheduler, notify_room_schedule
+from .roomScheduler import RoomScheduler
 
 logger = logging.getLogger("service.roomService")
 
@@ -306,7 +306,11 @@ class ChatRoom:
         if next_agent_id is not None:
             await self._scheduler.persist_state()
             self._scheduler.publish_status(next_agent_id)
-            await notify_room_schedule(next_agent_id, self.room_id)
+            await messageBus.publish_sync(
+                MessageBusTopic.ROOM_TURN_SCHEDULED,
+                agent_id=next_agent_id,
+                room_id=self.room_id,
+            )
 
     async def escalate_message_to_immediate(self, db_id: int) -> None:
         msg = await self._store.escalate_to_immediate(db_id)
@@ -346,7 +350,11 @@ class ChatRoom:
                 await self.persist_state()
                 if next_id is not None:
                     self._scheduler.publish_status(next_id)
-                    await notify_room_schedule(next_id, self.room_id)
+                    await messageBus.publish_sync(
+                        MessageBusTopic.ROOM_TURN_SCHEDULED,
+                        agent_id=next_id,
+                        room_id=self.room_id,
+                    )
 
         latest_message = await self._latest_message_for_event()
         operator_read_index = self._effective_operator_read_index()

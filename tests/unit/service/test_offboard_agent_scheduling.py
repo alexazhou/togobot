@@ -15,7 +15,7 @@ from constants import (
     SpecialAgent,
     TaskStatus,
 )
-from service import schedulerService
+from service import schedulerService, taskService
 from service.agentService import core as agent_core
 from service.roomService import chatRoom as chat_room_mod
 from service.roomService import roomScheduler as rs_mod
@@ -153,12 +153,12 @@ async def test_schedule_for_task_change_skips_offboard_owner() -> None:
     task = SimpleNamespace(id=101, status=TaskStatus.TODO, current_owner_id=18)
 
     with (
-        patch.object(schedulerService, "gtAgentManager") as agent_mgr,
+        patch.object(taskService, "gtAgentManager") as agent_mgr,
         patch.object(schedulerService, "ensure_job", new=AsyncMock()) as mock_ensure_job,
     ):
         agent_mgr.get_agent_by_id = AsyncMock(return_value=_make_agent_stub(18, EmployStatus.OFF_BOARD))
 
-        await schedulerService._schedule_for_task_change(
+        await schedulerService._apply_task_schedule(
             task,
             SimpleNamespace(id=1, actor_id=1, action_type=None, from_status=None, to_status=None, content="请看一下"),
         )
@@ -172,12 +172,12 @@ async def test_schedule_for_task_change_still_dispatches_onboard_owner() -> None
     task = SimpleNamespace(id=102, status=TaskStatus.TODO, current_owner_id=1)
 
     with (
-        patch.object(schedulerService, "gtAgentManager") as agent_mgr,
+        patch.object(taskService, "gtAgentManager") as agent_mgr,
         patch.object(schedulerService, "ensure_job", new=AsyncMock()) as mock_ensure_job,
     ):
         agent_mgr.get_agent_by_id = AsyncMock(return_value=_make_agent_stub(1, EmployStatus.ON_BOARD))
 
-        await schedulerService._schedule_for_task_change(
+        await schedulerService._apply_task_schedule(
             task,
             SimpleNamespace(id=2, actor_id=2, action_type=None, from_status=None, to_status=None, content="请看一下"),
         )

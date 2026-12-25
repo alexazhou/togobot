@@ -13,21 +13,6 @@ from util import configUtil
 
 logger = logging.getLogger("service.roomService")
 
-RoomScheduleHook = Callable[[int, int], Awaitable[None]]  # (agent_id, room_id) -> None
-_room_schedule_hook: RoomScheduleHook | None = None
-
-
-def set_room_schedule_hook(hook: RoomScheduleHook | None) -> None:
-    """注册或清除房间调度同步钩子（由 schedulerService.startup / _unsubscribe 调用）。"""
-    global _room_schedule_hook
-    _room_schedule_hook = hook
-
-
-async def notify_room_schedule(agent_id: int, room_id: int) -> None:
-    """同步通知调度器为 (agent_id, room_id) 入队并拉起 ROOM_MESSAGE job。"""
-    if _room_schedule_hook is not None:
-        await _room_schedule_hook(agent_id, room_id)
-
 
 class RoomScheduler:
     """房间调度状态机。
@@ -174,7 +159,11 @@ class RoomScheduler:
         await self.persist_state()
         if next_id is not None:
             self.publish_status(next_id)
-            await notify_room_schedule(next_id, self._gt_room.id)
+            await messageBus.publish_sync(
+                MessageBusTopic.ROOM_TURN_SCHEDULED,
+                agent_id=next_id,
+                room_id=self._gt_room.id,
+            )
         return True
 
     def enter_idle_from_init(self) -> None:

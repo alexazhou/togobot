@@ -263,16 +263,18 @@ class TestControlRoomRecall(ServiceTestCase):
             injected["msg"] = room.messages[-1]
             return cancelled
 
-        # 同步调度钩子（与 schedulerService._on_room_schedule 同源：调用 enqueue_room_job）。
-        async def _ensure_job_on_schedule(aid: int, rid: int) -> None:
-            await scheduleJobService.enqueue_room_job(aid, rid)
+        # 订阅 ROOM_TURN_SCHEDULED（经 publish_sync 同步执行：调用 enqueue_room_job）。
+        async def _ensure_job_on_schedule(msg) -> None:
+            await scheduleJobService.enqueue_room_job(
+                msg.payload["agent_id"], msg.payload["room_id"],
+            )
 
         seen: list[tuple] = []
 
         def _record(msg):
             seen.append((msg.topic, msg.payload))
 
-        roomService.set_room_schedule_hook(_ensure_job_on_schedule)
+        messageBus.subscribe(MessageBusTopic.ROOM_TURN_SCHEDULED, _ensure_job_on_schedule)
         messageBus.subscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _record)
         messageBus.subscribe(MessageBusTopic.ROOM_MSG_REMOVED, _record)
         new_job = None
@@ -285,7 +287,7 @@ class TestControlRoomRecall(ServiceTestCase):
                 agent_id, ScheduleJobType.ROOM_MESSAGE, room.room_id,
             )
         finally:
-            roomService.set_room_schedule_hook(None)
+            messageBus.unsubscribe(MessageBusTopic.ROOM_TURN_SCHEDULED, _ensure_job_on_schedule)
             messageBus.unsubscribe(MessageBusTopic.ROOM_STATUS_CHANGED, _record)
             messageBus.unsubscribe(MessageBusTopic.ROOM_MSG_REMOVED, _record)
 

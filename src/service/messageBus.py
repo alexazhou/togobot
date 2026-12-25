@@ -75,6 +75,31 @@ def publish(topic: MessageBusTopic, **payload: Any) -> None:
         loop.call_soon(_invoke_callback, cb, msg)
 
 
+async def publish_sync(topic: MessageBusTopic, **payload: Any) -> None:
+    """向指定主题的所有订阅者投递消息，并在当前协程中顺序 await 所有异步订阅者完成。
+
+    用于需要强一致落库的领域事件（如 `ROOM_TURN_SCHEDULED`），既保持发布方与订阅方完全解耦，
+    又消除纯异步投递带来的竞态窗口。订阅者抛异常时记录日志并**原样向外抛出**（调用方必须知道
+    这次「强一致落库」没做成），后续订阅者不再执行。
+    """
+    msg = EventBusMessage(topic=topic, payload=payload)
+    msg.event_id = _next_event_id()
+    logger.info(f"[messageBus] publish_sync event_id={msg.event_id} topic={topic.name}, payload={payload}")
+    callbacks = list(_subscribers.get(topic, []))
+
+    for cb in callbacks:
+        callback_name = getattr(cb, "__name__", repr(cb))
+        try:
+            result = cb(msg)
+            if inspect.isawaitable(result):
+                await result
+        except Exception as e:
+            logger.error(
+                f"[messageBus] publish_sync event_id={msg.event_id} topic={msg.topic} callback={callback_name} 异常: {e}"
+            )
+            raise
+
+
 def _invoke_callback(callback: Callable[[EventBusMessage], None], msg: EventBusMessage) -> None:
     callback_name = getattr(callback, "__name__", repr(callback))
     try:

@@ -2822,3 +2822,72 @@ async def get_latest_non_claim_task_event(agent_task_id: int) -> TaskEventSnapsh
         # #695：带上 action_type，否则注入通知的同态流转只剩 `A→A` 看不出动作。
         action_type=event.action_type,
     )
+
+
+class TaskScheduleDecision(NamedTuple):
+    """任务变化对应的调度意图（由 taskService 计算，schedulerService 纯执行）。"""
+    cancel_unclaimed_task_id: int | None = None
+    schedule_agent_id: int | None = None
+
+
+async def resolve_schedule_decision(
+    task: GtAgentTask,
+    event=None,
+) -> TaskScheduleDecision:
+    """协作任务变化 → 调度意图的唯一领域判定点（纯判定，不碰 schedule_jobs）。
+
+    - 终态（DONE / CANCELLED）：非流转事件（如终态评论 to_status=None）直接放行；
+      进入终态时取消该任务名下未认领 job，且在实时事件触发（event is not None）时按条件
+      通知创建人（排除特殊身份、创建人本人操作、创建人不存在或已离职）。
+    - 非终态：过滤 PENDING、CLAIM、持棒人缺失/特殊身份/已离职，以及自评论/自搁置/非持棒态；
+      其余场景返回需要被调度的 current_owner_id。
+    """
+    if task.status in (TaskStatus.DONE, TaskStatus.CANCELLED):
+        if event is not None and event.to_status not in (TaskStatus.DONE, TaskStatus.CANCELLED):
+            return TaskScheduleDecision()
+
+        notify_creator_id: int | None = None
+        creator_id = task.creator_id
+        if (
+            event is not None
+            and creator_id is not None
+            and SpecialAgent.value_of(creator_id) is None
+            and event.actor_id != creator_id
+        ):
+            gt_creator = await gtAgentManager.get_agent_by_id(creator_id)
+            if gt_creator is not None and gt_creator.employ_status != EmployStatus.OFF_BOARD:
+                notify_creator_id = creator_id
+
+        return TaskScheduleDecision(
+            cancel_unclaimed_task_id=task.id,
+            schedule_agent_id=notify_creator_id,
+        )
+
+    if task.status == TaskStatus.PENDING:
+        return TaskScheduleDecision()
+
+    if event is not None and event.action_type == TaskEventAction.CLAIM:
+        return TaskScheduleDecision()
+
+    owner_id = task.current_owner_id
+    if owner_id is None or SpecialAgent.value_of(owner_id) is not None:
+        return TaskScheduleDecision()
+
+    if event is not None and event.actor_id == owner_id:
+        is_self_comment_or_hold = event.action_type in (
+            None,
+            TaskEventAction.COMMENT,
+            TaskEventAction.HOLD,
+        )
+        if is_self_comment_or_hold or not needs_task_attention(task, owner_id):
+            return TaskScheduleDecision()
+
+    gt_owner = await gtAgentManager.get_agent_by_id(owner_id)
+    if gt_owner is not None and gt_owner.employ_status == EmployStatus.OFF_BOARD:
+        logger.info(
+            "跳过已离职持棒人的任务调度: task_id=%s, owner_id=%s, action_type=%s",
+            task.id, owner_id, event.action_type if event is not None else None,
+        )
+        return TaskScheduleDecision()
+
+    return TaskScheduleDecision(schedule_agent_id=owner_id)

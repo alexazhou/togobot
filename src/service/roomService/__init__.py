@@ -1,9 +1,6 @@
 from .chatRoom import ChatRoom
 from .core import (
     ToolCallContext,
-    RoomScheduleHook,
-    set_room_schedule_hook,
-    notify_room_schedule,
     resolve_room_max_rounds,
     startup,
     shutdown,
@@ -42,9 +39,6 @@ from constants import RoomType
 __all__ = [
     "ChatRoom",
     "ToolCallContext",
-    "RoomScheduleHook",
-    "set_room_schedule_hook",
-    "notify_room_schedule",
     "RoomType",
     "resolve_room_max_rounds",
     "startup",

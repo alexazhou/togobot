@@ -18,7 +18,6 @@ from model.dbModel.gtAgent import GtAgent
 from constants import MessageBusTopic, RoomState, RoomTag, RoomType, SpecialAgent, OPERATOR_READ_INDEX_KEY
 from .chatRoom import ChatRoom
 from .messageStore import RoomMessageStore
-from .roomScheduler import RoomScheduleHook, notify_room_schedule, set_room_schedule_hook
 
 logger = logging.getLogger("service.roomService")
 

@@ -49,7 +49,7 @@ def _stubbed_infra():
     """外部副作用全部打桩，调度与判定逻辑保持真实。"""
     with patch.object(chat_room_mod, "gtAgentManager") as chat_agents, patch.object(
         chat_room_mod, "messageBus"
-    ), patch.object(chat_room_mod, "gtRoomMessageManager"), patch.object(
+    ) as chat_bus, patch.object(chat_room_mod, "gtRoomMessageManager"), patch.object(
         ms_mod, "gtRoomMessageManager"
     ) as store_msg_mgr, patch.object(
         ms_mod, "messageBus"
@@ -61,9 +61,11 @@ def _stubbed_infra():
         rs_mod, "gtAgentManager"
     ) as sched_agents, patch.object(
         rs_mod, "messageBus"
-    ), patch.object(
+    ) as sched_bus, patch.object(
         rs_mod, "configUtil"
     ) as cfg:
+        chat_bus.publish_sync = AsyncMock()
+        sched_bus.publish_sync = AsyncMock()
         agent = MagicMock()
         agent.display_name = "李哥"
         agent.employ_status = EmployStatus.ON_BOARD
