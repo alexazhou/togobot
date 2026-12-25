@@ -123,13 +123,21 @@ const isDedicated = computed(() => props.dedicated && !collapsible.value);
  * 短结果（无箭头，`--dedicated` / 未裁切）本来就不参与。
  */
 
-/* 非 markdown 形态：`<p>` 是 `white-space: pre-wrap` 的行内文本（自动折行），浮块挂在自身 `::after`。 */
+/*
+ * 非 markdown 形态：`<p>` 是 `white-space: pre-wrap` 的行内文本（自动折行），浮块挂在自身 `::after`。
+ *
+ * 浮块 32px 高、而正文一行只有 `line-height: 1.45`（≈17.6px）：`.agent-activity-item__tool-result-wrap`
+ * 是 grid item（BFC 根），会把浮块超出的那 ~14px 一并包进高度 ⇒ 展开后正文末尾和卡片底边之间
+ * 凭空多出一行空白（末行短时尤其明显）。负下边距把浮块的 margin box 收回一行高：仍给最后一行
+ * 让出 36px，但不再把卡片撑高（浮块本身是空块，溢出部分不可见）。
+ */
 .agent-activity-item__tool-result--expanded:not(.agent-activity-item__tool-result--markdown)::after {
   content: '';
   display: block;
   float: right;
   width: 36px;
   height: 32px;
+  margin-bottom: calc(1.45em - 32px);
 }
 
 /*
