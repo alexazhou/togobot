@@ -470,11 +470,18 @@ class TestConsoleTool(_ConsoleViaRegistry, ServiceTestCase):
         await gtScheduleJobManager.update_job_status(job.id, ScheduleJobStatus.FAILED)
         fake = _FakeRuntimeAgent(bob, AgentStatus.FAILED)
         monkeypatch.setattr(agentService, "get_team_agents", lambda team_id: [fake])
+        from service import schedulerService
+        started_ids: list[tuple[int, bool]] = []
+        monkeypatch.setattr(
+            schedulerService,
+            "start_agent_worker",
+            lambda aid, *, allow_failed=False: started_ids.append((aid, allow_failed)),
+        )
         direct = await wake_up_agent("bob", _context=self._ctx())
         via = await self._call("agent wake bob", _context=self._ctx())
         assert direct["success"] is True and via["success"] is True
         assert via["message"] == direct["message"]
-        assert fake.resumed is True
+        assert started_ids == [(bob.id, True), (bob.id, True)]
 
     async def test_cc1_start_chat(self):
         """start_chat ↔ `agent dm`：都建出同一个单聊房间。"""

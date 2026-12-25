@@ -168,7 +168,6 @@ class TestRoomSchedulerSimplified(ServiceTestCase):
         """判据 2：控制房连发 2 条排队消息 → Stop → 未读保留、可撤回与升级、reconcile 后保持 IDLE。"""
         bob_id = await self._agent_id("bob")
         mock_agent = MagicMock()
-        mock_agent._aio_consumer_task = None
 
         with patch("service.schedulerService.agentService.get_agent", return_value=mock_agent):
             room, _ = await roomService.get_or_create_control_room(self.team_id, bob_id)
@@ -212,7 +211,6 @@ class TestRoomSchedulerSimplified(ServiceTestCase):
         """判据 3：Agent 发言后同回合安全边界注入加急消息，has_spoken_in_turn 仍为 True，finish_job 正常结单。"""
         alice_id = await self._agent_id("alice")
         mock_agent = MagicMock()
-        mock_agent._aio_consumer_task = None
 
         await self.create_room(
             TEAM, "gate_imm_room", ["OPERATOR", "alice"],
@@ -257,7 +255,6 @@ class TestRoomSchedulerSimplified(ServiceTestCase):
         alice_id = await self._agent_id("alice")
         bob_id = await self._agent_id("bob")
         mock_agent = MagicMock()
-        mock_agent._aio_consumer_task = None
 
         await self.create_room(
             TEAM, "interleave_room", ["alice", "bob"],
@@ -303,7 +300,6 @@ class TestRoomSchedulerSimplified(ServiceTestCase):
         """判据 5：私聊运行期间 Operator 发新普通消息 → finish_job 全程无 IDLE 广播，新 PENDING job 同步创建。"""
         alice_id = await self._agent_id("alice")
         mock_agent = MagicMock()
-        mock_agent._aio_consumer_task = None
 
         await self.create_room(
             TEAM, "no_flicker_room", ["OPERATOR", "alice"],

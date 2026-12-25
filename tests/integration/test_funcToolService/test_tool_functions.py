@@ -386,6 +386,13 @@ class TestToolFunctions(ServiceTestCase):
         ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=team.id)
         list_result = await get_agent_info(_context=ctx)
         detail_result = await get_agent_info(name="bob", _context=ctx)
+        from service import schedulerService
+        woken: list[tuple[int, bool]] = []
+        monkeypatch.setattr(
+            schedulerService,
+            "start_agent_worker",
+            lambda aid, *, allow_failed=False: woken.append((aid, allow_failed)),
+        )
         wake_result = await wake_up_agent("bob", _context=ctx)
 
         assert list_result["success"]
@@ -397,7 +404,7 @@ class TestToolFunctions(ServiceTestCase):
         assert "ops-room" in detail_result["agent"]["rooms"]
         assert detail_result["agent"]["can_wake_up"] is True
         assert wake_result["success"]
-        assert bob_runtime.resumed is True
+        assert woken == [(bob.id, True)]
 
     async def test_get_agent_info_departments_coverage(self, monkeypatch):
         """测试获取 Agent 信息时，单个部门、多个部门、无部门的返回情况。"""

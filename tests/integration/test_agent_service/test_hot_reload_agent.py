@@ -80,11 +80,9 @@ class TestHotReloadAgent(ServiceTestCase):
 
         # Mock old and new agents
         old_agent = MagicMock()
-        old_agent.stop_consumer_task = MagicMock()
         old_agent.close = AsyncMock()
 
         new_agent = MagicMock()
-        new_agent.start_consumer_task = MagicMock()
 
         mock_managers["init_agent"].return_value = new_agent
         mock_managers["restore"].return_value = None
@@ -95,9 +93,7 @@ class TestHotReloadAgent(ServiceTestCase):
         await core.hot_reload_agent(agent_id)
 
         # Verifications
-        old_agent.stop_consumer_task.assert_called_once()
         old_agent.close.assert_awaited_once()
         mock_managers["restore"].assert_awaited_once_with(new_agent, running_task_error_message="Agent attributes reloaded")
 
         assert core._agents[agent_id] is new_agent
-        new_agent.start_consumer_task.assert_called_once()

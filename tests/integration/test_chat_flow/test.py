@@ -37,7 +37,7 @@ async def _seed_history(agent, *items: GtAgentHistory) -> None:
     不走 inject_history_messages：那只是内存替换，条目没有主键，而 session id 依赖
     历史首行主键。这里用 history store 追加，既拿到真实 id，也不会破坏其他测试的状态。
     """
-    history = agent.job_consumer._turn_runner._history
+    history = agent._turn_runner._history
     for item in items:
         await history.append_history_message(item)
 
@@ -59,7 +59,7 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
         )
         for agent in agentService.get_team_agents(self._general_room_team_id()):
             name = agent.gt_agent.name
-            assert not agent.job_consumer._turn_runner._history.has_active_turn(), (
+            assert not agent._turn_runner._history.has_active_turn(), (
                 f"用例结束遗留未完成 turn: {name}"
             )
             assert agent.status == AgentStatus.IDLE, (
@@ -83,7 +83,8 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
         await self.wait_until(
             lambda: all(
                 agent.status == AgentStatus.IDLE
-                and not agent.job_consumer._turn_runner._history.has_active_turn()
+                and not agent._turn_runner._history.has_active_turn()
+                and not scheduler._is_worker_running(agent.gt_agent.id)
                 for agent in agentService.get_team_agents(self._general_room_team_id())
             ),
             timeout=timeout,
@@ -209,10 +210,11 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
 
             from service import scheduleJobService
             job = await scheduleJobService.enqueue_room_job(alice.gt_agent.id, room.room_id)
+            claimed = await scheduleJobService.claim_job(job)
             with self.patch_infer(handler=fake_infer):
-                await alice.job_consumer._turn_runner.run_queue_turn()
+                await alice._turn_runner.process_job(claimed)
 
-            tool_results = [m for m in alice.job_consumer._turn_runner._history if m.role == OpenaiApiRole.TOOL]
+            tool_results = [m for m in alice._turn_runner._history if m.role == OpenaiApiRole.TOOL]
             assert len(tool_results) >= 1
             assert json.loads(tool_results[0].content)["success"]
             assert tool_results[0].status == AgentHistoryStatus.SUCCESS
@@ -240,13 +242,14 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             await _seed_history(alice, reset_item)
             from service import scheduleJobService
             job = await scheduleJobService.enqueue_room_job(alice.gt_agent.id, room.room_id)
+            claimed = await scheduleJobService.claim_job(job)
             resps = [
                 {"content": "我直接回复"},
                 {"tool_calls": [{"name": "send_chat_msg", "arguments": {"room_name": "turn_checker_room", "msg": "最终消息"}}]},
                 {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": job.id}}]},
             ]
             with self.patch_infer(responses=resps):
-                await alice.job_consumer._turn_runner.run_queue_turn()
+                await alice._turn_runner.process_job(claimed)
 
             assert any(m.content == "最终消息" for m in room.messages)
         finally:
@@ -264,7 +267,7 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
         await self.wait_agents_settled()
         for agent_name in ["alice", "bob"]:
             agent = agentService.get_agent(agentService.get_agent_id_by_stable_name(room.team_id, agent_name))
-            assert agent.job_consumer.status == AgentStatus.IDLE, f"前序用例遗留了运行中的 consumer: {agent_name}"
+            assert agent.status == AgentStatus.IDLE, f"前序用例遗留了运行中的 consumer: {agent_name}"
 
         # 预定义每个 agent 的调用序列：每人每轮 发言 → finish_job
         turn = [
@@ -355,7 +358,7 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             await _seed_history(alice, user_item, assistant_item, tool_cancelled_item)
 
             # 验证：get_first_pending_tool_call 应返回 call_2
-            pending = alice.job_consumer._turn_runner._history.get_first_pending_tool_call()
+            pending = alice._turn_runner._history.get_first_pending_tool_call()
             assert pending is not None
             assert pending.id == "call_pending"
 
@@ -372,10 +375,10 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
             with self.patch_infer(responses=responses):
                 # 旧代码：CANCELLED 状态的 TOOL 会抛出 RuntimeError
                 # 新代码：CANCELLED 状态的 TOOL 会跳过并继续推进
-                await alice.job_consumer._turn_runner.run_queue_turn()
+                await alice._turn_runner.process_job(job)
 
             # 验证：turn 正常完成，没有抛出异常
-            assert any(AgentHistoryTag.ROOM_TURN_FINISH in msg.tags for msg in alice.job_consumer._turn_runner._history)
+            assert any(AgentHistoryTag.ROOM_TURN_FINISH in msg.tags for msg in alice._turn_runner._history)
         finally:
             await scheduler.startup()
             scheduler._schedule_state = ScheduleState.RUNNING
@@ -406,15 +409,16 @@ class TestIntegrationMultiAgentChat(ServiceTestCase):
 
             from service import scheduleJobService
             job = await scheduleJobService.enqueue_room_job(alice.gt_agent.id, room.room_id)
+            claimed = await scheduleJobService.claim_job(job)
             # LLM 先幻觉调用不存在的工具，再改用正确工具（本轮无发言 → confirm_no_need_talk=True）
             responses = [
                 {"tool_calls": [{"name": "finish_chat_turn", "arguments": {}}]},                              # 幻觉工具
                 {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": job.id, "confirm_no_need_talk": True}}]},
             ]
             with self.patch_infer(responses=responses):
-                await alice.job_consumer._turn_runner.run_queue_turn()
+                await alice._turn_runner.process_job(claimed)
 
-            history = list(alice.job_consumer._turn_runner._history)
+            history = list(alice._turn_runner._history)
 
             # 幻觉工具的 TOOL 历史条目应为 FAILED，不是 INIT（防止重启循环）
             tool_items = [m for m in history if m.role == OpenaiApiRole.TOOL]

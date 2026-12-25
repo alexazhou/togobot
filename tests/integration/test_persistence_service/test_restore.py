@@ -143,7 +143,7 @@ class TestPersistenceRestoreIntegration(ServiceTestCase):
 
         assert any(m.content == "from alice" for m in room.messages)
         assert any(m.content == "from bob" for m in room.messages)
-        assert agentService.get_agent(agentService.get_agent_id_by_stable_name(room.team_id, "alice")).job_consumer._turn_runner._history
+        assert agentService.get_agent(agentService.get_agent_id_by_stable_name(room.team_id, "alice"))._turn_runner._history
 
         # 手动清理服务以模拟重启
         scheduler.shutdown()
@@ -161,7 +161,7 @@ class TestPersistenceRestoreIntegration(ServiceTestCase):
 
         assert any(m.content == "from alice" for m in restored_room.messages)
         assert any(m.content == "from bob" for m in restored_room.messages)
-        assert any(msg.content and "alice" in msg.content for msg in restored_alice.job_consumer._turn_runner._history if msg.content)
+        assert any(msg.content and "alice" in msg.content for msg in restored_alice._turn_runner._history if msg.content)
 
     async def test_b318_turn_interrupted_by_restart_self_heals_without_manual_resume(self):
         """B318 端到端：Turn 在飞时进程被杀，重启后**无需人工 resume** 自动重跑 FAILED 任务并推进房间。

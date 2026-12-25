@@ -111,11 +111,11 @@ def patched(monkeypatch):
             state.update(kwargs)
 
         def use_driver(self, driver):
-            agent.job_consumer._turn_runner.driver = driver
+            agent._turn_runner.driver = driver
 
         def use_native_driver(self):
-            agent.job_consumer._turn_runner.driver = NativeAgentDriver(
-                agent.job_consumer._turn_runner,
+            agent._turn_runner.driver = NativeAgentDriver(
+                agent._turn_runner,
                 AgentDriverConfig(driver_type=DriverType.NATIVE),
             )
 

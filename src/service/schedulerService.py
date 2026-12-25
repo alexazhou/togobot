@@ -1,10 +1,21 @@
+import asyncio
 import logging
 
 from service import messageBus
 from service.messageBus import EventBusMessage
-from service import agentService, scheduleJobService, roomService as chat_room, serviceUtil, taskService
+from service import (
+    agentActivityService,
+    agentService,
+    scheduleJobService,
+    roomService as chat_room,
+    serviceUtil,
+    taskService,
+)
 from dal.db import gtAgentManager, gtAgentTaskManager, gtTeamManager
+from dal.db.gtScheduleJobManager import job_agent_task_id, job_room_id
 from constants import (
+    AgentActivityStatus,
+    AgentActivityType,
     AgentStatus,
     EmployStatus,
     MessageBusTopic,
@@ -20,12 +31,14 @@ from model.coreModel.serviceStatus import ServiceStatusInfo
 from model.dbModel.gtAgentTask import GtAgentTask
 from model.dbModel.gtAgentTaskEvent import GtAgentTaskEvent
 from model.dbModel.gtScheduleJob import GtScheduleJob, ScheduleJobData
-from util import configUtil
+from util import asyncUtil, configUtil
 
 logger = logging.getLogger(__name__)
 
 _schedule_state: ScheduleState = ScheduleState.STOPPED
 _schedule_not_running_reason: str = ""  # 调度未运行原因，仅在非 RUNNING 状态时可能有值
+_agent_workers: dict[int, asyncio.Task] = {}
+_cancel_requested: set[int] = set()
 
 s_status = ServiceStatusInfo(name="schedulerService")
 
@@ -51,12 +64,14 @@ def _publish_state_change() -> None:
 def _reset() -> None:
     """纯资源清理：``shutdown()`` 的清理体；幂等。
 
-    退订事件、停止所有 Agent 消费协程并复位调度状态。
+    退订事件、停止所有 Agent 调度协程并复位调度状态。
     """
     global _schedule_state, _schedule_not_running_reason
     _unsubscribe()
-    for agent in agentService.get_all_agents():
-        agent.stop_consumer_task()
+    for agent_id in list(_agent_workers):
+        stop_agent_worker(agent_id)
+    _agent_workers.clear()
+    _cancel_requested.clear()
     _schedule_state = ScheduleState.STOPPED
     _schedule_not_running_reason = ""
     logger.info("Scheduler 已停止运行")
@@ -117,41 +132,210 @@ def stop_schedule(reason: str = "") -> None:
 
 
 def stop_agent_task(agent_id: int) -> None:
-    """停止 Agent 对应的消费 task。"""
-    try:
-        agent = agentService.get_agent(agent_id)
-    except KeyError:
+    """停止 Agent 对应的调度协程（薄转发至 `stop_agent_worker`）。"""
+    stop_agent_worker(agent_id)
+
+
+# ─── Agent 调度协程池与 Job 生命周期控制 ──────────────────────────
+
+
+def _is_worker_running(agent_id: int) -> bool:
+    """指定 Agent 的调度协程是否仍在运行。"""
+    task = _agent_workers.get(agent_id)
+    return task is not None and not task.done()
+
+
+def start_agent_worker(agent_id: int, *, allow_failed: bool = False) -> None:
+    """为指定 Agent 幂等拉起调度循环协程。
+
+    - 内部 `get_agent(agent_id)` 保留 `KeyError` 穿透；
+    - 已关闭（CLOSED）的 Agent 忽略；
+    - 默认 `allow_failed=False` 守住「运行期事件不自动拉起 FAILED Agent」红线；
+      启动/重载补拉、人工 Resume、wake_up_agent 显式传 `allow_failed=True`。
+    """
+    agent = agentService.get_agent(agent_id)
+    if agent.status == AgentStatus.CLOSED:
+        logger.info("Agent %s(agent_id=%s) 已经被关闭，忽略调度唤醒", agent.gt_agent.name, agent_id)
         return
-    agent.stop_consumer_task()
+    if not allow_failed and agent.status == AgentStatus.FAILED:
+        return
+    if _is_worker_running(agent_id):
+        logger.debug("调度协程已在运行，跳过启动: %s(agent_id=%s)", agent.gt_agent.name, agent_id)
+        return
+    logger.info("启动调度协程: %s(agent_id=%s)", agent.gt_agent.name, agent_id)
+    _agent_workers[agent_id] = asyncio.create_task(_run_agent_worker(agent_id))
+
+
+def stop_agent_worker(agent_id: int) -> None:
+    """非人工取消地停止指定 Agent 的调度循环（不清除 `_cancel_requested`，避免与并发 Stop 竞态降级）。"""
+    task = _agent_workers.pop(agent_id, None)
+    if task is not None:
+        logger.info("停止调度协程: agent_id=%s, task_done=%s", agent_id, task.done())
+        asyncUtil.cancel_task_safely(task)
+
+
+def cancel_agent_turn(agent_id: int) -> bool:
+    """人工停止当前 Turn（Stop）。返回 True 表示已发出取消信号，False 表示当前不可取消。"""
+    agent = agentService.get_agent_or_none(agent_id)
+    if agent is None or agent.status != AgentStatus.ACTIVE:
+        return False
+    task = _agent_workers.get(agent_id)
+    if task is None or task.done():
+        return False
+    _cancel_requested.add(agent_id)
+    task.cancel()
+    logger.info("已发出取消信号: %s(agent_id=%s)", agent.gt_agent.name, agent_id)
+    return True
+
+
+async def _claim_next_valid_job_for_agent(agent_id: int) -> GtScheduleJob | None:
+    """从队列挑选、校验并认领首条有效 Job（失效单直接取消跳过，不唤醒 Agent）。"""
+    while True:
+        target = await scheduleJobService.pick_next_claimable(agent_id)
+        if target is None:
+            return None
+
+        if target.job_type == ScheduleJobType.TODO_TASK:
+            task_id = job_agent_task_id(target)
+            task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
+            if task is None:
+                await scheduleJobService.cancel_job(target, reason=f"task not found (task_id={task_id})")
+                continue
+            if not (
+                taskService.needs_task_attention(task, agent_id)
+                or taskService.needs_creator_terminal_notice(task, agent_id)
+            ):
+                await scheduleJobService.cancel_job(
+                    target,
+                    reason=f"task no longer needs attention (task_id={task.id}, status={task.status.value})",
+                )
+                continue
+            claimed = await scheduleJobService.claim_job(target)
+            if claimed is None:
+                continue
+            return claimed
+
+        room_id = job_room_id(target)
+        room = chat_room.get_room(room_id) if room_id is not None else None
+        if room is None:
+            await scheduleJobService.cancel_job(target, reason=f"room not found (room_id={room_id})")
+            continue
+        if not await room.has_unread_messages_from_other(agent_id):
+            await scheduleJobService.cancel_job(target, reason="no unread messages from other")
+            if room.current_turn_agent_id == agent_id:
+                await room.handle_finish_request(agent_id)
+            continue
+        claimed = await scheduleJobService.claim_job(target)
+        if claimed is None:
+            continue
+        return claimed
+
+
+async def _resume_interrupted_job_for_agent(agent_id: int) -> GtScheduleJob | None:
+    """续跑分支：取出被中断的失败/运行中 Job 并恢复为 RUNNING（跳过无未读新单校验）。"""
+    target = await scheduleJobService.pick_next_claimable(agent_id)
+    if target is None:
+        return None
+    return await scheduleJobService.claim_job(target)
+
+
+async def _handle_user_cancel_in_scheduler(agent, current_job: GtScheduleJob | None) -> None:
+    """人工停止收尾：先停执行器 → 先停所有未完成房间 job 对应房间 → 再按 job.id 精确迁 CANCELLED → 写活动。"""
+    agent_id = agent.gt_agent.id
+    logger.info("Agent 任务被人工停止: %s(agent_id=%s)", agent.gt_agent.name, agent_id)
+    await agent.abort_execution(is_user_cancel=True)
+
+    room_ids = await scheduleJobService.list_unfinished_room_ids(agent_id)
+    for rid in room_ids:
+        room = chat_room.get_room(rid)
+        if room is None:
+            continue
+        room.cancel_current_turn()
+        await room.persist_state()
+
+    if current_job is not None:
+        await scheduleJobService.cancel_running_job(current_job.id, reason="cancelled by user")
+
+    await agentActivityService.add_activity(
+        gt_agent=agent.gt_agent,
+        activity_type=AgentActivityType.AGENT_STATE,
+        status=AgentActivityStatus.CANCELLED,
+        detail="Turn 被操作者停止",
+    )
+
+
+async def _handle_job_failure_in_scheduler(agent, current_job: GtScheduleJob | None, exc: Exception) -> None:
+    """执行异常收尾：按 job.id 精确将 RUNNING job 迁为 FAILED（Agent 自身已在 process_job 内切为 FAILED）。"""
+    logger.error("Agent 调度执行失败: %s(agent_id=%s), error=%s", agent.gt_agent.name, agent.gt_agent.id, exc)
+    if current_job is not None:
+        await scheduleJobService.fail_job(current_job.id, reason=str(exc))
+
+
+async def _run_agent_worker(agent_id: int) -> None:
+    """单个 Agent 的 Job 调度循环（由 schedulerService 全权管理）。"""
+    current_task = asyncio.current_task()
+    agent = agentService.get_agent(agent_id)
+    queue_drained = False
+    current_job: GtScheduleJob | None = None
+
+    try:
+        while True:
+            current_job = None
+            if agent.status == AgentStatus.CLOSED:
+                break
+
+            if not await scheduleJobService.has_unfinished(agent_id):
+                logger.info("无未完成任务，退出调度循环: %s(agent_id=%s)", agent.gt_agent.name, agent_id)
+                queue_drained = True
+                break
+
+            if agent.has_interrupted_turn():
+                job_to_run = await _resume_interrupted_job_for_agent(agent_id)
+            else:
+                job_to_run = await _claim_next_valid_job_for_agent(agent_id)
+
+            if job_to_run is None:
+                queue_drained = True
+                break
+
+            if agent.status == AgentStatus.CLOSED:
+                break
+
+            current_job = job_to_run
+            executed = await agent.process_job(job_to_run)
+            if not executed:
+                break
+
+    except asyncio.CancelledError:
+        if agent_id not in _cancel_requested:
+            await agent.abort_execution(is_user_cancel=False)
+            raise
+        _cancel_requested.discard(agent_id)
+        await _handle_user_cancel_in_scheduler(agent, current_job)
+    except Exception as exc:
+        await _handle_job_failure_in_scheduler(agent, current_job, exc)
+    finally:
+        if current_task is not None and _agent_workers.get(agent_id) is current_task:
+            _agent_workers.pop(agent_id, None)
+
+        # lock-free drain-then-recheck：防止退出窗口内新入队的 Job 无人消费
+        if queue_drained and agent.status not in (AgentStatus.FAILED, AgentStatus.CLOSED):
+            if await scheduleJobService.has_unfinished(agent_id):
+                logger.info(
+                    "Agent 调度收尾时检测到未完成任务，自动续起调度: %s(agent_id=%s)",
+                    agent.gt_agent.name, agent_id,
+                )
+                start_agent_worker(agent_id)
 
 
 # ─── Job 创建 / 去重 / 拉起的唯一入口 ─────────────────────────────
 
 
-def _is_consumer_running(agent) -> bool:
-    """Agent 的消费协程是否仍在运行（读 `Agent._aio_consumer_task`）。
-
-    `start_consumer_task()` 自身幂等；这里判断只是为了满足 `ensure_job` 的拉起契约
-    「仅当消费协程未运行才拉起」，避免对运行中的 Agent 重复调用。
-    """
-    task = agent._aio_consumer_task
-    return task is not None and not task.done()
-
-
 def _start_consumer_if_needed(agent_id: int) -> None:
-    """`ensure_job` 的拉起步骤：闸门为 RUNNING、Agent 非 FAILED 且消费协程未运行时启动消费协程。
-
-    `job.status == PENDING` 本身即证明该 Agent 有未完成 job，故不再多查一次库。
-    Agent 未注册（KeyError）保持既有语义直接抛出——事件处理在独立 task 里，失败可观测。
-    """
+    """`ensure_job` 的拉起步骤：闸门为 RUNNING、Agent 非 FAILED 且调度协程未运行时拉起。"""
     if _schedule_state != ScheduleState.RUNNING:
         return
-    agent = agentService.get_agent(agent_id)
-    if agent.status == AgentStatus.FAILED:
-        return
-    if _is_consumer_running(agent):
-        return
-    agent.start_consumer_task()
+    start_agent_worker(agent_id, allow_failed=False)
 
 
 async def ensure_job(
@@ -249,7 +433,7 @@ async def _start_agents_with_unfinished_jobs(team_name: str | None = None) -> No
     active_ids = await scheduleJobService.get_active_agent_ids(agent_ids)
     for agent in agents:
         if agent.gt_agent.id in active_ids:
-            agent.start_consumer_task()
+            start_agent_worker(agent.gt_agent.id, allow_failed=True)
 
 
 async def _ensure_active_task_jobs(team_id: int | None = None) -> None:
@@ -291,10 +475,10 @@ def shutdown() -> None:
 
 
 def stop_scheduler_team(team_id: int) -> None:
-    """停止指定 Team 的所有运行中消费 task。"""
+    """停止指定 Team 的所有运行中调度协程。"""
     team_agents = agentService.get_team_agents(team_id)
     for agent in team_agents:
-        agent.stop_consumer_task()
+        stop_agent_worker(agent.gt_agent.id)
     logger.info(f"Team ID={team_id} 的 {len(team_agents)} 个 Agent 已停止")
 
 

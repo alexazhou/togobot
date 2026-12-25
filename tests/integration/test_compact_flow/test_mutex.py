@@ -158,7 +158,7 @@ def _make_agent(history: AgentHistoryStore, *, prompt_refresh_fn=None) -> Agent:
         driver_config=AgentDriverConfig(driver_type=DriverType.NATIVE),
         prompt_refresh_fn=prompt_refresh_fn,
     )
-    agent.job_consumer._turn_runner._history = history
+    agent._turn_runner._history = history
     return agent
 
 
@@ -401,66 +401,50 @@ class TestManualCompactMutex(ServiceTestCase):
     # ── 判据 5：turn vs compact ─────────────────────────────
 
     async def test_new_job_does_not_start_turn_while_compacting(self, monkeypatch):
-        """compact 在途时新 job 不得把 turn 拉起来。
+        """compact 在途时新 job（含 claim_job 窗口内触发 compact）不得把 turn 拉起来。
 
-        未修时 `consume()` 无脑 `_set_status(ACTIVE)` 后取 job 开跑，turn 与 compact
-        抢同一份 `_history`：compact 的 `reload_from_db()` 会整体覆盖 `_items`，
-        把 turn 刚 append 的消息抹掉。
-
-        判定用「`has_unfinished_job` 是否被调用」而不是 sleep 一段时间看结果：
-        查未完成队列是 `consume()` 通过等待后的第一个动作，它被调用就说明等待没起作用。
+        `Agent.process_job` 进门先等待手动 compact 归位，再切 ACTIVE 并调用
+        `_turn_runner.process_job(job)`，防止 turn 与 compact 并发写 `_history`。
         """
         history = await _seed_history(_AGENT_ID)
         agent = _make_agent(history)
-        consumer = agent.job_consumer
 
         job = await gtScheduleJobManager.create_job(_AGENT_ID, ScheduleJobType.ROOM_MESSAGE, {})
+        runner = agent._turn_runner
+        turn_started = asyncio.Event()
 
-        runner = consumer._turn_runner
+        async def _finish_job(claimed_job):
+            turn_started.set()
+            await gtScheduleJobManager.update_job_status(claimed_job.id, ScheduleJobStatus.COMPLETED)
 
-        async def _finish_job():
-            # 替身 turn：认领 + 确认都归工具，这里直接把队列清空（否则 consume 会继续循环）
-            await gtScheduleJobManager.update_job_status(job.id, ScheduleJobStatus.COMPLETED)
-
-        runner.run_queue_turn = AsyncMock(side_effect=_finish_job)  # type: ignore[method-assign]
+        runner.process_job = AsyncMock(side_effect=_finish_job)  # type: ignore[method-assign]
 
         gate = _Gate()
         handler, captured = _build_handler()
         _patch_runtime(monkeypatch, agent)
 
-        job_fetched = asyncio.Event()
-        real_has_unfinished = gtScheduleJobManager.has_unfinished_job
-
-        async def _spy_has_unfinished(agent_id: int):
-            job_fetched.set()
-            return await real_has_unfinished(agent_id)
-
         with (
             mock.patch(_CONFIG_PATCH, return_value=_mock_config()),
             _patch_compact_infer(_gated_infer(gate, "这是压缩摘要：turn 互斥。")),
             mock.patch(_ACTIVITY_PATCH, _mock_activity_service()),
-            mock.patch(
-                "service.scheduleJobService.gtScheduleJobManager.has_unfinished_job",
-                _spy_has_unfinished,
-            ),
         ):
             compact_task = asyncio.create_task(handler.post(str(_AGENT_ID)))
             await asyncio.wait_for(gate.entered.wait(), 5)
             assert agent.is_compacting is True
 
-            consume_task = asyncio.create_task(consumer.consume())
+            # 模拟 claim_job 完成后进入 process_job：必须卡在内部 compact 互斥等待上
+            process_task = asyncio.create_task(agent.process_job(job))
 
-            # compact 仍卡着：consume 必须停在等待里，连队列都不该去查
             with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(job_fetched.wait(), 0.25)
-            runner.run_queue_turn.assert_not_awaited()
+                await asyncio.wait_for(turn_started.wait(), 0.25)
+            runner.process_job.assert_not_awaited()
 
             gate.release.set()
             await asyncio.wait_for(compact_task, 10)
-            await asyncio.wait_for(job_fetched.wait(), 5)
-            await asyncio.wait_for(consume_task, 10)
+            await asyncio.wait_for(turn_started.wait(), 5)
+            await asyncio.wait_for(process_task, 10)
 
         assert captured[0]["success"] is True
-        runner.run_queue_turn.assert_awaited_once_with()
+        runner.process_job.assert_awaited_once_with(job)
         assert _memory_summary_count(history) == 1
         assert _infer_summary_count(history) <= 1

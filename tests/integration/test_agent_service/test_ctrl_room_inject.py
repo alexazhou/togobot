@@ -68,7 +68,7 @@ class TestCtrlRoomMessageInjectionDuringGroupTurn(ServiceTestCase):
 
     async def _run_loop_once(self, alice_id: int):
         alice_agent = agentService.get_agent(alice_id)
-        turn_runner = alice_agent.job_consumer._turn_runner
+        turn_runner = alice_agent._turn_runner
 
         # history 末尾为 USER 消息 ⇒ is_safe_for_immediate_insert() 为 True
         await turn_runner._history.append_history_message(GtAgentHistory.build(
@@ -134,7 +134,7 @@ class TestCtrlRoomMessageInjectionDuringGroupTurn(ServiceTestCase):
             await ctrl_room.add_message(ctrl_room.OPERATOR_MEMBER_ID, "M3-普通")
 
         alice_agent = agentService.get_agent(alice.id)
-        history = alice_agent.job_consumer._turn_runner._history
+        history = alice_agent._turn_runner._history
         before = len(history)
 
         await self._run_loop_once(alice.id)
@@ -158,11 +158,10 @@ class TestCtrlRoomMessageInjectionDuringGroupTurn(ServiceTestCase):
         """
         alice = await gtAgentManager.get_agent(self.team_id, "alice")
         alice_agent = agentService.get_agent(alice.id)
-        consumer = alice_agent.job_consumer
-
-        consumer.stop()
+        from service import schedulerService
+        schedulerService.stop_agent_worker(alice.id)
         await asyncio.sleep(0)
-        assert consumer.status in (AgentStatus.IDLE, None), f"agent 应为 IDLE，实际: {consumer.status}"
+        assert alice_agent.status in (AgentStatus.IDLE, None), f"agent 应为 IDLE，实际: {alice_agent.status}"
 
         ctrl_room = await self._ctrl_room_idle_for(alice.id)
 

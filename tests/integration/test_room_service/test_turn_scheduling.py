@@ -240,11 +240,11 @@ class TestTurnScheduling(ServiceTestCase):
         assert (await gtRoomManager.get_room_state(room.room_id))[1] == 1
 
     async def test_handle_cancel_turn_persists_speaker_index_null(self):
-        """用户手动停止 turn（handle_cancel_turn）应把房间切回 IDLE 并将 speaker_index=None 持久化。"""
+        """用户手动停止 turn（schedulerService._handle_user_cancel_in_scheduler）应把房间切回 IDLE 并将 speaker_index=None 持久化。"""
         from unittest.mock import AsyncMock, MagicMock
         from constants import ScheduleJobType
         from dal.db import gtRoomManager, gtScheduleJobManager
-        from service.agentService.agentTurnRunner import AgentTurnRunner
+        from service import schedulerService
 
         await self.create_room(TEAM, "cancel_persist_r", ["alice", "bob"], max_rounds=5)
         room = roomService.get_room_by_key(f"cancel_persist_r@{TEAM}")
@@ -252,17 +252,16 @@ class TestTurnScheduling(ServiceTestCase):
         await room.activate_scheduling()
         assert (await gtRoomManager.get_room_state(room.room_id))[1] == 0
 
-        runner = AgentTurnRunner(gt_agent=alice_gt, system_prompt="p")
-        runner.driver = MagicMock()
-        runner.driver.cancel_turn = AsyncMock()
-        runner._history.finalize_cancel_turn = AsyncMock()
-        # T4 起不再有 `_current_room` / job 入参：按该 Agent 未完成 job 定位房间并落库 IDLE
-        await gtScheduleJobManager.create_job(
+        fake_agent = MagicMock()
+        fake_agent.gt_agent = alice_gt
+        fake_agent.abort_execution = AsyncMock()
+        job = await gtScheduleJobManager.create_job(
             alice_gt.id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room.room_id},
         )
 
-        with patch("service.agentService.agentTurnRunner.agentActivityService.fail_started_activities", new=AsyncMock()):
-            await runner.handle_cancel_turn()
+        with patch("service.schedulerService.agentActivityService.add_activity", new=AsyncMock()):
+            await schedulerService._handle_user_cancel_in_scheduler(fake_agent, job)
 
+        fake_agent.abort_execution.assert_awaited_once_with(is_user_cancel=True)
         assert room.state == RoomState.IDLE
         assert (await gtRoomManager.get_room_state(room.room_id))[1] is None

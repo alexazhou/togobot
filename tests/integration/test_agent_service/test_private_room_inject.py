@@ -87,7 +87,7 @@ class TestPrivateRoomInjectionDuringGroupTurn(ServiceTestCase):
 
     async def _run_loop_once(self, agent_id: int):
         agent = agentService.get_agent(agent_id)
-        turn_runner = agent.job_consumer._turn_runner
+        turn_runner = agent._turn_runner
 
         # history 末尾为 USER 消息 ⇒ is_safe_for_immediate_insert() 为 True
         await turn_runner._history.append_history_message(GtAgentHistory.build(
@@ -113,7 +113,7 @@ class TestPrivateRoomInjectionDuringGroupTurn(ServiceTestCase):
         assert await room.has_unread_immediate_messages_from_other(alice.id) is True
 
         alice_agent = agentService.get_agent(alice.id)
-        history = alice_agent.job_consumer._turn_runner._history
+        history = alice_agent._turn_runner._history
         before = len(history)
 
         await self._run_loop_once(alice.id)
@@ -152,7 +152,7 @@ class TestPrivateRoomInjectionDuringGroupTurn(ServiceTestCase):
         assert await room.has_unread_messages_from_other(alice.id) is False
 
         alice_agent = agentService.get_agent(alice.id)
-        turn_runner = alice_agent.job_consumer._turn_runner
+        turn_runner = alice_agent._turn_runner
         synced = await turn_runner._inject_immediate_messages(room)
 
         assert synced == 0, "已全部收取后再收一次应返回 0（调度任务据此跳过收尾）"

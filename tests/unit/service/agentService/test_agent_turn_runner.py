@@ -516,45 +516,44 @@ async def test_resolve_model_uses_default_when_empty(monkeypatch):
     assert llm_config.name == "configured-model"
 
 
-# ─── handle_cancel_turn 相关测试 ─────────────────────────────
+# ─── abort_execution / 用户取消相关测试 ─────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_handle_cancel_turn_calls_driver_then_history(turn_runner, mock_job_manager):
-    """handle_cancel_turn 应依次调用 driver.cancel_turn → 未完成房间收尾 → history → 活动收尾。"""
+async def test_abort_execution_user_cancel_calls_driver_history_activity(turn_runner):
+    """abort_execution(is_user_cancel=True) 应依次调用 driver.cancel_turn → history → 活动收尾。"""
     turn_runner.driver = MagicMock()
     turn_runner.driver.cancel_turn = AsyncMock()
     turn_runner._history.finalize_cancel_turn = AsyncMock()
-    room = MagicMock(spec=ChatRoom)
-    mock_job_manager.list_unfinished_room_ids = AsyncMock(return_value=[11])
 
     call_order = []
     turn_runner.driver.cancel_turn.side_effect = lambda: call_order.append("driver")
-    room.cancel_current_turn.side_effect = lambda: call_order.append("room")
     turn_runner._history.finalize_cancel_turn.side_effect = lambda: call_order.append("history")
 
-    with patch("service.agentService.agentTurnRunner.roomService.get_room", return_value=room), \
-         patch("service.agentService.agentTurnRunner.agentActivityService.fail_started_activities", new=AsyncMock(side_effect=lambda *args, **kwargs: call_order.append("activity"))) as mock_fail:
-        await turn_runner.handle_cancel_turn()
+    with patch(
+        "service.agentService.agentTurnRunner.agentActivityService.fail_started_activities",
+        new=AsyncMock(side_effect=lambda *args, **kwargs: call_order.append("activity")),
+    ) as mock_fail:
+        await turn_runner.abort_execution(is_user_cancel=True)
 
     turn_runner.driver.cancel_turn.assert_awaited_once()
-    room.cancel_current_turn.assert_called_once_with()
     turn_runner._history.finalize_cancel_turn.assert_awaited_once()
     mock_fail.assert_awaited_once_with(turn_runner.gt_agent.id, error_message="cancelled by user")
-    assert call_order == ["driver", "room", "history", "activity"]
+    assert call_order == ["driver", "history", "activity"]
+    assert turn_runner._current_task_room_id is None
 
 
 @pytest.mark.asyncio
-async def test_handle_cancel_turn_cancels_each_unfinished_room_once(turn_runner, mock_job_manager):
-    """人工停止遍历全部未完成 job 涉及的房间：去重、跳过无房间 job 与已消失的房间。
+async def test_user_cancel_in_scheduler_cancels_each_unfinished_room_once(mock_job_manager):
+    """人工停止由 schedulerService 遍历全部未完成 job 涉及的房间：去重、跳过不存在的房间。"""
+    from service import schedulerService
 
-    停止可能发生在 `claim_job` 之前（场上还没有 RUNNING job），所以不能只看当前房间。
-    """
-    turn_runner.driver = MagicMock()
-    turn_runner.driver.cancel_turn = AsyncMock()
-    turn_runner._history.finalize_cancel_turn = AsyncMock()
+    fake_agent = MagicMock()
+    fake_agent.gt_agent = SimpleNamespace(id=1, name="alice")
+    fake_agent.abort_execution = AsyncMock()
 
     mock_job_manager.list_unfinished_room_ids = AsyncMock(return_value=[11, 22, 33])
+    mock_job_manager.transition_job_status = AsyncMock()
     room_a, room_b = MagicMock(spec=ChatRoom), MagicMock(spec=ChatRoom)
     room_a.persist_state = AsyncMock()
     room_b.persist_state = AsyncMock()
@@ -562,16 +561,19 @@ async def test_handle_cancel_turn_cancels_each_unfinished_room_once(turn_runner,
     def _get_room(rid):
         return {11: room_a, 22: room_b}.get(rid)
 
-    with patch("service.agentService.agentTurnRunner.roomService.get_room", side_effect=_get_room), \
-         patch("service.agentService.agentTurnRunner.agentActivityService.fail_started_activities", new=AsyncMock()):
-        await turn_runner.handle_cancel_turn()
+    job = _schedule_job(7, room_id=11, status=ScheduleJobStatus.RUNNING)
+    with patch("service.schedulerService.chat_room.get_room", side_effect=_get_room), \
+         patch("service.schedulerService.agentActivityService.add_activity", new=AsyncMock()):
+        await schedulerService._handle_user_cancel_in_scheduler(fake_agent, job)
 
+    fake_agent.abort_execution.assert_awaited_once_with(is_user_cancel=True)
     room_a.cancel_current_turn.assert_called_once_with()
     room_b.cancel_current_turn.assert_called_once_with()
     room_a.persist_state.assert_awaited_once()
     room_b.persist_state.assert_awaited_once()
-    # 三次未完成 job 的房间查询只按去重后的房间算
-    assert turn_runner._current_task_room_id is None
+    mock_job_manager.transition_job_status.assert_awaited_once_with(
+        7, ScheduleJobStatus.RUNNING, ScheduleJobStatus.CANCELLED, error_message="cancelled by user",
+    )
 
 
 @pytest.mark.asyncio
@@ -1583,15 +1585,14 @@ def _claimed_room_job(job_id: int = 1):
 
 
 @pytest.mark.asyncio
-async def test_run_queue_turn_injects_job_queue_with_turn_begin_and_notifies_pending(turn_runner, mock_job_manager):
-    """新行动（方式 A）：自动认领首条有效 job 并注入 job_queue.j2（带 ROOM_TURN_BEGIN），
-    把剩余 PENDING 批量迁 NOTIFIED。"""
+async def test_process_job_injects_job_queue_with_turn_begin_and_notifies_pending(turn_runner, mock_job_manager):
+    """新行动（方式 A）：接收已认领 job，注入 job_queue.j2（带 ROOM_TURN_BEGIN），
+    并把剩余 PENDING 批量迁 NOTIFIED。"""
     _host_managed_driver(turn_runner)
     running_job = _schedule_job(1, room_id=11, status=ScheduleJobStatus.RUNNING)
     pending_job = _schedule_job(2, agent_task_id=5, status=ScheduleJobStatus.PENDING)
     notified_job = _schedule_job(3, room_id=12, status=ScheduleJobStatus.NOTIFIED)
     mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[running_job, pending_job, notified_job])
-    mock_job_manager.get_running_room_id = AsyncMock(return_value=11)
 
     seen_room_ids: list[int | None] = []
 
@@ -1605,7 +1606,7 @@ async def test_run_queue_turn_injects_job_queue_with_turn_begin_and_notifies_pen
         "room_name": "总部", "body": "roomName: 总部",
     }
 
-    with patch.object(turn_runner, "_claim_first_valid_job",
+    with patch.object(turn_runner, "_load_claimed_job",
                new=AsyncMock(return_value=claimed)), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_row",
                new=AsyncMock(side_effect=[_job_row(2), _job_row(3)])), \
@@ -1613,7 +1614,7 @@ async def test_run_queue_turn_injects_job_queue_with_turn_begin_and_notifies_pen
                return_value=claimed_payload), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_queue_prompt",
                return_value="QUEUE_PROMPT") as mock_build:
-        await turn_runner.run_queue_turn()
+        await turn_runner.process_job(running_job)
 
     mock_build.assert_called_once_with([_job_row(2), _job_row(3)], claimed_job=claimed_payload)
     item = turn_runner._history.append_history_message.await_args.args[0]
@@ -1623,22 +1624,23 @@ async def test_run_queue_turn_injects_job_queue_with_turn_begin_and_notifies_pen
     mock_job_manager.transition_status_bulk.assert_awaited_once_with(
         [2], ScheduleJobStatus.PENDING, ScheduleJobStatus.NOTIFIED,
     )
-    # 行动期内的 task_room_id 取自当前 RUNNING job 的房间
+    # 行动期内的 task_room_id 取自 job_room_id(job)
     assert seen_room_ids == [11]
     # turn 收尾清空缓存
     assert turn_runner._current_task_room_id is None
 
 
 @pytest.mark.asyncio
-async def test_run_queue_turn_skips_when_queue_empty(turn_runner, mock_job_manager):
-    """队列为空（consume 判定与注入之间被取消）：不注入、不跑推理、不调 driver。"""
+async def test_process_job_skips_when_payload_missing(turn_runner, mock_job_manager):
+    """载荷不可用（房间/任务已被删除）：不注入、不跑推理、不调 driver。"""
     driver = _host_managed_driver(turn_runner)
     driver.run_queue_turn = AsyncMock()
     mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[])
+    running_job = _schedule_job(1, room_id=11, status=ScheduleJobStatus.RUNNING)
 
-    with patch.object(turn_runner, "_claim_first_valid_job",
+    with patch.object(turn_runner, "_load_claimed_job",
                new=AsyncMock(return_value=None)):
-        await turn_runner.run_queue_turn()
+        await turn_runner.process_job(running_job)
 
     turn_runner._history.append_history_message.assert_not_awaited()
     turn_runner._run_turn_loop.assert_not_awaited()
@@ -1646,39 +1648,42 @@ async def test_run_queue_turn_skips_when_queue_empty(turn_runner, mock_job_manag
 
 
 @pytest.mark.asyncio
-async def test_run_queue_turn_resume_restores_failed_jobs_without_reinject(turn_runner, mock_job_manager):
-    """续跑（has_active_turn）：不重复注入队列概览，先把 FAILED 恢复回 RUNNING。"""
+async def test_process_job_resume_does_not_reinject(turn_runner, mock_job_manager):
+    """续跑（has_active_turn）：不重复注入队列概览，直接基于现有历史继续推进（含 ClaudeSdkDriver 传空串）。"""
     _host_managed_driver(turn_runner)
     turn_runner._history.has_active_turn = MagicMock(return_value=True)
-    mock_job_manager.transition_agent_jobs_status = AsyncMock(return_value=1)
+    resumed_job = _schedule_job(1, room_id=11, status=ScheduleJobStatus.RUNNING)
 
-    await turn_runner.run_queue_turn()
+    await turn_runner.process_job(resumed_job)
 
     turn_runner._history.append_history_message.assert_not_awaited()
-    mock_job_manager.transition_agent_jobs_status.assert_awaited_once_with(
-        [1], [ScheduleJobStatus.FAILED], ScheduleJobStatus.RUNNING, error_message=None,
-    )
     turn_runner._run_turn_loop.assert_awaited_once()
+    assert turn_runner._current_task_room_id is None
 
 
 @pytest.mark.asyncio
-async def test_run_queue_turn_delegates_to_driver_when_not_host_managed(turn_runner, mock_job_manager):
-    """非 host-managed driver（claudeSdk）：把本轮队列概览 prompt 原样交给 run_queue_turn。"""
+async def test_process_job_delegates_to_driver_when_not_host_managed(turn_runner, mock_job_manager):
+    """非 host-managed driver（claudeSdk）：新单传队列概览 prompt，续跑传空字符串。"""
     turn_runner.driver = MagicMock()
     turn_runner.driver.host_managed_turn_loop = False
     turn_runner.driver.run_queue_turn = AsyncMock()
-    mock_job_manager.get_jobs_by_status = AsyncMock(
-        return_value=[_schedule_job(1, room_id=11, status=ScheduleJobStatus.PENDING)]
-    )
+    running_job = _schedule_job(1, room_id=11, status=ScheduleJobStatus.RUNNING)
+    mock_job_manager.get_jobs_by_status = AsyncMock(return_value=[running_job])
 
     claimed = _claimed_room_job(1)
-    with patch.object(turn_runner, "_claim_first_valid_job",
+    with patch.object(turn_runner, "_load_claimed_job",
                new=AsyncMock(return_value=claimed)), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_row", new=AsyncMock(return_value=_job_row(1))), \
          patch("service.agentService.agentTurnRunner.promptBuilder.build_job_queue_prompt", return_value="QUEUE_PROMPT"):
-        await turn_runner.run_queue_turn()
+        await turn_runner.process_job(running_job)
 
     turn_runner.driver.run_queue_turn.assert_awaited_once_with("QUEUE_PROMPT")
+
+    # 续跑场景：非 host-managed driver 仍应调用 run_queue_turn("")
+    turn_runner.driver.run_queue_turn.reset_mock()
+    turn_runner._history.has_active_turn = MagicMock(return_value=True)
+    await turn_runner.process_job(running_job)
+    turn_runner.driver.run_queue_turn.assert_awaited_once_with("")
 
 
 @pytest.mark.asyncio

@@ -102,6 +102,9 @@ class AgentTurnRunner:
     def is_compacting(self) -> bool:
         return self._infer_engine.is_compacting
 
+    def has_active_turn(self) -> bool:
+        return self._history.has_active_turn()
+
     async def wait_compact_idle(self) -> None:
         await self._infer_engine.wait_compact_idle()
 
@@ -167,48 +170,36 @@ class AgentTurnRunner:
 
     # ─── Turn 运行方法 ──────────────────────────────────────
 
-    async def handle_cancel_turn(self) -> None:
-        """人工取消当前 turn 的收尾逻辑：driver 清理 → 未完成房间 job 的房间逐个停止 → history 清理 → 活动收尾。
+    async def abort_execution(self, *, is_user_cancel: bool) -> None:
+        """中断并收尾当前 Turn（不碰 schedule_jobs 表，也不碰 ChatRoom 状态）。
 
-        不再依赖 `_current_room`：停止可能发生在 `claim_job` 之前（场上还没有 RUNNING job），
-        所以遍历该 Agent 全部未完成 job 涉及的房间逐个收尾（去重）。
+        - `is_user_cancel=True`：停止 driver、将未完成历史项标为 CANCELLED、失败进行中活动；
+        - `is_user_cancel=False`（停团队/关闭）：不触碰 `driver.cancel_turn()`，仅复位 `_current_task_room_id`。
         """
-        await self.driver.cancel_turn()
-        await self._cancel_unfinished_rooms()
-        await self._history.finalize_cancel_turn()
-        await agentActivityService.fail_started_activities(self.gt_agent.id, error_message="cancelled by user")
+        if is_user_cancel:
+            await self.driver.cancel_turn()
+            await self._history.finalize_cancel_turn()
+            await agentActivityService.fail_started_activities(
+                self.gt_agent.id, error_message="cancelled by user",
+            )
         self._current_task_room_id = None
 
-    async def _cancel_unfinished_rooms(self) -> None:
-        """遍历该 Agent 未完成 job 涉及的房间，逐个 `cancel_current_turn()` + `persist_state()`。"""
-        room_ids = await scheduleJobService.list_unfinished_room_ids(self.gt_agent.id)
-        for rid in room_ids:
-            room = roomService.get_room(rid)
-            if room is None:
-                continue
-            room.cancel_current_turn()
-            await room.persist_state()
+    async def process_job(self, job: GtScheduleJob) -> None:
+        """执行单次已认领的 Job 回合（新单与失败续跑统一传入对应的 RUNNING GtScheduleJob）。
 
-    async def run_queue_turn(self) -> None:
-        """执行一个完整 turn：队列注入 → 推理 → 工具调用循环（一次行动 = 清空整个队列）。
-
-        - 新行动（`has_active_turn()` 为 False）：注入 `job_queue.j2` 队列概览（带 `ROOM_TURN_BEGIN`），
-          并把其中的 `PENDING` 批量迁 `NOTIFIED`。
-        - 续跑（`has_active_turn()` 为 True，异常/重启打断）：不重复注入队列概览，
-          先把被打断置为 `FAILED` 的 job 恢复回 `RUNNING`，随后由 Agent 自己 `confirm_job` 收尾。
+        - 续跑（`has_active_turn()` 为 True）：不重复注入队列概览，直接基于现有 History 继续推理；
+        - 新单（`has_active_turn()` 为 False）：先将剩余 PENDING 迁 NOTIFIED，再装载房间未读/任务详情、
+          渲染 `job_queue.j2` 写入 History（带 `ROOM_TURN_BEGIN`），随后运行推理与工具循环。
         """
+        await self.wait_compact_idle()
         try:
             if self._history.has_active_turn():
-                await scheduleJobService.transition_agent_jobs_status(
-                    [self.gt_agent.id], [ScheduleJobStatus.FAILED], ScheduleJobStatus.RUNNING,
-                )
-                await self._refresh_current_task_room_id()
+                self._current_task_room_id = job_room_id(job)
                 turn_prompt = ""
             else:
-                turn_prompt = await self._inject_job_queue()
+                turn_prompt = await self._inject_claimed_job(job)
                 if not turn_prompt:
-                    # 队列为空（job 在 consume 判定与注入之间被取消/完成）：不空跑一次推理。
-                    logger.info(f"队列为空，跳过本轮: {self.gt_agent.name}(agent_id={self.gt_agent.id})")
+                    logger.info(f"Job 载荷不可用，跳过本轮: {self.gt_agent.name}(agent_id={self.gt_agent.id}, job_id={job.id})")
                     return
 
             if self.driver.host_managed_turn_loop:
@@ -222,54 +213,20 @@ class AgentTurnRunner:
         finally:
             self._current_task_room_id = None
 
-    async def _claim_first_valid_job(self) -> ClaimedJob | None:
-        """从队列认领首条有效 job 并装载业务载荷（失效 job 自动取消跳过）。
-
-        TODO_TASK 的有效性判据有两条（#709）：
-        - `needs_task_attention`：接力棒在本人手上（在途）——走原流程，认领后还要 `claim_task`；
-        - `needs_creator_terminal_notice`：任务是本人的、且已进入终态（DONE / CANCELLED）——
-          这是终态通知 job，只 `claim_job`，**不** `claim_task`（终态任务不可再写 CLAIM 或改节点）。
-        """
-        agent_id = self.gt_agent.id
-        while True:
-            target = await scheduleJobService.pick_next_claimable(agent_id)
-            if target is None:
+    async def _load_claimed_job(self, job: GtScheduleJob) -> ClaimedJob | None:
+        """按已认领的 Job 装载业务载荷（房间未读消息或协作任务详情）。"""
+        if job.job_type == ScheduleJobType.TODO_TASK:
+            task_id = job_agent_task_id(job)
+            task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
+            if task is None:
                 return None
+            return await self._load_claimed_task_job(job, task)
 
-            if target.job_type == ScheduleJobType.TODO_TASK:
-                task_id = job_agent_task_id(target)
-                task = await gtAgentTaskManager.get_task(task_id) if task_id is not None else None
-                if task is None:
-                    await scheduleJobService.cancel_job(target, reason=f"task not found (task_id={task_id})")
-                    continue
-                if not (
-                    taskService.needs_task_attention(task, agent_id)
-                    or taskService.needs_creator_terminal_notice(task, agent_id)
-                ):
-                    await scheduleJobService.cancel_job(
-                        target,
-                        reason=f"task no longer needs attention (task_id={task.id}, status={task.status.value})",
-                    )
-                    continue
-                claimed = await scheduleJobService.claim_job(target)
-                if claimed is None:
-                    continue
-                return await self._load_claimed_task_job(claimed, task)
-
-            room_id = job_room_id(target)
-            room = roomService.get_room(room_id) if room_id is not None else None
-            if room is None:
-                await scheduleJobService.cancel_job(target, reason=f"room not found (room_id={room_id})")
-                continue
-            if not await room.has_unread_messages_from_other(agent_id):
-                await scheduleJobService.cancel_job(target, reason="no unread messages from other")
-                if room.current_turn_agent_id == agent_id:
-                    await room.handle_finish_request(agent_id)
-                continue
-            claimed = await scheduleJobService.claim_job(target)
-            if claimed is None:
-                continue
-            return await self._load_claimed_room_job(claimed, room)
+        room_id = job_room_id(job)
+        room = roomService.get_room(room_id) if room_id is not None else None
+        if room is None:
+            return None
+        return await self._load_claimed_room_job(job, room)
 
     async def _load_claimed_room_job(self, job: GtScheduleJob, room: ChatRoom) -> ClaimedJob:
         agent_id = self.gt_agent.id
@@ -331,26 +288,26 @@ class AgentTurnRunner:
             latest_event=await taskService.get_latest_non_claim_task_event(refreshed.id),
         )
 
-    async def _inject_job_queue(self) -> str:
-        """新行动开始（方式 A：1 job = 1 turn）：认领队首有效 job 并推送正文，
-        同时附带其余待处理 job 的紧凑单行预览（剩余 `PENDING` 迁 `NOTIFIED`）。
+    async def _inject_claimed_job(self, job: GtScheduleJob) -> str:
+        """新行动开始（方式 A：1 job = 1 turn）：先将剩余 PENDING 迁 NOTIFIED，再装载当前 job 业务载荷
+        并推送正文与其余待处理 job 的紧凑单行预览。
         """
-        claimed = await self._claim_first_valid_job()
+        remaining_jobs = await scheduleJobService.mark_remaining_notified(
+            self.gt_agent.id, exclude_job_id=job.id,
+        )
+        claimed = await self._load_claimed_job(job)
         if claimed is None:
             return ""
 
         await self._record_claimed_job_activity(claimed)
-        remaining_jobs = await scheduleJobService.mark_remaining_notified(
-            self.gt_agent.id, exclude_job_id=claimed.job_id,
-        )
         claimed_payload = promptBuilder.build_claimed_job_payload(claimed)
-        remaining_rows = [await promptBuilder.build_job_row(job) for job in remaining_jobs]
+        remaining_rows = [await promptBuilder.build_job_row(item) for item in remaining_jobs]
         prompt = promptBuilder.build_job_queue_prompt(remaining_rows, claimed_job=claimed_payload)
         await self._history.append_history_message(GtAgentHistory.build(
             AgentMessage(role=OpenaiApiRole.USER, content=prompt),
             tags=[AgentHistoryTag.ROOM_TURN_BEGIN],
         ))
-        await self._refresh_current_task_room_id()
+        self._current_task_room_id = job_room_id(job)
         return prompt
 
     @staticmethod

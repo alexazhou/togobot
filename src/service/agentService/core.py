@@ -395,19 +395,17 @@ async def hot_reload_agent(agent_id: int) -> None:
         is_root_leader=is_root_leader,
     )
 
-    # 2. 拿到旧 Agent 并优先停止（防止它继续向 DB 写入脏状态）
+    # 2. 拿到旧 Agent 并关闭（先同步置 CLOSED、取消并等待其 _job_task 退出，再关 driver）
     old_agent = _agents.get(agent_id)
     if old_agent:
-        old_agent.stop_consumer_task()
         await old_agent.close()
 
     # 3. 在完全干净的状态下恢复新 Agent 的上下文
     await _restore_agent_runtime_state(new_agent, running_task_error_message="Agent attributes reloaded")
 
-    # 4. 最后暴露新 Agent 并启动消费循环（原子操作）
+    # 4. 暴露新 Agent（由上层控制器/调度器按需拉起 Worker，保持单向依赖）
     _agents[agent_id] = new_agent
-    new_agent.start_consumer_task()
-    
+
     logger.info("单体 Agent '%s' (%d) 热更新完成", gt_agent.name, agent_id)
 
 
@@ -431,9 +429,11 @@ async def _restore_agent_runtime_state(
         )
 
     first_job = await gtScheduleJobManager.get_first_unfinished_job(agent.gt_agent.id)
-    agent.job_consumer.status = AgentStatus.FAILED if (
-        first_job is not None and first_job.status == ScheduleJobStatus.FAILED
-    ) else AgentStatus.IDLE
+    agent._restore_initial_status(
+        AgentStatus.FAILED
+        if (first_job is not None and first_job.status == ScheduleJobStatus.FAILED)
+        else AgentStatus.IDLE
+    )
 
 
 async def restore_team_agents_runtime_state(

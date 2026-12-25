@@ -23,7 +23,6 @@ def _agent(status: AgentStatus = AgentStatus.FAILED):
     return SimpleNamespace(
         status=status,
         gt_agent=SimpleNamespace(id=AGENT_ID, name="李哥", display_name="李哥"),
-        start_consumer_task=MagicMock(),
     )
 
 
@@ -40,7 +39,9 @@ def patched(monkeypatch):
     monkeypatch.setattr(agentController.agentService, "get_agent_or_none", lambda _id: agent)
     has_unfinished_job = AsyncMock(return_value=False)
     monkeypatch.setattr(agentController.gtScheduleJobManager, "has_unfinished_job", has_unfinished_job)
-    return SimpleNamespace(agent=agent, has_unfinished_job=has_unfinished_job)
+    start_worker = MagicMock()
+    monkeypatch.setattr(agentController.schedulerService, "start_agent_worker", start_worker)
+    return SimpleNamespace(agent=agent, has_unfinished_job=has_unfinished_job, start_worker=start_worker)
 
 
 async def test_resume_handler_reports_no_job_without_starting_consumer(patched):
@@ -49,7 +50,7 @@ async def test_resume_handler_reports_no_job_without_starting_consumer(patched):
     await handler.post(str(AGENT_ID))
 
     assert captured == [{"status": "no_job", "agent_id": AGENT_ID}]
-    patched.agent.start_consumer_task.assert_not_called()
+    patched.start_worker.assert_not_called()
     patched.has_unfinished_job.assert_awaited_once_with(AGENT_ID)
 
 
@@ -60,7 +61,7 @@ async def test_resume_handler_resumes_when_job_pending(patched):
     await handler.post(str(AGENT_ID))
 
     assert captured == [{"status": "resumed", "agent_id": AGENT_ID}]
-    patched.agent.start_consumer_task.assert_called_once_with()
+    patched.start_worker.assert_called_once_with(AGENT_ID, allow_failed=True)
 
 
 async def test_resume_handler_rejects_non_failed_agent(patched, monkeypatch):

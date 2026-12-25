@@ -339,15 +339,15 @@ class TestAgentStatus(_agentServiceCase):
         status_map = agentService.get_team_runtime_status_map(team.id)
         assert status_map[alice.gt_agent.id] == AgentStatus.IDLE
 
-        alice.job_consumer.status = AgentStatus.ACTIVE
+        alice._restore_initial_status(AgentStatus.ACTIVE)
         status_map = agentService.get_team_runtime_status_map(team.id)
         assert status_map[alice.gt_agent.id] == AgentStatus.ACTIVE
 
-        alice.job_consumer.status = AgentStatus.FAILED
+        alice._restore_initial_status(AgentStatus.FAILED)
         status_map = agentService.get_team_runtime_status_map(team.id)
         assert status_map[alice.gt_agent.id] == AgentStatus.FAILED
 
-        alice.job_consumer.status = AgentStatus.IDLE
+        alice._restore_initial_status(AgentStatus.IDLE)
 
     async def test_agent_status_event_contains_real_team_id(self):
         """订阅 AGENT_STATUS_CHANGED，验证事件中的 gt_agent.team_id 正确。"""
@@ -364,13 +364,8 @@ class TestAgentStatus(_agentServiceCase):
 
         messageBus.subscribe(MessageBusTopic.AGENT_STATUS_CHANGED, _on_agent_status)
         try:
-            # 模拟有一条待处理 job 跑完一轮后队列清空，触发 ACTIVE -> IDLE 两次状态事件。
-            # 第 3 个返回值是收尾复查（队列仍为空 → 不续起）。
-            with (
-                patch("service.scheduleJobService.gtScheduleJobManager.has_unfinished_job", new=AsyncMock(side_effect=[True, False, False])),
-                patch.object(alice.job_consumer._turn_runner, "run_queue_turn", new=AsyncMock()),
-            ):
-                await alice.job_consumer.consume()
+            with patch.object(alice._turn_runner, "process_job", new=AsyncMock()):
+                await alice.process_job(MagicMock(id=1))
             await asyncio.sleep(0)
         finally:
             messageBus.unsubscribe(MessageBusTopic.AGENT_STATUS_CHANGED, _on_agent_status)
@@ -392,7 +387,9 @@ class TestAgentStatus(_agentServiceCase):
         assert idle_event["gt_agent"].team_id > 0
 
     async def test_start_consumer_task_triggers_consume_on_failed_agent(self):
-        """FAILED 状态的 Agent 调用 start_consumer_task() 后，消费协程应启动并将 FAILED 任务转为 RUNNING。"""
+        """FAILED 状态的 Agent 调用 schedulerService.start_agent_worker(allow_failed=True) 后，应拉起调度协程。"""
+        from service import schedulerService
+
         await self.create_room(TEAM, "resume_room", ["alice"])
         room = roomService.get_room_by_key(f"resume_room@{TEAM}")
         alice = agentService.get_agent(agentService.get_agent_id_by_stable_name(room.team_id, "alice"))
@@ -407,13 +404,17 @@ class TestAgentStatus(_agentServiceCase):
             ScheduleJobStatus.FAILED,
             error_message="boom",
         )
-        alice.job_consumer.status = AgentStatus.FAILED
-        start_spy = MagicMock()
-        alice.job_consumer.start = start_spy
+        alice._restore_initial_status(AgentStatus.FAILED)
 
-        alice.start_consumer_task()
+        worker_called = asyncio.Event()
 
-        start_spy.assert_called_once()
+        async def _fake_worker(aid: int) -> None:
+            worker_called.set()
+
+        with patch.object(schedulerService, "_run_agent_worker", side_effect=_fake_worker):
+            schedulerService.start_agent_worker(alice.gt_agent.id, allow_failed=True)
+            await asyncio.wait_for(worker_called.wait(), timeout=2.0)
+        schedulerService.stop_agent_worker(alice.gt_agent.id)
 
 
 class TestAgentHistorySync(_agentServiceCase):
@@ -428,18 +429,18 @@ class TestAgentHistorySync(_agentServiceCase):
         await room.add_message(bob_id, "hello alice")
 
         alice = agentService.get_agent(agentService.get_agent_id_by_stable_name(room.team_id, "alice"))
-        synced_count = await alice.job_consumer._turn_runner._inject_immediate_messages(room)
+        synced_count = await alice._turn_runner._inject_immediate_messages(room)
 
         # 初始公告 + bob 消息会聚合成一条补充消息上下文（YAML 格式，无 ROOM_TURN_BEGIN 标签）
         assert synced_count == 1
-        assert len(alice.job_consumer._turn_runner._history) == 1
-        content = alice.job_consumer._turn_runner._history[0].content or ""
+        assert len(alice._turn_runner._history) == 1
+        content = alice._turn_runner._history[0].content or ""
         assert "收到来自私聊房间【general】的补充消息" in content
         assert "sender: 系统提醒" in content
         assert "sender: bob" in content
         assert "content: hello alice" in content
         assert "finish_action" not in content
-        assert alice.job_consumer._turn_runner._history[0].tags == []
+        assert alice._turn_runner._history[0].tags == []
 
     async def test_inject_immediate_messages_appends_complete_update_prompt_as_last_history(self):
         """_inject_immediate_messages 追加到 history 的最后一条必须是完整 turn update prompt。"""
@@ -456,16 +457,16 @@ class TestAgentHistorySync(_agentServiceCase):
         item.seq = 0
         alice.inject_history_messages([item])
 
-        synced_count = await alice.job_consumer._turn_runner._inject_immediate_messages(room)
+        synced_count = await alice._turn_runner._inject_immediate_messages(room)
 
         expected_prompt = promptBuilder.build_turn_update_prompt("general", room.messages, alice.gt_agent.id)
 
         assert synced_count == 1
-        assert len(alice.job_consumer._turn_runner._history) == 2
-        assert alice.job_consumer._turn_runner._history[-1].content == expected_prompt
-        assert alice.job_consumer._turn_runner._history[-1].tags == []
-        assert alice.job_consumer._turn_runner._history[0].content == "older context"
-        assert alice.job_consumer._turn_runner._history[0].tags == []
+        assert len(alice._turn_runner._history) == 2
+        assert alice._turn_runner._history[-1].content == expected_prompt
+        assert alice._turn_runner._history[-1].tags == []
+        assert alice._turn_runner._history[0].content == "older context"
+        assert alice._turn_runner._history[0].tags == []
 
 
 class TestSyncRoomSkipsOwnMessages(_agentServiceCase):
@@ -485,11 +486,11 @@ class TestSyncRoomSkipsOwnMessages(_agentServiceCase):
         alice_id = agentService.get_agent_id_by_stable_name(room.team_id, "alice")
         await room.add_message(alice_id, "i am talking")
 
-        synced_count = await alice.job_consumer._turn_runner._inject_immediate_messages(room)
+        synced_count = await alice._turn_runner._inject_immediate_messages(room)
         # 含初始系统公告与压缩后的自身消息
         assert synced_count == 1
-        assert len(alice.job_consumer._turn_runner._history) == 1
-        assert "i am talking...（自己的消息，已省略）" in alice.job_consumer._turn_runner._history[0].content
+        assert len(alice._turn_runner._history) == 1
+        assert "i am talking...（自己的消息，已省略）" in alice._turn_runner._history[0].content
 
 
 class TestAgentHistoryCrossRoom(_agentServiceCase):
@@ -506,9 +507,9 @@ class TestAgentHistoryCrossRoom(_agentServiceCase):
 
         alice_id = agentService.get_agent_id_by_stable_name(general_room.team_id, "alice")
         alice = agentService.get_agent(alice_id)
-        synced_count = await alice.job_consumer._turn_runner._inject_immediate_messages(general_room)
+        synced_count = await alice._turn_runner._inject_immediate_messages(general_room)
         assert synced_count == 1
-        assert any("roomName: general" in (item.content or "") for item in alice.job_consumer._turn_runner._history)
+        assert any("roomName: general" in (item.content or "") for item in alice._turn_runner._history)
 
         await self.create_room(
             TEAM,
@@ -528,10 +529,10 @@ class TestAgentHistoryCrossRoom(_agentServiceCase):
 
         reloaded_alice = agentService.get_agent(alice_id)
         private_room = roomService.get_room_by_key(f"alice_private@{TEAM}")
-        private_synced_count = await reloaded_alice.job_consumer._turn_runner._inject_immediate_messages(private_room)
+        private_synced_count = await reloaded_alice._turn_runner._inject_immediate_messages(private_room)
 
         assert private_synced_count == 1
-        history_contents = [item.content or "" for item in reloaded_alice.job_consumer._turn_runner._history]
+        history_contents = [item.content or "" for item in reloaded_alice._turn_runner._history]
         assert any("roomName: general" in content for content in history_contents)
         assert any("roomName: alice_private" in content for content in history_contents)
 
@@ -548,10 +549,10 @@ class TestClearAgentData(_agentServiceCase):
         alice = agentService.get_agent(alice_id)
         bob = agentService.get_agent(bob_id)
 
-        alice_item = await alice.job_consumer._turn_runner._history.append_history_message(
+        alice_item = await alice._turn_runner._history.append_history_message(
             GtAgentHistory.build(AgentMessage.from_openai(llmApiUtil.OpenAIMessage.text(llmApiUtil.OpenaiApiRole.USER, "alice-before-clear")))
         )
-        bob_item = await bob.job_consumer._turn_runner._history.append_history_message(
+        bob_item = await bob._turn_runner._history.append_history_message(
             GtAgentHistory.build(AgentMessage.from_openai(llmApiUtil.OpenAIMessage.text(llmApiUtil.OpenaiApiRole.USER, "bob-keep")))
         )
         assert alice_item.id is not None
@@ -575,8 +576,8 @@ class TestClearAgentData(_agentServiceCase):
         reloaded_bob = agentService.get_agent(bob_id)
         assert reloaded_alice is not alice
         assert reloaded_bob is not bob
-        assert list(reloaded_alice.job_consumer._turn_runner._history) == []
-        assert [item.content for item in reloaded_bob.job_consumer._turn_runner._history] == ["bob-keep"]
+        assert list(reloaded_alice._turn_runner._history) == []
+        assert [item.content for item in reloaded_bob._turn_runner._history] == ["bob-keep"]
 
 
 class TestAgentSystemPrompt(_agentServiceCase):

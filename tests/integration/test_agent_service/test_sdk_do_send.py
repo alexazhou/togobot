@@ -95,10 +95,10 @@ class TestSdkDoSend(ServiceTestCase):
         agent = agentService.get_agent(agentService.get_agent_id_by_stable_name(room.team_id, agent_name))
 
         # 3. 驱动绑定（不调 startup，手动注册 tool_registry）
-        driver = ClaudeSdkAgentDriver(agent.job_consumer._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
-        agent.job_consumer._turn_runner.tool_registry.clear()
+        driver = ClaudeSdkAgentDriver(agent._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
+        agent._turn_runner.tool_registry.clear()
         for t in funcToolService.get_tools_by_names(["send_chat_msg", "finish_job"]):
-            agent.job_consumer._turn_runner.tool_registry.register(
+            agent._turn_runner.tool_registry.register(
                 t,
                 funcToolService.run_tool_call,
             )
@@ -226,7 +226,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
             system_prompt="test",
             driver_config=AgentDriverConfig(driver_type="native"),
         )
-        driver = ClaudeSdkAgentDriver(agent.job_consumer._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
+        driver = ClaudeSdkAgentDriver(agent._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
 
         try:
             await driver.run_queue_turn("queue prompt")
@@ -240,7 +240,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
             system_prompt="test",
             driver_config=AgentDriverConfig(driver_type="native"),
         )
-        driver = ClaudeSdkAgentDriver(agent.job_consumer._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
+        driver = ClaudeSdkAgentDriver(agent._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
 
         captured_options = {}
 
@@ -259,7 +259,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
              patch("service.agentService.driver.claudeSdkDriver.ClaudeSDKClient", side_effect=_FakeClaudeClient):
             await driver.startup()
 
-        exported_names = [tool.function.name for tool in agent.job_consumer._turn_runner.tool_registry.export_openai_tools()]
+        exported_names = [tool.function.name for tool in agent._turn_runner.tool_registry.export_openai_tools()]
         # expected 口径 = 「已归入 Category 且非 ADMIN」的本地工具（get_task 废弃别名已在 #71 删除）
         expected_names = {
             t.function.name for t in get_tools()
@@ -276,7 +276,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
             driver_config=AgentDriverConfig(driver_type="native"),
         )
         driver = ClaudeSdkAgentDriver(
-            agent.job_consumer._turn_runner,
+            agent._turn_runner,
             AgentDriverConfig(driver_type="claude_sdk", options={"tool_allow_specs": ["Read"]}),
         )
 
@@ -297,7 +297,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
              patch("service.agentService.driver.claudeSdkDriver.ClaudeSDKClient", side_effect=_FakeClaudeClient):
             await driver.startup()
 
-        exported_names = [tool.function.name for tool in agent.job_consumer._turn_runner.tool_registry.export_openai_tools()]
+        exported_names = [tool.function.name for tool in agent._turn_runner.tool_registry.export_openai_tools()]
         # 期望口径按 D2 暴露面收敛：隐藏模式（TOGOSPACE_KEEP_LEGACY_ADMIN_TOOLS=0）下
         # 已收敛的基础工具不在模型可见范围内，仍留在 `CATEGORY_CONFIG` 里但不是期望项。
         exposed_names = {tool.function.name for tool in get_tools()}
@@ -315,7 +315,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
             driver_config=AgentDriverConfig(driver_type="native"),
         )
         driver = ClaudeSdkAgentDriver(
-            agent.job_consumer._turn_runner,
+            agent._turn_runner,
             AgentDriverConfig(driver_type="claude_sdk", options={"local_tool_names": ["send_chat_msg", "finish_job"]}),
         )
 
@@ -336,7 +336,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
              patch("service.agentService.driver.claudeSdkDriver.ClaudeSDKClient", side_effect=_FakeClaudeClient):
             await driver.startup()
 
-        exported_names = [tool.function.name for tool in agent.job_consumer._turn_runner.tool_registry.export_openai_tools()]
+        exported_names = [tool.function.name for tool in agent._turn_runner.tool_registry.export_openai_tools()]
         assert exported_names == ["send_chat_msg", "finish_job"]
         assert "allowed_tools" not in captured_options
 
@@ -347,7 +347,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
             system_prompt="test",
             driver_config=AgentDriverConfig(driver_type="native"),
         )
-        driver = ClaudeSdkAgentDriver(agent.job_consumer._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
+        driver = ClaudeSdkAgentDriver(agent._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
         fake_client = _FakeClaudeClient()
         driver._sdk_client = fake_client
 
@@ -369,7 +369,7 @@ class TestClaudeSdkAgentDriver(ServiceTestCase):
             system_prompt="test",
             driver_config=AgentDriverConfig(driver_type="native"),
         )
-        driver = ClaudeSdkAgentDriver(agent.job_consumer._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
+        driver = ClaudeSdkAgentDriver(agent._turn_runner, AgentDriverConfig(driver_type="claude_sdk"))
         fake_client = _FakeClaudeClient()
         driver._sdk_client = fake_client
 

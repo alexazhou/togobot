@@ -11,9 +11,10 @@ from service.agentService import core as agent_core
 async def test_restore_agent_runtime_state_skips_fail_running_tasks_in_demo_readonly(monkeypatch):
     agent = SimpleNamespace(
         gt_agent=SimpleNamespace(id=7),
-        job_consumer=SimpleNamespace(status=None),
+        status=None,
         inject_history_messages=MagicMock(),
     )
+    agent._restore_initial_status = lambda s: setattr(agent, "status", s)
     histories = [SimpleNamespace(id=1)]
     fail_running_tasks = AsyncMock()
     fail_started_activities = AsyncMock()
@@ -36,16 +37,17 @@ async def test_restore_agent_runtime_state_skips_fail_running_tasks_in_demo_read
     agent.inject_history_messages.assert_called_once_with(histories)
     fail_running_tasks.assert_not_awaited()
     fail_started_activities.assert_not_awaited()
-    assert agent.job_consumer.status == AgentStatus.IDLE
+    assert agent.status == AgentStatus.IDLE
 
 
 @pytest.mark.asyncio
 async def test_restore_agent_runtime_state_still_marks_failed_when_not_demo(monkeypatch):
     agent = SimpleNamespace(
         gt_agent=SimpleNamespace(id=8),
-        job_consumer=SimpleNamespace(status=None),
+        status=None,
         inject_history_messages=MagicMock(),
     )
+    agent._restore_initial_status = lambda s: setattr(agent, "status", s)
     failed_task = SimpleNamespace(status=ScheduleJobStatus.FAILED)
     fail_running_tasks = AsyncMock()
     fail_started_activities = AsyncMock()
@@ -67,4 +69,4 @@ async def test_restore_agent_runtime_state_still_marks_failed_when_not_demo(monk
 
     fail_running_tasks.assert_awaited_once_with(8, error_message="restart-reason")
     fail_started_activities.assert_awaited_once_with(8, error_message="restart-reason")
-    assert agent.job_consumer.status == AgentStatus.FAILED
+    assert agent.status == AgentStatus.FAILED

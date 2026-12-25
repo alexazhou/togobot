@@ -10,6 +10,7 @@ from constants import (
     AVATAR_REF_MAX_LEN,
     AgentStatus,
     DriverType,
+    ScheduleState,
 )
 from controller.baseController import BaseHandler
 from dal.db import gtTeamManager, gtAgentManager, gtRoleTemplateManager, gtAgentTaskManager, gtScheduleJobManager
@@ -17,7 +18,7 @@ from service.agentService.toolRegistry import validate_tool_allow_specs
 from model.coreModel import AgentRuntimeInfo
 from model.dbModel.gtAgent import GtAgent
 from model.coreModel.memoryModel import memory_api_dict
-from service import teamService, agentService, taskService, roomService, memoryService
+from service import teamService, agentService, taskService, roomService, memoryService, schedulerService
 from service.agentService.compact import CompactInProgressError, NoCompactableHistoryError
 from util import assertUtil
 
@@ -331,7 +332,7 @@ class AgentResumeHandler(BaseHandler):
             self.return_json({"status": "no_job", "agent_id": agent.gt_agent.id})
             return
 
-        agent.start_consumer_task()
+        schedulerService.start_agent_worker(agent.gt_agent.id, allow_failed=True)
 
         self.return_json({"status": "resumed", "agent_id": agent.gt_agent.id})
 
@@ -362,7 +363,7 @@ class AgentStopHandler(BaseHandler):
         assertUtil.assertNotNull(agent, None, f"运行时 Agent ID '{agent_id}' 不存在", "agent_not_found")
         assertUtil.assertTrue(agent.status == AgentStatus.ACTIVE, None, f"Agent ID={agent.gt_agent.id} 当前状态不是 ACTIVE（当前: {agent.status.name}）", "agent_not_active")
 
-        agent.cancel_current_turn()
+        schedulerService.cancel_agent_turn(agent.gt_agent.id)
 
         self.return_json({"status": "stopped", "agent_id": agent.gt_agent.id})
 
@@ -574,6 +575,11 @@ class AgentModifyPropertiesHandler(BaseHandler):
         await gtAgentManager.save_agent(agent)
 
         await agentService.hot_reload_agent(agent_id)
+        if (
+            schedulerService.get_schedule_state() == ScheduleState.RUNNING
+            and await gtScheduleJobManager.has_unfinished_job(agent_id)
+        ):
+            schedulerService.start_agent_worker(agent_id, allow_failed=True)
 
         self.return_json(await agentService.get_agent_detail_info(agent))
 

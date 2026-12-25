@@ -118,6 +118,20 @@ async def complete_job(job_id: int) -> GtScheduleJob | None:
     )
 
 
+async def fail_job(job_id: int, *, reason: str) -> GtScheduleJob | None:
+    """原子 CAS 将指定 `RUNNING` job 迁入 `FAILED`（按 job_id 精确迁移）。"""
+    return await gtScheduleJobManager.transition_job_status(
+        job_id, ScheduleJobStatus.RUNNING, ScheduleJobStatus.FAILED, error_message=reason,
+    )
+
+
+async def cancel_running_job(job_id: int, *, reason: str) -> GtScheduleJob | None:
+    """原子 CAS 将指定 `RUNNING` job 迁入 `CANCELLED`（按 job_id 精确迁移）。"""
+    return await gtScheduleJobManager.transition_job_status(
+        job_id, ScheduleJobStatus.RUNNING, ScheduleJobStatus.CANCELLED, error_message=reason,
+    )
+
+
 async def cancel_job(job: GtScheduleJob, *, reason: str) -> GtScheduleJob | None:
     """原子 CAS 将 job 从当前状态迁入 `CANCELLED`。"""
     cancelled = await gtScheduleJobManager.transition_job_status(

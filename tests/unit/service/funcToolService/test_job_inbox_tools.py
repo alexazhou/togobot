@@ -87,9 +87,13 @@ def inbox(monkeypatch):
     monkeypatch.setattr(scheduleJobService, "gtScheduleJobManager", m.jobs)
     room_stub = SimpleNamespace(get_room=lambda room_id: m.room_map.get(room_id))
 
+    from service import schedulerService as sched_mod
+
     for target_mod in (tools, promptBuilder, runner_mod):
         monkeypatch.setattr(target_mod, "gtAgentTaskManager", m.tasks)
         monkeypatch.setattr(target_mod, "roomService", room_stub)
+    monkeypatch.setattr(sched_mod, "gtAgentTaskManager", m.tasks)
+    monkeypatch.setattr(sched_mod, "chat_room", room_stub)
 
     for name, stub in (
         ("gtAgentTaskStageManager", m.stages),
@@ -108,9 +112,12 @@ def inbox(monkeypatch):
     monkeypatch.setattr(tools, "gtScheduleJobManager", m.jobs)
 
     async def _claim_for_agent(agent_id: int):
+        claimed_job = await sched_mod._claim_next_valid_job_for_agent(agent_id)
+        if claimed_job is None:
+            return None
         runner = object.__new__(AgentTurnRunner)
         runner.gt_agent = SimpleNamespace(id=agent_id)
-        return await runner._claim_first_valid_job()
+        return await runner._load_claimed_job(claimed_job)
 
     m.claim_first_valid = _claim_for_agent
     return m
@@ -906,14 +913,16 @@ async def test_wake_up_agent_rejects_when_queue_empty(monkeypatch, inbox):
 
 
 async def test_wake_up_agent_starts_consumer_when_job_pending(monkeypatch, inbox):
-    from service import agentService
+    from service import agentService, schedulerService
 
     target = _team_agent()
     monkeypatch.setattr(agentService, "get_team_agents", lambda team_id: [target])
     inbox.jobs.has_unfinished_job = AsyncMock(return_value=True)
+    start_worker = MagicMock()
+    monkeypatch.setattr(schedulerService, "start_agent_worker", start_worker)
 
     result = await tools.wake_up_agent("李哥", _context=_ctx())
 
     assert result["success"] is True
     inbox.jobs.has_unfinished_job.assert_awaited_once_with(OTHER_AGENT_ID)
-    target.start_consumer_task.assert_called_once_with()
+    start_worker.assert_called_once_with(OTHER_AGENT_ID, allow_failed=True)

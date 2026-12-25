@@ -77,18 +77,12 @@ class _CollabTaskCase(ServiceTestCase):
     # ── T4 队列驱动（claim_job → 干活 → confirm_job）的脚本辅助 ──────────
 
     async def _run_consume(self, alice, steps: list[dict]) -> None:
-        """在脚本化 LLM 下跑一次 `consume()`。
+        """在脚本化 LLM 下跑一次 `schedulerService._run_agent_worker(agent_id)`。"""
+        from service import schedulerService
 
-        - 脚本里 `confirm_job` 的 `job_id=0` 占位在调用时替换成该 Agent 当前 RUNNING job
-          的真实 id（队列驱动下 `confirm_job` 必须带具体 job id，而兜底扫描补建的 job
-          id 是动态的）；
-        - 把 `_aio_consumer_task` 指到当前 task：手动 `consume()` 期间 `ensure_job` 的
-          拉起判定（`_is_consumer_running`）应看到「消费协程正在运行」，否则它会
-          `asyncio.create_task` 出第二个并发消费协程。
-        """
         remaining = list(steps)
         agent_id = alice.gt_agent.id
-        alice.job_consumer._aio_consumer_task = asyncio.current_task()
+        schedulerService._agent_workers[agent_id] = asyncio.current_task()
 
         async def _handler(model, ctx):
             assert remaining, "脚本已用尽：consume 的推理次数超出预期"
@@ -104,9 +98,9 @@ class _CollabTaskCase(ServiceTestCase):
 
         try:
             with self.patch_infer(handler=_handler):
-                await alice.job_consumer.consume()
+                await schedulerService._run_agent_worker(agent_id)
         finally:
-            alice.job_consumer._aio_consumer_task = None
+            schedulerService._agent_workers.pop(agent_id, None)
 
     @staticmethod
     def _tool_result_content(history, tool_name: str) -> str:
@@ -455,7 +449,7 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
             {"tool_calls": [{"name": "finish_job", "arguments": {"job_id": 0}}]},
         ])
         from constants import AgentHistoryTag
-        history = alice.job_consumer._turn_runner._history
+        history = alice._turn_runner._history
         turn_begin_entries = [h for h in history if AgentHistoryTag.ROOM_TURN_BEGIN in (h.tags or [])]
         assert len(turn_begin_entries) >= 1
         queue_content = turn_begin_entries[-1].content or ""
@@ -588,7 +582,7 @@ class TestCollaborationTaskTurnExecution(_CollabTaskCase):
         # 房间轮次在确认房间 job 时已推进：发言棒不再停在 alice，但房间仍处于调度中
         assert room.get_current_turn_agent_id() != alice_db.id
         assert room.state.name == "SCHEDULING"
-        assert alice.job_consumer.status == AgentStatus.IDLE
+        assert alice.status == AgentStatus.IDLE
 
 
 class TestTaskDrivenToolUsage(_CollabTaskCase):
@@ -628,7 +622,7 @@ class TestTaskDrivenToolUsage(_CollabTaskCase):
         ])
 
         from constants import AgentHistoryTag
-        history = alice.job_consumer._turn_runner._history
+        history = alice._turn_runner._history
         turn_begin_entries = [h for h in history if AgentHistoryTag.ROOM_TURN_BEGIN in (h.tags or [])]
         assert len(turn_begin_entries) >= 1
         content = turn_begin_entries[-1].content or ""
@@ -697,7 +691,7 @@ class TestConsumeRetryBehavior(_CollabTaskCase):
 
         completed_sched = await gtScheduleJobManager.get_job(sched.id)
         assert completed_sched.status == ScheduleJobStatus.COMPLETED
-        assert alice.job_consumer.status == AgentStatus.IDLE
+        assert alice.status == AgentStatus.IDLE
 
         # 清理
         agent_task.status = TaskStatus.DONE
@@ -714,7 +708,7 @@ class TestConsumeRetryBehavior(_CollabTaskCase):
             {"agent_task_id": agent_task.id},
         )
         await gtScheduleJobManager.update_job_status(sched.id, ScheduleJobStatus.FAILED)
-        alice.job_consumer.status = AgentStatus.FAILED
+        alice._restore_initial_status(AgentStatus.FAILED)
 
         await self._run_consume(alice, [
             {"tool_calls": [{"name": "update_task", "arguments": {"task_id": agent_task.id, "action": "advance", "note": "完成"}}]},
@@ -723,7 +717,7 @@ class TestConsumeRetryBehavior(_CollabTaskCase):
 
         completed_sched = await gtScheduleJobManager.get_job(sched.id)
         assert completed_sched.status == ScheduleJobStatus.COMPLETED
-        assert alice.job_consumer.status == AgentStatus.IDLE
+        assert alice.status == AgentStatus.IDLE
 
         # 清理
         agent_task.status = TaskStatus.DONE
@@ -753,4 +747,4 @@ class TestConsumeRetryBehavior(_CollabTaskCase):
         sched2_result = await gtScheduleJobManager.get_job(sched2.id)
         assert sched1_result.status == ScheduleJobStatus.COMPLETED
         assert sched2_result.status == ScheduleJobStatus.COMPLETED
-        assert alice.job_consumer.status == AgentStatus.IDLE
+        assert alice.status == AgentStatus.IDLE

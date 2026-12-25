@@ -1,22 +1,18 @@
 """Agent 生命周期的单元测试（不触碰模块级注册表，不启动任何 service）。"""
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from constants import AgentStatus
 from service.agentService.agent import Agent
 
 
-def test_agent_ignores_start_when_closed():
-    # Create an agent mock
+@pytest.mark.asyncio
+async def test_agent_process_job_returns_false_when_closed():
     agent = Agent(gt_agent=MagicMock(id=1, name="Test"), system_prompt="test")
-    agent.start = MagicMock()
+    agent._turn_runner.process_job = AsyncMock()
 
-    # Start when active
-    agent.status = AgentStatus.ACTIVE
-    agent.start_consumer_task()
-    agent.start.assert_called_once()
-
-    # Start when closed
-    agent.start.reset_mock()
-    agent.status = AgentStatus.CLOSED
-    agent.start_consumer_task()
-    agent.start.assert_not_called()
+    agent._restore_initial_status(AgentStatus.CLOSED)
+    executed = await agent.process_job(MagicMock(id=10))
+    assert executed is False
+    agent._turn_runner.process_job.assert_not_awaited()

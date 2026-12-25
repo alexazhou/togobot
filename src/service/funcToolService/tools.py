@@ -1634,7 +1634,9 @@ async def wake_up_agent(agent_name: str, _context: ToolCallContext = None) -> di
             toolResult.INVALID_STATE,
         )
 
-    target_agent.start_consumer_task()
+    from service import schedulerService
+
+    schedulerService.start_agent_worker(target_agent.gt_agent.id, allow_failed=True)
     return {"success": True, "message": f"已成功唤醒 {agent_name}，该成员将重新进入调度循环。"}
 
 

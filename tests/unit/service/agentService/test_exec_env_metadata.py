@@ -57,7 +57,7 @@ def _fake_agent(agent_id: int, team_id: int, driver) -> Agent:
         ),
         system_prompt="",
     )
-    agent.job_consumer._turn_runner.driver = driver
+    agent._turn_runner.driver = driver
     return agent
 
 
