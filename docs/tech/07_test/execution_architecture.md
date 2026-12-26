@@ -25,11 +25,11 @@
     - **不能用** `ServiceTestCase`：它每次删库重建、只跑到"最新"，表达不出"停在 `0015` 造存量 → 再上 `0016`"这类场景。这正是它们此前被迫落在 `tests/unit/` 的结构性原因。
 - **判据**: 需要真实建库 / 起真实服务 / 装配应用级进程资源（数据库连接、Service 实例），但验证对象是**生命周期行为**，不属于"多服务协同业务"（那是集成测试）、也不是纯逻辑（那是单元测试）。
 - **现状文件**:
-    - `tests/lifecycle/migrate/`：`0011` nullable 迁移、`0015` 历史结转、`0015` 数据订正
+    - `tests/lifecycle/migrate/`：迁移守卫（`test_migrate_guard.py`、`test_migrate_guard_readability.py`）与各版本存量迁移验证（`0011`、`0015`、`0016`、`0018`、`0019`、`0021`~`0023`、`0025`~`0033`）
     - `tests/lifecycle/dal/test_db_migration_tool.py`：迁移 runner 本身（按序应用 / 幂等 / `up_to` 归一）
-    - `tests/lifecycle/service/test_service_lifecycle.py`：Service 生命周期注解回归检查（结构 + 6 态契约 + 回滚）
-    - `tests/lifecycle/backend/test_backend_main_shutdown.py`：`backend_main` 启停与 `_detect_run_env`
-- **运行**: 已纳入默认测试门（`scripts/run_tests.sh` 默认范围 = `tests/unit tests/integration tests/lifecycle`）。
+    - `tests/lifecycle/service/`：`test_service_lifecycle.py`（Service 生命周期注解回归检查：结构 + 6 态契约 + 回滚）、`test_mcp_session_lifecycle.py`（MCP 会话生命周期）
+    - `tests/lifecycle/backend/`：`test_backend_main_shutdown.py`（`backend_main` 启停与 `_detect_run_env`）、`test_backend_main_migration.py`（启动前迁移编排）、`test_single_instance_pid.py`（单实例 PID 锁）
+- **运行**: 已纳入默认测试门（`scripts/run_tests.sh` 默认范围已对齐 CI = `tests/unit tests/lifecycle tests/api tests/integration`）。
 
 ### 1.3 集成测试 (Integration Tests)
 - **目录**: `tests/integration/`
@@ -44,9 +44,10 @@
 - **目录**: `tests/api/`
 - **目标**: 验证 HTTP/WebSocket 接口的协议正确性、序列化与反序列化逻辑。
 - **特点**: 
-    - 启动真实的后端子进程 (`main.py`)。
-    - 启动外部 Mock LLM 服务。
+    - 启动真实的后端子进程 (`src/backend_main.py`)。
+    - 启动外部 Mock LLM 服务（Go `llm_mock_server`）。
     - 使用 `aiohttp` 作为真实客户端发起请求。
+    - 已纳入 `scripts/run_tests.sh` 默认测试集合（与 CI 对齐）。
 - **示例**: `GET /rooms` 返回值结构、WebSocket 实时推送、POST 消息入库验证。
 
 ### 1.5 场景测试 (Real/E2E Tests)
@@ -70,13 +71,13 @@
     - **性能高**: 无网络开销，不启动额外进程。
 
 ### 2.2 协议级模拟 (Out-of-Process Mocking)
-主要用于 **API 测试** 和 **后端子进程测试**。通过 `MockLLMServer` 实现。
+主要用于 **API 测试**、**后端子进程测试** 和 **场景测试 (`tests/real/`)**。通过 `tests/go_mock.py::GoMockServer` 管理外部 Go `llm_mock_server` 进程实现。
 
-- **原理**: 启动一个独立的 Tornado 服务（默认端口 19876），模拟 OpenAI/Anthropic API 行为。
+- **原理**: 启动独立的 Go `llm_mock_server` 子进程（默认端口 `19876 + worker_offset`），按 `tests/api/mock/scripts/` 剧本模拟 OpenAI/Anthropic 协议行为。
 - **优势**: 
-    - **全链路验证**: 验证 `llmApiUtil` 客户端的 HTTP 配置、请求头、重试逻辑。
+    - **全链路验证**: 验证 `llmApiUtil` 客户端的 HTTP 配置、请求头、流式解析与重试逻辑。
     - **真实交互**: 与后端子进程完全解耦，模拟最真实的外部依赖环境。
-    - **支持队列**: 通过 `SetResponseHandler` 动态推入预设的回复剧本。
+    - **支持注入与抓取**: 通过 `/_test/inject.json`（`inject_mock_responses`）向剧本级 FIFO 队列推入预设响应，通过 `/_test/requests`（`get_mock_requests` / `wait_mock_requests`）抓取并校验上游请求。
 
 ---
 
@@ -148,7 +149,7 @@
 
 ### 5.5 文件系统隔离
 
-- **一个根**: 可写目录的设计落点是 `STORAGE_ROOT`，其派生项在 `src/appPaths.py:44-74` 里 **import 时一次定型**（`DATA_DIR` / `LOGS_DIR` / `WORKSPACE_ROOT` / `RESOURCES_ROOT` / `USER_SKILLS_DIR`，以及 `CONFIG_DIR` = 根本身）。取值优先级 **env `STORAGE_ROOT` > 打包模式 `~/.togospace` > 开发模式 `<repo>/dev_storage_root`**，env 优先由 `appPaths.py:59-62` 实现。例外分两类：**会写的** 是 `run/`（`backend_main.py:44`，仅靠 test 环境提前返回不写）与 `TEAMAGENT_DB_PATH` 父目录（独立 env）；**不写的** 是 `ASSETS_DIR` / `BUILTIN_SKILLS_DIR`（`appPaths.py:71`）/ `PRESET_DIR`（`appPaths.py:74`）。分清这两类与逐行依据见 [case_design_guide.md](./case_design_guide.md) §1.4。
+- **一个根**: 可写目录的设计落点是 `STORAGE_ROOT`，其派生项在 `src/appPaths.py:44-80` 里 **import 时一次定型**（`DATA_DIR` / `LOGS_DIR` / `WORKSPACE_ROOT` / `RESOURCES_ROOT` / `RUN_DIR` / `USER_SKILLS_DIR`，以及 `CONFIG_DIR` = 根本身）。取值优先级 **env `STORAGE_ROOT` > 打包模式 `~/.togospace` > 开发模式 `<repo>/dev_storage_root`**，env 优先由 `appPaths.py:61-63` 实现。单实例 PID 目录 `RUN_DIR` 已纳入 `STORAGE_ROOT/.run`（`appPaths.py:76`）。例外分两类：**会写的** 只剩 `TEAMAGENT_DB_PATH` 父目录（独立 env）；**不写的** 是 `ASSETS_DIR` / `BUILTIN_SKILLS_DIR`（`appPaths.py:77`）/ `PRESET_DIR`（`appPaths.py:80`）。分清这两类与逐行依据见 [case_design_guide.md](./case_design_guide.md) §1.4。
 - **两层，缺一不可**: `tests/conftest.py:23-25` 管 **pytest 进程自身**（integration 的 agent 会话在进程内起 gtsp，`--log-path` 派生自 `appPaths.LOGS_DIR`（`tspDriver.py:70-73`），不是从 env 直读）；`tests/base.py:_start_backend`（`632`，根装配 `651-654`）管**每个测试类的后端子进程**，各自一个 `mkdtemp` 根、互不共享 `resources/.staging/`。两层都**自建自删**（`base.py:366-369` 只删自建）；子类显式给了 `_storage_root` 则尊重、不覆盖、也不删。
 - **必须早于 `import appPaths`**: 晚于 import 再改 `os.environ` 是**静默无效**（不报错、不生效），会长成「删掉兜底也不红」的假绿。自查动作（造红）与量程说明见 [case_design_guide.md](./case_design_guide.md) §1.4。
 - **回归防线**: `tests/unit/test_storage_isolation.py`——验值（根在临时目录、派生项跟随、`LOGS_DIR/gtsp` 跟随）+ 两类后端各自的根 + 「尊重子类根 / 只删自建」成对。

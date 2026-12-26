@@ -1,6 +1,11 @@
 # 前端 PC / 手机「单入口 + 设备分流」设计方案
 
-> 日期：2026-12-13 | 状态：**待实施**
+> [!NOTE]
+> **状态：已落地 / 历史归档**
+> - **已落地核心内容**：`src/util/deviceRouting.py` 设备判定与 `src/route.py` `_SPAHandler` 同 URL 动态分流（`?view=` + `tg_view` Cookie + `302` 洗参数、`Vary` / `X-Device-Target` 响应头）及 PC / 手机设置页手动切换入口均已实现。
+> - 以下正文保留作设计归档参考。
+
+> 日期：2026-12-13 | 状态：**已落地**
 > 关联文档：[frontend_pc_mobile_consolidation_plan.md](./frontend_pc_mobile_consolidation_plan.md) · [frontend_architecture_optimization.md](./frontend_architecture_optimization.md)
 > 关联单：#479（手机端独立入口）、#493 / #494（壳文件缓存与 PWA 形态）
 

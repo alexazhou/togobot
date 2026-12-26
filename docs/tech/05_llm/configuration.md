@@ -3,7 +3,7 @@
 本项目现已集成 [LiteLLM](https://github.com/BerriAI/litellm)，支持统一对接多种大模型供应商（如 OpenAI, Anthropic, Google Gemini, DeepSeek, 阿里云通义千问等）。
 
 ## 1. 配置文件路径
-通常在 `config/setting.json` 中进行配置。若文件不存在，系统会从
+通常在 `STORAGE_ROOT/setting.json` 中进行配置（开发模式为 `dev_storage_root/setting.json`，打包/桌面模式为 `~/.togospace/setting.json`，亦可通过 `--config-dir` 指定目录）。若文件不存在，系统会从
 `assets/config_template.json`（v3 格式）复制一份作为默认模板。
 
 配置格式为 **v3**（顶层 `version: "v3"`），由 `llm_providers` 结构承载模型配置。
@@ -35,6 +35,7 @@
 | `temperature` | 否 | 模型的输出温度（0.0 ~ 2.0），控制随机性。 |
 | `extra_params` | 否 | 字典类型，透传给底层提供商的其他参数。注意：不能覆盖系统级保留字段（如 `messages`, `tools`, `stream` 等）。 |
 | `extra_headers` | 否 | 字典类型，自定义的 HTTP 请求头。 |
+| `thinking_default` | 否 | 布尔值（默认 `null`，未声明时不落盘）。声明该模型在上游缺省参数下是否默认开启思考模式，仅影响本地请求预处理护栏，不发给上游：`true` 表示开启、`false` 表示关闭（可覆盖内置已知名单）、未声明时退回内置已知名单。 |
 | `context_config` | 否 | 模型级上下文配置，未配置时使用顶层 `context_config`。含 `context_window_tokens`（默认 `262144`）、`reserve_output_tokens`（默认 `24576`）、`compact_trigger_ratio`（默认 `0.85`）、`compact_summary_max_tokens`（默认 `6144`）。 |
 
 ---
@@ -94,6 +95,7 @@
       "protocol": "openai",
       "enabled": true,
       "input": ["text", "image"],
+      "thinking_default": true,
       "context_config": {
         "context_window_tokens": 524288
       }

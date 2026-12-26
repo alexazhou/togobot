@@ -46,26 +46,34 @@ git tag v0.1.12
 git push origin v0.1.12
 ```
 
-推送 tag 后，GitHub Actions 会自动触发：
-- 自动构建 arm64 和 x86_64 两个平台的版本
-- 执行应用签名与苹果公证（`tauri/scripts/build_desktop.py`）
-- 自动创建 GitHub Release 并上传 DMG 安装包（`release.yml`，构建流程复用 `build-desktop.yml`）
+推送 tag 后，GitHub Actions（`.github/workflows/release.yml`）会自动触发：
+- 构建 macOS arm64 / x86_64 签名并公证的 DMG 安装包（复用 `build-desktop.yml`，底层调用 `tauri/scripts/build_desktop.py`）
+- 构建 Windows x64 NSIS 安装包（`*-setup.exe`，复用 `build-desktop-windows.yml`；凭据齐全时由 SignPath 签名，缺失时自动以未签名包兜底并在 run summary 中标明来源）
+- **正式 tag**（形如 `v0.1.12`）：自动创建 **draft** 状态的 GitHub Release 并上传上述全部安装包，**不会直接对外公开，需人工检查产物后手动发布**
+- **`-beta` tag**（如 `v0.1.12-beta.1`）：只执行多平台构建与 artifact 上传，**不创建 GitHub Release**
 
-## 3. 验证 Release
+## 3. 验证与发布 Release
 
 ```bash
-# 查看 Release 信息
+# 查看 draft Release 信息
 gh release view v0.1.12
 ```
 
-确认包含两个安装包：
-- `Togobot_0.1.12_arm64.dmg` (CI 构建)
-- `Togobot_0.1.12_x86_64.dmg` (CI 构建)
+确认包含三个安装包：
+- `Togobot_0.1.12_arm64.dmg`（macOS arm64，CI 构建）
+- `Togobot_0.1.12_x86_64.dmg`（macOS x86_64，CI 构建）
+- `*-setup.exe`（Windows x64 NSIS 安装包，CI 构建；可在本次 Actions run summary 中核对是否为签名产物或未签名兜底产物）
 
 > ⚠️ **本次（TogoSpace → Togobot）改名后的首个 Release，Release Note 必须写升级注意**：
 > `.app` 名变为 `Togobot.app`，但 bundle identifier 沿用 `com.togospace.desktop`。
 > macOS 不会覆盖旧的 `TogoSpace.app`，两者会并存（Launchpad 双图标、单实例互踢）。
 > 安装前请先删除 `/Applications/TogoSpace.app`；数据目录 `~/.togospace` 未变，删旧 app 不丢数据。
+
+确认产物齐全并补充完 Release Note（见第 4 节）后，在 GitHub Releases 页面或通过 CLI 将 draft 转为正式发布：
+
+```bash
+gh release edit v0.1.12 --draft=false
+```
 
 ## 4. 补充 Release Note
 
@@ -132,11 +140,11 @@ git push origin v0.1.12
 # 3. 等待 CI 完成（约 5-10 分钟）
 # 在 GitHub Actions 页面查看进度
 
-# 4. 验证
+# 4. 验证 draft Release 产物（2 个 macOS DMG + 1 个 Windows *-setup.exe）
 gh release view v0.1.12
 
-# 5. 补充 Release Note
-gh release edit v0.1.12 --notes-file /tmp/v0.1.12-release-notes.md
+# 5. 补充 Release Note 并手动发布（解除 draft 状态）
+gh release edit v0.1.12 --notes-file /tmp/v0.1.12-release-notes.md --draft=false
 ```
 
 ## 附录

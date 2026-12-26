@@ -1,4 +1,4 @@
-# `console` help 体积基线（#154 CC6 现役版）
+# `console` help 体积基线
 
 `console` 的 help 文本是**派生**出来的（设计见
 `docs/design/2026-11-20-console-tool-metadata/console_tool_metadata_design.md` §5），
@@ -6,9 +6,6 @@
 
 1. 这次改动让 help 变胖了还是变瘦了（模型上下文成本）；
 2. 有没有哪条命令的 help 单独膨胀（长尾比总量更容易失控）。
-
-本文件是 #317（P2 help 收拢）重量后的基线，取代 #154 CC6 里那份「16 工具 vs console」
-的历史读数（那份是重构前的量法，已归档在 `shared/_archive_20261122/`，不可与本表相加）。
 
 ## 1. 量法（改数字前先读这一节）
 
@@ -19,73 +16,84 @@
 | 单位 | **UTF-8 字节**（`len(text.encode("utf-8"))`，含换行符） |
 | summary | `HELP_SUMMARY` 一份整体字节数 + 行数（`len(text.splitlines())`） |
 | detail | `HELP_DETAIL` 是 `{命令 key: 该命令的 help 正文}`：条目数、逐条字节、总和、最大 / 最小 |
-| 不计入 | `help <resource>` 这类聚合视图（它由多条 detail 拼成，按 detail 逐条计已覆盖，不重复计总量）；`console` 工具 schema 本身的字节数（那是另一件事，见 #154 CC6 历史读数） |
-| 时点 | detail 是「命令 key 全集」，包含容器命令（`container note`）与 `mcp` / `openapi` / `graphql` 子树 |
+| 不计入 | `help <resource>` 这类聚合视图（它由多条 detail 拼成，按 detail 逐条计已覆盖，不重复计总量）；`console` 工具 schema 本身的字节数 |
+| 时点 | detail 是「命令 key 全集」，包含容器命令（`container note`）、`config` / `resource` / `task folder-*` 等全部现役子命令 |
 
-复跑：
+复跑命令（直接读取当前源码派生结果）：
 
 ```bash
-cd <worktree>
-PYTEST_XDIST_WORKER=gw99 env -u TOGOSPACE_DESKTOP \
-  PYTHONPATH=src:<pydeps> .venv/bin/python3 -m pytest \
-  tests/integration/test_funcToolService/test_help_snapshot_tmp.py -q -p no:randomly -p no:cacheprovider
-# 产物 /tmp/help_after_317.json 的 volumes 段就是本文件的读数
+PYTHONPATH=src .venv/bin/python3 -c '
+from service.funcToolService import consoleTool
+summary = consoleTool.HELP_SUMMARY
+detail = consoleTool.HELP_DETAIL
+items = sorted(((k, len(v.encode("utf-8"))) for k, v in detail.items()), key=lambda x: (-x[1], x[0]))
+print("summary_bytes:", len(summary.encode("utf-8")))
+print("summary_lines:", len(summary.splitlines()))
+print("detail_entries:", len(detail))
+print("detail_bytes_total:", sum(b for _, b in items))
+print("detail_bytes_max:", items[0])
+print("detail_bytes_min:", items[-1])
+for k, b in items:
+    print(f"  {k}: {b}")
+'
 ```
 
-（该夹具是 #317 的**临时**快照夹具，没提交；量具与产物归档在
-`shared/console-p2-help-merge-317/`。要长期看守体积请另立项做成用例 —— 直接加断言会改
-`tests/unit` 计数，超出 #317 边界。）
+## 2. 基线读数（当前实测）
 
-## 2. 基线读数（`0.6_dev` @ #317 收拢后）
-
-| 指标 | #317 收拢前（`cbec90d9`） | #317 收拢后 | 变化 |
+| 指标 | #317 收拢后（历史） | 当前基线 | 变化 |
 | --- | --- | --- | --- |
-| `summary_bytes` | 1042 | **1042** | 0 |
-| `summary_lines` | 14 | **14** | 0 |
-| `detail_entries` | 28 | **28** | 0 |
-| `detail_bytes_total` | 21085 | **19008** | −2077（−9.85%；其中 #323 −1957、#334 −120） |
-| `detail_bytes_max` | 2835（`task update`） | **2735**（`task update`） | -100 |
-| `detail_bytes_min` | 144（`reload`） | **83**（`room ls`） | -61 |
+| `summary_bytes` | 1042 | **1269** | +227 |
+| `summary_lines` | 14 | **17** | +3 |
+| `detail_entries` | 28 | **39** | +11 |
+| `detail_bytes_total` | 19008 | **29446** | +10438 |
+| `detail_bytes_max` | 2735（`task update`） | **2744**（`task update`） | +9 |
+| `detail_bytes_min` | 83（`room ls`） | **107**（`dept ls`） | +24 |
 
-`summary` 一字未动是有意为之：本单只删「与 summary 重复」的 overlay 行，summary 自身
-是全局规则的**正本**（`_build_help_summary`），不在收拢范围内。
+> 增长主要来自新增的 `config *`（`ls`/`get`/`test`/`validate`）、`resource *`（`ls`/`get`/`upload`/`download`/`rm`）以及 `task folder-create` / `task folder-modify` 等 11 条子命令与既有命令的说明扩充。
 
-## 3. 逐条明细（收拢后，按字节降序）
+## 3. 逐条明细（当前实测，按字节降序）
 
-| 命令 key | 字节（#323 后） | 相对 #323 前 |
-| --- | --- | --- |
-| `task update` | 2735 | 2835 → 2735（-100） |
-| `task create` | 1705 | — |
-| `agent update` | 1559 | 1661 → 1559（-102） |
-| `task ls` | 1527 | — |
-| `dept update` | 1307 | 1407 → 1307（-100） |
-| `agent create` | 1130 | — |
-| `room update` | 1031 | 1131 → 1031（-100） |
-| `dept create` | 922 | — |
-| `dept rm` | 703 | 727 → 703（-24） |
-| `role create` | 644 | — |
-| `role update` | 637 | 734 → 637（-97） |
-| `room create` | 590 | — |
-| `room rm` | 506 | 530 → 506（-24） |
-| `agent get` | 459 | 658 → 474（-184） → 459（#334 −15） |
-| `container note` | 441 | 746 → 456（-290） → 441（#334 −15） |
-| `task get` | 382 | 405 → 382（-23） |
-| `dept get` | 355 | 561 → 370（-191） → 355（#334 −15） |
-| `agent dm` | 331 | 382 → 346（-36） → 331（#334 −15） |
-| `room get` | 331 | 477 → 346（-131） → 331（#334 −15） |
-| `role ls` | 320 | — |
-| `role rm` | 290 | 339 → 305（-34） → 290（#334 −15） |
-| `agent wake` | 278 | 331 → 293（-38） → 278（#334 −15） |
-| `role get` | 221 | 271 → 236（-35） → 221（#334 −15） |
-| `time get` | 182 | — |
-| `reload` | 144 | — |
-| `dept ls` | 107 | 279 → 107（-172） |
-| `agent ls` | 88 | 252 → 88（-164） |
-| `room ls` | 83 | 195 → 83（-112） |
-
-**#323 之后的口径**：参数清单拆成「位置参数：/ 选项：」两段（位置行名字 = 签名 token），并按 `ConsoleCommand(exclude=...)` 裁掉了命令级不可达参数（`container note --record-id`、`dept|room|agent get --name`、`dept|room|agent ls` 的单查定位参数）。实测量法下 **28 条里 19 条字节变化、9 条字节不变**——⚠️「字节不变」不等于「内容不变」：按文本内容实际是 **27 条变化、只有 `reload` 一字未动**，那 8 条字节相同的（`dept|agent|room create`、`role ls`、`role create`、`task ls`、`task create`、`time get`）只是把段标题「参数：」改成「选项：」（3 字符等长），**不能读成「help 未被触碰」**。最小的是 `room ls` 83 B（选项被裁空，只剩用法行 + 用途），`reload` 仍是无参数命令、字节不变。
-
-**#334 之后的口径**：`[--选项 ...]` 的**出现与否改由 `display_options` 决定**（原来按 `cmd.options` —— 那里还留着位置槽的 kebab 形态与兼容期旧名）。受影响的是「详情没有『选项：』段、用法行却宣称有选项」的 8 条：`dept get` / `agent get` / `room get` / `agent dm` / `agent wake` / `role get` / `role rm` / `container note`，每条用法行各少 15 B（`" [--选项 ...]"` 的 UTF-8 字节数），合计 **−120 B**，`detail_bytes_total` 19128 → **19008**。其余 20 条命令的用法行逐字节不变（`max`/`min`/`entries`/`summary` 均未变）。
+| 命令 key | UTF-8 字节 |
+| --- | --- |
+| `task update` | 2744 |
+| `agent update` | 2006 |
+| `task create` | 1816 |
+| `dept update` | 1771 |
+| `task ls` | 1604 |
+| `agent create` | 1420 |
+| `room update` | 1314 |
+| `dept create` | 1252 |
+| `room ls` | 1225 |
+| `role update` | 863 |
+| `role create` | 858 |
+| `config ls` | 830 |
+| `task folder-modify` | 806 |
+| `resource ls` | 790 |
+| `dept rm` | 769 |
+| `room create` | 708 |
+| `agent get` | 668 |
+| `config test` | 645 |
+| `resource upload` | 593 |
+| `room rm` | 558 |
+| `room get` | 553 |
+| `config get` | 540 |
+| `dept get` | 538 |
+| `resource download` | 503 |
+| `task folder-create` | 483 |
+| `container note` | 378 |
+| `task get` | 359 |
+| `agent dm` | 331 |
+| `agent wake` | 318 |
+| `resource get` | 290 |
+| `role rm` | 290 |
+| `role ls` | 283 |
+| `config validate` | 249 |
+| `resource rm` | 249 |
+| `role get` | 221 |
+| `time get` | 212 |
+| `reload` | 189 |
+| `agent ls` | 113 |
+| `dept ls` | 107 |
 
 ## 4. 已知限制
 

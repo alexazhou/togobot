@@ -4,9 +4,10 @@
 
 涉及代码：
 
-- `src/service/ormService.py` — 数据库连接池与 `AioSqliteDatabase`
+- `src/service/ormService.py` — 数据库连接池、`AioSqliteDatabase`、`_TxLogTransaction` 与 WAL 模式切换（`_switch_journal_mode_to_wal`）
 - `src/model/dbModel/base.py` — 唯一的业务事务入口 `atomic()`
-- `src/service/agentService/core.py`、`src/service/taskService.py` — 三处业务事务调用点
+- `src/service/` — 各业务服务的 `atomic()` 调用点（见 §4.2）
+- `tests/integration/test_sqlite_transaction_mode/test.py` — 事务模式与耗时日志集成测试
 
 ---
 
@@ -26,8 +27,8 @@
 | 层 | 名字 | 项目中的状态 | 由谁控制 |
 |---|---|---|---|
 | SQLite 引擎层 | **autocommit 模式**：每条 SQL 语句自成一次完整事务 | 在生效 | SQLite 自身 |
-| Python 驱动层 | `sqlite3` 的 **legacy 隐式事务**（驱动自动发 BEGIN/COMMIT） | **已关闭** | `ormService.py:58` 的 `isolation_level=None` |
-| 应用层 | **`atomic()`** → `BEGIN` / `SAVEPOINT` | 三处业务在用 | `src/model/dbModel/base.py:40` |
+| Python 驱动层 | `sqlite3` 的 **legacy 隐式事务**（驱动自动发 BEGIN/COMMIT） | **已关闭** | `ormService.py` 中 `SqlitePoolBackend.acquire()` 的 `isolation_level=None` |
+| 应用层 | **`atomic()`** → `BEGIN IMMEDIATE` / `SAVEPOINT` | 多处业务在用（见 §4.2） | `src/model/dbModel/base.py` |
 
 **注意**：`isolation_level=None` 表示"驱动不再替我们发任何 BEGIN/COMMIT"，所以"隐式事务"这一层在项目中**不存在**。不要用"隐式事务"来描述裸写操作，准确说法是「autocommit 下的单条语句事务」。
 
@@ -54,18 +55,23 @@
 
 ## 2. SQLite 锁模型
 
-### 2.1 回滚日志模式（项目默认，未启用 WAL）
+### 2.1 日志模式与锁模型（当前已启用 WAL）
 
-锁按 `SHARED → RESERVED → PENDING → EXCLUSIVE` 逐级升级：
+项目在 `ormService.startup()` 建连后通过 `_switch_journal_mode_to_wal(database)` 自动执行 `PRAGMA journal_mode=WAL`（若底层文件系统不支持共享内存则告警并退回原模式），使常规读查询不再阻塞写操作。
 
-| 锁 | 含义 | 并存规则 |
+但无论在传统回滚日志模式还是 WAL 模式下，SQLite **同一时刻仍只允许一个写者**，且延迟事务（`BEGIN DEFERRED`）在「先读后写」升级写锁时同样不会调用 busy handler：
+
+- **回滚日志模式（历史背景）**：锁按 `SHARED → RESERVED → PENDING → EXCLUSIVE` 逐级升级；先拿 `SHARED` 再升 `RESERVED` 若撞上写者会直接返回 `SQLITE_BUSY`。
+- **WAL 模式（当前现状）**：读快照不挡写者，但延迟事务「先开读快照、后想写」若期间已有其他写者提交，会直接返回 `SQLITE_BUSY_SNAPSHOT`（同样不调用 busy handler）。
+
+| 锁（回滚日志模型） | 含义 | 并存规则 |
 |---|---|---|
 | `SHARED` | 读锁 | 多个连接可同时持有 |
 | `RESERVED` | 写意向锁，准备写 | **全库唯一** |
 | `PENDING` | 准备提交，挡新读者 | 全库唯一 |
 | `EXCLUSIVE` | 提交时短暂持有 | 全库唯一 |
 
-`RESERVED` 是库级的：**拿到的连接在整个数据库文件上独占写入权，与访问哪张表、哪一行无关。**
+写锁是库级的：**拿到的连接在整个数据库文件上独占写入权，与访问哪张表、哪一行无关。** 因此启用 WAL 后，根事务使用 `BEGIN IMMEDIATE` 依然是必须的。
 
 ### 2.2 三种事务模式
 
@@ -166,22 +172,23 @@ async def atomic() -> AsyncIterator[None]:
 
 全项目**唯一**的异步事务封装，所有业务事务都经它。
 
-### 4.2 `src/` 调用点（3 处业务）
+### 4.2 `src/` 调用点（当前业务清单）
 
-| # | 位置 | 事务内做什么 | 事务外关键动作 |
-|---|---|---|---|
-| 1 | `base.py:51` | 封装本身 | — |
-| 2 | `agentService/core.py:472` | `batch_update_agent_status`（离职）+ `batch_save_agents` | 事务前改名目录；`IntegrityError` 时回滚目录 |
-| 3 | `taskService.py:169` | `_transition_with_event`：`save_task(status)` + `append_event` | 事务后 `_publish_event_appended` |
-| 4 | `taskService.py:301` | `create_task`：`save_task(force_insert)` + `append_event` | 事务后 publish |
+除 `src/model/dbModel/base.py` 封装本身外，当前 `src/` 共有 6 个服务模块、14 处业务 `atomic()` 调用点：
 
-第 3 处是热点，3 个上游调用：
+| 模块 | 函数 | 事务内主要操作 |
+|---|---|---|
+| `service/agentService/core.py` | `overwrite_team_agents` | `batch_update_agent_status`（离职）+ `batch_save_agents` |
+| `service/taskService.py` | `_handle_depends_on_change` | 更新任务依赖与关联状态/事件 |
+| `service/taskService.py` | `_transition_with_event` | `save_task` + `append_event`（由 `auto_progress_dependents`、`claim_task`、`update_task` 等复用） |
+| `service/taskService.py` | `create_task` | `save_task` + 创建工作流节点 + `append_event` |
+| `service/taskService.py` | `_apply_stage_update`（3 处分支） | 工作流节点加签/删签/改派与任务状态、事件原子落库 |
+| `service/taskFolderService.py` | `delete_folder` | 目录与关联任务/事件/节点跨表级联删除 |
+| `service/memoryService.py` | `create_memory`、`update_memory` | 长期记忆落库与星标配额校验原子执行 |
+| `service/roomService/core.py` | `set_room_pinned`（2 处分支）、`move_room_pin` | 房间置顶/取消置顶/重排与整段置顶序号重编号 |
+| `service/containerService/core.py` | `create_container` | 容器配额检查与预记录创建原子执行 |
 
-- `taskService.py:197` `auto_progress_dependents`（依赖满足自动推进，**循环内逐个任务开事务**）
-- `taskService.py:221` `claim_task`（认领置位）
-- `taskService.py:456` `update_task`（公开接口：状态流转 / 追加评论）
-
-覆盖的业务线：**改任务状态、建任务、改成员、认领、自动推进**。
+所有事件发布（`messageBus.publish`）均保持在 `atomic()` 事务块之外，避免回滚时向前端推送脏事件。
 
 ### 4.3 隐藏调用点
 
@@ -191,11 +198,12 @@ async def atomic() -> AsyncIterator[None]:
 
 | 位置 | 用途 |
 |---|---|
-| `tests/integration/task_helpers.py:20, :41` | 造「任务+事件」，走**真** `atomic()` |
-| `tests/unit/service/test_task_service.py:46` | `_passthrough_atomic` **替身**顶掉 |
-| `tests/unit/service/agentService/test_workdir_rename.py:58` | 同上 |
+| `tests/integration/test_sqlite_transaction_mode/test.py` | 事务模式与耗时日志专项集成测试（覆盖 `BEGIN IMMEDIATE`、`SAVEPOINT`、耗时日志、回滚日志） |
+| `tests/integration/task_helpers.py` | 造「任务+事件」，走**真** `atomic()` |
+| `tests/unit/service/test_memory_service.py` / `test_task_folder_service.py` | 临时真 SQLite 库 + 真实 `atomic()` |
+| `tests/unit/service/test_task_service.py`、`tests/unit/service/agentService/test_*.py` | `_passthrough_atomic` / `_noop_atomic` 替身顶掉（仅测业务逻辑，不测锁行为） |
 
-**注意**：两个单测把 `atomic` 换成不加锁的穿透实现，因此**测不到** `BEGIN IMMEDIATE` 行为。要验证新行为必须写在 `tests/integration/`（走真 `atomic`）。
+**注意**：使用穿透替身的单测**测不到** `BEGIN IMMEDIATE` 行为，验证事务锁行为需在 `tests/integration/` 中走真 `atomic()`。
 
 ### 4.5 不在事务内的写操作
 
@@ -246,45 +254,70 @@ def begin(self, lock_type=None):
 
 ## 6. 方案
 
-### 6.1 落点：`AioSqliteDatabase` 子类（非 monkeypatch）
+### 6.1 落点：`AioSqliteDatabase` 子类与 `_TxLogTransaction`（非 monkeypatch）
 
 `src/service/ormService.py`：
 
 ```python
-class _ImmediateTransaction(Transaction):
-    """根事务发 BEGIN IMMEDIATE；嵌套事务仍走 SAVEPOINT。"""
+_tx_logger = logging.getLogger(f"{__name__}.transaction")
+_tx_slow_ms = float(os.environ.get("TOGO_TX_SLOW_MS", "200"))
+
+
+class _TxLogTransaction(Transaction):
+    """根事务发 `BEGIN IMMEDIATE` 并记录等锁时长；嵌套事务仍走 `SAVEPOINT`。"""
+
+    begin_sec = 0.0
 
     async def begin(self) -> None:
         if self.savepoint:
             await super().begin()
-        else:
+            return
+        started = time.perf_counter()
+        try:
             await self.execute("BEGIN IMMEDIATE")
+        finally:
+            self.begin_sec = time.perf_counter() - started
 
 
 class AioSqliteDatabase(AioDatabase, peewee.SqliteDatabase):
     pool_backend_cls = SqlitePoolBackend
 
     @contextlib.asynccontextmanager
-    async def _aio_atomic(self, use_savepoint: bool = False):
+    async def _aio_atomic(self, use_savepoint: bool = False) -> AsyncIterator[None]:
         async with self.aio_connection() as connection:
             ctx = connection_context.get()
             assert ctx is not None
             is_root = not ctx.transaction_is_opened
             if not is_root and not use_savepoint:
                 raise peewee.OperationalError("Transaction already opened")
+
+            tx = _TxLogTransaction(connection, is_savepoint=not is_root)
+            started = time.perf_counter()
+            failed = True
             try:
-                async with _ImmediateTransaction(connection, is_savepoint=not is_root):
+                async with tx:
                     if is_root:
                         ctx.transaction_is_opened = True
                     yield
+                failed = False
             finally:
                 if is_root:
                     ctx.transaction_is_opened = False
+                    total_ms = (time.perf_counter() - started) * 1000
+                    message = "DBTX %s total=%.1fms begin=%.1fms" % (
+                        "ROLLBACK" if failed else "COMMIT",
+                        total_ms,
+                        tx.begin_sec * 1000,
+                    )
+                    if total_ms >= _tx_slow_ms:
+                        _tx_logger.warning(message)
+                    else:
+                        _tx_logger.info(message)
 ```
 
-**为什么不用 monkeypatch**：`peewee_async.transactions.Transaction.begin = xxx` 会全局污染、影响同进程内所有 `peewee_async` 用户、不便测试。子类只是"自己的 Database 替换自己这一层的 protected 实现"，三方库文件零改动、无 `sys.modules` 操作。
-
-**为什么必须自己发 SQL**：`BEGIN IMMEDIATE` 本质就是一条 SQL，绕不过；差别只在写进一个 4 行方法（所有调用方自动受益）vs 散落在每个业务函数里。
+- **慢事务观测**：每个根事务结束时输出 `DBTX COMMIT|ROLLBACK total=...ms begin=...ms`，超过 `TOGO_TX_SLOW_MS`（默认 200ms）升为 `WARNING`（进 `backend_warning.log`）。`total` 远大于 `begin` 说明事务内穿插了非 DB 耗时操作，`begin` 接近 `total` 说明在等待其他写者释放写锁。
+- **为什么不用 monkeypatch**：`peewee_async.transactions.Transaction.begin = xxx` 会全局污染、影响同进程内所有 `peewee_async` 用户、不便测试。子类只是"自己的 Database 替换自己这一层的 protected 实现"，三方库文件零改动、无 `sys.modules` 操作。
+- **为什么必须自己发 SQL**：`BEGIN IMMEDIATE` 本质就是一条 SQL，绕不过；差别只在写进一个 4 行方法（所有调用方自动受益）vs 散落在每个业务函数里。
 
 ### 6.2 配套：busy timeout 用官方参数（`pool_params`）
 
@@ -307,15 +340,16 @@ pool_params={'timeout': 0.2}  -> FAIL 于 0.50s（等 0.2s 放弃）
 pool_params={'timeout': 30}   -> OK   于 0.57s（等到 holder 释放）
 ```
 
-### 6.3 改动清单
+### 6.3 落地清单
 
 | 改动 | 位置 | 性质 |
 |---|---|---|
-| `_ImmediateTransaction` + 覆写 `_aio_atomic` | `ormService.py`，`AioSqliteDatabase` 类内 | 自己的子类 |
-| `pool_params={"timeout": 30}` | `ormService.py:115` 构造函数 | 官方参数 |
-| `timeout=30` 加注释说明是死参数 | 同上 | 防误读 |
+| `_TxLogTransaction` + 覆写 `_aio_atomic`（含慢事务日志） | `src/service/ormService.py`，`AioSqliteDatabase` 类内 | 自己的子类 |
+| `pool_params={"timeout": 30}` | `src/service/ormService.py`，`startup()` 构造 `AioSqliteDatabase` | 官方参数（不再传无效的 `timeout=30`） |
+| `_switch_journal_mode_to_wal()` | `src/service/ormService.py`，`startup()` 建连后 | 启用 `PRAGMA journal_mode=WAL` |
+| 集成测试 `TestSqliteTransactionMode` | `tests/integration/test_sqlite_transaction_mode/test.py` | 回归保障 |
 
-**业务代码、`base.py` 的 `atomic()`、三处调用点、DAL、Controller 全部零改动。**
+**业务代码与 `base.py` 的 `atomic()` 调用方式保持不变。**
 
 ---
 
@@ -435,14 +469,14 @@ A 持锁 0.5s / B 等待上限 5s    ->  OK   (0.59s)
 
 ---
 
-## 10. 待跟进
+## 10. 落地状态与待跟进
 
-| 事项 | 说明 |
+| 事项 | 状态 / 说明 |
 |---|---|
-| **3 处多步裸写补事务** | 见 4.5，比锁问题更值得单独跟进 |
-| **回归测试** | 建议 `tests/integration/` 补：断言根事务发 `BEGIN IMMEDIATE`、嵌套发 `SAVEPOINT`、N 个并发先读后写事务全部成功 |
-| **上游 PR** | 给 `aio_atomic(lock_type=None)` 加参数（照抄 peewee 同步层 `begin(lock_type)` 设计），约 10 行。上游两年未动该模块，合并时间不可控，**不能作为交付路径** |
-| **WAL 模式** | 可让读者不阻塞写者，但「先开快照读、后想写」会拿到 `SQLITE_BUSY_SNAPSHOT`（同样立即返回、同样不调 busy handler）。且 `journal_mode` 是写入库文件的持久属性、多出 `-wal`/`-shm` 文件、影响 `backup_database()` 一致性语义、需检查点。**不建议顺手开**，留作独立议题 |
+| **WAL 模式** | **已落地**：`ormService.startup()` 通过 `_switch_journal_mode_to_wal()` 启用 `PRAGMA journal_mode=WAL`（失败时降级告警）；`backup_database()` 使用 SQLite Online Backup API 兼容 WAL |
+| **回归测试** | **已落地**：`tests/integration/test_sqlite_transaction_mode/test.py::TestSqliteTransactionMode` 覆盖 `BEGIN IMMEDIATE`、`SAVEPOINT`、慢事务耗时日志与 `ROLLBACK` 日志 |
+| **3 处多步裸写补事务** | 待跟进（见 §4.5） |
+| **上游 PR** | 给 `aio_atomic(lock_type=None)` 加参数（照抄 peewee 同步层 `begin(lock_type)` 设计），约 10 行；上游合并时间不可控，不作为交付路径 |
 
 ---
 

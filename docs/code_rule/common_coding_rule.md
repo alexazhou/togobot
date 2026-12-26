@@ -125,7 +125,7 @@ if not tool_calls:
 
 ```python
 # 参数少，单行更紧凑
-message = LlmApiMessage(role=OpenaiLLMApiRole.USER, content=f"{room.name} 房间系统消息: {msg.content}")
+message = OpenAIMessage(role=OpenaiApiRole.USER, content=f"{room.name} 房间系统消息: {msg.content}")
 
 # 参数多，换行更清晰
 agent = Agent(

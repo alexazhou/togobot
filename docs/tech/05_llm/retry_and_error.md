@@ -21,9 +21,12 @@
 
 ### 1.2 针对特定服务商的上下文超长处理
 
-部分兼容 OpenAI 格式的服务商（如 DeepSeek 等），在遇到上下文超长时并不会返回标准错误码，而是统一抛出 400 `BadRequestError`。
-为了精准识别，分类器内置了关键字探测逻辑：
-如果异常类型为 `BadRequestError` 或 `InvalidRequestError`，并且异常的报错文本中包含了类似 `"maximum context length"`, `"context_length_exceeded"`, `"too many tokens"` 等关键字，系统会将其强制转换为 `CONTEXT_WINDOW` 错误，从而避免进入无效的重试死循环，并可以在上层触发历史记录自动压缩机制。
+部分兼容 OpenAI 格式的服务商（如 DeepSeek 等），在遇到上下文超长时并不会返回标准错误码，而是抛出 400 `BadRequestError` 或其他非标准异常。
+为了精准识别，分类器内置了关键字探测逻辑（`_CONTEXT_WINDOW_KEYWORDS`，包含 `"context_length_exceeded"`, `"maximum context length"`, `"prompt is too long"`, `"too many tokens"`, `"context window"`, `"max_tokens"`, `"token limit"` 等）：
+- 若异常类型为 `BadRequestError` 或 `InvalidRequestError`，且报错文本命中关键字，强制归类为 `CONTEXT_WINDOW`（否则归为 `INVALID_REQUEST`）。
+- 对于**所有未命中前面显式分类的其他异常**，分类器末尾还会执行同样的关键字兜底匹配：命中则归类为 `CONTEXT_WINDOW`，未命中才归类为 `UNKNOWN`。
+
+这样即可避免上下文超长落入无效的重试循环，并在上层触发历史记录自动压缩机制。
 
 ---
 
@@ -33,10 +36,11 @@
 
 ### 2.1 重试参数
 
-- **最大尝试次数**：8 次（1 次初始请求 + 7 次重试）。
-- **重试间隔秒数**：`(2, 4, 8, 16, 32, 32, 32)`。
+- **重试次数配置**：可通过 `setting.availability_config.retry_count` 配置，默认 `7`，合法范围 `0..20`（`0` 表示不重试）。
+- **总尝试次数**：`total_attempts = retry_count + 1`（默认 8 次：1 次初始请求 + 7 次重试）。
+- **重试间隔秒数**：`_INFER_RETRY_DELAYS_SECONDS = (2, 4, 8, 16, 32, 32, 32)`。
 
-即第一次失败后等待 2 秒，第二次等待 4 秒，依此类推，最长单次等待被封顶在 32 秒。
+即第一次失败后等待 2 秒，第二次等待 4 秒，依此类推；当 `retry_count` 超过序列长度时，后续重试等待时间同样封顶在 32 秒。
 
 ### 2.2 重试状态广播
 

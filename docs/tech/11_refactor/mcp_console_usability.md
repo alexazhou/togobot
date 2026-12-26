@@ -1,9 +1,12 @@
 # MCP / console 可用性问题清单（边讨论边改）
 
+> [!NOTE]
+> **状态：已落地 / 历史归档**
+> - **已落地核心内容**：原生 MCP session 方案（`src/service/mcpSessionService.py`、`src/service/mcpRegistryService.py`，见[产品文档](../../design/2026-11-16-mcp-native-session/step1_product.md)、[技术文档](../../design/2026-11-16-mcp-native-session/step2_technical.md)）已落地，取代了早期 `mcp2cli` 包装命令与 `--extra` 透传模式；原 P1–P5 报错与帮助提示改进已纳入后续交互规范。
+> - **变更方向**：原 P8（通过 `--extra` 透传 `--session-*` 控制类开关）已被拒绝并由原生 MCP session 机制替代。以下正文保留作为历史问题依据。
+
 > 来源：Operator 2026-11-16 02:03 要求「把问题整理成一个文档放到仓库里，边讨论边修改」。
 > 记录人：小马哥（PM）。**本文档只记录实际跑出来的现象，不含推测。**
-
-> **后续方案（2026-11-16，待实施）**：[产品文档](../../design/2026-11-16-mcp-native-session/step1_product.md)、[技术文档](../../design/2026-11-16-mcp-native-session/step2_technical.md)。本清单的旧包装命令、session daemon 与 `--extra` 记录保留作历史问题依据；新方案参考 mcporter 常规 CLI，每个 Agent 一个无名称 session，开启不绑定 server，期间访问的所有 MCP server 连接保留到关闭，不能据此清单推断功能已实现。
 
 ## 0. 本文档怎么用
 

@@ -10,15 +10,15 @@
 
 ## 2. 规则运行机制
 
-在 `llmService.infer` 执行底层网络请求之前，所有的规则会被组装在 `_RULES` 元组中，并由 `apply_llm_request_rules` 函数链式调用。
+在 `llmService.infer` 与 `llmService.infer_stream` 执行底层网络请求之前，两者都会统一调用 `_build_request`，由其中的 `apply_llm_request_rules(request, thinking_default=model_config.thinking_default)` 链式执行 `_RULES` 元组中的全部规则。
 
-1. **匹配检查**：针对每一条规则，首先调用其 `check_match(request)` 方法判断当前请求（例如包含了特定模型名称、或包含特定格式的历史消息）是否需要被修正。
+1. **匹配检查**：针对每一条规则，首先调用其 `check_match(request, thinking_default=thinking_default)` 方法判断当前请求（例如模型配置/名称是否开启思考模式、或包含特定格式的历史消息）是否需要被修正。
 2. **应用修改**：如果 `check_match` 返回 `True`，系统将调用 `apply(request)` 返回一个修复后的全新 `OpenAIRequest`（基于 `model_copy(update=...)`）。
-3. **日志追踪**：系统会自动记录被触发的规则名称，并在 `llmService` 打印 Infer Request 的 Log 时将其体现在 `applied_rules` 参数中，便于后续的排障审计。
+3. **日志追踪**：系统会自动记录被触发的规则名称，并在 `llmService` 打印 `LLM infer start` 日志时将其体现在 `applied_rules` 参数中，便于后续的排障审计。
 
 ## 3. 如何添加一条新规则
 
-如果未来集成了某个新的大模型供应商，发现它对 OpenAI 的请求体有特殊“洁癖”，可以通过增加一条规则来抹平差异，而不需要修改核心的 `build_request` 组装过程。
+如果未来集成了某个新的大模型供应商，发现它对 OpenAI 的请求体有特殊“洁癖”，可以通过增加一条规则来抹平差异，而不需要修改核心的 `_build_request` 组装过程。
 
 只需按照以下两步：
 
@@ -34,7 +34,12 @@ class RemoveUnsupportedParamRule(LlmRequestRule):
     """
     作用：当调用 xxx 模型时，移除它不支持的特定参数。
     """
-    def check_match(self, request: llmApiUtil.OpenAIRequest) -> bool:
+    def check_match(
+        self,
+        request: llmApiUtil.OpenAIRequest,
+        *,
+        thinking_default: bool | None = None,
+    ) -> bool:
         # 仅当模型是特定模型，且存在需要被移除的参数时才拦截
         return "xxx-model" in request.model.lower() and request.tool_choice == "required"
 

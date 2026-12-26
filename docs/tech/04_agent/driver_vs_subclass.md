@@ -92,12 +92,12 @@ class GeminiCliAgent(Agent): ...
 
 ```python
 class Agent:
-    driver: AgentDriver
+    _turn_runner: AgentTurnRunner  # 内部持有 driver，Agent 通过只读 driver property 暴露
 
 class AgentDriver: ...
+class TspAgentDriver(AgentDriver): ...
 class NativeAgentDriver(AgentDriver): ...
 class ClaudeSdkAgentDriver(AgentDriver): ...
-class GeminiCliAgentDriver(AgentDriver): ...
 ```
 
 ### 优点
@@ -127,15 +127,14 @@ class GeminiCliAgentDriver(AgentDriver): ...
 `alice` 不会因为底层从 `native` 换成 `claude_sdk` 就变成另一种业务对象。  
 她还是同一个聊天室 Agent，只是驱动方式变了。
 
-### 2. `Agent` 已经有很多稳定职责
+### 2. `Agent` 及其内部组件已有清晰的稳定职责
 
-当前 `Agent` 统一负责：
+当前稳定边界已明确拆分为：
 
-- 队列消费
-- 状态发布
-- 历史持久化
-- 房间动作语义
-- 调度器接入
+- `Agent`：装配根、运行时状态机（`IDLE / ACTIVE / FAILED / CLOSED`）与事件发布、单 Job 执行与中断收尾（`process_job` / `abort_execution`）、执行环境与手动上下文压缩入口
+- `AgentTurnRunner` + `AgentInferEngine` + `AgentHistoryStore`：turn 循环、推理/压缩与历史持久化
+- `schedulerService`：事件驱动入队与 `_agent_workers` 协程池调度
+- `funcToolService`：统一的房间与协作任务动作语义
 
 这些能力不应该因为底层接法不同而分散到不同子类里。
 
@@ -162,8 +161,8 @@ class GeminiCliAgentDriver(AgentDriver): ...
 调度器只需要知道：
 
 - 这是一个 `Agent`
-- 它能 `consume_task`
-- 它会在某个房间完成一轮
+- 它能 `process_job(job)` 并在需要时 `abort_execution(...)`
+- 它会通过统一工具在某个房间或协作任务上完成一轮
 
 这已经是一个很好的稳定边界，没有必要让 scheduler 感知很多子类。
 
@@ -180,7 +179,6 @@ class GeminiCliAgentDriver(AgentDriver): ...
 
 ## 后续建议
 
-1. 新配置统一使用 `driver.type`
-2. 补一个 `GeminiCliAgentDriver` 最小骨架
-3. 逐步收紧 `AgentDriverHost`，减少对内部字段的暴露
-4. 如果动作种类继续增加，再抽一层动作协议
+1. 保持配置层统一的 `driver` 字段（默认 `DriverType.TSP`），按需扩展新 Driver（如 `gemini_cli`）
+2. 持续收紧 `AgentDriverHost` 协议，减少对宿主内部字段的暴露
+3. 如果动作种类继续增加，再按需抽象统一动作协议层

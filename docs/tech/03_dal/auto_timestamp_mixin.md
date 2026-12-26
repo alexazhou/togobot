@@ -179,7 +179,7 @@ GtXxx.insert(...).returning(...).on_conflict(update={...})
 
 ## 已有测试覆盖
 
-- `tests/integration/test_dal_manager/test.py::TestDalManagers::test_db_model_insert_on_conflict_auto_injects_updated_at`
+- `tests/integration/test_auto_timestamp_mixin/test.py::TestAutoTimestampMixin::test_db_model_insert_on_conflict_auto_injects_updated_at`
   - 验证 upsert 自动注入 `updated_at`
   - 验证显式 `updated_at` 不被覆盖
 

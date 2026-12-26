@@ -1,287 +1,184 @@
 # Agent 调度逻辑说明
 
-本文档基于当前实现梳理调度链路，主要对应：
+本文档基于当前仓库实现梳理房间与任务调度链路，主要对应：
 
-- `src/service/roomService.py`
+- `src/service/roomService/roomScheduler.py`
+- `src/service/roomService/chatRoom.py`
+- `src/service/roomService/core.py`
 - `src/service/schedulerService.py`
+- `src/service/scheduleJobService.py`
+- `src/service/teamService.py`
 - `src/service/agentService/agent.py`
-- `src/service/agentService/jobConsumer.py`
 - `src/service/agentService/agentTurnRunner.py`
 - `src/service/funcToolService/tools.py`
+- `src/backend_main.py`
 
 ## 1. 核心角色
 
-- `ChatRoom`：房间级状态机，维护当前发言位、轮次计数、跳过窗口与 `INIT / SCHEDULING / IDLE` 状态。
-- `schedulerService`：订阅 `ROOM_AGENT_TURN`，为目标 Agent 创建数据库任务记录，并按需拉起消费协程。
-- `Agent`：纯 facade，对外暴露 `start_consumer_task()` 等高层接口，内部委托给 `JobConsumer`。
-- `JobConsumer`：串行消费数据库任务，管理 Agent 运行时状态（`status`、消费协程句柄）。
-- `AgentTurnRunner`：执行一轮推理、工具调用与收尾。实现 `AgentDriverHost` 协议。
-- `funcToolService`：提供 `send_chat_msg` / `finish_action` 等工具，驱动 turn 真正推进。
-
-Scheduler 不维护独立的运行中 Agent / Task 列表，消费协程句柄归 `JobConsumer` 自身持有。
+- `ChatRoom` / `RoomScheduler`：房间级外观与精简状态机，基于「他人未读消息游标」推进发言位并维护 `INIT / SCHEDULING / IDLE` 状态。
+- `schedulerService`：管理全局调度闸门（`STOPPED / BLOCKED / RUNNING`），订阅 `ROOM_TURN_SCHEDULED` 与 `TASK_EVENT_APPENDED`，维护 `_agent_workers` 协程池，负责 Job 认领、失效校验、失败/人工取消收尾以及启动/重载对账（`reconcile`）。
+- `scheduleJobService`：零业务依赖的持久化工作队列状态机，负责 `schedule_jobs` 表的加锁去重入队与单条/批量 CAS 状态迁移。
+- `Agent`：装配根、运行时状态机（`IDLE / ACTIVE / FAILED / CLOSED`）与单 Job 执行器，对外暴露 `process_job(job)` 与 `abort_execution(...)`。
+- `AgentTurnRunner`：执行单轮 Turn（新单装载/续跑、安全边界通知与插话、推理与工具循环），并实现 `AgentDriverHost` 协议。
+- `funcToolService`：提供 `send_chat_msg`、`finish_job` 等工具，驱动 Job 完成与房间交棒。
 
 ## 2. 关键状态
 
-### 2.1 ChatRoom
+### 2.1 `RoomScheduler`（精简 3 字段状态机）
 
-- `_turn_pos`：当前发言位在 `_agent_names` 中的索引。
-- `_turn_count`：完成整圈发言后的轮次计数。
-- `_current_turn_has_content`：当前发言位是否已经产出过真实消息。
-- `_round_skipped_set`：自上次真实消息以来，已跳过发言的成员集合。
-- `_state`：`INIT / SCHEDULING / IDLE`。
-- `_state_after_init`：`INIT` 退出后应恢复到的目标状态。
+`RoomScheduler`（`src/service/roomService/roomScheduler.py`）仅维护 3 个状态字段：
 
-### 2.2 Agent 运行时状态
+- `_state`：`RoomState`（`INIT / SCHEDULING / IDLE`）
+- `_current_speaker_index`：`int | None`，当前发言位在 `gt_room.agent_ids` 中的索引；激活后满足不变量：`_current_speaker_index is not None` ⇔ `SCHEDULING`，`None` ⇔ `IDLE`
+- `_round_count`：`int`，群聊顺时针绕回起点（`idx == 0`）的轮次计数
 
-以下状态由 `JobConsumer` 持有，`Agent` 通过 property 代理暴露：
+**核心不变量**：`has_unread_messages_from_other(agent_id)`（他人未读消息）是调度的唯一真值，不再维护 `_round_skipped_set` 或 `current_turn_has_content`。
 
-- `status`：`ACTIVE / IDLE / FAILED`。
-- `_aio_consumer_task`：当前 Agent 的消费协程句柄。
-- `_current_job`：由 `AgentTurnRunner` 持有，在 `run_task_turn` 执行期间指向当前调度任务记录（`GtScheduleJob`），turn 结束即清空。
+回合发言门禁由 `ChatRoom` 通过序号比较维护：
+
+- `_last_spoken_seq[agent_id]`：该 Agent 在本房间最后一次落库消息的 `seq`
+- `_turn_baseline_seq[agent_id]` / `_default_turn_baseline_seq`：当前回合起点基准 `seq`
+- `has_spoken_in_turn(agent_id)`：`last_seq >= baseline`，用于 `finish_job` 校验本轮是否已发言（安全边界插话只推读游标，不改基准线）
+
+### 2.2 `Agent` 与调度协程池
+
+- `Agent._status`：`IDLE / ACTIVE / FAILED / CLOSED`（对外通过只读 `status` property 暴露）
+- `Agent._job_task`：当前正在执行的单个 `AgentTurnRunner.process_job(job)` 子任务句柄
+- `schedulerService._agent_workers: dict[int, asyncio.Task]`：每个 Agent 的调度循环协程池（`_run_agent_worker`），由 `schedulerService` 统一启停
+- `schedulerService._cancel_requested: set[int]`：记录人工 Stop 请求，用于区分人工取消与停团队/关闭引起的 `CancelledError`
 
 ### 2.3 消息总线事件
 
-- `ROOM_STATUS_CHANGED`：房间状态或发言人变更；payload 为 `gt_room / state / current_turn_agent_id / need_scheduling`。
-  - `need_scheduling=True` 表示当前发言位是普通 AI Agent，调度器需为其创建任务；
-  - `need_scheduling=False` 表示房间进入 IDLE、等待人类输入或命中停止条件。
-- `ROOM_MSG_ADDED`：消息插入 store 时（含 pending 状态）；payload 为 `gt_room / gt_message`。
-- `ROOM_MSG_CHANGED`：消息状态变化（升级为 immediately 或被消费分配 seq）；payload 为 `gt_room / gt_message`。
-- `AGENT_STATUS_CHANGED`：Agent 忙闲状态变更；payload 为 `gt_agent / status`。
+| Topic | 触发方 | 投递方式 | 用途与主要 Payload |
+|-------|--------|----------|--------------------|
+| `ROOM_TURN_SCHEDULED` | `RoomScheduler` / `ChatRoom` | `publish_sync` | 纯调度事件，由 `schedulerService._on_room_turn_scheduled` 同步入队并拉起 Worker；payload：`agent_id`、`room_id` |
+| `TASK_EVENT_APPENDED` | `taskService` | `publish` | 协作任务事件追加，由 `schedulerService._on_task_event_appended` 经 `taskService.resolve_schedule_decision` 裁定调度；payload：`team_id`、`task`、`task_event` |
+| `ROOM_STATUS_CHANGED` | `RoomScheduler.publish_status` | `publish` | 房间状态/发言人/读游标变更（供前端 UI 同步）；payload：`gt_room`、`state`、`current_turn_agent_id`、`need_scheduling`、`agent_read_index` |
+| `ROOM_MSG_ADDED` / `CHANGED` / `REMOVED` | `RoomMessageStore` / `ChatRoom` | `publish` | 房间消息新增、升级为 immediate、撤回 |
+| `AGENT_STATUS_CHANGED` | `Agent._set_status` | `publish` | Agent 状态变更；payload：`gt_agent`、`status` |
+| `SCHEDULE_STATE_CHANGED` | `schedulerService._set_schedule_state` | `publish` | 调度闸门状态变更；payload：`schedule_state`、`not_running_reason` |
 
-## 3. 启动与恢复
+## 3. 启动顺序与热更新
 
-### 3.1 启动顺序
+### 3.1 进程启动顺序（`src/backend_main.py`）
 
-`backend_main.main()` 的调度相关启动顺序是：
+1. **阶段 1**：基础服务 `startup()`（含 `agentService.startup()`、`roomService.startup()`、`schedulerService.startup()` 订阅事件，此时闸门为 `STOPPED`）
+2. **阶段 2**：非演示只读模式下导入 presets
+3. **阶段 4**：遍历所有 `enabled=True` 的 Team，依次调用 `teamService.restore_team(team.id, ...)`：
+   - `_sync_team_agent_status_with_dept_tree(team.id)`
+   - `agentService.load_team_agents(team.id, ...)`
+   - `roomService.load_team_rooms(team.id)`（一步完成建壳与运行态恢复，房间仍处于 `INIT`）
+   - `agentService.restore_team_agents_runtime_state(team.id, running_task_error_message="task interrupted by process restart")`
+   - `schedulerService.start_scheduling(team.name)`（此时闸门尚未开启，自动跳过）
+4. **调度闸门统一开启**：
+   - 演示只读模式：`schedulerService.stop_schedule("演示模式已冻结数据")`
+   - 正常模式：`await schedulerService.start_schedule()` → 检查演示模式与 `configUtil.is_initialized()`，满足条件切 `RUNNING` → 调用 `start_scheduling(team_name=None)`：
+     - `await roomService.activate_rooms(None)`：所有房间退出 `INIT`，按持久化 `speaker_index` 还原为 `IDLE` 或 `SCHEDULING`（空房间先写初始系统消息）
+     - `await schedulerService.reconcile(None)`：补齐所有 `SCHEDULING` 房间的 `ROOM_MESSAGE` job、补齐活跃协作任务的 `TODO_TASK` job，并批量以 `allow_failed=True` 拉起有未完成 job 的 Agent Worker
 
-1. `agentService.load_all_team()`
-2. `roomService.load_rooms_from_db()`
-3. `agentService.restore_state()`
-4. `roomService.restore_state()`
-5. `schedulerService.start_scheduling()`
+### 3.2 Team 热更新（`teamService.hot_reload_team`）
 
-其中：
+```text
+teamService.hot_reload_team(name)
+  ├── teamService.restart_team_runtime(team.id)
+  │     ├── stop_team_runtime(team.id)
+  │     │     ├── schedulerService.stop_scheduler_team(team.id)  # 停掉该 Team 全部 _agent_workers
+  │     │     ├── agentService.unload_team(team.id)              # 关闭并卸载 Agent 与 MCP session
+  │     │     └── roomService.close_team_rooms(team.id)          # 移除内存房间
+  │     └── restore_team(team.id)
+  │           ├── _sync_team_agent_status_with_dept_tree(team.id)
+  │           ├── agentService.load_team_agents(team.id)
+  │           ├── roomService.load_team_rooms(team.id)
+  │           ├── agentService.restore_team_agents_runtime_state(team.id)
+  │           └── schedulerService.start_scheduling(team.name)   # 运行期闸门为 RUNNING，立即激活并对账
+  └── messageBus.publish(MessageBusTopic.TEAM_RELOADED, team_id=team.id)
+```
 
-- `roomService.restore_state()` 会从持久化消息和已读进度重建房间运行态。
-- `schedulerService.start_scheduling()` 只负责调用 `roomService.activate_rooms()`，统一激活房间调度。
-- `agentService.restore_state()` 从数据库加载 Agent 历史消息（通过 `agent.inject_history_messages()`），并将遗留 RUNNING 任务标记为 FAILED。
-
-### 3.2 Team 热更新
-
-`teamService.hot_reload_team()` 当前顺序是：
-
-1. `schedulerService.stop_team(team.id)`
-2. `agentService.reload_team(team.id)`
-3. `roomService.refresh_rooms_for_team(team.id)`
-4. `schedulerService.start_scheduling(team_name)`
-
-也就是说，热更新会先停掉旧消费者，再重建 Team 下的 Agent 与 Room 运行态，最后重新触发调度。
-
-## 4. 单个 Turn 的生命周期
+## 4. 单个 Turn 的完整生命周期
 
 ### 4.1 房间发布轮次
 
-当房间进入 `SCHEDULING`，或当前发言人 `finish_turn()` 成功后，`ChatRoom` 会：
+当 `IDLE` 房间收到新消息（`on_message`），或当前发言人结束行动（`handle_finish_request`）时：
 
-1. `_go_next_turn()` + `_persist_room_state()` 推进发言位
-2. 先检查 `_is_stop_condition_met()`，命中则切 IDLE
-3. 调用 `_advance_to_next_dispatchable()` 跳过不可调度成员（如 GROUP 中的 OPERATOR）
-4. 若返回 Agent ID，发布 `ROOM_AGENT_TURN`；否则等待输入或已 IDLE
+1. 调用 `_find_next_dispatchable(start_offset=0 | 1)` 顺时针扫描一圈 `agent_ids`
+2. 跳过非正整数 ID（`OPERATOR` / `SYSTEM`）、`OFF_BOARD` 成员以及无他人未读消息的成员
+3. 找到首位可调度 AI 后更新 `_current_speaker_index` 与 `_state = RoomState.SCHEDULING`
+4. 调用 `await persist_state()` 持久化，广播 `ROOM_STATUS_CHANGED`
+5. 调用 `await messageBus.publish_sync(MessageBusTopic.ROOM_TURN_SCHEDULED, agent_id=next_id, room_id=room_id)` 同步通知调度器
 
-### 4.2 Scheduler 创建数据库任务
+### 4.2 Scheduler 入队与拉起 Worker
 
-`schedulerService._on_room_status_changed()` 收到 `ROOM_STATUS_CHANGED` 后会：
+`schedulerService._on_room_turn_scheduled()` 收到事件后（非只读模式下）：
 
-1. 若 `need_scheduling=False`，直接忽略
-2. 检查调度闸门 `_schedule_state`，非 `RUNNING` 时跳过
-3. 从 payload 中读取 `current_turn_agent_id` 对应的 Agent
-4. 检查该 Agent 是否已经存在同一 `room_id` 的 `PENDING` 数据库任务
-5. 若无重复，则调用 `gtScheduleJobManager.create_job(agent_id, ScheduleJobType.ROOM_MESSAGE, {"room_id": room_id})`
-6. 调用 `agent.start_consumer_task()`
+1. 断言 `agent_id` 非 `SpecialAgent` 且已加载
+2. 调用 `ensure_job(agent_id, ScheduleJobType.ROOM_MESSAGE, ScheduleJobData(room_id=room_id))`
+3. `ensure_job` 委托 `scheduleJobService.enqueue_room_job(agent_id, room_id)` 在事件循环级锁内按 `(agent_id, job_type, ref_id)` 对未完成 job（`PENDING / NOTIFIED / RUNNING / FAILED`）去重，不存在则创建 `PENDING` 记录
+4. 当新建/返回 `PENDING` job 且 `_schedule_state == ScheduleState.RUNNING` 时，调用 `start_agent_worker(agent_id, allow_failed=False)` 幂等拉起 `_agent_workers[agent_id]`
 
-这里的去重粒度是"同一 Agent、同一房间、仍处于 `PENDING` 的数据库任务"。
+### 4.3 `_run_agent_worker` 调度循环
 
-### 4.3 JobConsumer 消费数据库任务
+1. 检查 `agent.is_closed` 与 `gtScheduleJobManager.has_unfinished_job(agent_id)`，无未完成任务时退出循环
+2. 选择并认领下一条 Job：
+   - 若 `agent.has_interrupted_turn()`（上次被异常或重启打断）：直接取队头 `get_next_claimable_job(agent_id)` 并 `scheduleJobService.claim_job(target)` 续跑
+   - 否则调用 `_claim_next_valid_job_for_agent(agent_id)`：校验 `TODO_TASK` 是否仍需处理、`ROOM_MESSAGE` 房间是否仍有他人未读（失效单直接 `cancel_job` 跳过，且若该 Agent 正持棒则顺带 `room.handle_finish_request(agent_id)`），通过后原子 CAS 认领为 `RUNNING`
+3. 调用 `await agent.process_job(job_to_run)` 执行一轮 Turn
+4. 捕获异常：非人工取消的 `CancelledError` 调 `agent.abort_execution(is_user_cancel=False)` 后上抛；人工取消走 `_handle_user_cancel_in_scheduler`；普通异常调 `scheduleJobService.fail_job(current_job.id, reason=...)` 并退出循环
+5. `finally` 中摘除 `_agent_workers[agent_id]`，若队列正常排空且 Agent 非 `FAILED / CLOSED`，再次检查 `has_unfinished_job(agent_id)`，有新入队任务则自动 `start_agent_worker(agent_id)`（lock-free drain-then-recheck）
 
-`Agent.start_consumer_task()` 转发给 `JobConsumer.start()`，后者只负责保证消费协程存在：
+### 4.4 `AgentTurnRunner.process_job` 与 `finish_job`
 
-- 若 `_aio_consumer_task` 仍在运行，则直接跳过
-- 否则创建 `asyncio.create_task(self.consume())`
+`AgentTurnRunner.process_job(job)`（1 job = 1 turn）：
 
-`JobConsumer.consume()` 的主要流程：
+1. 等待手动 compact 空闲（`wait_compact_idle()`）
+2. 若 `has_active_turn()` 为 `False`（新单），调用 `_inject_claimed_job(job)`：
+   - 将该 Agent 其余 `PENDING` job 批量迁为 `NOTIFIED`（`scheduleJobService.mark_remaining_notified`）
+   - 装载当前 Job 业务载荷：房间消息 job 调用 `room.get_unread_messages(agent_id)` + `room.mark_turn_baseline(agent_id)` + `room.publish_read_status()`；协作任务 job 认领置位并加载阶段上下文与最近事件
+   - 渲染 `job_queue.j2`（当前 job 正文 + 其余待处理 job 紧凑预览）写入 History（带 `ROOM_TURN_BEGIN`）
+3. `host_managed_turn_loop=True` 时执行 `_run_turn_loop()`：
+   - 安全边界（`is_safe_for_immediate_insert()`）：先调 `_notify_pending_jobs()` 告知运行中新增的 `PENDING` job（并迁 `NOTIFIED`），再扫描该 Agent 所在已激活 `PRIVATE` 房间（Operator 控制房优先），有他人未读 `insert_immediately` 消息时一次性收取该房间全部未读（`_inject_immediate_messages`）
+   - 调用 `_advance_step(tools, tool_choice)` 逐 step 推进，按 `TurnStepResult`（6 态）决定继续、重试或结束
+4. `finish_job`（`src/service/funcToolService/tools.py`）：
+   - 协作任务 job：若 `taskService.needs_task_attention(task, agent_id)` 仍为 True（接力棒仍在手上），拒绝结束
+   - 房间消息 job：校验 `room.has_spoken_in_turn(agent_id)` 与 `confirm_no_need_talk` 组合（未发言且未传 `confirm_no_need_talk=True`、或已发言却传 `confirm_no_need_talk=True` 均拒绝）
+   - 原子调用 `scheduleJobService.complete_job(job.id)` 将 `RUNNING → COMPLETED`
+   - 若为 `ROOM_MESSAGE` job，调用 `await room.handle_finish_request(agent_id)` 推进发言位并通知下一位
+   - `AgentTurnRunner._run_tool_to_item()` 在 `finish_job` 成功且本批已无待执行 tool_call 时，为该 TOOL 历史条目补打 `ROOM_TURN_FINISH` 并返回 `TurnStepResult.TURN_DONE`
 
-1. 将 `status` 置为 `ACTIVE` 并发布 `AGENT_STATUS_CHANGED`
-2. 循环读取该 Agent 的首个未完成 job（`get_first_unfinished_job`，按 `job_type ASC, id ASC`）
-3. 通过 `transition_job_status()` 原子认领 job（PENDING / FAILED → RUNNING）
-4. 调用 `_turn_runner.run_task_turn(job)`（`_current_job` 由 TurnRunner 在 turn 内维护）
-5. 成功则将 job 标记为 `COMPLETED`；若为 `TODO_TASK`，随后扫描协作任务并自动排程
-6. 失败则将 job 标记为 `FAILED`，并将 Agent 状态置为 `FAILED`
-7. 循环直到没有待处理 job
+## 5. 房间推进、停止条件与特殊成员策略
 
-在清理逻辑中：
+### 5.1 可调度成员判定（`_is_dispatchable`）
 
-- 非失败态会回到 `IDLE`
-- 若当前协程仍是 `_aio_consumer_task`，会清空句柄
-- 退出时若又检测到待处理任务，会再次 `start()`
+一个成员可被调度的充要条件：
 
-因此当前模型是：
+1. `agent_id > 0`（正整数 AI，`OPERATOR=-1` 与 `SYSTEM=-2` 均不可调度）
+2. 数据库中非离职状态（`employ_status != EmployStatus.OFF_BOARD`）
+3. `await has_unread_messages_from_other(agent_id) == True`
 
-- Scheduler 负责"投递数据库任务并唤起消费者"
-- JobConsumer 负责"串行消费数据库任务"
+因此无论是 `GROUP` 还是 `PRIVATE` 房间，`OPERATOR` 都会在扫描时自然跳过，不需要单独的自动跳过分支；私聊中 AI 回复完后若全员均无他人未读，房间自动进入 `IDLE` 等待人类输入。
 
-### 4.4 AgentTurnRunner 执行一轮聊天
+### 5.2 轮次上限与停止条件（`_exceeds_max_rounds`）
 
-`AgentTurnRunner.run_task_turn(job)` 会：
+- 有效最大轮次 `_effective_max_rounds()`：优先取 `gt_room.max_rounds`，为 `None` 时取 `setting.default_room_max_rounds`（默认 `100`）；`<= 0` 表示不限轮次。
+- `_exceeds_max_rounds()`：**仅对 `RoomType.GROUP` 且有效 `max_rounds > 0` 生效**；`PRIVATE` 房间与控制房不受轮次上限截断。
+- 在 `_find_next_dispatchable(start_offset)` 顺时针扫描一圈时：
+  - 当 `(base + start_offset + step) >= n and idx == 0`（绕回成员列表首位）时，`_round_count += 1`
+  - 若 `_exceeds_max_rounds()` 命中，或整圈扫描无任何可调度成员，调用 `_enter_idle()`：置 `_current_speaker_index = None`、`_state = RoomState.IDLE`，并广播 `ROOM_STATUS_CHANGED(current_turn_agent_id=None)`。
 
-1. 若 `job.job_type == ROOM_MESSAGE`：从 `job.task_data["room_id"]` 获取房间，设置 `_current_room` 上下文；其它类型跳过房间同步
-2. 调用 `pull_room_messages_to_history(room)` 同步未读消息
-3. 调用 `driver.run_task_turn(job, synced_count)` 执行本轮
-4. 清除 `_current_room` / `_current_job` 上下文
+### 5.3 `add_message` 与 IDLE 唤醒
 
-这里需要区分两个层级：
+`ChatRoom._append_message()` 写入消息后（无论是否 `insert_immediately`）：
 
-- `turn`：处理“当前房间轮到该 Agent 发言”的整轮过程
-- `step`：turn 内部的一次推进动作，由 `AgentTurnRunner._advance_step(...)` 执行
+- 若房间当前为 `IDLE`（非 `SCHEDULING`），`on_message(sender_id, baseline_seq=message.seq)` 重置 `_round_count = 0`、`_current_speaker_index = None`、回合基准线为 `message.seq`，然后调用 `_find_next_dispatchable(start_offset=0)` 从首位顺时针选出首个有他人未读的 AI
+- 若房间已在 `SCHEDULING`，不改变当前持棒人、不额外发 `ROOM_TURN_SCHEDULED`（私聊的 `insert_immediately` 消息由 Agent 在安全边界主动收取）
 
-在 host-managed turn loop 下，TurnRunner 通过工具完成本轮：
+## 6. 关键方法索引
 
-- `send_chat_msg`：向当前房间或其他房间写消息
-- `finish_action`：显式结束当前轮次
-- `turn_setup.max_retries`：控制“失败行动”的连续重试次数；失败行动指本次推理未产出任何可执行的工具推进（如直接输出文本或空响应）
-
-其中：
-
-- `send_chat_msg` 只写消息，不推进 turn
-- 只有 `finish_action` 才会调用 `ChatRoom.finish_turn()` 交棒给下一位
-- 单个 step 的推进结果由 `TurnStepResult` 表达：
-  - `TURN_DONE`：当前 step 执行后，turn 完成
-  - `NO_ACTION`：当前 step 未产出可执行动作
-  - `CONTINUE`：当前 step 已完成，turn 继续推进
-
-## 5. ChatRoom 的状态推进
-
-### 5.1 `add_message()`
-
-房间收到消息后会：
-
-1. 追加消息并发布 `ROOM_MSG_ADDED`
-2. 如果消息发送者正是当前发言位，则将 `_current_turn_has_content=True`
-3. 如果是插话，只记录消息，不推进 turn
-4. 只要收到真实消息（非 `SYSTEM`），就清空 `_round_skipped_set`
-5. 如果房间原本是 `IDLE`，则重置轮次并重新激活调度
-
-### 5.2 `finish_turn()`
-
-当前发言人结束行动时：
-
-1. 校验 `sender` 是否就是当前发言人
-2. 若本轮没有发言内容，则把当前发言人加入 `_round_skipped_set`
-3. 清空 `_current_turn_has_content`
-4. 推进 `_turn_pos`
-5. 如果跨轮则增加 `_turn_count`
-6. 解析下一位可调度成员并按需发布事件
-
-## 6. 停止条件与特殊成员策略
-
-### 6.1 停止条件
-
-停止逻辑统一收敛在 `ChatRoom._is_stop_condition_met()`，满足任一条件进入 `IDLE`：
-
-1. `_max_turns > 0 and _turn_count >= _max_turns`（`_max_turns <= 0` 表示无限轮次，永不触发）
-2. 所有 AI 成员都已进入 `_round_skipped_set`
-
-这里"所有 AI 成员"不包含 `OPERATOR`。
-
-### 6.2 Group 房间中的 Operator
-
-当房间满足以下条件时：
-
-- 当前发言位是 `OPERATOR`
-- 房间类型是 `GROUP`
-- 房间成员数大于 2
-
-`_advance_to_next_dispatchable()` 内部的 `_should_auto_skip_agent_turn()` 会自动跳过 `OPERATOR`，将其加入 `_round_skipped_set` 并推进到下一位 AI 成员。
-
-### 6.3 Private 房间中的 Operator
-
-在 `PRIVATE` 房间中，`OPERATOR` 不会被自动跳过。
-
-当前行为是：
-
-- `_advance_to_next_dispatchable()` 检测到当前发言位是 `OPERATOR`（SpecialAgent）时返回 `None`
-- 房间停在 `OPERATOR` 发言位，等待外部输入
-- 前端 / API 通过 `roomController.RoomMessagesHandler.post()` 让 `OPERATOR` 写入消息
-- 写入消息后由控制器显式调用 `room.finish_turn(SpecialAgent.OPERATOR.name)`，再把轮次交给 AI
-
-也就是说，私聊中的 `OPERATOR` 回合是"等待人类输入"，调度器不会为此发布 `ROOM_AGENT_TURN`。
-
-## 7. IDLE 唤醒
-
-房间一旦进入 `IDLE`，任何新消息都会触发 `_update_turn_state_on_message()` 的唤醒逻辑：
-
-1. 重置 `_turn_count`
-2. 清空 `_round_skipped_set`
-3. 清空 `_current_turn_has_content`
-4. 将状态切回 `SCHEDULING`
-5. 重新解析下一位并按需发布 `ROOM_AGENT_TURN`
-
-因此唤醒逻辑依赖的是房间状态，而不是 `_turn_count` 是否已到上限。
-
-## 8. 关键方法索引
-
-### 8.1 `src/service/roomService/chatRoom.py`
-
-- `ChatRoom.activate_scheduling`
-- `ChatRoom.add_message`
-- `ChatRoom.finish_turn`
-- `ChatRoom._advance_to_next_dispatchable`
-- `ChatRoom._should_auto_skip_agent_turn`
-- `ChatRoom._publish_room_status`
-- `ChatRoom._is_stop_condition_met`
-- `ChatRoom._transition_to_idle_on_stop`
-- `activate_rooms`
-
-### 8.2 `src/service/schedulerService.py`
-
-- `startup`
-- `start_scheduling`
-- `_on_room_status_changed`
-- `stop_team`
-
-**调度闸门 `_schedule_state`（`ScheduleState`）：**
-
-- `RUNNING`：正常调度，收到 `ROOM_STATUS_CHANGED` 时会创建任务
-- `STOPPED`：主动停止（服务未启动或已关闭），不创建任务
-- `BLOCKED`：因故障或初始化未完成暂时阻塞，不创建任务
-
-### 8.3 `src/service/agentService/agent.py`
-
-- `Agent.start_consumer_task` → 转发 `job_consumer.start()`
-- `Agent.stop_consumer_task` → 转发 `job_consumer.stop()`
-- `Agent.startup` → 转发 `job_consumer._turn_runner.driver.startup()`
-- `Agent.close` → 停止消费 + driver.shutdown + tool_registry.clear
-- `Agent.dump_history_messages` → 转发 `job_consumer._turn_runner._history.dump()`
-- `Agent.inject_history_messages` → 转发 `job_consumer._turn_runner._history.replace()`
-
-### 8.4 `src/service/agentService/jobConsumer.py`
-
-- `JobConsumer.start`
-- `JobConsumer.stop`
-- `JobConsumer.consume`
-- `JobConsumer._execute_task`
-- `JobConsumer.resume_failed`
-- `JobConsumer._publish_status`
-
-### 8.5 `src/service/agentService/agentTurnRunner.py`
-
-- `AgentTurnRunner.run_task_turn`
-- `AgentTurnRunner._run_turn_loop`
-- `AgentTurnRunner._advance_step`
-- `AgentTurnRunner.pull_room_messages_to_history`
-- `AgentTurnRunner._infer_to_item`
-- `AgentTurnRunner._run_tool_to_item`
-
-### 8.6 `src/service/funcToolService/tools.py`
-
-- `send_chat_msg`
-- `finish_action`
+| 模块 | 关键方法 |
+|------|----------|
+| `src/service/roomService/roomScheduler.py` | `handle_finish_request`、`on_message`、`activate`、`cancel_current_turn`、`_find_next_dispatchable`、`_is_dispatchable`、`_exceeds_max_rounds`、`_enter_idle`、`persist_state`、`publish_status` |
+| `src/service/roomService/chatRoom.py` | `activate_scheduling`、`add_message`、`get_unread_messages`、`has_unread_messages_from_other`、`has_unread_immediate_messages_from_other`、`mark_turn_baseline`、`has_spoken_in_turn`、`recall_message` |
+| `src/service/schedulerService.py` | `startup`、`shutdown`、`start_schedule`、`stop_schedule`、`start_agent_worker`、`stop_agent_worker`、`stop_scheduler_team`、`cancel_agent_turn`、`_run_agent_worker`、`_claim_next_valid_job_for_agent`、`ensure_job`、`reconcile`、`start_scheduling` |
+| `src/service/scheduleJobService.py` | `enqueue_room_job`、`enqueue_task_job`、`claim_job`、`complete_job`、`fail_job`、`cancel_running_job`、`cancel_job`、`mark_remaining_notified`、`consume_pending_notifications`、`cancel_for_task`、`cancel_room_jobs` |
+| `src/service/agentService/agent.py` | `startup`、`close`、`process_job`、`abort_execution`、`has_interrupted_turn`、`compact_context` |
+| `src/service/agentService/agentTurnRunner.py` | `process_job`、`abort_execution`、`_inject_claimed_job`、`_notify_pending_jobs`、`_inject_immediate_messages`、`_run_turn_loop`、`_advance_step`、`_run_tool_to_item`、`execute_pending_tools` |
+| `src/service/funcToolService/tools.py` | `send_chat_msg`、`finish_job`、`list_jobs` |

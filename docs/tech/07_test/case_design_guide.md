@@ -19,7 +19,7 @@
       - 并行模式: `/tmp/teamagent_tests_{worker_id}_{class_hash}.db`
       - 串行模式: `/tmp/teamagent_tests_{class_hash}.db`
 - **配置注入**: `ServiceTestCase` 会在 `setup_class` 时通过 `mock.patch` 拦截全局配置加载器 `util.configUtil.load`。
-    - **作用**: 强制将 `persistence.db_path` 指向该 Worker 的专属路径。
+    - **作用**: 强制将 `cfg.setting.db_path` 指向该 Worker 的专属路径。
     - **一致性**: 确保当前测试进程、内部 Service 以及通过 `subprocess` 启动的后端进程都读写同一个隔离的数据库。
 
 ### 1.3 端口隔离 (Network Port Isolation)
@@ -34,40 +34,42 @@
 
     | 行 | 内容 |
     |---|---|
-    | `appPaths.py:44-51` | 8 个类型声明 |
-    | `appPaths.py:53-56` | `_IS_FROZEN` 分支：打包 → `~/.togospace`；开发 → `<repo>/dev_storage_root` |
-    | `appPaths.py:57` | `ASSETS_DIR = _resolve_assets_dir()` |
-    | `appPaths.py:59-62` | **env 覆盖（优先级最高）**：`_ENV_STORAGE_ROOT` → `STORAGE_ROOT = $STORAGE_ROOT` |
-    | `appPaths.py:63` | `DATA_DIR` = root/`data` |
-    | `appPaths.py:64` | `LOGS_DIR` = root/`logs`/`backend` |
-    | `appPaths.py:65` | `WORKSPACE_ROOT` = root/`workspace` |
-    | `appPaths.py:70` | `RESOURCES_ROOT` = root/`resources` |
-    | `appPaths.py:71` | `BUILTIN_SKILLS_DIR` = `ASSETS_DIR/skills` —— **不跟 root** |
-    | `appPaths.py:72` | `USER_SKILLS_DIR` = root/`skills` |
-    | `appPaths.py:73` | `CONFIG_DIR` = **`STORAGE_ROOT` 本身**（不是 `root/config`；照抄清单时最容易写错的就是这一行） |
-    | `appPaths.py:74` | `PRESET_DIR` = `$TEAMAGENT_PRESET_DIR` 或 `ASSETS_DIR/preset` |
+    | `appPaths.py:44-52` | 9 个类型声明（含 `RUN_DIR`） |
+    | `appPaths.py:54-57` | `_IS_FROZEN` 分支：打包 → `~/.togospace`；开发 → `<repo>/dev_storage_root` |
+    | `appPaths.py:58` | `ASSETS_DIR = _resolve_assets_dir()` |
+    | `appPaths.py:61-63` | **env 覆盖（优先级最高）**：`_ENV_STORAGE_ROOT` → `STORAGE_ROOT = $STORAGE_ROOT` |
+    | `appPaths.py:64` | `DATA_DIR` = root/`data` |
+    | `appPaths.py:65` | `LOGS_DIR` = root/`logs`/`backend` |
+    | `appPaths.py:66` | `WORKSPACE_ROOT` = root/`workspace` |
+    | `appPaths.py:71` | `RESOURCES_ROOT` = root/`resources` |
+    | `appPaths.py:76` | `RUN_DIR` = root/`.run`（单实例 pid 目录，已纳入 `STORAGE_ROOT`） |
+    | `appPaths.py:77` | `BUILTIN_SKILLS_DIR` = `ASSETS_DIR/skills` —— **不跟 root** |
+    | `appPaths.py:78` | `USER_SKILLS_DIR` = root/`skills` |
+    | `appPaths.py:79` | `CONFIG_DIR` = **`STORAGE_ROOT` 本身**（不是 `root/config`；照抄清单时最容易写错的就是这一行） |
+    | `appPaths.py:80` | `PRESET_DIR` = `$TEAMAGENT_PRESET_DIR` 或 `ASSETS_DIR/preset` |
 
-    ⇒ 取值优先级 **env `STORAGE_ROOT` > 打包 `~/.togospace` > 开发 `dev_storage_root`**。`appPaths.py:59-62` 这三行是「设一个 env 就能换整套可写目录」的**唯一依据**，没有它就只能改代码换落点。
+    ⇒ 取值优先级 **env `STORAGE_ROOT` > 打包 `~/.togospace` > 开发 `dev_storage_root`**。`appPaths.py:61-63` 这三行是「设一个 env 就能换整套可写目录」的**唯一依据**，没有它就只能改代码换落点。
 
 - **「不受 `STORAGE_ROOT` 控制」要分两类**：**会写的**才是隐患，不写的只是"另有来源"。混成一类，读者会以为 `BUILTIN_SKILLS_DIR` 也是写入落点，而它恰恰不写。
 
     | 类别 | 路径 | 依据 |
     |---|---|---|
-    | **会写（隐患）** | `run/` | `backend_main.py:44` 定义 `_RUN_DIR`；默认会写，只有 `TEAMAGENT_ENV == "test"` 时因 `_check_single_instance`（`backend_main.py:111-114`）与 `_write_pid`（`126-129`）提前返回才不写 |
-    | **会写（隐患）** | `TEAMAGENT_DB_PATH` 的父目录 | 独立 env；`backend_main.py:99`、`db.py:147` 会 `makedirs` |
-    | 不写 | `BUILTIN_SKILLS_DIR` | `appPaths.py:71`，打包后只读 |
-    | 不写 | `PRESET_DIR` | `appPaths.py:74`，独立 env 或只读资源；测试里被 `base.py:657` 指到 per-class 临时副本 |
+    | **会写（隐患）** | `TEAMAGENT_DB_PATH` 的父目录 | 独立 env；`backend_main.py:93`、`db.py` 会 `makedirs` |
+    | 不写 | `BUILTIN_SKILLS_DIR` | `appPaths.py:77`，打包后只读 |
+    | 不写 | `PRESET_DIR` | `appPaths.py:80`，独立 env 或只读资源；测试里被 `base.py` 指到 per-class 临时副本 |
 
-    ⇒ `appPaths.py:67` 那句注释「换 `STORAGE_ROOT` 换整套可写目录」**措辞过宽**，不要照抄——上面两个"会写"就是例外。配置写那一层见 [execution_architecture.md](./execution_architecture.md) §5.2。
+    > 注：单实例 PID 目录 `appPaths.RUN_DIR` 已派生自 `STORAGE_ROOT/.run`（`appPaths.py:76`，由 `backend_main.py:114` `_pid_file_path()` 引用）；测试环境（`TEAMAGENT_ENV == "test"`）下 `_skip_pid_handling`（`backend_main.py:117-119`）仍会提前跳过 PID 文件读写。
+
+    ⇒ `appPaths.py:68` 那句注释「换 `STORAGE_ROOT` 换整套可写目录」的唯一可写例外是独立的 `TEAMAGENT_DB_PATH`。配置写那一层见 [execution_architecture.md](./execution_architecture.md) §5.2。
 
 - **为什么必须隔离（这条是整节的地基）**:
     - **漏了就写进真实数据目录，而且在 git 里完全隐形**：开发模式 `STORAGE_ROOT` = `<repo>/dev_storage_root`（`appPaths.py:53-56`），而 `~/.togospace` 是它的 **symlink**（本机 `ls -ld`：`~/.togospace -> /Volumes/PDATA/GitDB/TeamAgent/dev_storage_root`）⇒ 打包模式与开发模式**指向同一物理目录**；`.gitignore:42` 忽略 `dev_storage_root/` ⇒ 往这里写的东西**在 `git status` 里完全隐形**，「我们一直以为已经隔离了」就是这么来的。
     - **宿主进程本身经常已经设了 `STORAGE_ROOT`**（本机 agent 运行时 = `/Users/Alexa/.togospace`）⇒ 后端子进程「继承宿主 env」就等于直接写真实数据目录；所以判据不能看 `os.environ` 里有什么，要看不覆盖时子进程实际拿到的落点。
     - **实测后果**：一轮 integration 就往真实 `logs/backend/gtsp/` 新增数十个 `gt-agent-*.log`（本机实测；**非恒定值**，取决于该轮起了多少 agent 会话）。
     - **`CONFIG_DIR` 的边界要单写，这里是全节最容易引错的一处**：
-        - 结构事实：`CONFIG_DIR` = `STORAGE_ROOT` **本身**（`appPaths.py:73`，不是 `root/config`）；写盘入口是 `ensure_config_dir`（`configUtil/core.py:42-44`），但它**只在没有显式传目录时**才作用于 `appPaths.CONFIG_DIR`（`backend_main.py:190-196`）。没走 `--config-dir` 的进程（桌面入口 `desktopEntry.py:261`、脚本、裸 `python -m`）写的才是真实根下的 `setting.json`。
-        - **测试里 `update_setting` 是被真实调用的**（入口：`systemController.py:107`、`initController.py:91`、`settingController.py:100`、`thirdPartyController.py:68`；链路 `update_setting` → `_save_setting_to_file`，`configUtil/core.py:257-269`）。它落不到真实目录，**靠的是另一个层——配置副本**：`_make_isolated_config_dir`（`tests/base.py:92`）把配置复制到 per-worker 临时目录，再经 `--config-dir`（`base.py:663-664`）/ `TEAMAGENT_PRESET_DIR`（`base.py:656-657`）交给后端。
-        - **`STORAGE_ROOT` 这一层兜的是"副本缺失时的回落"**：某个类没有配置源目录时 `_load_config` 直接 return（`base.py:571-572`）⇒ `_backend_config_dir` 为空 ⇒ 后端不带 `--config-dir` ⇒ `backend_main` 走 `ensure_config_dir(appPaths.CONFIG_DIR)`（`backend_main.py:190-196`），而此时**根已被换成临时目录**（`base.py:651-654`，无条件赋值在 `654`）。**两层任一失效，被改的就是真实 `setting.json`。**
+        - 结构事实：`CONFIG_DIR` = `STORAGE_ROOT` **本身**（`appPaths.py:79`，不是 `root/config`）；写盘入口是 `ensure_config_dir`（`configUtil/core.py:42-44`），但它**只在没有显式传目录时**才作用于 `appPaths.CONFIG_DIR`（`backend_main.py:251-256`）。没走 `--config-dir` 的进程（桌面入口 `desktopEntry.py`、脚本、裸 `python -m`）写的才是真实根下的 `setting.json`。
+        - **测试里 `update_setting` 是被真实调用的**（入口：`systemController.py`、`initController.py`、`settingController.py`、`thirdPartyController.py`；链路 `update_setting` → `_save_setting_to_file`，`configUtil/core.py`）。它落不到真实目录，**靠的是另一个层——配置副本**：`_make_isolated_config_dir`（`tests/base.py`）把配置复制到 per-worker 临时目录，再经 `--config-dir` / `TEAMAGENT_PRESET_DIR` 交给后端。
+        - **`STORAGE_ROOT` 这一层兜的是"副本缺失时的回落"**：某个类没有配置源目录时 `_load_config` 直接 return ⇒ `_backend_config_dir` 为空 ⇒ 后端不带 `--config-dir` ⇒ `backend_main` 走 `ensure_config_dir(appPaths.CONFIG_DIR)`（`backend_main.py:251-256`），而此时**根已被换成临时目录**。**两层任一失效，被改的就是真实 `setting.json`。**
         - **三层各管什么（"为什么单靠一层不够"的正面答案）**:
 
             | 层 | 负责对象 | 谁设置 |
@@ -152,7 +154,7 @@
 - **结论的量程（按这个措辞写）**: 真实根上有常驻进程在 append（本机实测：开发后端 + 打包 app 两套，共 60 个 gtsp 子进程）⇒ 计数差、体积差必被污染，只有文件名集合差能用；但集合差**只看得见新建的名字**，看不见"覆盖/追加到已存在文件" ⇒ 结论只能写「**没有新的文件名出现**」，**不能写「没有写入」**。
 - **未覆盖项要给出可观察的征兆**: 如果漏网者 append 到已存在文件，你会看到「**集合差 = 0 而 `backend.log` 体积涨了**」这种组合——出现即说明漏了，不是"没写"。
 
-- **本机制不负责的**: `TEAMAGENT_DB_PATH` 生成的 `teamagent_tests_*.db` **已按测试类隔离、但从不清理**（`tests/base.py:_get_test_db_path`，另一个缺口，不在本节范围）；`run/` 与 `TEAMAGENT_DB_PATH` 父目录不受 `STORAGE_ROOT` 控制，见上面「不受 `STORAGE_ROOT` 控制」那张表。
+- **本机制不负责的**: `TEAMAGENT_DB_PATH` 生成的 `teamagent_tests_*.db` **已按测试类隔离、但从不清理**（`tests/base.py:_get_test_db_path`，另一个缺口，不在本节范围）；`TEAMAGENT_DB_PATH` 父目录不受 `STORAGE_ROOT` 控制，见上面「不受 `STORAGE_ROOT` 控制」那张表。
 
 ---
 

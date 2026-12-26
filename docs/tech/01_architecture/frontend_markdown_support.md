@@ -12,8 +12,8 @@
     *   *理由*：插件生态丰富，渲染速度快，配置灵活，安全性高。
 *   **任务列表插件**: `markdown-it-task-lists`
     *   *理由*：补齐 `- [ ]` / `- [x]` 语法支持，使目标与实现一致。
-*   **代码高亮**: `highlight.js`
-    *   *理由*：支持 190+ 种语言，能够按语言高亮；前端侧仅消费其 token class，不直接依赖预置主题。
+*   **代码高亮**: `highlight.js`（通过 `highlight.js/lib/core` 按需加载）
+    *   *理由*：仅注册项目常用的 13 种语言（含常用别名），避免全量打包 190+ 语言导致 bundle 膨胀；前端侧仅消费其 token class，不直接依赖预置主题。
 *   **安全清洗 (可选)**: `dompurify` (如果后续需要支持部分 HTML 标签)。
 
 ## 3. 详细设计 (Detailed Design)
@@ -25,54 +25,80 @@
     *   `content: string`: 原始 Markdown 字符串。
     *   `inline: boolean`: 是否使用紧凑样式渲染；仅用于短文本场景，不作为复杂块级 Markdown 的通用预览方案。
 *   **逻辑实现**:
-    *   在独立模块中初始化并导出一个共享 `markdown-it` 实例，例如 `src/utils/markdown.ts`，避免每个组件实例重复创建 parser。
-    *   配置 `highlight` 函数，对接 `highlight.js`。
+    *   在独立模块 `frontend/src/utils/markdown.ts` 中初始化共享 `markdown-it` 实例，导出 `renderMarkdown(content, { inline })` 与 `renderMarkdownPreviewText(content)`，避免每个组件实例重复创建 parser。
+    *   通过 `highlight.js/lib/core` 按需注册 13 种语言：`bash`（别名 `sh`、`shell`）、`css`、`go`、`java`、`javascript`（`js`）、`json`、`markdown`（`md`）、`python`（`py`）、`rust`（`rs`）、`sql`、`typescript`（`ts`）、`xml`（`html`）、`yaml`（`yml`）。
+    *   配置 `highlight` 函数，自动裁剪围栏代码首尾空行、规范化语言名并输出 `data-language` 属性；命中已注册语言时高亮，否则转义回退。
     *   注册 `markdown-it-task-lists` 插件。
-    *   使用 `v-html` 渲染解析后的 HTML。
-    *   **安全性**：强制关闭 `html: true`，防止 XSS。
+    *   使用 `v-html` 渲染解析后的 HTML，并在挂载/内容变更后动态为 `<pre>` 包裹代码块工具栏（语言标签、自动换行切换按钮、一键复制按钮）。
+    *   **安全性**：强制关闭 `html: false`，防止 XSS。
 
 ### 3.2 渲染配置策略
 ```typescript
 import MarkdownIt from 'markdown-it';
 import taskLists from 'markdown-it-task-lists';
+import hljs from 'highlight.js/lib/core';
+import bash from 'highlight.js/lib/languages/bash';
+// ...按需导入其余 12 种语言并 hljs.registerLanguage(...)
 
-const md = new MarkdownIt({
+const markdown = new MarkdownIt({
   html: false,        // 禁用 HTML 标签以防 XSS
   linkify: true,      // 自动转换 URL
   typographer: true,  // 启用语义字符替换
-  highlight: (str, lang) => {
-    if (lang && hljs.getLanguage(lang)) {
+  breaks: true,       // 单个换行符转为 <br>，贴合聊天消息排版
+  highlight: (content: string, language: string) => {
+    const normalizedContent = trimFenceBlankLines(content);
+    const normalizedLanguage = normalizeFenceLanguage(language);
+    const languageAttribute = normalizedLanguage
+      ? ` data-language="${escapeHtmlAttribute(normalizedLanguage)}"`
+      : '';
+
+    if (normalizedLanguage && hljs.getLanguage(normalizedLanguage)) {
       try {
-        return hljs.highlight(str, { language: lang }).value;
-      } catch (__) {}
+        const highlighted = hljs.highlight(normalizedContent, {
+          language: normalizedLanguage,
+          ignoreIllegals: true,
+        }).value;
+        return `<pre class="hljs"${languageAttribute}><code>${highlighted}</code></pre>`;
+      } catch {
+        // 回退至默认转义
+      }
     }
-    return ''; // 使用默认转义
-  }
+
+    const escaped = markdown.utils.escapeHtml(normalizedContent);
+    return `<pre class="hljs"${languageAttribute}><code>${escaped}</code></pre>`;
+  },
 });
 
-md.use(taskLists, { enabled: true, label: true, labelAfter: true });
+markdown.use(taskLists, { enabled: true, label: true, labelAfter: true });
 
 // 插件扩展：确保链接在新窗口打开
-md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+const defaultLinkOpenRule = markdown.renderer.rules.link_open
+  ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+
+markdown.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   tokens[idx].attrSet('target', '_blank');
   tokens[idx].attrSet('rel', 'noopener noreferrer');
-  return self.renderToken(tokens, idx, options);
+  return defaultLinkOpenRule(tokens, idx, options, env, self);
 };
 ```
 
-### 3.3 样式适配 (CSS Variables Integration)
-在 `src/style.css` 或组件 Scoped CSS 中增加 Markdown 专属样式类，使用项目的 CSS 变量：
+### 3.3 代码块工具栏与样式适配 (Scoped CSS & CSS Variables)
+样式全部收敛在 `MarkdownContent.vue` 的 `<style scoped>` 中，通过 `:deep(...)` 作用于 `v-html` 内容，并基于项目 CSS 变量自适应深浅色模式（如 `--markdown-code-bg`、`--markdown-code-text`、`--markdown-inline-code-bg`、`--markdown-link-color`）：
 
+*   **代码块工具栏（`.markdown-code-block` / `.markdown-code-toolbar`）**:
+    *   组件挂载及 `renderedContent` 更新后，遍历 `<pre>` 包裹为 `.markdown-code-block`，并在顶部插入 `.markdown-code-toolbar`。
+    *   工具栏左侧展示语言标识（取自 `pre.dataset.language`，缺省显示 `text`）。
+    *   工具栏右侧提供两个交互按钮（通过根容器事件委托处理）：
+        *   **自动换行切换**（`.markdown-code-wrap`）：切换 `.markdown-code-block--wrapped` 类，在横向滚动（`white-space: pre`）与自动换行（`white-space: pre-wrap; overflow-wrap: anywhere`）间切换，并同步 `aria-pressed` / `title`。
+        *   **一键复制**（`.markdown-code-copy`）：读取代码块纯文本写入 `navigator.clipboard`，成功后弹出全局提示 toast。
 *   **基础元素**:
-    *   `p`: 移除首尾 margin，或根据上下文调整间距。
-    *   `blockquote`: `border-left: 4px solid var(--border-strong); color: var(--text-secondary); background: var(--surface-panel-muted);`
-*   **代码块**:
-    *   `pre`: 背景色 `var(--surface-panel-deep)`，内边距 `12px`，圆角 `8px`，`overflow-x: auto`。
-    *   `code`: 字体采用等宽字体系列。
-    *   `.hljs`: 不直接引入 `highlight.js` 自带主题；统一使用项目 CSS 变量自行定义前景色、关键字色、注释色，确保深浅色模式一致。
+    *   `p`、`blockquote`、`ul`、`ol`、`pre`、`table`、`hr` 归零默认 margin，通过相邻兄弟选择器统一控制块间距；`img` 约束 `max-width: 100%; height: auto;` 防止大图撑破消息气泡。
+    *   `blockquote`：`border-left: 3px solid var(--border-strong); color: var(--text-secondary);`，背景使用 `var(--surface-panel-muted)` 混色。
+*   **代码与高亮**:
+    *   `code` 采用等宽字体；行内代码与块级代码样式分离；`.hljs-*` token 颜色统一在组件 scoped 样式中定义，不引入 `highlight.js` 预置主题 CSS。
 *   **列表**:
-    *   `ul, ol`: 设置适当的 `padding-left` (约 1.5rem)，确保符号可见。
-    *   `input[type='checkbox']`: 仅做展示，不允许交互修改，避免造成“前端可勾选但不持久化”的误解。
+    *   `ul, ol` 设置 `padding-left: 1.45rem`。
+    *   `input[type='checkbox']` 设置 `pointer-events: none`，仅做展示，不允许交互修改，避免造成“前端可勾选但不持久化”的误解。
 
 ### 3.4 预览区策略
 当前 `MessageStream.vue` 同时存在主消息气泡与浮动消息条两个展示区，两者不应复用完全一致的 Markdown 呈现策略。

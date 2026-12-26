@@ -186,7 +186,7 @@ demo_mode: DemoModeConfig = Field(default_factory=DemoModeConfig)
 
 修改文件：
 
-- `src/util/configTypes.py`
+- `src/util/configUtil/configTypes.py`
 
 新增 `DemoModeConfig` 并挂入 `SettingConfig`。
 
@@ -289,7 +289,9 @@ demo_mode: DemoModeConfig = Field(default_factory=DemoModeConfig)
 - `src/controller/configController.py`
 - `src/controller/systemController.py`
 
-建议增加以下返回字段：
+两个接口的返回结构有所区分：
+
+1. **`GET /system/status.json`**（`SystemStatusHandler`）平铺返回以下字段：
 
 ```json
 {
@@ -300,21 +302,21 @@ demo_mode: DemoModeConfig = Field(default_factory=DemoModeConfig)
 }
 ```
 
-字段说明：
+- `demo_mode`：表示当前是否在演示模式（`demo_mode.enabled`）
+- `freeze_data` / `read_only`：表示当前是否冻结数据 / UI 只读标记（均对应 `demo_mode.read_only`）
+- `hide_sensitive_info`：供前端决定是否隐藏敏感区域（`demo_mode.hide_sensitive`）
 
-- `demo_mode`
-  表示当前是否在演示模式
-- `freeze_data`
-  表示当前是否冻结数据
-- `read_only`
-  供前端直接消费的 UI 只读标记
-- `hide_sensitive_info`
-  供前端决定是否隐藏敏感区域
+2. **`GET /config/frontend.json`**（`ConfigHandler`）与 **`GET /config/directories.json`**（`DirectoriesHandler`）直接返回嵌套的 `demo_mode` 对象（序列化自 `setting.demo_mode`）：
 
-建议保留 `freeze_data` 和 `read_only` 两个字段：
-
-- `freeze_data` 对应配置语义
-- `read_only` 对应 UI 消费语义
+```json
+{
+  "demo_mode": {
+    "enabled": true,
+    "freeze_data": true,
+    "hide_sensitive_info": true
+  }
+}
+```
 
 ### 7.6 敏感信息脱敏
 
@@ -328,11 +330,10 @@ demo_mode: DemoModeConfig = Field(default_factory=DemoModeConfig)
 
 #### 7.6.1 LLM 服务配置
 
-在 `LlmServiceListHandler` 中：
+在 `LlmConfigHandler`（`GET /config/llm.json`）中：
 
-- 不返回真实 `api_key`
-- 可改为 `has_api_key: true`
-- 视需要对 `base_url` 进行掩码或完全隐藏
+- 始终补充 `has_api_key` 标记（`bool(p.api_key)`）
+- 当 `setting.demo_mode.hide_sensitive` 为 `true` 时，将 `api_key` 置空（`""`）并将 `extra_headers` 置为 `{}`
 
 #### 7.6.2 系统目录
 
@@ -349,7 +350,10 @@ demo_mode: DemoModeConfig = Field(default_factory=DemoModeConfig)
 - 返回通用占位文案
 - 或直接在 demo 模式下隐藏该接口入口
 
-#### 7.6.3 Team 详情
+#### 7.6.3 Team 详情（尚未实现）
+
+> [!NOTE]
+> 当前 `TeamDetailHandler`（`src/controller/teamController.py`）尚未接入 `demo_mode.hide_sensitive` 脱敏逻辑，仍原样返回 `working_directory` 与 `config`；以下为原设计规划，待后续按需补齐。
 
 在 `TeamDetailHandler` 中：
 
@@ -370,8 +374,8 @@ demo_mode: DemoModeConfig = Field(default_factory=DemoModeConfig)
 
 建议修改文件：
 
-- `frontend/src/api.ts`
-- `frontend/src/types.ts`
+- `frontend/src/api/`（如 `system.ts`、`config.ts`）
+- `frontend/src/types/`
 - `frontend/src/App.vue`
 
 前端从以下接口读取模式状态：
@@ -553,7 +557,7 @@ V1 建议只实现以下内容：
 
 建议按以下顺序推进，风险最低：
 
-1. `src/util/configTypes.py`
+1. `src/util/configUtil/configTypes.py`
    - 新增 `DemoModeConfig`
    - 挂到 `SettingConfig`
 
@@ -572,10 +576,10 @@ V1 建议只实现以下内容：
 6. `src/controller/settingController.py`
    - 脱敏 LLM 配置
 
-7. `frontend/src/api.ts`
+7. `frontend/src/api/`
    - 接入模式字段
 
-8. `frontend/src/types.ts`
+8. `frontend/src/types/`
    - 增加模式状态类型
 
 9. `frontend/src/App.vue`

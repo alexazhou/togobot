@@ -27,7 +27,7 @@ Worker 进程内，**数据库按测试类隔离，内存全局完全不隔离**
 |------|----------|------|
 | SQLite | 测试类 | `ServiceTestCase.setup_class` 删库重建；类内多个用例**共享同一个 DB** |
 | 内存全局 | 无 | 模块级变量在整个 Worker 生命周期内持续存在 |
-| 文件系统（`STORAGE_ROOT` 派生的 `logs/` `resources/` `workspace/` `skills/`，以及 `CONFIG_DIR` = 根本身） | 测试类（后端子进程）/ pytest 会话（进程内） | `tests/base.py:_start_backend`（`651-654`）给每个测试类一个独立临时根；`tests/conftest.py:23-25` 给 pytest 进程自身一个会话根。两者都必须在 `import appPaths` 之前设 env，晚设**静默无效**。`run/` 与 DB 路径不派生自它，详见 [case_design_guide.md](./case_design_guide.md) §1.4 |
+| 文件系统（`STORAGE_ROOT` 派生的 `logs/` `resources/` `workspace/` `skills/` `.run/`，以及 `CONFIG_DIR` = 根本身） | 测试类（后端子进程）/ pytest 会话（进程内） | `tests/base.py:_start_backend` 给每个测试类一个独立临时根；`tests/conftest.py:23-25` 给 pytest 进程自身一个会话根。两者都必须在 `import appPaths` 之前设 env，晚设**静默无效**。`RUN_DIR` 已纳入 `STORAGE_ROOT/.run`，仅 `TEAMAGENT_DB_PATH` 不派生自它，详见 [case_design_guide.md](./case_design_guide.md) §1.4 |
 
 所以类的边界就是唯一的重置点。一个不归属 `ServiceTestCase` 的纯 unit 文件，写入的任何模块级状态都会一路带到**同 Worker 的后续所有测试类**。
 
@@ -44,7 +44,7 @@ xdist 用 `--dist loadscope`，同一类固定在一个 Worker；但两个测试
 | `agentService.core` | `_agents`（Agent 注册表） | `agentService.startup()` / `core._agents.clear()` |
 | `roomService.core` | `_rooms`、`_rooms_by_id` | `roomService.startup()` / `shutdown()` |
 | `funcToolService.core` | `_func_tools` | `funcToolService.startup()` / `shutdown()` |
-| `skillService` | `_registry` | `skillService.startup()`（重建），无 shutdown |
+| `skillService` | `_registry` | `skillService.startup()` / `shutdown()` |
 | `configUtil.core` | `_cached_app_config`、`_cached_config_dir`、`_cached_preset_dir` | 无重置入口，需自行备份/恢复 |
 | `updateService` | `_cached_result`、`_cached_at` | 用例内显式重置 |
 | `messageBus` | 订阅者表 | `messageBus.shutdown()` |
@@ -91,11 +91,11 @@ def teardown_method(self):
 ```python
 # 反例：后续用例替前序用例收拾状态
 agent.inject_history_messages([])
-agent.job_consumer.status = AgentStatus.IDLE
+agent._status = AgentStatus.IDLE
 
 # 正例：断言前置条件成立，不满足就失败
 await self.wait_agents_settled()
-assert agent.job_consumer.status == AgentStatus.IDLE, f"前序用例遗留了运行中的 consumer: {name}"
+assert agent.status == AgentStatus.IDLE, f"前序用例遗留了运行中的 agent: {name}"
 ```
 
 补救代码会把「某个用例没走到确定结束点」这个真实缺陷藏起来，只在更晚、更不相关的地方以奇怪的方式暴露。
@@ -104,12 +104,12 @@ assert agent.job_consumer.status == AgentStatus.IDLE, f"前序用例遗留了运
 
 ## 6. 等待确定性结束点，而不是等某个中间信号
 
-调度器驱动的集成测试常见错误：等到「消息出现了」或「房间 IDLE」就结束用例。这两个都不是 turn 的结束点——consumer 协程可能仍在跑最后一个 turn。
+调度器驱动的集成测试常见错误：等到「消息出现了」或「房间 IDLE」就结束用例。这两个都不是 turn 的结束点——turn 协程可能仍在跑最后一个 turn。
 
 turn 的确定结束点：
 
-- 起点：`run_task_turn` 追加 `ROOM_TURN_BEGIN`
-- 终点：finish 工具成功 → 对应 TOOL 条目打上 `ROOM_TURN_FINISH` → consumer 状态回到 `IDLE`
+- 起点：`AgentTurnRunner.process_job`（经 `driver.run_queue_turn`）追加 `ROOM_TURN_BEGIN`
+- 终点：finish 工具成功 → 对应 TOOL 条目打上 `ROOM_TURN_FINISH` → agent 状态回到 `IDLE`
 
 因此判据是「agent 处于 IDLE **且** history 中没有 active turn」：
 
@@ -117,7 +117,7 @@ turn 的确定结束点：
 await self.wait_until(
     lambda: all(
         agent.status == AgentStatus.IDLE
-        and not agent.job_consumer._turn_runner._history.has_active_turn()
+        and not agent._turn_runner._history.has_active_turn()
         for agent in agentService.get_team_agents(team_id)
     ),
     timeout=3.0,
@@ -134,7 +134,7 @@ await self.wait_until(
 需要历史数据时，走真实写路径拿到真实主键：
 
 ```python
-history = agent.job_consumer._turn_runner._history
+history = agent._turn_runner._history
 await history.append_history_message(item)
 ```
 

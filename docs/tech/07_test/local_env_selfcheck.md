@@ -24,7 +24,7 @@
 
 | 事实 | 本机（macOS arm64，`/usr/local` 为 x86_64 brew 前缀） | CI（ubuntu-latest） |
 |---|---|---|
-| `pytest --timeout=` | ❌ 不可用，报 `unrecognized arguments` | ✅ 可用（`.github/workflows/test.yml:39` 装插件、`:47`/`:51` 使用） |
+| `pytest --timeout=` | ❌ 不可用，报 `unrecognized arguments` | ✅ 可用（`.github/workflows/test.yml:50` 装插件、`:67`/`:72` 使用） |
 | `/usr/local/bin/timeout` | ❌ x86_64 二进制，套在 arm64 venv 前会跑成 x86_64 | ✅ 原生可用 |
 
 所以正确写法是：
@@ -227,7 +227,7 @@ __main__.py: error: unrecognized arguments: --timeout=10
 $ .venv/bin/pip list | grep -i timeout
 async-timeout  5.0.1          ← 只有这个，它不是 pytest 插件
 
-$ sed -n '39p' .github/workflows/test.yml
+$ sed -n '50p' .github/workflows/test.yml
         pip install -r requirements.txt pytest-timeout pytest-xdist     ← CI 有
 ```
 
@@ -330,59 +330,26 @@ perl -e 'alarm 10; exec @ARGV' .venv/bin/python3 -c "import platform;print(platf
 
 ## 3. `tests/config/setting.json` 被改写：脏数据 + 误提交
 
-> **本文档的立论边界（先读这段）**：
-> - 要防的是「**脏数据被误提交**」，**不是**「跑测试会假红」。
-> - 早期曾有一条断言「测试改写 `setting.json` 后，再跑 room/ws 用例**必假红**」——**该断言已被实测推翻，本节不再采用**（复现见下表）。
-> - **全量套件下的行为未逐用例验证**：我只跑了 room / ws / chat_flow 以及 6 个带独立配置目录的 api 子目录，结论是「这些组合下不脏」。**不能据此推断「全量一定不脏」。**
+> **现行机制说明**：`ServiceTestCase` 已实现**配置目录临时副本隔离**（`_make_isolated_config_dir` 在启动前将配置目录复制到 per-worker 临时目录，详见 [execution_architecture.md](./execution_architecture.md) §4.2 / §5.2）。**继承 `ServiceTestCase` 的测试类不再需要手写 `setup_class`/`teardown_class` 备份并写回 `setting.json`**。
+>
+> 但**绕过 `ServiceTestCase` 在非 pytest 环境（如 REPL / 一次性脚本）直接对仓库内 `tests/config/` 调用 `configUtil.load()` 或 `update_setting()`** 时，仍会原地改写 `setting.json` 并生成未跟踪的 `setting.README.md`。要防的是「**脏数据被误提交**」，不是「跑测试会假红」。
 
 ### 症状
 
-跑完测试或脚本后 `git status` 出现：
+在非 pytest 环境直接对仓库内配置目录调用 `configUtil.load` / `update_setting` 后，`git status` 出现：
 
 ```
  M tests/config/setting.json
 ?? tests/config/setting.README.md        ← 只在「非 pytest 环境」下出现
 ```
 
-打开 diff 会看到配置被**迁移并重新序列化**：
-
-```diff
--      "enable": true,                              ← 被 exclude_defaults 抹掉
--    "vision": "", "advanced": ""                   ← 同上
--  "version": "v2"                                 → +"version": "v3"
-+  "context_config": {}, "language": "zh-CN",
-+  "development_mode": false, "auth": {}, "third_party_services": {}
-```
-
 ### 为什么容易误判
 
-**① 真危害不是「红」，是「脏」→「误提交」。** 这个 `M tests/config/setting.json` 极易被顺手 `git add -A` 带进提交——把本地环境的迁移结果提交上去，才是这个坑真正咬人的地方。**防线的重心因此是「提交前看清暂存区」，不是「排查假红」。**
+**① 真危害不是「红」，是「脏」→「误提交」。** 这个 `M tests/config/setting.json` 极易被顺手 `git add -A` 带进提交。
 
-**② diff 形态有欺骗性：看着像「清理冗余」，实际是配置被换成另一套形状。** `_save_setting_to_file()` 用 `model_dump(exclude_defaults=True)` + `os.replace()`，所以：
+**② `update_setting` 写盘链路是无条件的**：`update_setting()` 会直接调用 `_save_setting_to_file()`（使用 `model_dump(exclude_defaults=True)` + `os.replace()`），因此绝不能绕过 `ServiceTestCase` 直接指向受版本控制的配置目录写盘。
 
-- 与默认值相同的字段（`enable: true`、`vision: ""`、`advanced: ""`）在 key 层面**整体消失**，看起来像"精简"；
-- `migrate_setting()` 把 `version: v2` 提到 `v3`，并补上 `context_config` / `language` / `auth` / `third_party_services`；
-- **inode 与 mtime 一定会变**（`os.replace` 换文件），**即使内容最终与原文件逐字节相同**——所以**别用 mtime 判断"有没有被写过"**（我实测过：inode 变、`sha256` 不变）。
-
-**③ 改写链路是无条件的**（`src/util/configUtil/core.py:227-236` → `:239`）：
-
-```python
-def update_setting(mutator: Callable[[SettingConfig], None]) -> None:
-    mutator(_cached_app_config.setting)
-    _save_setting_to_file()          # ← 无条件写回
-```
-
-**④ `?? setting.README.md` 只在「非 pytest 环境」产生，容易背锅到别处。** `_load_setting()`（`core.py:22-24` / `:121-122`）：
-
-```python
-def _is_running_tests() -> bool:
-    return "PYTEST_CURRENT_TEST" in os.environ     # ← 只查这一个变量
-...
-if not _is_running_tests():
-    sync_file_if_changed("docs/setting.README.md", config_dir, "setting.README.md")
-```
-
-也就是说：**在 pytest 里不会产生它；用脚本/REPL 调 `configUtil.load(<config_dir>)` 就会产生它**。很多人是开 REPL 调配置的，一调就脏：
+**③ `?? setting.README.md` 只在「非 pytest 环境」产生**。`_load_setting()` 仅在 `"PYTEST_CURRENT_TEST" not in os.environ` 时调用 `sync_file_if_changed("docs/setting.README.md", config_dir, "setting.README.md")`：
 
 ```bash
 $ PYTHONPATH=src .venv/bin/python -c "from util import configUtil; configUtil.load('tests/config')"
@@ -390,82 +357,30 @@ $ git status --short
 ?? tests/config/setting.README.md      ← 凭空多出（实测复现）
 ```
 
-> 注：`tests/api/test_system_controller/config/setting.README.md` 等若干目录下的同名文件是**入库文件**（`git ls-files` 可查），所以"生成 README"本身不是 bug；问题在于 `tests/config/` 下这个位置**没被跟踪**，于是变成脏文件。
-
-### 实测边界（重要：这里区分「已验证」与「未验证」）
-
-| 实验 | 结果 | 性质 |
-|---|---|---|
-| 直接调 `configUtil.load('tests/config')` + `update_setting(...)`（非 pytest 环境） | ✅ 文件被改写（v2→v3，丢 `enable/vision/advanced`）+ 多出 `?? setting.README.md` | 【已验证】 |
-| 仅调 `configUtil.load('tests/config')`，不调 `update_setting`（非 pytest 环境） | ✅ 仍会多出 `?? setting.README.md`（只读也会脏） | 【已验证】 |
-| 设 `PYTEST_CURRENT_TEST=dummy::test` 模拟 pytest 环境 | ✅ 文件仍被改写，但**不再**产生 `setting.README.md` | 【已验证】 |
-| 跑 `pytest tests/integration/test_room_service/test_upsert_room.py` | 9 ~ 12 passed，`md5` 前后不变，`git status` 干净 | 【已验证】 |
-| 跑 `pytest tests/api/test_ws_controller` | 3 passed，工作区干净 | 【已验证】 |
-| 逐个跑 6 个带独立配置目录的 api 子目录（system / init / llm_service / auth / demo_mode / room） | 全部 passed，每次 `git status --short tests/` 为空 | 【已验证】 |
-| 跑完后检查 `tests/api/test_system_controller/config/setting.json` 的 inode | ⚠️ inode 变了（说明**被写过**），但被 `teardown_class` 原样写回，`sha256` 不变 | 【已验证】 |
-| **全量套件（`tests/unit tests/api tests/integration`）下是否一定不脏** | **未逐用例验证，请勿假设** | 【未验证】 |
-
-**为什么默认路径下通常干净**：带独立配置目录的测试类会在 `setup_class` 里把整份 `setting.json` 读进内存、`teardown_class` 里原样写回。两种等价写法都存在：
-
-- `use_custom_config = True`（`tests/base.py` 据此推导 `<测试文件目录>/config`）。**这里有三个数，含义不同，别混用**（均为实测）：
-
-  | 数 | 含义 | 复现命令 |
-  |---|---|---|
-  | **8** | `tests/` 下出现过该属性的 `.py` 文件数（含 `tests/base.py` 的定义/说明处，即 7 个真实测试文件 + 1 个基类文件） | `grep -rl use_custom_config tests/ --include=*.py \| wc -l` |
-  | **7** | 其中真实测试文件数（= 真实赋值语句行数）。⚠️ 直接 `grep -rn "use_custom_config = True"` 会得到 **9 行**：7 行真实赋值 + `tests/base.py:158`、`:437` 两处**注释/文档字符串**里的字样，**必须排除 `tests/base.py` 再数** | `grep -rn "use_custom_config = True" tests/ --include=*.py \| grep -v "tests/base.py:" \| wc -l` |
-  | **16** | `grep -rl` **不加** `--include` 时命中数——多出的 8 个是 `__pycache__/*.pyc`，**纯噪声**，别拿它当"文件数" | `grep -rl use_custom_config tests/ \| wc -l` |
-
-  这 7 个测试文件里，**6 个**所在目录带独立 `config/setting.json`（system / auth / demo_mode / init / room / llm_service，均在 `tests/api/` 下）；第 7 个是 `tests/real/simple_chat`，它虽有 `config/` 但走 `tests/real/` 单独一轮。
-  **结论：本条适用范围应表述为「6 个带独立配置目录的 api 测试目录」，不要简写成「6 个目录用 use_custom_config」。**
-- 直接显式传目录 `configUtil.load(_CONFIG_DIR, preset_dir=_CONFIG_DIR, force_reload=True)`（`tests/integration/test_agent_service`、`test_chat_flow`、`test_collaboration_task_flow` 等都是这种）。
-
-示例（`tests/api/test_system_controller/test.py:22-32`）：
-
-```python
-@classmethod
-def setup_class(cls) -> None:
-    with open(_SETTING_PATH, "r", encoding="utf-8") as f:
-        cls._original_setting = f.read()
-    super().setup_class()
-
-@classmethod
-def teardown_class(cls) -> None:
-    super().teardown_class()
-    if cls._original_setting is not None:
-        with open(_SETTING_PATH, "w", encoding="utf-8") as f:
-            f.write(cls._original_setting)
-```
-
-**结论：改写必然发生，但自带兜底的测试类会把内容写回，所以现象通常是「脏」而不是「红」。** 会留下脏文件的场景：新增测试类没写 setup/teardown、跑测试时 Ctrl-C 打断导致 teardown 未执行、或用脚本/REPL 直接调了 `configUtil.load` / `update_setting`。
-
 ### 正确做法
 
-**重点是把「看清暂存区」当成提交前的固定动作，而不是去排查假红。**
-
-```bash
-# ① 跑测试前后都过一遍（成本极低，习惯成自然）
-git status --short
-
-# ② 发现脏了就还原（注意：未跟踪的 README 也要清）
-git checkout -- tests/config/setting.json
-rm -f tests/config/setting.README.md
-
-# ③ 提交前务必确认暂存区没有它（这条是真正的防线）
-git diff --cached --stat | grep -E 'tests/.*config/setting' && echo "危险：配置被带进提交了" || echo "OK"
-```
-
-新增带后端、且会用到独立配置目录的测试类时，**照抄上面 `setup_class`/`teardown_class` 的读-存-写回模式**（`use_custom_config = True` 或显式 `configUtil.load(_CONFIG_DIR, ...)` 都算）。
-
-用 REPL / 一次性脚本调试配置相关逻辑时，**别指向 `tests/config/`**——用 `tmp_path` 或临时目录，否则会留下未跟踪的 `setting.README.md`：
+1. **测试类**：直接继承 `ServiceTestCase`（通过 `use_custom_config = True` 或默认 `tests/config/`），由基类自动完成临时副本复制与清理，**无需手动备份/写回 `setting.json`**（回归防线见 `tests/unit/test_config_write_isolation.py`）。
+2. **REPL / 一次性脚本**：调试配置相关逻辑时，**别指向 `tests/config/`**——用 `tmp_path` 或 `tempfile.mkdtemp()`：
 
 ```bash
 # ✅ 指向临时目录
 PYTHONPATH=src .venv/bin/python -c "
-import tempfile, os
+import tempfile
 d = tempfile.mkdtemp()
 from util import configUtil; configUtil.load(d)
 print('ok', d)
 "
+```
+
+3. **提交前检查暂存区**：
+
+```bash
+# 发现脏了就还原（未跟踪的 README 也要清）
+git checkout -- tests/config/setting.json
+rm -f tests/config/setting.README.md
+
+# 提交前务必确认暂存区没有误带测试配置
+git diff --cached --stat | grep -E 'tests/.*config/setting' && echo "危险：配置被带进提交了" || echo "OK"
 ```
 
 ### 一行自查命令
@@ -487,11 +402,19 @@ git status --short tests/ | grep -q 'config/setting' && echo "脏了：git check
 **① `mypy` 红会把测试整段 skip。** `.github/workflows/test.yml` 的 job 内步骤顺序是：
 
 ```yaml
-- name: Run mypy              # test.yml:41
+- name: Run mypy                    # test.yml:52-54
   run: bash scripts/run_mypy.sh
 
-- name: Run tests (parallel)  # test.yml:45，紧跟其后
-  run: PYTHONPATH=src python -m pytest tests/unit tests/api tests/integration -n auto --dist loadscope --timeout=60
+- name: Fetch mock-server release   # test.yml:58-63（tests/api 与 tests/real 均依赖 Go mock-server）
+  env:
+    GH_TOKEN: ${{ secrets.GH_PAT }}
+  run: bash scripts/fetch_mock_server.sh
+
+- name: Run tests (parallel)        # test.yml:65-67
+  run: PYTHONPATH=src python -m pytest tests/unit tests/lifecycle tests/api tests/integration -n auto --dist loadscope --timeout=60
+
+- name: Run real tests              # test.yml:69-72
+  run: PYTHONPATH=src python -m pytest tests/real/ -v -s --timeout=30
 ```
 
 GitHub Actions 默认「某 step 失败即中止后续 step」，`run_mypy.sh` 失败时 `exit 1`，所以 **tests 步骤直接不执行**。在 CI 页面上看起来像「测试没跑」，很容易被读成「测试通过」。

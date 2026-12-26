@@ -25,7 +25,7 @@ ASSISTANT 消息声明了 tool_call，但紧接着没有对应的 TOOL 消息作
 在 `src/service/agentService/toolRegistry.py` 的 `execute_tool_call` 方法中：
 
 ```python
-# Line 77
+# Line 491 (execute_tool_call 定义于 Line 379)
 except Exception as e:
     # 只捕获 Exception，但 CancelledError 是 BaseException
 ```
@@ -41,15 +41,15 @@ except Exception as e:
 在 `src/service/agentService/agentHistoryStore.py` 中：
 
 ```python
-def build_infer_messages(self) -> list[llmApiUtil.OpenAIMessage]:
-    """构造本次 _infer() 真正发给模型的消息列表。"""
+def build_infer_messages(self) -> list[AgentMessage]:
+    """构造本次 _infer() 要发的消息列表（AgentMessage，转换由 llmService 统一完成）。"""
     items = list(self._items)
     if self.get_pending_infer_item() is not None:
         items = items[:-1]
-    return [item.openai_message for item in items if item.has_message]
+    return [msg for item in items if (msg := item.message) is not None]
 ```
 
-`has_message` 检查会过滤掉 `message=NULL` 的记录，导致 CANCELLED 状态的 TOOL 记录被跳过。
+`item.message is not None`（原 `has_message`）检查会过滤掉 `message=NULL` 的记录，导致 CANCELLED 状态的 TOOL 记录被跳过。
 
 ### 4. 最终结果：tool_call 无对应 tool_result
 
@@ -95,9 +95,9 @@ def build_infer_messages(self) -> list[llmApiUtil.OpenAIMessage]:
 
 ## 相关代码位置
 
-- `src/service/agentService/toolRegistry.py:77` - execute_tool_call 异常捕获
-- `src/service/agentService/agentHistoryStore.py:307` - build_infer_messages
-- `src/service/agentService/agentHistoryStore.py:254` - finalize_cancel_turn
+- `src/service/agentService/toolRegistry.py:491` - `execute_tool_call` 异常捕获（方法定义于 Line 379）
+- `src/service/agentService/agentHistoryStore.py:547` - `build_infer_messages`
+- `src/service/agentService/agentHistoryStore.py:403` - `finalize_cancel_turn`
 
 ## 已实施的修复
 

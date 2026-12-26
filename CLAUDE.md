@@ -21,9 +21,9 @@ TogoSpace/
 │   ├── service/             # 业务逻辑层
 │   │   ├── agentService/    # Agent 核心逻辑（driver、调度、历史）
 │   │   ├── funcToolService/ # Function Calling 工具
-│   │   ├── roomService.py   # 房间管理
+│   │   ├── roomService/     # 房间管理
 │   │   ├── schedulerService.py  # 调度器
-│   │   ├── llmService.py    # LLM 调用
+│   │   ├── llmService/      # LLM 调用
 │   │   └── ...              # 其他服务模块
 │   ├── dal/                 # 数据访问层
 │   ├── model/               # 数据定义
@@ -122,7 +122,7 @@ TogoSpace/
 ### 测试
 
 ```bash
-# 快速跑默认测试（默认并行，无覆盖率，仅 unit + integration + lifecycle）
+# 快速跑默认全量测试（默认并行，与 CI 同口径，含 unit + lifecycle + api + integration）
 ./scripts/run_tests.sh
 
 # 跑覆盖率测试
@@ -135,16 +135,15 @@ TogoSpace/
 # 调试模式（串行运行）
 ./scripts/run_tests.sh --serial
 
-# 运行 API 测试（需要启动后端进程，不在默认范围内）
+# 单独运行 API 测试
 ./scripts/run_tests.sh tests/api
 ```
 
-- 默认测试范围：`tests/unit` + `tests/integration` + `tests/lifecycle`，不含 `tests/api`。
+- 默认测试范围：`tests/unit` + `tests/lifecycle` + `tests/api` + `tests/integration`（与 CI 同口径，自动设置 `PYTHONPATH=src` 与 `--timeout=60`）。
 - `tests/lifecycle` 是应用生命周期测试（数据库迁移、服务启停、应用级进程资源装配（数据库连接、Service 实例）），判据见 `docs/tech/07_test/execution_architecture.md` §1.2。
-- API 测试会启动真实后端子进程和 Mock LLM 服务，执行时间较长，需手动指定运行。
-- 全量测试执行时间约 15-20 秒，超时时间设置 30 秒即可。
-- 若在沙盒环境中运行 `tests/api/` 下的 API 测试，通常需要先申请提权。
-- 原因：这类测试会启动本地 mock LLM / HTTP 服务并绑定 `127.0.0.1` 端口，沙盒内可能因端口绑定受限而失败。
+- API 测试会启动真实后端子进程和 Mock LLM 服务，若需快速回归可单独指定 `tests/unit` 或 `tests/integration`。
+- 若在沙盒环境中运行含 `tests/api/` 的测试（包括默认全量 `./scripts/run_tests.sh`），通常需要先申请提权。
+- 原因：`tests/api/` 测试会启动本地 mock LLM / HTTP 服务并绑定 `127.0.0.1` 端口，沙盒内可能因端口绑定受限而失败。
 
 ### Web 前端
 
@@ -243,8 +242,8 @@ STORAGE_ROOT/
 
 ### 项目级
 
-- docs/ROADMAP.md：里程碑与阶段目标
-- docs/go_simu_terminal.md：终端模拟器使用说明
+- docs/design/ROADMAP.md：里程碑与阶段目标
+- docs/thirdparty_doc/go_simu_terminal.md：终端模拟器使用说明
 
 ### 代码规范
 
@@ -276,7 +275,7 @@ STORAGE_ROOT/
 
 ### 版本发布
 
-- docs/RELEASE_HANDBOOK.md：版本发布操作手册
+- docs/manual/RELEASE_HANDBOOK.md：版本发布操作手册
 
 相关工具：
 - tauri/scripts/build_desktop.py：桌面应用构建（前端 → 后端 → app → 签名 → DMG → 公证）

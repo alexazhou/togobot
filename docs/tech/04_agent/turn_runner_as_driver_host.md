@@ -2,11 +2,13 @@
 
 > **状态：已完成。** 本方案已全部实施。
 >
-> **历史方案快照（勿据此查代码）**：本文记录的是当时的实施过程，文中 `AgentTaskConsumer` /
-> `task_consumer` / `current_db_task` / `run_chat_turn` 等符号已于 0.4.2-beta1 统一改名为
-> `JobConsumer` / `job_consumer` / `_current_job` / `run_task_turn`（其中 `current_db_task`
-> 已随 `3713f05a` 移除，现由 `AgentTurnRunner._current_job` 承担）。当前生效描述见
-> `docs/tech/04_agent/task_lifecycle.md` 与 `docs/tech/04_agent/scheduling_logic.md`。TurnRunner 实现 AgentDriverHost 协议，自建 driver/tool_registry/history，由 Consumer 内部创建。Agent 不再暴露 turn_runner。
+> **历史方案快照（勿据此查代码）**：本文记录的是当时将 `AgentTurnRunner` 重构为 `AgentDriverHost` 的实施过程，文中部分符号已随架构演进变更或移除：
+> - 原 `AgentTaskConsumer`（后改名 `JobConsumer`）已整体移除，调度循环现由 `schedulerService` 的 `_agent_workers` 协程池管理，直接调用 `Agent.process_job(job)` → `AgentTurnRunner.process_job(job)`；
+> - `Agent` 重新直接持有 `_turn_runner: AgentTurnRunner`，`current_db_task` / `_current_job` 均已移除（TurnRunner 仅保留 `_current_task_room_id` 供活动 metadata 使用）；
+> - `AgentDriverHost._execute_tool()` 已更名为 `execute_pending_tools()`；
+> - 单次 LLM 推理与上下文压缩职责已下沉到 `AgentInferEngine`（`AgentTurnRunner` 持有 `_infer_engine`）。
+>
+> 当前生效描述见 `docs/tech/04_agent/driver_architecture.md`、`docs/tech/04_agent/task_lifecycle.md` 与 `docs/tech/04_agent/scheduling_logic.md`。
 
 ## 背景
 

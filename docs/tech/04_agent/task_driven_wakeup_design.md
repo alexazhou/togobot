@@ -1,3 +1,10 @@
+> [!NOTE]
+> **状态：已落地 / 历史归档**
+>
+> 本文记录的是早期引入 `TODO_TASK` 协作任务驱动唤醒时的设计提案。现行实现已演进为事件驱动调度模型：`schedulerService` 订阅 `TASK_EVENT_APPENDED` 并委托 `taskService.resolve_schedule_decision` 裁定调度意图，经 `scheduleJobService` 去重入队后由 `_agent_workers` 协程池驱动 `Agent.process_job(job)` 执行；原 `JobConsumer`、轮询任务扫描、`job_type ASC` 优先级排序及 `finish_action` 已分别演进为 `_agent_workers`、事件驱动 + `reconcile()` 对账、纯 `id ASC` 顺序及 `finish_job`。
+>
+> 查阅现行行为请以 `docs/tech/04_agent/task_lifecycle.md`、`docs/tech/04_agent/scheduling_logic.md` 及 `src/service/schedulerService.py`、`src/service/scheduleJobService.py` 为准；下文保留原文作为历史背景记录。
+
 # 任务驱动型 Agent 自动唤醒功能设计文档
 
 ## 1. 背景与目标

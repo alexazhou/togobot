@@ -1,3 +1,10 @@
+> [!NOTE]
+> **状态：已落地 / 历史归档**
+>
+> 本文记录的是早期 `RoomScheduler`（基于 `_turn_pos` / `_turn_count` / `_round_skipped_set` / `_stop_if_done`）的演进提案。现行实现已进一步重构为基于「他人未读消息游标」的精简状态机（仅维护 `_state` / `_current_speaker_index` / `_round_count`，通过 `_find_next_dispatchable` 与 `_exceeds_max_rounds` 推进与停止）。
+>
+> 查阅现行行为请以 `docs/tech/04_agent/scheduling_logic.md` 及 `src/service/roomService/roomScheduler.py` 为准；下文保留原文作为历史背景记录。
+
 # handle_finish_request：先判断停止，再推进
 
 ## 现状

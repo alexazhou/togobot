@@ -1,5 +1,10 @@
 # Console 工具设计与实现评估报告（含 Review 校核版）
 
+> [!NOTE]
+> **状态：已落地 / 历史归档**
+> - **已落地核心内容**：`ToolVisibility` 四态可见性枚举（`src/constants.py`）、`save_role_template` / `save_agent` 业务特判下沉（`console*.py` 已完全脱离 `dal.db` 依赖）、`SAVE` 命令纯 `--选项` 传参与错误码契约均已实现。
+> - 以下正文保留作为当时的评估与改造历史记录。
+
 > 评估范围：`src/service/funcToolService/consoleCommands.py`、`consoleSchema.py`、`consoleParsing.py`、`consoleTool.py` 及其与 `core.py`、`tools.py`、`toolRegistry.py`、各 Driver（`nativeDriver` / `tspDriver` / `claudeSdkDriver`）的协作边界。
 
 ## 一、现状概览

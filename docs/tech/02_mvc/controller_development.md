@@ -73,15 +73,29 @@ async def get(self, team_id_str: str, room_id_str: str) -> None:
 
 ---
 
+## 请求预处理与安全（`BaseHandler.prepare`）
+
+所有继承自 `BaseHandler`（`src/controller/baseController.py`）的 Handler 在进入业务方法前，会按以下顺序执行统一处理：
+
+1. **CORS 预检放行**：`OPTIONS` 请求由 `options()` 直接返回 `204`，并在 `set_default_headers()` 中按白名单（`DESKTOP_ALLOWED_ORIGINS` 及开发模式下的 `DEVELOPMENT_ALLOWED_ORIGINS`）回填 CORS 响应头。
+2. **演示模式只读闸门**：若 `setting.demo_mode.read_only` 为真，所有 `POST` / `PUT` / `PATCH` / `DELETE` 请求直接返回 HTTP 400（`error_code: "demo_mode_data_frozen"`）并终止。
+3. **Token 鉴权检查**：若 `setting.auth.enabled` 为真且路径不在 `_AUTH_EXEMPT_PATHS`（当前仅 `/system/status.json` 豁免）内，校验 `Authorization: Bearer <token>` 请求头，缺失或无效均返回 HTTP 401（`auth_required` / `auth_invalid`）。
+
+---
+
 ## 数据输出序列化
 
-### 使用 `return_json` 方法统一返回
+### 使用 `return_json` 与 `return_success` 统一返回
 
-所有 JSON 响应使用 `BaseHandler.return_json()` 方法：
+所有 JSON 响应使用 `BaseHandler.return_json()` 或 `BaseHandler.return_success()` 方法：
 
 ```python
 # 返回字典
 self.return_json({"status": "created", "name": room_name})
+
+# 返回统一成功响应（默认 {"status": "ok"}，可追加关键字字段）
+self.return_success()
+self.return_success(room_id=room.id)
 
 # 返回 Pydantic 模型（自动处理 datetime 等类型）
 self.return_json(RoomInfo(name="test", type="group"))
@@ -307,7 +321,7 @@ List Handler 只用于查询，写操作使用单独的 Handler：
 | Handler 命名 | 用途 | 示例 |
 |--------------|------|------|
 | `XxxListHandler` | 仅 GET，查询列表 | `AgentListHandler` |
-| `XxxBatchUpdateHandler` | PUT/POST，批量更新 | `AgentBatchUpdateHandler` |
+| `XxxSaveHandler` | POST，批量/全量保存 | `TeamAgentsSaveHandler` |
 | `XxxCreateHandler` | POST，创建资源 | `TeamCreateHandler` |
 | `XxxDetailHandler` | GET，获取详情 | `AgentDetailHandler` |
 | `XxxUpdateHandler` | PUT/POST，更新资源 | `DeptTreeUpdateHandler` |
@@ -320,8 +334,8 @@ class AgentListHandler(BaseHandler):
     async def get(self):  # 仅 GET
         ...
 
-class AgentBatchUpdateHandler(BaseHandler):
-    async def put(self):  # 单独 Handler
+class TeamAgentsSaveHandler(BaseHandler):
+    async def post(self, team_id_str: str):  # 单独 Handler
         ...
 
 # ❌ 不推荐 - List Handler 包含写操作
@@ -380,7 +394,7 @@ application = tornado.web.Application([
 
     # Agents (运行时成员)
     (r"/agents/list.json",                          agentController.AgentListHandler),
-    (r"/teams/(\d+)/agents/batch_update.json",      agentController.AgentBatchUpdateHandler),
+    (r"/teams/(\d+)/agents/save.json",              agentController.TeamAgentsSaveHandler),
     (r"/teams/(\d+)/agents/([^/]+).json",           agentController.AgentDetailHandler),
 
     # Room (运行时)
@@ -404,8 +418,8 @@ application = tornado.web.Application([
     (r"/teams/(\d+)/rooms/(\d+).json",              roomController.TeamRoomDetailHandler),
     (r"/teams/(\d+)/rooms/(\d+)/modify.json",       roomController.TeamRoomModifyHandler),
     (r"/teams/(\d+)/rooms/(\d+)/delete.json",       roomController.TeamRoomDeleteHandler),
-    (r"/teams/(\d+)/rooms/(\d+)/agents/list.json",  roomController.TeamRoomMembersHandler),
-    (r"/teams/(\d+)/rooms/(\d+)/agents/modify.json",roomController.TeamRoomMembersModifyHandler),
+    (r"/teams/(\d+)/rooms/(\d+)/agents/list.json",  roomController.TeamRoomAgentsHandler),
+    (r"/teams/(\d+)/rooms/(\d+)/agents/modify.json",roomController.TeamRoomAgentsModifyHandler),
 
     # Dept Tree (V10)
     (r"/teams/(\d+)/dept_tree.json",                deptController.DeptTreeDetailHandler),
@@ -434,78 +448,52 @@ async def get(self, team_id_str: str, room_id_str: str) -> None:
 
 ```python
 # controller/roomController.py
-from typing import List
-from pydantic import BaseModel
-from controller.baseController import BaseHandler
-from dal.db import gtTeamManager, gtRoomManager
-from service import teamService
-from util import assertUtil
-from util.configTypes import TeamRoomConfig
+from pydantic import BaseModel, Field
 
-# 请求模型
+from controller.baseController import BaseHandler
+from dal.db import gtRoomManager, gtTeamManager
+from service import roomService
+from util import assertUtil
+# 如需引用配置类型，路径为 util.configUtil.configTypes（如 TeamRoomPreset）
+
+
 class CreateRoomRequest(BaseModel):
     name: str
-    type: str
+    agent_ids: list[int] = Field(default_factory=list)
     initial_topic: str | None = None
-    max_turns: int = 100
+    max_rounds: int | None = None
 
-class UpdateRoomRequest(BaseModel):
-    type: str
-    initial_topic: str | None = None
-    max_turns: int | None = None
 
-class UpdateMembersRequest(BaseModel):
-    members: list[str]
-
-# Handler: 获取 Team 下的所有 Room
 class TeamRoomsHandler(BaseHandler):
+    """GET /teams/{team_id}/rooms/list.json - 获取 Team 下的所有 Room"""
+
     async def get(self, team_id_str: str) -> None:
         team_id = int(team_id_str)
         team = await gtTeamManager.get_team_by_id(team_id)
         assertUtil.assertNotNull(team, error_message=f"Team ID '{team_id}' not found", error_code="team_not_found")
 
-        # 获取房间列表
         rooms = await gtRoomManager.get_rooms_by_team(team_id)
         self.return_json({"rooms": rooms})
 
-# Handler: 创建 Room
+
 class TeamRoomCreateHandler(BaseHandler):
+    """POST /teams/{team_id}/rooms/create.json - 在 Team 下创建 Room"""
+
     async def post(self, team_id_str: str) -> None:
-        # 解析请求
         request = self.parse_request(CreateRoomRequest)
         team_id = int(team_id_str)
 
-        # 验证
         team = await gtTeamManager.get_team_by_id(team_id)
         assertUtil.assertNotNull(team, error_message=f"Team ID '{team_id}' not found", error_code="team_not_found")
 
-        existing_rooms = await gtRoomManager.get_rooms_by_team(team_id)
-        existing = next((r for r in existing_rooms if r.name == request.name), None)
-        assertUtil.assertEqual(existing, None, error_message=f"Room '{request.name}' already exists", error_code="room_exists")
-
-        # 业务逻辑
-        new_room = TeamRoomConfig(
+        # 涉及运行时房间注册、事件发布与参数校验，交由 roomService 编排
+        await roomService.create_room(
+            team_id=team_id,
             name=request.name,
-            members=[],
+            agent_ids=list(request.agent_ids),
             initial_topic=request.initial_topic or "",
-            max_turns=request.max_turns,
+            max_rounds=request.max_rounds,
         )
-        # 真实实现里通常需要把 existing_rooms 合并后再 upsert，避免覆盖其它房间
-        room_configs: List[TeamRoomConfig] = [
-            TeamRoomConfig(
-                name=r.name,
-                members=await gtRoomManager.get_members_by_room(r.id),
-                initial_topic=r.initial_topic,
-                max_turns=r.max_turns,
-            )
-            for r in existing_rooms
-        ]
-        room_configs.append(new_room)
-
-        await gtRoomManager.upsert_rooms(team_id, room_configs)
-        await teamService.hot_reload_team(team.name)
-
-        # 返回
         self.return_json({"status": "created", "room_name": request.name})
 ```
 

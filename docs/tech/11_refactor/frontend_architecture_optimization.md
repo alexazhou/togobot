@@ -1,5 +1,10 @@
 # 前端架构优化与重构方案
 
+> [!NOTE]
+> **状态：已基本落地 / 历史归档**
+> - **已落地核心内容**：`src/api.ts` → `src/api/*`、`src/types.ts` → `src/types/`、`src/utils.ts` → `src/utils/` 模块化拆分已完成；全局状态与网络编排解耦、`ModalDialog` / `ErrorBanner` 等基础组件复用已落地。
+> - **后续演进**：部分巨石组件进一步瘦身与跨端去重已由后续的 [`frontend_refactor_plan.md`](./frontend_refactor_plan.md) 与 [`frontend_pc_mobile_consolidation_plan.md`](./frontend_pc_mobile_consolidation_plan.md) 承接，以下正文保留作历史记录。
+
 > 记录日期：2026-11-13（第二轮架构评审修订版）
 > 范围：`frontend/src/`（Vue 3 + TypeScript + Vite，无第三方 UI 库，手写 scoped CSS）
 > 关联文档：[`frontend_ui_duplication.md`](./frontend_ui_duplication.md)（注：旧文档记录于 2026-08-18，其中 `UiTag`、`ModalDialog` 等已部分实现；本文档扫描数据与计数以 2026-11 最新代码库实测为准）

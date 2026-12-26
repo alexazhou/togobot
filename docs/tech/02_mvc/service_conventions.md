@@ -68,11 +68,13 @@ s_status = ServiceStatusInfo(name="xxx")
 | `roomService` | `async startup()` | sync |
 | `schedulerService` | `async startup()` | sync |
 | `presetService` | `async startup()` | async |
+| `resourceService` | `async startup()` | async |
 | `skillService` | `startup()`（同步） | sync |
 | `teamService` | `async startup()` | async |
 | `roleTemplateService` | `async startup()` | async |
+| `mcpSessionService` | 无（按需建连） | async（清理长连接会话） |
 
-> `teamService` / `roleTemplateService` 为占位服务（也接入注解）；`teamService` 的 `shutdown()` 已于本次补齐。
+> `teamService` / `roleTemplateService` 为占位服务（也接入注解）；`mcpSessionService` 按 `(team_id, agent_id)` 惰性建立 MCP 长连接，无 `startup()`，仅提供 `async shutdown()` 用于关闭所有会话。
 
 ## 启动 / 关闭顺序（backend_main.py）
 
@@ -91,6 +93,7 @@ await agentService.startup()
 await roomService.startup()
 await schedulerService.startup()
 await presetService.startup()
+await resourceService.startup()
 skillService.startup()
 
 # 关闭（finally 块，逆序）
@@ -99,8 +102,10 @@ await agentService.shutdown()
 await persistenceService.shutdown()
 await ormService.shutdown()
 funcToolService.shutdown()
+await resourceService.shutdown()
 skillService.shutdown()
 roomService.shutdown()
+await presetService.shutdown()
 llmService.shutdown()
 await messageBus.shutdown()
 ```

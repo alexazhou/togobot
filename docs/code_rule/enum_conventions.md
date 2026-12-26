@@ -51,13 +51,20 @@
 3. 作为配置文件中的固定字面量
 4. 作为数据库或系统配置中的稳定 key
 
-当前强制保留字符串 `value` 的枚举：
+当前强制保留字符串 `value` 的枚举（见 `src/constants.py`）：
 
-1. `OpenaiLLMApiRole`：OpenAI 协议字段（`system/user/assistant/tool`）
-2. `LlmServiceType`：配置字段（如 `openai-compatible`）
-3. `DriverType`：对外 API/配置字段（`native/claude_sdk/tsp`）
-4. `RoleTemplateType`：对外字段（`system/user`，并要求保存小写字符串）
-5. `SystemConfigKey`：数据库配置键（如 `working_directory`）
+1. `OpenaiApiRole`：OpenAI 协议字段（`system/user/assistant/tool`）
+2. `LlmProtocol`：LLM 协议类型（`openai/anthropic`）
+3. `LlmProviderType`：LLM 提供商类型（`aliyun/aliyun_coding/volcengine_coding/openai/deepseek/mimo/mimo_token_plan/opencode_go/anthropic/google/gt_ai_gateway/other`）
+4. `ModelInput`：模型输入能力配置字段（`text/image/audio/video`）
+5. `DriverType`：对外 API/配置字段（`tsp/native/claude_sdk`）
+6. `RoleTemplateType`：对外字段（`system/user`，保存小写字符串）
+7. `SystemConfigKey`：数据库配置键（如 `working_directory`）
+8. `ThirdPartyServiceName`：三方搜索服务配置名称（`deepseek/xiaomi_mimo`）
+9. `RoomTag`：房间 `tags` 字段取值（`DEPT/CONTROL`）
+10. `TaskStatus` / `TaskPriority` / `StageNodeType` / `StageStatus` / `TaskEventAction`：协作任务与工作流对外状态/动作枚举（固定大写字符串）
+11. `MemoryStarLevel` / `MemoryStatus`：长期记忆星标级别与状态（固定小写字符串，模板等场景直接消费 `.value`）
+12. `ExecEnv` / `ContainerArch` / `ContainerState`：容器执行环境、镜像架构与 Docker 状态对外协议字段（固定小写字符串）
 
 
 ## 5. 代码注释要求
@@ -93,13 +100,13 @@ class RoleTemplateType(EnhanceEnum):
 1. 这个枚举是否会对外返回、对外接收、写配置、写 DB key
 2. 若是对外字段：是否使用显式字符串 `value`，且注释写明“不使用 auto()”
 3. 若改动了 `value`：是否会影响前后端协议、配置样例、历史数据
-4. 是否补充或更新 `tests/unit/test_enhance_enum.py`
+4. 是否补充或更新 `tests/unit/util/test_enhance_enum.py`
 5. 涉及 API 行为时，是否补充对应 API/integration 测试
 
 
 ## 8. 测试要求
 
-`tests/unit/test_enhance_enum.py` 应至少覆盖：
+`tests/unit/util/test_enhance_enum.py` 应至少覆盖：
 
 1. `name`/`value` 双路径匹配
 2. 大小写不敏感

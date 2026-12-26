@@ -66,7 +66,7 @@ cp /path/to/your/setting.json ~/togospace-data/setting.json
 | 变量 | 说明 | 默认值 |
 |------|------|--------|
 | `TOGO_PORT` | 监听端口 | `7180` |
-| `TZ` | 时区 | `Asia/Shanghai` |
+| `TZ` | 时区（`Dockerfile` 默认未设置，容器默认使用 UTC，可按需通过 `-e TZ=Asia/Shanghai` 传入） | 未设置 |
 
 ## 常用操作
 
@@ -114,13 +114,4 @@ docker run -d \
   -p 127.0.0.1:7180:7180 \
   -v ~/togospace-data:/storage \
   togospace:latest
-```
-
-自定义构建参数：
-
-```bash
-docker build \
-  --build-arg PYTHON_VERSION=3.12 \
-  --build-arg NODE_VERSION=20 \
-  -t togospace:custom .
 ```

@@ -1,5 +1,10 @@
 # 前端代码清理与重构计划
 
+> [!NOTE]
+> **状态：已落地 / 历史归档**
+> - **已落地核心内容**：废弃的 `TeamDetailPage.vue` 与 `_golden_AgentActivityItem.vue` 已删除；公共 `<ErrorBanner>`（`src/components/ui/ErrorBanner.vue`）与 `src/utils/storage.ts` 已落地；标准弹窗迁移及大组件瘦身已完成。
+> - 以下正文保留作阶段性重构历史记录。
+
 > 记录日期：2026-11-29
 > 范围：`frontend/src/`（Vue 3 + TypeScript + Vite）
 > 关联文档：[frontend_architecture_optimization.md](./frontend_architecture_optimization.md)

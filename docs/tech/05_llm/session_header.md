@@ -41,20 +41,20 @@ def build_agent_session_id(agent_id: int, first_message_id: int) -> str:
 - **不可反解**：无法从 UUID 逆推 agent id；排查时以日志中的 `agent_id` / `session_id` 对照。
 - 命名空间值一旦发布不可修改，否则所有历史 session id 都会变化。
 
-首条消息 id 为 `None`（空 history、该行尚未落库或 `agent_id` 为空）时 `session_id` 保持 `None`，不注入 header，而不是发送伪造值。
+`AgentInferEngine._session_id` 在生成 session id 前会断言 `gt_agent.id` 与 `current_session_first_message_id` 均非空——任何一次真实推理都必然属于某个已落库的 agent 与非空 session。
 
 ## 注入位置
 
-业务层通过 `GtCoreAgentDialogContext.session_id` 表达本次请求所属 session；`llmService` 在 `_build_extra_headers()` 中把模型配置的 `extra_headers` 与 session 头合并后透传给 `litellm.acompletion(extra_headers=...)`。
+业务层通过 `GtCoreAgentDialogContext.session_id: str`（必填字段）表达本次请求所属 session；`llmService` 在 `_build_extra_headers()` 中无条件将 `X-Session-Id`（`LLM_SESSION_HEADER`）与模型配置的 `extra_headers` 合并后透传给 `litellm.acompletion(extra_headers=...)`。
 
 当前发送方：
 
 | 位置 | session 来源 |
 |------|--------------|
-| `AgentTurnRunner._infer_to_item` 主推理 | `self._session_id`（请求前现算） |
-| `AgentTurnRunner._infer_to_item` overflow 重试 | 同上；此时 compact 已插入摘要，自动切到新 session |
-| `compact.compact_messages` | 传入旧 session |
-| `visionFallback.recognize` | 传入发起者当前 session |
+| `AgentInferEngine.infer_to_item` 主推理（经 `_run_single_infer_attempt`） | `self._session_id`（请求前现算） |
+| `AgentInferEngine.infer_to_item` overflow 重试（经 `_run_single_infer_attempt`） | 同上；此时 compact 已插入摘要，自动切到新 session |
+| `compact.compact_messages`（由 `AgentInferEngine._execute_compact` 调用） | 传入旧 session |
+| `agentInferEngine.recognize_image`（由 `AgentInferEngine._vision_fallback_recognize` 调用） | 传入发起者当前 session |
 
 `_session_id` 是 property，**每次请求前重新计算**，避免持有 compact 前的过期值。
 
@@ -64,7 +64,7 @@ def build_agent_session_id(agent_id: int, first_message_id: int) -> str:
 
 ## 可观测性
 
-- `LLM infer start` 日志新增 `session_id=%s`（无值时打印 `-`）。
+- `LLM infer start` 日志直接输出 `session_id=%s`（`session_id` 为必填字符串，无 `-` 占位分支）。
 - `LLM upstream request start` 日志本来就打印 sanitized headers，可直接看到 `X-Session-Id`。
 
 ## 与 Prompt Cache 的关系

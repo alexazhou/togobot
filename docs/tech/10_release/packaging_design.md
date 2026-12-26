@@ -194,8 +194,8 @@ pyinstaller --windowed --onedir \
 | 日志 | `~/.togospace/logs/desktop/desktop.log` 汇聚外壳 / 后端 stdio / 前端 console |
 | 安全 | 桌面模式强制 `127.0.0.1` + token 鉴权；CORS / WS origin 白名单 |
 | 构建 | `python3 tauri/scripts/build_desktop.py`（前端/后端/app/签名/DMG/公证） |
-| CI | `.github/workflows/tauri.yml`：`v*` tag / 手动触发，双架构构建 DMG 并上传 artifact（不创建 Release） |
-| 产物 | `build/Togobot_<version>_<arch>.dmg` |
+| CI | 双 workflow 分工，共用 `build-desktop.yml`（macOS）与 `build-desktop-windows.yml`（Windows）：<br>• **分支 CI**（`.github/workflows/tauri.yml`）：`tauri_dev` 分支推送或手动触发，构建 macOS（arm64 / x86_64）DMG 与 Windows（x86_64）NSIS 安装包并上传为 workflow artifact（不创建 Release）<br>• **Tag 发版**（`.github/workflows/release.yml`）：`v*` tag 推送或手动触发，构建上述三平台产物；正式 tag 默认创建 **draft** GitHub Release 需人工检查后手动发布，`-beta` tag 只构建不建 Release（Windows 优先使用签名产物，凭据缺失时自动以未签名包兜底） |
+| 产物 | macOS：`Togobot_<version>_<arch>.dmg`（arm64 / x86_64）；Windows：`*-setup.exe`（x64 NSIS 安装包） |
 
 详细流程见 `tauri/README.md`。
 

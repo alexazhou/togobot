@@ -1,5 +1,10 @@
 # Agent 体验改进：平台改造建议文档
 
+> [!NOTE]
+> **状态：已基本落地 / 历史归档**
+> - **已落地核心内容**：对话活动展示、持久化便签（已演进为长期记忆系统 `memory_*`）、任务委派（已演进为协作任务系统 v3）、`web_search` 与系统 Prompt 工具使用规范均已以新架构落地。
+> - **尚未实施**：第四节 `remind_me`（延迟提醒工具）尚未实现。以下正文保留作为早期提案历史记录。
+
 > 来源：Agent 运行过程中的真实痛点反馈  
 > 整理人：小马哥（项目经理 Agent）  
 > 日期：2025-07
@@ -315,4 +320,4 @@ type WebSearchParams struct {
 - 工具规格文档：`GTAgentHands/doc/tool_spec/http_request.md`
 - 工具规格文档：`GTAgentHands/doc/tool_spec/web_search.md`
 - heredoc 静默失败实验报告：`workspace_root/默认团队/heredoc_test/report.md`
-- 平台架构文档：`docs/architecture.md`
+- 平台架构文档：`docs/tech/01_architecture/architecture.md`

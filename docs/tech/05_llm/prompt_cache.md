@@ -47,8 +47,9 @@ class PromptCacheUsage(BaseModel):
 
 ### 可观测性
 
-- 请求日志（`LLM upstream request start`）：`prompt_cache=True/False`
-- 响应日志（`LLM upstream request success`）：完整 `usage` payload，含归一化后的 `prompt_cache_usage`
+- 请求日志（`src/util/llmApiUtil/client.py` 的 `LLM upstream request start`）：记录 `prompt_cache=True/False` 及请求 payload
+- 上游原始响应日志（`src/util/llmApiUtil/client.py` 的 `LLM upstream request success`）：记录 LiteLLM 返回的原始响应 `payload`
+- 推理成功日志（`src/service/llmService/core.py` 的 `LLM infer success: ... usage=%s`）：记录经 `OpenAIUsage` 归一化后的完整 `usage`（含 `prompt_cache_usage`）
 
 ## 与 Compact 的关系
 

@@ -1,5 +1,10 @@
 # 前端基础组件重复清单（去重待办）
 
+> [!NOTE]
+> **状态：已基本落地 / 历史归档**
+> - **已落地核心内容**：`UiTag`、`ModalDialog`、`FormField`、`ErrorBanner`、`ToggleSwitch`、`MarkdownContent` 等核心基础组件已抽离并在多处完成替换。
+> - **尚未实施 / 后续演进**：少量设置表格 chrome 与局部布局样式去重已并入后续的 [`frontend_architecture_optimization.md`](./frontend_architecture_optimization.md) 与 [`frontend_pc_mobile_consolidation_plan.md`](./frontend_pc_mobile_consolidation_plan.md) 持续推进，本文档作为早期基线扫描归档。
+
 > 记录人：Claude Code
 > 记录日期：2026-08-18
 > 范围：`frontend/src/components/`（Vue 3 + 手写 scoped CSS，无第三方组件库）

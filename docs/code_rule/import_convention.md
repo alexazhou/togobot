@@ -20,10 +20,11 @@ from pydantic import BaseModel
 from route import xxx
 from controller.xxx import xxx
 from util import llmApiUtil, configUtil  # util 模块统一用一行引入
+from dal.db import gtAgentManager, gtTeamManager
 from model.xxx import ...
-from service import aaa, bbb_service as bbb, ...   # service 模块用一行引入
-from service.xxx import SpecificClass              # 具体类可单独一行
-from constants import XxxEnum, XxxDataclass        # constants 放最后
+from service import agentService, roomService, schedulerService  # service 模块直接按模块名引入
+from service.xxx import SpecificClass                            # 具体类可单独一行
+from constants import XxxEnum, XxxDataclass                      # constants 放最后
 ```
 
 ## 规则说明
@@ -35,20 +36,15 @@ from constants import XxxEnum, XxxDataclass        # constants 放最后
 3. **内部包放最后**，按以下子顺序排列：
    - `route` & `controller.*`：路由与控制层
    - `util`：工具层，**统一用一行** `from util import ...` 引入
+   - `dal.*`：数据访问层（如 `from dal.db import gtAgentManager, gtTeamManager`）
    - `model.*`：数据层，纯数据定义
-   - `service`：服务层模块，**统一用一行** `from service import ...` 引入，别名保持一致（见下表）
+   - `service`：服务层模块，**直接按原模块名**通过 `from service import ...` 引入，不使用自定义别名
    - `service.XxxClass`：若需导入服务层中的具体类，紧跟在 `from service import ...` 之后
    - `constants`：枚举与常量，**始终放在最后一行**
 
-## service 模块别名约定
+## service 模块导入约定
 
-| 模块 | 别名 |
-|------|------|
-| `schedulerService` | `scheduler` |
-| `roomService` | `chat_room` |
-| `funcToolService` | `agent_tools` |
-| `agentService` | 无（直接使用） |
-| `llmService` | 无（直接使用） |
+所有 `service` 模块均直接使用原始模块名导入，不强制或额外起别名（如 `agentService`、`roomService`、`schedulerService`、`funcToolService`、`llmService`、`teamService`、`taskService` 等）。
 
 ## 示例
 
@@ -62,12 +58,13 @@ from typing import Dict, List, Optional
 import tornado.web
 
 # 内部包
-from route import make_app
-from controller.agentController import AgentHandler
+from route import application
+from controller.agentController import AgentListHandler
 from util import llmApiUtil, configUtil
+from dal.db import gtAgentManager
 from model.coreModel.gtCoreChatModel import ChatMessage
-from service import agentService, roomService as chat_room, funcToolService as agent_tools
+from service import agentService, roomService, funcToolService
 from service.agentService import Agent
-from constants import TurnStatus
+from constants import TurnStepResult
 ```
 

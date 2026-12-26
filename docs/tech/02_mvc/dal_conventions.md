@@ -42,9 +42,9 @@ async def update_agent(agent: Any) -> None:  # 类型不明确
 
 ```
 src/dal/
-├── __init__.py          ← 包标记（不做 Manager 聚合导出）
+├── __init__.py          ← 包标记
 └── db/
-    ├── __init__.py      ← 包标记（不做 Manager 聚合导出）
+    ├── __init__.py      ← 聚合导出各 Manager（定义 __all__）
     └── gtXxxManager.py  ← 对应 model.dbModel.gtXxx
 ```
 
@@ -251,8 +251,22 @@ async def batch_save_agents(team_id: int, agents: list[GtAgent]) -> None:
             agent.team_id = team_id
             to_create.append(agent)
 
-    if to_create:
-        await GtAgent.bulk_create(to_create)
+    if len(to_create) > 0:
+        await GtAgent.insert_many([
+            {
+                "team_id": agent.team_id,
+                "name": agent.name,
+                "role_template_id": agent.role_template_id,
+                "employ_status": agent.employ_status,
+                "model": agent.model,
+                "driver": agent.driver,
+                "employee_number": agent.employee_number,
+                "i18n": agent.i18n or {},
+                "allow_tools": agent.allow_tools,
+                "allow_skills": agent.allow_skills,
+            }
+            for agent in to_create
+        ]).aio_execute()
 
     for agent in to_update:
         await agent.aio_save()
@@ -281,33 +295,29 @@ async def batch_save_agents(team_id: int, agents: list[GtAgent]) -> None:
 | `model.save()` | `model.aio_save()` |
 | `query.execute()` | `query.aio_execute()` |
 
-所有 DAL 函数必须是 `async def`。
+所有数据库读写函数默认应为 `async def`。
+
+**例外**：允许少量面向进程内缓存或纯内存/查询构造的同步辅助函数（如 `gtAgentManager.py` 中的 `get_agent_by_id_sync`、`get_agents_by_ids_sync`、`get_agent_name`、`clear_agent_cache`，供日志输出或同步路径优先读缓存使用），同步函数应显式以 `_sync` 等清晰命名加以区分，避免在异步热路径误用阻塞 IO。
 
 ## 跨 Manager 调用
 
-DAL Manager 可以调用其他 Manager（同层依赖）：
+DAL Manager 可以调用其他 Manager（同层依赖），但输入输出仍须遵守 `GtXxx` 对象边界，业务级对象组装由 Service 层完成：
 
 ```python
-# gtTeamManager.py
+# 示例：某 Manager 内部复用同层其他 Manager 的查询能力
 from . import gtAgentManager, gtRoleTemplateManager
 
-async def get_team_config(name: str) -> TeamConfig | None:
-    team = await get_team(name)
-    if team is None:
-        return None
-
-    agent_rows = await gtAgentManager.get_agents_by_team(team.id)
-    template_rows = await gtRoleTemplateManager.get_role_templates_by_ids(
-        [agent.role_template_id for agent in agent_rows]
-    )
-    ...
+async def get_team_role_templates(team_id: int) -> list[GtRoleTemplate]:
+    agents = await gtAgentManager.get_agents_by_team(team_id)
+    template_ids = list({a.role_template_id for a in agents if a.role_template_id is not None})
+    return await gtRoleTemplateManager.get_role_templates_by_ids(template_ids)
 ```
 
 禁止反向依赖上层（Service、Controller）。
 
 ## 导出规范
 
-不在 `src/dal/__init__.py` 或 `src/dal/db/__init__.py` 做 Manager 聚合导出。
+`src/dal/db/__init__.py` 聚合导出各 Manager 模块（并通过 `__all__` 声明），`src/dal/__init__.py` 仅作包标记。
 
 ```python
 from dal.db import gtAgentManager, gtTeamManager

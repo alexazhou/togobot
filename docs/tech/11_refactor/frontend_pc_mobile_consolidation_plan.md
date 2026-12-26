@@ -1,5 +1,10 @@
 # 前端 PC 端与手机端去重合并及组件化重构方案
 
+> [!NOTE]
+> **状态：已基本落地 / 历史归档**
+> - **已落地核心内容**：Phase 0–3（双端高优 Bug 止血与死代码清理、`<GlobalToastOverlay />` 与基础 UI 原语收口、聊天/房间/任务/设置全分区跨端无头 Composable 抽取、大部分同构业务组件合并）均已完成。
+> - **尚未实施 / 残余项**：仅余 Phase 4 部分大文件进一步拆分，以及 2 个 Mobile 面板（`MobileAgentMemoryPanel.vue`、`MobileAgentActivityPanel.vue`）尚未完成最终合并。以下正文保留作历史记录。
+
 > 记录日期：2026-12-13
 > 范围：`frontend/src/`（PC 端 `index.html` + 手机端 `mobile.html` 双入口，共约 74,800 行非测试源码）
 > 关联文档：
