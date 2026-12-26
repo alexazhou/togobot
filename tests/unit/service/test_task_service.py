@@ -349,12 +349,18 @@ async def test_create_task_same_owner_adjacent_review_is_rejected(task_manager_m
 
 
 @pytest.mark.asyncio
-async def test_create_task_success_self_assign(task_manager_mock, stage_manager_mock):
+async def test_create_task_success_self_assign(task_manager_mock, stage_manager_mock, agent_manager_mock):
     """创建人给自己派单（`stages=[自己]`）应成功创建任务。
 
     #417 契约：新建节点一律 `WAITING`（认领或从 TODO 直接 advance 时才置 ACTIVE），
     这样「创建即搁置且从未认领」与「认领后搁置」在节点表上才可区分。
+
+    #745：成功提示收成一句——`状态=TODO` 时才说「已自动通知当前处理人<名字>」，名字取自
+    当前持棒人的 `display_name`（`hint` 与 `message` 是同一句）。
     """
+    agent_manager_mock.get_agents_by_ids = AsyncMock(
+        return_value=[SimpleNamespace(id=11, display_name="张三")]
+    )
     result = await taskService.create_task(
         team_id=1,
         creator_id=11,
@@ -363,7 +369,12 @@ async def test_create_task_success_self_assign(task_manager_mock, stage_manager_
         description="desc",
     )
 
-    assert result == {"success": True, "task_id": 42, "message": "任务已创建，task_id=42，状态=TODO"}
+    assert result == {
+        "success": True,
+        "task_id": 42,
+        "message": "任务已创建，task_id=42，状态=TODO（已自动通知当前处理人张三）",
+        "hint": "（已自动通知当前处理人张三）",
+    }
     task_manager_mock.save_task.assert_awaited_once()
     created_task = task_manager_mock.save_task.await_args.args[0]
     assert isinstance(created_task, GtAgentTask)
@@ -485,6 +496,74 @@ async def test_create_task_with_valid_depends_on_sets_pending_status(
     created_task = task_manager_mock.save_task.await_args.args[0]
     assert created_task.depends_on == [7]
     assert created_task.status == TaskStatus.PENDING
+
+
+@pytest.mark.asyncio
+async def test_create_task_pending_hint_does_not_claim_notified(
+    task_manager_mock, stage_manager_mock, agent_manager_mock
+):
+    """#745：`PENDING` 建单时**不派** job ⇒ 提示只能说「依赖满足后通知」。
+
+    这条挡的是「统一写死『已自动通知』」那种谎报：`resolve_schedule_decision` 对
+    `PENDING` 直接返回空调度意图，模型若读到「已自动通知」就会认为持棒人已被叫起来。
+    """
+    dep_task = _build_task(id=7, team_id=1, status=TaskStatus.IN_PROGRESS)
+    task_manager_mock.get_tasks_by_ids = AsyncMock(return_value=[dep_task])
+    agent_manager_mock.get_agents_by_ids = AsyncMock(
+        return_value=[SimpleNamespace(id=11, display_name="张三")]
+    )
+
+    result = await taskService.create_task(
+        team_id=1,
+        creator_id=11,
+        title="dep task",
+        stages=[11],
+        depends_on=[7],
+    )
+
+    hint = result["hint"]
+    assert hint == "（依赖未满足，满足后自动通知当前处理人张三）", hint
+    assert result["message"] == f"任务已创建，task_id=42，状态=PENDING{hint}"
+    assert "已自动通知" not in hint, hint
+
+
+@pytest.mark.asyncio
+async def test_create_task_on_hold_hint_does_not_claim_notified(
+    task_manager_mock, event_manager_mock, stage_manager_mock, agent_manager_mock
+):
+    """#745：`ON_HOLD` 建单时**不派** job（非持棒态）⇒ 提示只能说「恢复后通知」。"""
+    agent_manager_mock.get_agents_by_ids = AsyncMock(
+        return_value=[SimpleNamespace(id=11, display_name="张三")]
+    )
+
+    result = await taskService.create_task(
+        team_id=1,
+        creator_id=11,
+        title="hold task",
+        stages=[11],
+        hold_on_create=True,
+        note="等待三方授权",
+    )
+
+    hint = result["hint"]
+    assert hint == "（已搁置，恢复后自动通知当前处理人张三）", hint
+    assert result["message"] == f"任务已创建，task_id=42，状态=ON_HOLD{hint}"
+    assert "已自动通知" not in hint, hint
+
+
+@pytest.mark.asyncio
+async def test_create_task_hint_falls_back_to_agent_id_when_name_missing(
+    task_manager_mock, stage_manager_mock
+):
+    """Agent 行查不到时提示回退 `Agent#<id>`（与 `current_owner_name` 同口径），不抛异常。"""
+    result = await taskService.create_task(
+        team_id=1,
+        creator_id=11,
+        title="no name task",
+        stages=[11],
+    )
+
+    assert result["hint"] == "（已自动通知当前处理人Agent#11）", result["hint"]
 
 
 @pytest.mark.asyncio

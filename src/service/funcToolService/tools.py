@@ -3343,12 +3343,14 @@ async def create_task(
     folder_id: Optional[int] = None,
     _context: Optional[ToolCallContext] = None,
 ) -> dict:
-    """创建协作任务（**建单后系统会自动给当前持棒人派 TODO_TASK job 并拉起消费**，无需另发 send_chat_msg 通知）。
+    """创建协作任务（建单成功自动派 TODO_TASK job 给当前持棒人并拉起消费，不必另发 send_chat_msg；返回体 `hint` 一句话说明）。
 
     `CREATED` 事件落库后调度器自动为当前持棒人入 `TODO_TASK` job，调度闸门 RUNNING 时
     还会立刻拉起其消费协程——**不必**再另发 `send_chat_msg` 通知执行人。
-    不派发的例外：任务为 `PENDING`（`depends_on` 依赖未满足）；`actor == 当前持棒人`
-    （自建自派，自己就是执行人）；持棒人为特殊 Agent（-1 / -2）或已离职。
+
+    只有 `TODO` 才当场派发：`PENDING`（`depends_on` 依赖未满足）/ `ON_HOLD`
+    （`hold_on_create`）建单时不派 job，依赖满足 / 恢复后才通知。返回体 `hint` 按初始状态
+    给一句短话（`message` 里是同一句），照抄即可，不用自己再复述派发规则。
 
     Args:
         title: 任务标题
@@ -3382,16 +3384,14 @@ async def create_task(
         note=note,
         folder_id=folder_id,
     )
-    # 建单后系统自动派 TODO_TASK job 并拉起持棒人：提示归工具自己，直调工具与 console 两条入口说同一句话。
+    # #745：建单提示（一行短句、按初始状态区分）由 taskService 生成——`message` 与 `hint` 是同一句。
+    # 这里只兜底「`hint` 必须能在 `message` 里看到」这条约束，不另拼文案（直调工具与 console 两条入口同句）。
     if isinstance(result, dict) and result.get("success"):
-        hint = (
-            "建单后系统会自动给当前持棒人派 TODO_TASK job 并拉起消费，无需另发 send_chat_msg 通知"
-            "（依赖未满足为 PENDING / 自建自派 / 持棒人为特殊 Agent 或已离职时不派）。"
-        )
         result = dict(result)
-        result["hint"] = hint
+        hint = result.get("hint")
         message = result.get("message")
-        result["message"] = f"{message}；{hint}" if message else hint
+        if hint and isinstance(message, str) and hint not in message:
+            result["message"] = f"{message}{hint}"
     return result
 
 

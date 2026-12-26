@@ -1277,10 +1277,23 @@ async def create_task(
     _publish_event_appended(team_id, task, event)
 
     stage_hint = f"，节点链共 {len(chain)} 个节点" if len(chain) > 1 else ""
+    # #745：提示必须与「这次到底派没派」一致——只有 `TODO` 建单时调度器真的给当前持棒人入队
+    # `TODO_TASK` job（`resolve_schedule_decision` 过滤 `PENDING` / 非持棒态），所以 `PENDING`
+    # / `ON_HOLD` 只说「什么时候才会通知」，不许谎称「已自动通知」。
+    holder_name = (await _resolve_display_names([first_owner])).get(
+        first_owner, f"Agent#{first_owner}"
+    )
+    if initial_status == TaskStatus.PENDING:
+        hint = f"（依赖未满足，满足后自动通知当前处理人{holder_name}）"
+    elif initial_status == TaskStatus.ON_HOLD:
+        hint = f"（已搁置，恢复后自动通知当前处理人{holder_name}）"
+    else:
+        hint = f"（已自动通知当前处理人{holder_name}）"
     return {
         "success": True,
         "task_id": task.id,
-        "message": f"任务已创建，task_id={task.id}，状态={initial_status.value}{stage_hint}",
+        "message": f"任务已创建，task_id={task.id}，状态={initial_status.value}{stage_hint}{hint}",
+        "hint": hint,
     }
 
 

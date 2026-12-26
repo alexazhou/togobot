@@ -1118,7 +1118,20 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # 交付树得 `2fc5dd76…`；两侧 flatten 后逐键比对 = 内容变更 1 项 `['create_task.description']` /
 # 新增 `[]` / 删除 `[]`。结构化快照 diff 同样只有这一条 `description`
 # （`tests/fixtures/tool_schema_snapshot.json` 已用 `scripts/tool_schema_snapshot.py --update` 更新）。
-BASELINE_TEXT_DIGEST = "3fa70a1e1c63e29ce7c2f47f9799fbb814c4f39995ead546b7b209e2d1eb6719"
+# #745：digest 变更（`3fa70a1e…` → `3ccf6160…`）—— **只改 `create_task.description` 首段一处**，
+# 零新增工具/参数（工具数 62 / 参数数 187 / 全部 `required` 逐项不变）：Operator 嫌成功提示
+# 啰嗦（`任务已创建…；建单后系统会自动…（依赖未满足为 PENDING / 自建自派 / … 时不派）`），
+# 定稿收成「`任务已创建，task_id=<id>，状态=<状态>[，节点链共 N 个节点]（已自动通知当前处理人<名字>）`」，
+# 首段同步改写成「建单成功自动派 TODO_TASK job 给当前持棒人并拉起消费，不必另发 send_chat_msg；
+# 返回体 `hint` 一句话说明」；顺带删掉旧文里那句与实现相反的「`actor == 当前持棒人`（自建自派）不派」
+# （`resolve_schedule_decision` 对 `CREATED` + `TODO` 照派，集成测试
+# `tests/integration/test_scheduler_service/test.py::test_self_create_produces_todo_task_job` 已钉住）。
+# **增量已实测为恰好 1 项**：把基点 `4f8c859a`（= 本单分支起点，整树 `git archive` 到 /tmp）跑同一套
+# `_text_digest` 口径得 `3fa70a1e…`（与改前常量**逐字相同** ⇒ 基点可复现、未夹带历史漂移），
+# 交付树得 `3ccf6160…`；两侧 flatten 后逐键比对 = 内容变更 1 项 `['create_task.description']` /
+# 新增 `[]` / 删除 `[]`。结构化快照 diff 同样只有这一条 `description`
+# （`tests/fixtures/tool_schema_snapshot.json` 已用 `scripts/tool_schema_snapshot.py --update` 更新）。
+BASELINE_TEXT_DIGEST = "3ccf6160741f6655cfd6b8ef35bb005bea2961b7f8a090222f7dafb4534d58e0"
 
 
 def _text_digest() -> tuple[str, int, int]:
