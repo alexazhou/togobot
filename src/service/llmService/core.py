@@ -292,9 +292,13 @@ def _build_request(
         *_split_tool_result_messages(ctx.messages, supports_vision=supports_vision),
     ]
     
-    # 获取上下文配置 (优先使用模型独立配置)
+    # 获取上下文配置 (逐字段优先使用模型独立配置，未设项回落全局配置)
     setting = configUtil.get_app_config().setting
-    context_cfg = model_config.context_config if model_config.context_config else setting.context_config
+    context_cfg = (
+        model_config.context_config.resolve_with_global(setting.context_config)
+        if model_config.context_config
+        else setting.context_config
+    )
 
     # model_config.extra_params 已经是合并好的（resolve_model 中合并）
     request = llmApiUtil.OpenAIRequest(

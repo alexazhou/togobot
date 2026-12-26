@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useLlmConfigState } from '../../composables/settings/useLlmConfigState';
 import type { LlmProviderConfig, LlmModelConfig } from '../../types';
@@ -167,6 +167,17 @@ function confirmDeleteModel() {
   deleteModelConfirmOpen.value = false;
   showGlobalSuccessToast(t('settings.models.deletePending'));
 }
+
+const effectiveModelContextDefaults = computed(() => {
+  const globalCfg = config.value?.context_config;
+  const sysDefaults = frontendConfig.value?.context_config_defaults;
+  return {
+    context_window_tokens: globalCfg?.context_window_tokens ?? sysDefaults?.context_window_tokens ?? 262144,
+    reserve_output_tokens: globalCfg?.reserve_output_tokens ?? sysDefaults?.reserve_output_tokens ?? 24576,
+    compact_trigger_ratio: globalCfg?.compact_trigger_ratio ?? sysDefaults?.compact_trigger_ratio ?? 0.85,
+    compact_summary_max_tokens: globalCfg?.compact_summary_max_tokens ?? sysDefaults?.compact_summary_max_tokens ?? 6144,
+  };
+});
 
 function handleModelSave(model: LlmModelConfig) {
   if (currentEditingProviderIndex.value === null) return;
@@ -345,7 +356,11 @@ onMounted(() => {
     />
 
     <ProviderEditorDialog ref="providerDialogRef" @save="handleProviderSave" />
-    <ModelEditorDialog ref="modelDialogRef" @save="handleModelSave" />
+    <ModelEditorDialog
+      ref="modelDialogRef"
+      :context-config-defaults="effectiveModelContextDefaults"
+      @save="handleModelSave"
+    />
     <ModelTestDialog ref="modelTestDialog" />
   </section>
 </template>

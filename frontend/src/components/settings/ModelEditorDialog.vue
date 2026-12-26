@@ -10,6 +10,10 @@ import CollapsibleCard from '../ui/CollapsibleCard.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 import FormField from '../ui/FormField.vue';
 
+const props = defineProps<{
+  contextConfigDefaults?: LlmContextConfig;
+}>();
+
 const emit = defineEmits<{
   save: [model: LlmModelConfig];
 }>();
@@ -166,6 +170,7 @@ defineExpose({ openCreate, openEdit });
           <div class="advanced-grid">
             <ContextConfigSection
               :config="contextConfigForComponent"
+              :defaults="props.contextConfigDefaults"
               @save="handleContextConfigSave"
             />
 

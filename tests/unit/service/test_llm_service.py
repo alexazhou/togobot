@@ -1108,3 +1108,39 @@ def test_tool_image_result_still_sends_image_url_once():
         llmApiUtil.OpenaiApiRole.TOOL,
         llmApiUtil.OpenaiApiRole.USER,
     ]
+
+
+def test_build_request_partial_model_context_config_falls_back_to_global(monkeypatch):
+    """_build_request 直接收到未合并的部分模型 context_config 时，未设项回落全局配置。"""
+    from service.llmService.core import _build_request
+    from util.configUtil.configTypes import LlmContextConfig, LlmModelConfig
+
+    monkeypatch.setattr(configUtil, "get_app_config", lambda: AppConfig(setting=SettingConfig(
+        context_config=LlmContextConfig(
+            context_window_tokens=450000,
+            reserve_output_tokens=32768,
+            compact_trigger_ratio=0.8,
+        ),
+    )))
+
+    ctx = GtCoreAgentDialogContext(
+        system_prompt="system",
+        session_id="session-test",
+        messages=[AgentMessage(role=llmApiUtil.OpenaiApiRole.USER, content="hi")],
+    )
+
+    partial_model = LlmModelConfig(
+        name="partial-model",
+        protocol="openai",
+        context_config=LlmContextConfig(compact_summary_max_tokens=8192),
+    )
+    req_partial, _ = _build_request(ctx=ctx, model_config=partial_model)
+    assert req_partial.max_tokens == 32768
+
+    explicit_model = LlmModelConfig(
+        name="explicit-model",
+        protocol="openai",
+        context_config=LlmContextConfig(reserve_output_tokens=16384),
+    )
+    req_explicit, _ = _build_request(ctx=ctx, model_config=explicit_model)
+    assert req_explicit.max_tokens == 16384

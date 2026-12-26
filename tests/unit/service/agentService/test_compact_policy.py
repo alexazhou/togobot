@@ -77,6 +77,25 @@ def test_calc_hard_limit_tokens_model_config_larger_than_default(mock_get_app_co
     assert calc_hard_limit_tokens(cfg) == 183616  # 200000 - 16384
 
 
+@patch("service.agentService.compact.configUtil.get_app_config")
+def test_calc_hard_limit_tokens_partial_model_config_falls_back_to_global(mock_get_app_config):
+    """模型级 context_config 仅设部分字段时，未设字段回落全局 setting.context_config。"""
+    mock_app_config = MagicMock()
+    mock_app_config.setting.context_config = LlmContextConfig(
+        context_window_tokens=450000,
+        reserve_output_tokens=32768,
+        compact_trigger_ratio=0.8,
+    )
+    mock_get_app_config.return_value = mock_app_config
+    cfg = LlmModelConfig(
+        name="partial-model",
+        protocol="openai",
+        context_config=LlmContextConfig(compact_summary_max_tokens=8192),
+    )
+    assert calc_hard_limit_tokens(cfg) == 450000 - 32768
+    assert calc_compact_trigger_tokens(cfg) == int((450000 - 32768) * 0.8)
+
+
 # ─── calc_compact_trigger_tokens ─────────────────────────
 
 @patch("service.agentService.compact.configUtil.get_app_config")

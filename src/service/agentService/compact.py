@@ -13,7 +13,7 @@ from service import llmService, messageBus
 from service.agentService import promptBuilder
 from service.llmService.core import resolve_model
 from util import llmApiUtil, configUtil
-from util.configUtil.configTypes import LlmModelConfig
+from util.configUtil.configTypes import LlmContextConfig, LlmModelConfig
 
 logger = logging.getLogger(__name__)
 
@@ -33,19 +33,25 @@ _OVERFLOW_KEYWORDS = (
 
 # ─── 阈值计算 ────────────────────────────────────────────
 
+def _resolve_effective_context_config(model_config: LlmModelConfig) -> LlmContextConfig:
+    """解析模型最终生效的上下文配置（逐字段：模型级 > 全局 > 代码默认）。"""
+    setting = configUtil.get_app_config().setting
+    if model_config.context_config:
+        return model_config.context_config.resolve_with_global(setting.context_config)
+    return setting.context_config
+
+
 def resolve_context_window_tokens(model_config: LlmModelConfig) -> int:
     """解析模型当前生效的上下文窗口原始值（未扣 `reserve_output_tokens`）。
 
     context_window 取值优先级：模型级配置 > 全局配置 > 代码默认值。
     `resolve_model()` 返回的 `merged_llm_config.context_config` 已完成这三层合并；
-    开箱模型的窗口由配置模板中的模型级 `context_config` 提供。
+    若调用方传入未合并的 `model_config`，此处同样通过 `resolve_with_global` 逐字段回退全局配置。
 
     单独抽出来是因为「model 的窗口是多少」有两个消费方：`calc_hard_limit_tokens`
     要拿它扣 reserve，前端 tooltip 要直接展示它。
     """
-    setting = configUtil.get_app_config().setting
-    context_cfg = model_config.context_config if model_config.context_config else setting.context_config
-    return context_cfg.context_window_tokens
+    return _resolve_effective_context_config(model_config).context_window_tokens
 
 
 def calc_hard_limit_tokens(model_config: LlmModelConfig) -> int:
@@ -54,15 +60,13 @@ def calc_hard_limit_tokens(model_config: LlmModelConfig) -> int:
     context_window 取值见 `resolve_context_window_tokens`；此处再扣掉为输出预留的
     `reserve_output_tokens`。这个值就是上下文占用率的分母（见 `AgentContextUsage`）。
     """
-    setting = configUtil.get_app_config().setting
-    context_cfg = model_config.context_config if model_config.context_config else setting.context_config
-    return resolve_context_window_tokens(model_config) - context_cfg.reserve_output_tokens
+    context_cfg = _resolve_effective_context_config(model_config)
+    return context_cfg.context_window_tokens - context_cfg.reserve_output_tokens
 
 
 def calc_compact_trigger_tokens(model_config: LlmModelConfig) -> int:
     """计算 compact 触发阈值（token 数）。"""
-    setting = configUtil.get_app_config().setting
-    context_cfg = model_config.context_config if model_config.context_config else setting.context_config
+    context_cfg = _resolve_effective_context_config(model_config)
     return math.floor(calc_hard_limit_tokens(model_config) * context_cfg.compact_trigger_ratio)
 
 

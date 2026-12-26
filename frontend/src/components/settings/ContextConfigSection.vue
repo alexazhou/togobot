@@ -11,7 +11,7 @@ const props = withDefaults(defineProps<{
   defaults?: LlmContextConfig;
 }>(), {
   defaults: () => ({
-    context_window_tokens: 131072,
+    context_window_tokens: 262144,
     reserve_output_tokens: 24576,
     compact_trigger_ratio: 0.85,
     compact_summary_max_tokens: 6144,
@@ -65,8 +65,15 @@ function formatNumber(n: number | null | undefined, defaultVal: number): string 
 }
 
 function formatNum(n: number): string {
-  if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K`;
+  if (n >= 1024 * 1024) {
+    const m = n / (1024 * 1024);
+    return `${Number.isInteger(m) ? m : m.toFixed(1)}M`;
+  }
+  if (n >= 1024) {
+    const k = n / 1024;
+    if (Number.isInteger(k)) return `${k}K`;
+    return `${k >= 10 ? Math.round(k) : k.toFixed(1)}K`;
+  }
   return String(n);
 }
 
@@ -91,7 +98,7 @@ function formatRatio(n: number | null | undefined): string {
     <div class="context-config-tags">
       <span class="context-tag">
         <span class="context-tag-label">{{ t('settings.models.contextWindowTokens', 'Context Window Tokens') }}</span>
-        <span class="context-tag-value">{{ formatNumber(config.context_window_tokens, defaults.context_window_tokens ?? 131072) }}</span>
+        <span class="context-tag-value">{{ formatNumber(config.context_window_tokens, defaults.context_window_tokens ?? 262144) }}</span>
       </span>
       <span class="context-tag">
         <span class="context-tag-label">{{ t('settings.models.reserveOutputTokens', 'Reserve Output Tokens') }}</span>
@@ -122,7 +129,7 @@ function formatRatio(n: number | null | undefined): string {
                 <InfoTooltip position="right" :text="t('settings.models.contextWindowTokensDesc', 'Maximum context window size in tokens')" />
               </template>
               <div class="input-with-clear">
-                <input v-model.number="form.context_window_tokens" type="number" class="gu-input number-input" min="0" step="1024" :placeholder="`自动 (${defaults.context_window_tokens ?? 131072})`" />
+                <input v-model.number="form.context_window_tokens" type="number" class="gu-input number-input" min="0" step="1024" :placeholder="formatNumber(null, defaults.context_window_tokens ?? 262144)" />
                 <button v-if="form.context_window_tokens != null" type="button" class="clear-btn" @click="clearField('context_window_tokens')">⟳</button>
               </div>
             </FormField>
@@ -133,7 +140,7 @@ function formatRatio(n: number | null | undefined): string {
                 <InfoTooltip position="right" :text="t('settings.models.reserveOutputTokensDesc', 'Reserved tokens for model output')" />
               </template>
               <div class="input-with-clear">
-                <input v-model.number="form.reserve_output_tokens" type="number" class="gu-input number-input" min="0" step="256" :placeholder="`自动 (${defaults.reserve_output_tokens ?? 24576})`" />
+                <input v-model.number="form.reserve_output_tokens" type="number" class="gu-input number-input" min="0" step="256" :placeholder="formatNumber(null, defaults.reserve_output_tokens ?? 24576)" />
                 <button v-if="form.reserve_output_tokens != null" type="button" class="clear-btn" @click="clearField('reserve_output_tokens')">⟳</button>
               </div>
             </FormField>
@@ -155,7 +162,7 @@ function formatRatio(n: number | null | undefined): string {
                 <InfoTooltip position="right" :text="t('settings.models.compactSummaryMaxTokensDesc', 'Maximum tokens for compaction summary')" />
               </template>
               <div class="input-with-clear">
-                <input v-model.number="form.compact_summary_max_tokens" type="number" class="gu-input number-input" min="0" step="256" :placeholder="`自动 (${defaults.compact_summary_max_tokens ?? 6144})`" />
+                <input v-model.number="form.compact_summary_max_tokens" type="number" class="gu-input number-input" min="0" step="256" :placeholder="formatNumber(null, defaults.compact_summary_max_tokens ?? 6144)" />
                 <button v-if="form.compact_summary_max_tokens != null" type="button" class="clear-btn" @click="clearField('compact_summary_max_tokens')">⟳</button>
               </div>
             </FormField>
