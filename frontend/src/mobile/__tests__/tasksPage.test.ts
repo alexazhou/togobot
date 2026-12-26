@@ -17,12 +17,21 @@ import { useMobileTheme } from '../composables/useMobileTheme';
 
 const getTeamTasks = vi.fn();
 const getTaskDetail = vi.fn();
+const createTask = vi.fn();
 
 vi.mock('../../api', () => ({
   getTeamTasks: (...args: unknown[]) => getTeamTasks(...args),
   getTaskDetail: (...args: unknown[]) => getTaskDetail(...args),
+  // #764：新建任务独立页提交走 PC 同一个 `createTask`（本文件只在「建完回到列表/详情」那条链路里用它）。
+  createTask: (...args: unknown[]) => createTask(...args),
   // #613：任务详情会另拉事件时间线首屏；这里给个空页，避免测试去打真网络。
   getTaskEventsPage: () => Promise.resolve({ events: [], total: 0 }),
+}));
+
+/** #764：新建任务页会顺带拉一次团队目录（store 为空时）；详情页也走这条，统一给空目录。 */
+vi.mock('../../api/taskFolders', () => ({
+  getTeamTaskFolders: () => Promise.resolve([]),
+  moveTaskToFolder: () => Promise.resolve(null),
 }));
 
 /**
@@ -53,6 +62,8 @@ vi.mock('../../realtime/selectors', () => ({
     { id: 7, name: 'alice', i18n: {}, model: 'test-model', status: 'idle' },
     { id: 8, name: 'bob', i18n: {}, model: 'test-model', status: 'idle' },
   ]),
+  // #764：新建任务页的负责人选择器用角色名做副标题（store 空则退化成只显示名字）。
+  useRoleTemplates: () => ref([]),
 }));
 
 // eslint-disable-next-line import/first
@@ -120,6 +131,7 @@ afterEach(() => {
 beforeEach(() => {
   getTeamTasks.mockReset();
   getTaskDetail.mockReset();
+  createTask.mockReset();
   runtime.teamId.value = 2;
   runtime.switchTeam.mockClear();
   // 主题是模块级状态，别的用例可能留下暗色；顶栏主题按钮的文案随它变，
@@ -515,7 +527,7 @@ describe('mobile 任务页 · 分组只在顶上（列表平铺）', () => {
 });
 
 describe('mobile 任务页 · 合并头部（#510）', () => {
-  it('标题、条数、筛选 chips、主题按钮收在同一个 header 里；没有团队切换、搜索、新建', async () => {
+  it('标题、条数、筛选 chips、主题按钮与新建任务入口收在同一个 header 里；没有团队切换', async () => {
     getTeamTasks.mockResolvedValue([makeTask({ id: 1, status: 'IN_PROGRESS', title: '在做的事' })]);
     const { wrapper, t } = await mountPage();
 
@@ -532,7 +544,9 @@ describe('mobile 任务页 · 合并头部（#510）', () => {
 
     const labels = header.findAll('button').map((button) => button.attributes('aria-label'));
     expect(labels).toContain(t('topbar.switchToDark'));
-    // 团队切换整个不渲染（不只是置灰/收起）；搜索与新建任务也不渲染。
+    // #764：新建任务入口就在这一排（与搜索 / 主题并排）。
+    expect(labels).toContain(t('agent.taskCreateButton'));
+    // 团队切换整个不渲染（不只是置灰/收起）；聊天室搜索与新建聊天室也不渲染。
     expect(labels).not.toContain(t('topbar.selectTeam'));
     expect(labels).not.toContain(t('console.searchRoomsPlaceholder'));
     expect(labels).not.toContain(t('room.newRoom'));
@@ -634,5 +648,54 @@ describe('mobile 任务页 · 合并头部（#510）', () => {
     expect((searchInput.element as HTMLInputElement).value).toBe('635');
     expect(wrapper.findAll('.mx-task-row')).toHaveLength(1);
     expect(wrapper.find('.mx-task-row__title').text()).toBe('访问认证');
+  });
+});
+
+describe('mobile 任务页 · 新建任务入口（#764）', () => {
+  it('头部「＋」打开新建任务页（列表被替换），创建成功后关页并跳到新任务详情，返回列表能看到它', async () => {
+    getTeamTasks.mockResolvedValue([makeTask({ id: 1, status: 'IN_PROGRESS', title: '在做的事' })]);
+    const created = makeTask({ id: 500, status: 'TODO', title: '手机端建的新任务' });
+    createTask.mockResolvedValue(created);
+    const { wrapper, router } = await mountPage();
+
+    await wrapper.get('[data-testid="mobile-tasks-create-open"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[data-test="mx-task-create-page"]').exists()).toBe(true);
+    // 新建页整页替换列表（不是浮在列表上的弹层）
+    expect(wrapper.find('.mx-tasks').exists()).toBe(false);
+
+    await wrapper.get('[data-test="mx-task-create-title"]').setValue('手机端建的新任务');
+    await wrapper.get('[data-test="mx-task-create-submit"]').trigger('click');
+    await flushPromises();
+
+    expect(createTask).toHaveBeenCalledWith(2, {
+      title: '手机端建的新任务',
+      description: '',
+      priority: 'NORMAL',
+      stages: [{ owner_id: 7, node_type: 'EXECUTION' }],
+      folder_id: null,
+    });
+    // 关掉新建页 + 跳到新任务详情（与 PC 看板「建完就选中新任务」对齐）
+    expect(wrapper.find('[data-test="mx-task-create-page"]').exists()).toBe(false);
+    expect(router.currentRoute.value.name).toBe('mobile-task-detail');
+    expect(router.currentRoute.value.params.taskId).toBe('500');
+
+    // 新任务已并进本地列表（返回列表就看到；不重拉接口）
+    expect(getTeamTasks).toHaveBeenCalledTimes(1);
+    const titles = wrapper.findAll('.mx-task-row__title').map((item) => item.text());
+    expect(titles).toContain('手机端建的新任务');
+    expect(titles).toHaveLength(2);
+  });
+
+  it('空列表与失败态里「＋」也在（这两种状态恰恰最需要建新任务），搜索按钮仍只在有数据时出现', async () => {
+    getTeamTasks.mockResolvedValue([]);
+    const empty = await mountPage();
+    expect(empty.wrapper.find('[data-testid="mobile-tasks-create-open"]').exists()).toBe(true);
+    expect(empty.wrapper.find('[data-testid="mobile-tasks-search-open"]').exists()).toBe(false);
+
+    getTeamTasks.mockRejectedValue(new Error('boom'));
+    const failed = await mountPage();
+    expect(failed.wrapper.find('[data-testid="mobile-tasks-create-open"]').exists()).toBe(true);
+    expect(failed.wrapper.find('[data-testid="mobile-tasks-search-open"]').exists()).toBe(false);
   });
 });
