@@ -32,6 +32,12 @@ const { t } = useI18n();
 
 const priorityLabel = computed(() => t(`agent.taskPriority.${props.task.priority}`));
 const timeLabel = computed(() => formatRoomListTime(props.task.updated_at ?? props.task.created_at));
+/**
+ * #744：暂停（ON_HOLD）时在状态环旁加一个独立的暂停图标 —— 与 PC 看板卡片
+ * `card-paused-icon` 同一语义（两条圆角竖条），因为两种终端的 `TaskStatusRing` 对
+ * `paused` 都画普通分段圆环，光看环分不出「暂停」。
+ */
+const isPaused = computed(() => props.task.status === 'ON_HOLD');
 </script>
 
 <template>
@@ -53,6 +59,24 @@ const timeLabel = computed(() => formatRoomListTime(props.task.updated_at ?? pro
           :title="owner"
           loading="lazy"
         >
+
+        <span
+          v-if="isPaused"
+          class="mx-task-row__paused-icon"
+          role="img"
+          :title="t('agent.taskStatus.ON_HOLD')"
+          :aria-label="t('agent.taskStatus.ON_HOLD')"
+          data-testid="row-paused-icon"
+        >
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M5.5 3.5v9M10.5 3.5v9"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+            />
+          </svg>
+        </span>
 
         <TaskStatusRing
           :status="task.status"
@@ -196,5 +220,28 @@ const timeLabel = computed(() => formatRoomListTime(props.task.updated_at ?? pro
   background: var(--surface-panel-muted);
   object-fit: contain;
   object-position: center center;
+}
+
+/*
+ * #744：暂停图标（与 PC 看板 card-paused-icon 同形：16 viewBox 两条圆角竖条，页面 18px）。
+ * 18px 夹在头像 21px 与状态环 24px 之间，落在同一个 24px 高的 icons 行内、由 flex 居中，
+ * 不会重叠或溢出。颜色用 warning 语义色 + 22% text-primary 压深一档：
+ * 深色主题 #d2a55f → 混后 #d3b27e（对 --surface-page 约 9:1）；
+ * 浅色主题 #e19812 白底只有 2.4:1，混后 #b7821d 约 3.4:1（图形对象 ≥3:1 的可读线）。
+ */
+.mx-task-row__paused-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  color: color-mix(in srgb, var(--state-warning) 78%, var(--text-primary) 22%);
+}
+
+.mx-task-row__paused-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 </style>

@@ -177,8 +177,14 @@ describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、�
     expect(circles[1].attributes('stroke-dasharray')).toBe(circles[0].attributes('stroke-dasharray'));
   });
 
-  it('其它状态（暂停 / 已完成 / 已取消）样式不变：不按阶段数分段也不画进度弧', () => {
-    for (const status of ['ON_HOLD', 'DONE', 'CANCELLED'] as const) {
+  /*
+   * #744 对齐（3344afa0，Operator 2026-12-25 21:57「unify task status ring segments and
+   * show pause icon alongside ring」）：`paused`（ON_HOLD）的环不再是静态整环，改成与
+   * `todo` 同一套分段环（段数 = 节点数）。所以「暂停样式不变」这条旧断言过期了：
+   * 这里只保留真正没变的两个终态（已完成绿勾 / 已取消灰叉，无 dash）。
+   */
+  it('终态（已完成 / 已取消）样式不变：不按阶段数分段也不画进度弧', () => {
+    for (const status of ['DONE', 'CANCELLED'] as const) {
       const wrapper = mountRow(task({ id: 1, status, stage_total: 3, stage_done: 1 }));
       const dashed = indicatorCircles(wrapper)
         .map((circle) => circle.attributes('stroke-dasharray'))
@@ -187,19 +193,34 @@ describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、�
     }
   });
 
-  it('#643 待验收 / 验收中：各段无缝连接，已完成段深绿、进行中段浅绿', () => {
+  it('暂停（ON_HOLD）：环与待开始同一套分段环（段数 = 节点数），不是静态整环', () => {
+    const wrapper = mountRow(task({ id: 1, status: 'ON_HOLD', stage_total: 3, stage_done: 0 }));
+    const circles = indicatorCircles(wrapper);
+    expect(circles).toHaveLength(1);
+    const [seg, gap] = dashNumbers(circles[0].attributes('stroke-dasharray'));
+    expect(gap).toBeGreaterThan(0);
+    expect(Math.round(CIRC / (seg + gap))).toBe(3);
+  });
+
+  it('#643 待验收 / 验收中：按节点数分段（段间留 SEGMENT_GAP），已完成段深绿、进行中段浅绿', () => {
+    /** 段间缝宽（与 `taskStatusRing.ts` 的 SEGMENT_GAP 同值；写死数字，改缝宽要能变红）。 */
+    const SEGMENT_GAP = 1.4;
     for (const status of ['WAIT_REVIEW', 'REVIEWING'] as const) {
       const wrapper = mountRow(task({ id: 1, status, stage_total: 3, stage_done: 2 }));
       const circles = indicatorCircles(wrapper);
       expect(circles, status).toHaveLength(3);
       const [seg, gap] = dashNumbers(circles[0].attributes('stroke-dasharray'));
-      expect(gap, status).toBe(0);
-      expect(seg, status).toBeCloseTo(CIRC, 2);
+      expect(gap, status).toBeCloseTo(SEGMENT_GAP, 2);
+      expect(Math.round(CIRC / (seg + gap)), status).toBe(3);
       expect(circles[1].attributes('stroke'), status).toBe('#4ade80');
       expect(circles[2].attributes('stroke'), status).toBe('#16a34a');
+      // 已完成 2 段：seg gap seg CIRC（最后一段收在整圈上，不留尾缝）
       const done = dashNumbers(circles[2].attributes('stroke-dasharray'));
-      expect(done[0], status).toBeCloseTo(CIRC * (2 / 3), 2);
-      expect(done[1], status).toBeCloseTo(CIRC, 2);
+      expect(done, status).toHaveLength(4);
+      expect(done[0], status).toBeCloseTo(seg, 2);
+      expect(done[1], status).toBeCloseTo(SEGMENT_GAP, 2);
+      expect(done[2], status).toBeCloseTo(seg, 2);
+      expect(done[3], status).toBeCloseTo(CIRC, 2);
     }
   });
 
@@ -208,6 +229,47 @@ describe('mobile 任务行 · 指示器圆环：未开始按节点数分段、�
     const circles = indicatorCircles(wrapper);
     expect(circles).toHaveLength(2);
     expect(circles.map((c) => c.attributes('stroke-dasharray')).filter(Boolean)).toEqual([]);
+  });
+});
+
+describe('mobile 任务行 · 暂停图标（#744）', () => {
+  const pauseIcon = (wrapper: ReturnType<typeof mountRow>) => wrapper.find('[data-testid="row-paused-icon"]');
+
+  it('ON_HOLD：行内出现暂停图标，读屏/悬停文案取既有 taskStatus.ON_HOLD', () => {
+    const wrapper = mountRow(task({ id: 1, status: 'ON_HOLD', stage_total: 3, stage_done: 1 }));
+    const icon = pauseIcon(wrapper);
+    expect(icon.exists()).toBe(true);
+    expect(icon.attributes('role')).toBe('img');
+    expect(icon.attributes('title')).toBe('暂停');
+    expect(icon.attributes('aria-label')).toBe('暂停');
+    expect(icon.find('svg').exists()).toBe(true);
+    // 图标只是补充语义：状态环本身与它的状态文案原样保留（不是拿图标顶替状态环）
+    const ring = wrapper.find('.task-status-ring');
+    expect(ring.exists()).toBe(true);
+    expect(ring.classes()).toContain('task-status-ring--paused');
+    expect(ring.attributes('aria-label')).toBe('暂停');
+  });
+
+  it('其它 7 个状态都不出现暂停图标（不是给所有行都挂一个）', () => {
+    const others: Array<AgentTask['status']> = [
+      'TODO', 'PENDING', 'IN_PROGRESS', 'WAIT_REVIEW', 'REVIEWING', 'DONE', 'CANCELLED',
+    ];
+    for (const status of others) {
+      const wrapper = mountRow(task({ id: 1, status, stage_total: 3, stage_done: 1 }));
+      expect(pauseIcon(wrapper).exists(), status).toBe(false);
+    }
+  });
+
+  it('图标落在行尾图标区，排在状态环之前（不挤掉头像与状态环）', () => {
+    const wrapper = mountRow(task({ id: 1, status: 'ON_HOLD', stage_total: 3, stage_done: 1 }));
+    const icons = wrapper.find('.mx-task-row__icons');
+    expect(icons.find('[data-testid="row-paused-icon"]').exists()).toBe(true);
+    expect(icons.find('.task-status-ring').exists()).toBe(true);
+    const children = Array.from(icons.element.children);
+    const iconIndex = children.findIndex((el) => el.getAttribute('data-testid') === 'row-paused-icon');
+    const ringIndex = children.findIndex((el) => el.classList.contains('task-status-ring'));
+    expect(iconIndex).toBeGreaterThan(-1);
+    expect(ringIndex).toBeGreaterThan(iconIndex);
   });
 });
 
