@@ -67,11 +67,12 @@ describe('PendingMessageBar 撤回按钮', () => {
     expect(wrapper.find('[data-test="pending-recall"]').exists()).toBe(false);
   });
 
-  it('canRecall=true：显示撤回按钮，文案为「撤回」，点击 emit recall', async () => {
+  it('canRecall=true：显示撤回按钮与向上箭头 ↑，点击 emit recall', async () => {
     const wrapper = mountBar({ canRecall: true });
     const button = wrapper.find('[data-test="pending-recall"]');
     expect(button.exists()).toBe(true);
-    expect(button.text()).toBe('撤回');
+    expect(button.find('.pending-message-action__arrow').text()).toBe('↑');
+    expect(button.text()).toContain('撤回');
 
     await button.trigger('click');
     // 卡片只管「这条被点了」，db_id 由 Dock 绑定（同 escalate 的口径）。
@@ -93,9 +94,10 @@ describe('PendingMessageBar 撤回按钮', () => {
     expect(wrapper.find('[data-test="pending-recall"]').exists()).toBe(true);
   });
 
-  it('recalling=true：按钮变「撤回中…」并禁用，点击不发 recall', async () => {
+  it('recalling=true：按钮变「撤回中…」并隐藏向上箭头且禁用，点击不发 recall', async () => {
     const wrapper = mountBar({ canRecall: true, recalling: true });
     const button = wrapper.find('[data-test="pending-recall"]');
+    expect(button.find('.pending-message-action__arrow').exists()).toBe(false);
     expect(button.text()).toBe('撤回中…');
     expect(button.attributes('disabled')).toBeDefined();
 
@@ -161,7 +163,8 @@ describe('PendingMessageDock 透传撤回', () => {
     });
     const buttons = wrapper.findAll('[data-test="pending-recall"]');
     expect(buttons).toHaveLength(2);
-    expect(buttons[0]!.text()).toBe('撤回');
+    expect(buttons[0]!.find('.pending-message-action__arrow').text()).toBe('↑');
+    expect(buttons[0]!.text()).toContain('撤回');
     expect(buttons[1]!.text()).toBe('撤回中…');
   });
 

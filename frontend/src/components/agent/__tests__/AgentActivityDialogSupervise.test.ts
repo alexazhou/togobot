@@ -102,11 +102,12 @@ describe('AgentActivityDialog 追加指令输入框', () => {
     superviseAgentMock.mockResolvedValue(undefined);
   });
 
-  it('Enter 直接发送（阻止默认换行）', async () => {
+  it('Enter 直接发送（阻止默认换行），发送完成后输入框恢复聚焦以响应 ↑ 撤回', async () => {
     const wrapper = mountDialog();
     await flushPromises();
 
     const el = superviseTextarea();
+    el.focus();
     await typeInto(el, '先跑一遍单测');
     const event = pressEnter(el);
     await flushPromises();
@@ -114,6 +115,7 @@ describe('AgentActivityDialog 追加指令输入框', () => {
     expect(event.defaultPrevented).toBe(true);
     // #527：签名扩展为 (agentId, content, insertImmediately, resourceIds)；无图时 resourceIds 为空数组。
     expect(superviseAgentMock).toHaveBeenCalledWith(7, '先跑一遍单测', true, []);
+    expect(document.activeElement).toBe(el);
     wrapper.unmount();
   });
 

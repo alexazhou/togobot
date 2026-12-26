@@ -474,6 +474,11 @@ async function sendSupervise(): Promise<void> {
     superviseError.value = error instanceof Error ? error.message : String(error);
   } finally {
     supervising.value = false;
+    // 发送期间 textarea 被 disabled 会强制失焦；解除禁用后恢复聚焦，便于立刻按 ↑ 撤回或继续输入。
+    await nextTick();
+    if (props.open) {
+      superviseTextareaRef.value?.focus();
+    }
   }
 }
 
@@ -518,7 +523,12 @@ function handleSuperviseRecalled(snapshot: RecalledMessageSnapshot): void {
     return;
   }
   superviseContent.value = snapshot.content;
-  void nextTick(autoGrowSupervise);
+  void nextTick(() => {
+    autoGrowSupervise();
+    if (props.open) {
+      superviseTextareaRef.value?.focus();
+    }
+  });
 }
 
 /**

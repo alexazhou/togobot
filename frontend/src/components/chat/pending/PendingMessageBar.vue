@@ -389,7 +389,8 @@ onBeforeUnmount(() => {
       :disabled="recalling || escalating"
       @click="handleRecall"
     >
-      {{ recalling ? t('chat.recalling') : t('chat.recall') }}
+      <span v-if="!recalling" class="pending-message-action__arrow" aria-hidden="true">↑</span>
+      <span>{{ recalling ? t('chat.recalling') : t('chat.recall') }}</span>
     </button>
     <span v-if="canToggle" class="pending-message-chevron" aria-hidden="true">{{ expanded ? '▾' : '▸' }}</span>
     <!--
@@ -568,6 +569,9 @@ onBeforeUnmount(() => {
 }
 
 .pending-message-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   flex-shrink: 0;
   min-height: 24px;
   padding: 0 10px;
@@ -584,6 +588,12 @@ onBeforeUnmount(() => {
     background 140ms ease,
     color 140ms ease,
     opacity 140ms ease;
+}
+
+.pending-message-action__arrow {
+  font-size: 0.74rem;
+  line-height: 1;
+  opacity: 0.78;
 }
 
 .pending-message-action:hover:not(:disabled) {

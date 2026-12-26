@@ -386,13 +386,21 @@ const submitDisabled = computed(() => (
   props.canSend === undefined ? !props.draft.trim() : !props.canSend
 ));
 
+function handleSubmit(): void {
+  emit('submit');
+  // 点击「发送」按钮后按钮会因草稿清空被禁用，焦点可能落到 body；主动恢复焦点便于立刻按 ↑ 撤回。
+  void nextTick(() => {
+    textareaRef.value?.focus();
+  });
+}
+
 function handleEnterKey(e: KeyboardEvent): void {
   // 输入法组合态下的回车用于选词，不能当发送；keyCode 229 是 Safari/旧 WebKit 的组合态标记。
   if (e.isComposing || e.keyCode === 229) {
     return;
   }
   e.preventDefault();
-  emit('submit');
+  handleSubmit();
 }
 
 /**
@@ -425,7 +433,7 @@ function handleArrowUpKey(e: KeyboardEvent): void {
     v-if="!notice"
     class="composer active"
     :style="composerStyle"
-    @submit.prevent="emit('submit')"
+    @submit.prevent="handleSubmit"
   >
     <button
       type="button"
