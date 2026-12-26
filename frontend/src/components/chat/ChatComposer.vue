@@ -6,7 +6,7 @@ import { buildDropText, extractBrowserDroppedFilePaths, insertDroppedText } from
 import { dropHintKindFromItems, dropHintKindFromPaths, type DropHintKind } from '../../utils/dropHintKind';
 import { isTauri } from '../../utils/platform';
 import type { PendingImageItem } from '../../composables/useChatImageAttachments';
-import { handleClipboardImagePaste, isImagePath, pickImageFiles, readTauriClipboardImage } from '../../utils/imageInput';
+import { handleClipboardImagePaste, isImagePath, pickImageFiles, readTauriClipboardImage, readTauriDroppedImages } from '../../utils/imageInput';
 import ChatImagePreviewStrip from './ChatImagePreviewStrip.vue';
 
 /**
@@ -337,13 +337,17 @@ function handleTauriDragDropEvent(event: {
     return;
   }
 
-  // 桌面端只能拿到绝对路径，读不到文件内容 ⇒ 图片走不通这条通道。
-  // 这里把图片路径**滤掉**，并抛事件让上层提示「请用粘贴或选图按钮」。
   const paths = payload.paths ?? [];
   const imagePaths = paths.filter((path) => isImagePath(path));
   const restPaths = paths.filter((path) => !isImagePath(path));
   if (imagePaths.length > 0) {
-    emit('imageDropUnsupported');
+    void readTauriDroppedImages(imagePaths).then((files) => {
+      if (files.length > 0) {
+        emit('addImages', files);
+      } else {
+        emit('imageDropUnsupported');
+      }
+    });
   }
   insertDroppedItems(restPaths);
 }

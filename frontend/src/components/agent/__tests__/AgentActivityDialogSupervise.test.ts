@@ -24,9 +24,14 @@ vi.mock('../../../api', () => ({
 type DragDropPayload = { type: string; paths?: string[]; position?: { x: number; y: number } };
 type DropPayloadHandler = (event: { payload: DragDropPayload }) => void;
 
-const { dragDropHandlers, unlistenMock } = vi.hoisted(() => ({
+const { dragDropHandlers, unlistenMock, invokeMock } = vi.hoisted(() => ({
   dragDropHandlers: [] as Array<DropPayloadHandler>,
   unlistenMock: vi.fn(),
+  invokeMock: vi.fn(async () => null as unknown),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: invokeMock,
 }));
 
 vi.mock('@tauri-apps/api/webview', () => ({
@@ -383,9 +388,30 @@ describe('#734 督导输入框拖入文件（Tauri 形态）', () => {
 
     dragDropHandlers[0]({ payload: { type: 'drop', paths: ['/tmp/b.png'], position: SECTION_INSIDE } });
     await flushPromises();
+    await flushPromises();
 
     expect(superviseTextarea().value).toBe('');
     expect(document.body.textContent).toContain('桌面端暂不支持拖拽图片');
+    wrapper.unmount();
+  });
+
+  it('拖入图片路径且读取成功 ⇒ 添加到待发图片预览，不显示不支持提示', async () => {
+    invokeMock.mockResolvedValueOnce({
+      bytes: [137, 80, 78, 71],
+      mime_type: 'image/png',
+      file_name: 'b.png',
+    });
+    const wrapper = mountDialog();
+    await flushPromises();
+    stubSectionRect();
+
+    dragDropHandlers[0]({ payload: { type: 'drop', paths: ['/tmp/b.png'], position: SECTION_INSIDE } });
+    await flushPromises();
+    await flushPromises();
+
+    expect(superviseTextarea().value).toBe('');
+    expect(document.body.textContent).not.toContain('桌面端暂不支持拖拽图片');
+    expect(invokeMock).toHaveBeenCalledWith('read_dropped_image', { path: '/tmp/b.png' });
     wrapper.unmount();
   });
 

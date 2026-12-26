@@ -76,6 +76,36 @@ export async function readTauriClipboardImage(): Promise<File | null> {
 }
 
 /**
+ * Tauri 桌面端：通过受控的 Rust 命令读取拖入的本地图片路径并转为 `File[]`。
+ */
+export async function readTauriDroppedImages(paths: readonly string[]): Promise<File[]> {
+  if (!isTauri() || paths.length === 0) {
+    return [];
+  }
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const results = await Promise.all(
+      paths.map(async (path) => {
+        try {
+          const payload = await invoke<TauriClipboardImagePayload | null>('read_dropped_image', { path });
+          if (!payload || !payload.bytes?.length) {
+            return null;
+          }
+          return new File([new Uint8Array(payload.bytes)], payload.file_name, {
+            type: payload.mime_type,
+          });
+        } catch {
+          return null;
+        }
+      }),
+    );
+    return results.filter((file): file is File => file !== null);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * 统一处理输入区 `paste` 事件：优先从浏览器 `clipboardData` 取图；
  * 若拿不到且处于 Tauri 环境（且剪贴板无纯文本），再走 Rust 原生剪贴板兜底。
  */

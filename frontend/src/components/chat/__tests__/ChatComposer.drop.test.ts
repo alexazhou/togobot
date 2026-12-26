@@ -23,9 +23,14 @@ type DragDropPayload = {
 };
 type DropPayloadHandler = (event: { payload: DragDropPayload }) => void;
 
-const { dragDropHandlers, unlistenMock } = vi.hoisted(() => ({
+const { dragDropHandlers, unlistenMock, invokeMock } = vi.hoisted(() => ({
   dragDropHandlers: [] as Array<DropPayloadHandler>,
   unlistenMock: vi.fn(),
+  invokeMock: vi.fn(async () => null as unknown),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: invokeMock,
 }));
 
 vi.mock('@tauri-apps/api/webview', () => ({
@@ -290,9 +295,33 @@ describe('ChatComposer 拖入文件（Tauri 形态）', () => {
 
     dragDropHandlers[0](dropEvent(['/tmp/a.txt', '/tmp/b.png'], INSIDE));
     await flushPromises();
+    await flushPromises();
 
     expect(lastDraft(wrapper)).toBe('/tmp/a.txt');
     expect(wrapper.emitted('imageDropUnsupported')).toHaveLength(1);
+  });
+
+  it('Tauri 拖入图片读取成功 ⇒ emit addImages 传入 File', async () => {
+    invokeMock.mockResolvedValueOnce({
+      bytes: [137, 80, 78, 71],
+      mime_type: 'image/png',
+      file_name: 'photo.png',
+    });
+    const wrapper = mountComposer();
+    await flushPromises();
+    stubTextareaRect(wrapper);
+
+    dragDropHandlers[0](dropEvent(['/tmp/photo.png'], INSIDE));
+    await flushPromises();
+    await flushPromises();
+
+    const added = wrapper.emitted('addImages');
+    expect(added).toHaveLength(1);
+    const files = added![0]![0] as File[];
+    expect(files).toHaveLength(1);
+    expect(files[0].name).toBe('photo.png');
+    expect(files[0].type).toBe('image/png');
+    expect(wrapper.emitted('imageDropUnsupported')).toBeUndefined();
   });
 
   it('enter / over / leave 不插入任何文本', async () => {

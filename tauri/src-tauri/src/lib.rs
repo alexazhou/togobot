@@ -390,6 +390,44 @@ async fn read_clipboard_image() -> Option<ClipboardImagePayload> {
     .flatten()
 }
 
+/// 读取桌面端拖入的图片文件：仅允许常见图片扩展名且限制单文件大小，防止任意磁盘文件读取。
+#[tauri::command]
+async fn read_dropped_image(path: String) -> Option<ClipboardImagePayload> {
+    const MAX_DROPPED_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+
+    tokio::task::spawn_blocking(move || {
+        let path_obj = std::path::Path::new(&path);
+        let ext = path_obj.extension()?.to_str()?.to_ascii_lowercase();
+        let mime_type = match ext.as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            _ => return None,
+        };
+        let meta = std::fs::metadata(path_obj).ok()?;
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_DROPPED_IMAGE_BYTES {
+            return None;
+        }
+        let bytes = std::fs::read(path_obj).ok()?;
+        let file_name = path_obj
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("image")
+            .to_string();
+
+        Some(ClipboardImagePayload {
+            bytes,
+            mime_type: mime_type.to_string(),
+            file_name,
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 #[cfg(target_os = "macos")]
 fn setup_macos_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
@@ -470,6 +508,7 @@ pub fn run() {
             log_to_rust,
             sync_titlebar_theme,
             read_clipboard_image,
+            read_dropped_image,
         ])
         .on_page_load(|webview, payload| {
             if webview.label() != "splashscreen" {

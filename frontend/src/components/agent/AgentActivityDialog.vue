@@ -24,7 +24,7 @@ import {
   uploadImagesForSend,
   useChatImageAttachments,
 } from '../../composables/useChatImageAttachments';
-import { handleClipboardImagePaste, isImagePath, pickImageFiles } from '../../utils/imageInput';
+import { handleClipboardImagePaste, isImagePath, pickImageFiles, readTauriDroppedImages } from '../../utils/imageInput';
 import type {
   PendingRecallNoticeKind,
   RecalledMessageSnapshot,
@@ -390,11 +390,15 @@ function handleSuperviseTauriDragDrop(event: {
   const paths = payload.paths ?? [];
   const imagePaths = paths.filter((path) => isImagePath(path));
   const restPaths = paths.filter((path) => !isImagePath(path));
+  superviseDropNotice.value = '';
   if (imagePaths.length > 0) {
-    // 桌面端拖入图片只能拿到路径、读不到内容 ⇒ 提示改用粘贴/选图（与主聊天框口径一致）。
-    superviseDropNotice.value = t('chat.imageDropUnsupported');
-  } else {
-    superviseDropNotice.value = '';
+    void readTauriDroppedImages(imagePaths).then((files) => {
+      if (files.length > 0) {
+        superviseImages.addFiles(files);
+      } else {
+        superviseDropNotice.value = t('chat.imageDropUnsupported');
+      }
+    });
   }
   insertSupervisePaths(restPaths);
 }
