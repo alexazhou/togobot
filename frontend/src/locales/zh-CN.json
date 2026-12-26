@@ -583,7 +583,10 @@
     "imageRejectedEmpty": "空文件，已忽略：{name}",
     "imageRejectedTooLarge": "图片超过 {limit}：{name}（{detail}）",
     "imageRejectedTooMany": "单条消息最多 {count} 张图片",
-    "imageDropUnsupported": "桌面端暂不支持拖拽图片，请用粘贴或「选择图片」按钮。"
+    "imageDropUnsupported": "桌面端暂不支持拖拽图片，请用粘贴或「选择图片」按钮。",
+    "agentFailedHint": "运行失败，可点击重试继续执行",
+    "agentFailedPrefix": "运行失败：",
+    "viewFailureDetail": "查看详情"
   },
   "console": {
     "loadFailed": "加载消息失败，请检查网络或后端状态。",

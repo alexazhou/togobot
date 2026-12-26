@@ -7,6 +7,7 @@ import type { MessageInfo, RoomMemberProfile, RoomState } from '../../types';
 import type { PendingImageItem } from '../../composables/useChatImageAttachments';
 import { useAgentStatus } from '../../realtime/selectors';
 import { useChatComposerResize } from '../../composables/useChatComposerResize';
+import ChatAgentFailedBar from './ChatAgentFailedBar.vue';
 import ChatComposer from './ChatComposer.vue';
 import ChatMembersDrawer from './ChatMembersDrawer.vue';
 import MessageStream from './MessageStream.vue';
@@ -51,6 +52,8 @@ const props = defineProps<{
   canSend?: boolean;
   /** #527：图片相关即时提示（被拒原因 / 桌面端拖拽不支持）。 */
   imageNotice?: string;
+  /** 控制房 Agent 正在触发重试。 */
+  resumingControlAgent?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -58,6 +61,7 @@ const emit = defineEmits<{
   submit: [];
   clickWorkingAgent: [agentId: number];
   clickAgent: [agentId: number];
+  resumeAgent: [agentId: number];
   loadOlderMessages: [];
   escalateMessage: [messageId: number];
   /** #716：撤回某条 Operator 待读消息（走控制房撤回接口）。 */
@@ -133,6 +137,13 @@ const controlAgentId = computed(() => {
   }
   return props.currentRoom.agents.find((id) => id > 0) ?? null;
 });
+const controlAgentStatus = useAgentStatus(controlAgentId);
+const isControlAgentFailed = computed(() => (
+  isControlRoom.value
+  && controlAgentId.value !== null
+  && controlAgentStatus.value === 'failed'
+  && !props.composerNotice
+));
 
 const isPrivateRoom = computed(() => props.currentRoom?.room_type === 'private');
 
@@ -300,6 +311,13 @@ function handleRecallKey(): void {
         @load-older-messages="emit('loadOlderMessages')"
         @escalate-message="emit('escalateMessage', $event)"
         @recall-message="emit('recallMessage', $event)"
+      />
+      <ChatAgentFailedBar
+        v-if="isControlAgentFailed && controlAgentId !== null"
+        :agent-id="controlAgentId"
+        :resuming="resumingControlAgent"
+        @retry="emit('resumeAgent', controlAgentId)"
+        @inspect="emit('clickAgent', controlAgentId)"
       />
     </div>
 
@@ -547,6 +565,13 @@ function handleRecallKey(): void {
   min-height: 0;
   overflow: hidden;
   margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+}
+
+.message-viewport > :deep(.message-stream) {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 html.bp-compact .chat {

@@ -583,7 +583,10 @@
     "imageRejectedEmpty": "Empty file ignored: {name}",
     "imageRejectedTooLarge": "Image exceeds {limit}: {name} ({detail})",
     "imageRejectedTooMany": "Up to {count} images per message",
-    "imageDropUnsupported": "Dragging images is not supported in the desktop app; use paste or the picker."
+    "imageDropUnsupported": "Dragging images is not supported in the desktop app; use paste or the picker.",
+    "agentFailedHint": "Run failed. Click Retry to resume.",
+    "agentFailedPrefix": "Run failed: ",
+    "viewFailureDetail": "Details"
   },
   "console": {
     "loadFailed": "Failed to load messages. Check network or backend status.",

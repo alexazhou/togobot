@@ -56,7 +56,7 @@ export async function getAgentMemories(agentId: number, includeArchived = true):
     .map(normalizeAgentMemory);
 }
 
-async function getAgentErrorMessage(agentId: number): Promise<string | null> {
+export async function getAgentErrorMessage(agentId: number): Promise<string | null> {
   const data = await requestJson<{ error_message?: unknown }>(`/agents/${agentId}/error_message.json`);
   return typeof data.error_message === 'string' ? data.error_message : null;
 }

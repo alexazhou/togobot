@@ -30,6 +30,7 @@ export {
   getAgentsByTeamId,
   clearAgentData,
   getAgentMemories,
+  getAgentErrorMessage,
   getAgentDetail,
   getAgentControlRoom,
   getAgentActivitiesPage,

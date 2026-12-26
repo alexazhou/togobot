@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
+import ChatAgentFailedBar from '../../components/chat/ChatAgentFailedBar.vue';
 import ChatWorkingIndicator from '../../components/chat/ChatWorkingIndicator.vue';
 import MobileChatComposer from '../components/chat/MobileChatComposer.vue';
 import MobileBackButton from '../components/MobileBackButton.vue';
@@ -34,6 +35,8 @@ import {
   useRoomChatController,
   useWsReconnectRefresh,
 } from '../../composables/useRoomChatController';
+import { resumeAgent } from '../../api';
+import { showGlobalSuccessToast } from '../../appUiState';
 import { getAgentAvatarUrl } from '../../avatar';
 import { displayName } from '../../utils';
 import { roomDisplayName } from '../../utils/roomDisplay';
@@ -150,7 +153,31 @@ const isControlRoom = computed(() => room.value?.tags?.includes('CONTROL') ?? fa
 const controlAgentId = computed(() => (
   isControlRoom.value ? (room.value?.agents.find((id) => id > 0) ?? null) : null
 ));
+const controlAgentStatus = useAgentStatus(controlAgentId);
+const isControlAgentFailed = computed(() => (
+  isControlRoom.value
+  && controlAgentId.value !== null
+  && controlAgentStatus.value === 'failed'
+  && !composerNotice.value
+));
+const resumingControlAgent = ref(false);
 const membersDrawerOpen = ref(false);
+
+async function handleResumeControlAgent(): Promise<void> {
+  const agentId = controlAgentId.value;
+  if (agentId === null || resumingControlAgent.value) {
+    return;
+  }
+  resumingControlAgent.value = true;
+  try {
+    await resumeAgent(agentId);
+    showGlobalSuccessToast(t('agent.resumeSuccess'));
+  } catch (error) {
+    console.error(error);
+  } finally {
+    resumingControlAgent.value = false;
+  }
+}
 
 /**
  * #536：「处理中」标记 —— 判定口径**照抄 PC**（`ChatPanel.workingAgent`）：
@@ -500,6 +527,15 @@ watch(
       @escalate="handleEscalateMessage"
       @recall="handleRecallMessage"
       @click-sender="handlePendingSenderClick"
+    />
+
+    <ChatAgentFailedBar
+      v-if="isControlAgentFailed && controlAgentId !== null"
+      class="mx-chat-failed"
+      :agent-id="controlAgentId"
+      :resuming="resumingControlAgent"
+      @retry="handleResumeControlAgent"
+      @inspect="openAgentCard(controlAgentId)"
     />
 
     <MobileChatComposer

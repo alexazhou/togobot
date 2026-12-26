@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { resumeAgent } from '../../api';
+import { showGlobalSuccessToast } from '../../appUiState';
 import { useConsoleMessageScroll } from '../../composables/useConsoleMessageScroll';
 import { useRoomChatController } from '../../composables/useRoomChatController';
 import { displayName, findDepartmentPath, findDepartmentPathByDept, isDepartmentLeader, isTeamMainBot } from '../../utils';
@@ -50,6 +52,24 @@ const {
 } = useConsoleMessageScroll(messageViewport);
 const { t } = useI18n();
 const roomSettingsOpen = ref(false);
+const resumingAgentId = ref<number | null>(null);
+
+async function handleResumeAgent(agentId: number): Promise<void> {
+  if (resumingAgentId.value === agentId) {
+    return;
+  }
+  resumingAgentId.value = agentId;
+  try {
+    await resumeAgent(agentId);
+    showGlobalSuccessToast(t('agent.resumeSuccess'));
+  } catch (error) {
+    console.error(error);
+  } finally {
+    if (resumingAgentId.value === agentId) {
+      resumingAgentId.value = null;
+    }
+  }
+}
 
 /**
  * 是否能发言 / 输入区提示：判定与文案口径在 `utils/composerAccess`（#630，与手机端
@@ -295,10 +315,12 @@ onBeforeUnmount(() => {
       :escalating-message-ids="escalatingMessageIds"
       :can-recall="isControlRoom"
       :recalling-message-ids="recallingMessageIds"
+      :resuming-control-agent="resumingAgentId !== null && Boolean(currentRoom?.agents.includes(resumingAgentId))"
       @update-draft="draft = $event"
       @submit="handleSubmit"
       @click-agent="emit('clickAgent', $event)"
       @click-working-agent="emit('clickWorkingAgent', $event)"
+      @resume-agent="handleResumeAgent"
       @load-older-messages="emit('loadOlderMessages')"
       @escalate-message="handleEscalateMessage"
       @recall-message="handleRecallMessage"

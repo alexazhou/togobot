@@ -16,6 +16,7 @@ vi.mock('../../../composables/useChatComposerResize', () => ({
 }));
 
 vi.mock('../../../realtime/runtimeStore', () => ({
+  getAgentStatus: () => 'idle',
   useAgentStatus: () => ref('idle'),
 }));
 
