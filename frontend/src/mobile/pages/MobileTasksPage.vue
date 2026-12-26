@@ -14,6 +14,7 @@ import { useMobileRuntime } from '../composables/useMobileRuntime';
 import { usePullToRefresh } from '../composables/usePullToRefresh';
 import MobilePullRefresh from '../components/MobilePullRefresh.vue';
 import MobileThemeButton from '../components/MobileThemeButton.vue';
+import MobileTaskCreatePage from '../components/tasks/MobileTaskCreatePage.vue';
 import MobileTaskDetailPanel from '../components/tasks/MobileTaskDetailPanel.vue';
 import MobileTaskRow from '../components/tasks/MobileTaskRow.vue';
 import {
@@ -36,7 +37,12 @@ import {
  * 手机端「任务」tab（#492 第三个 tab，#502 补列表可用性与详情）。
  *
  * 数据全部复用 PC 同一套接口（`GET /teams/{id}/tasks.json`、`GET /tasks/{id}.json`），
- * 不新增接口、不做写操作；状态文案复用 `agent.taskStatus.*`，不新造中文。
+ * 不新增接口；状态文案复用 `agent.taskStatus.*`，不新造中文。
+ *
+ * #764 起这一页多一个写入口：头部「＋」打开「新建任务」独立页（`MobileTaskCreatePage`，字段与 PC
+ * `AgentTaskCreateModal` 对齐，提交走的也是 PC 同一个 `POST /teams/{id}/tasks/create.json`）。
+ * 创建成功后把返回的任务并进本地列表并跳到它的详情——与 PC 看板「建完就选中新任务」一致；
+ * 其余写操作（详情里的状态流转/评论）不在这里，见 #762。
  *
  * 列表与详情是**同一条路由链上的两级**：`/tasks` 与 `/tasks/:taskId`，两条路由共用本组件，
  * `taskId` 由路由 prop 传入。详情走路由而不是页内 query，是因为「详情隐藏底部 tab」只能通过
@@ -268,6 +274,29 @@ function openTask(task: AgentTask): void {
   void router.push({ name: 'mobile-task-detail', params: { taskId: String(task.id) } });
 }
 
+/**
+ * #764：新建任务独立页的开关。它与详情一样是「同一页里的下一级」，不再另开一条路由——
+ * 创建页没有可深链的状态，路由里也没有它该占的路径。
+ */
+const createOpen = ref(false);
+
+function openCreate(): void {
+  createOpen.value = true;
+}
+
+/**
+ * 创建成功（对齐 PC 看板 `handleTaskCreated`）：关掉创建页 → 把新任务并进本地列表 → 跳到它的详情。
+ *
+ * 列表侧不重拉接口：`createTask` 已经回了完整任务（PC 也是拿这一个快照 `setTeamTasks([task, ...])`）；
+ * 清单排序/分组是 computed 重算的，插进 `tasks` 即可落到正确分组，返回列表时也看得到它。
+ */
+function onTaskCreated(task: AgentTask): void {
+  createOpen.value = false;
+  tasks.value = [task, ...tasks.value.filter((item) => item.id !== task.id)];
+  resetPaging();
+  void router.push({ name: 'mobile-task-detail', params: { taskId: String(task.id) } });
+}
+
 function ownerLabel(task: AgentTask): string {
   return taskOwnerName(task, agentNameById.value);
 }
@@ -343,8 +372,17 @@ function selectFilter(filter: TaskScopeFilter): void {
 </script>
 
 <template>
+  <MobileTaskCreatePage
+    v-if="createOpen"
+    :team-id="teamId"
+    :agents="agents"
+    :tasks="tasks"
+    @close="createOpen = false"
+    @created="onTaskCreated"
+  />
+
   <MobileTaskDetailPanel
-    v-if="selectedTaskId !== null"
+    v-else-if="selectedTaskId !== null"
     :task="viewTask"
     :loading="detailLoading"
     :error-text="detailError"
@@ -355,8 +393,9 @@ function selectFilter(filter: TaskScopeFilter): void {
 
   <section v-else ref="pageRef" class="mx-page">
     <!-- 头部一条到底：标题 + 条数 + 主题切换 + 筛选 chips（不再叠「顶栏 / 标题条」两层）。
-         **不给团队切换**——任务列表跟随当前团队，在这一页切团队只会让人分不清看到的是哪队任务；
-         也**不给搜索与新建任务**（搜索后端无接口、手机端无新建任务能力，放上去是空壳）。 -->
+         **不给团队切换**——任务列表跟随当前团队，在这一页切团队只会让人分不清看到的是哪队任务。
+         搜索只在有任务时露出来（后端无搜索接口，空列表里放搜索是空壳）；「＋ 新建任务」**始终在**，
+         空列表/失败态恰恰最需要它（#764）。 -->
     <header class="mx-page__header mx-tasks__header">
       <div v-if="searchOpen" class="mx-tasks__search-wrap">
         <label class="mx-tasks__search-field">
@@ -399,6 +438,17 @@ function selectFilter(filter: TaskScopeFilter): void {
           </p>
         </div>
         <div class="mx-tasks__header-actions">
+          <button
+            type="button"
+            class="mx-tasks__icon-btn mx-tasks__icon-btn--create"
+            :aria-label="t('agent.taskCreateButton')"
+            data-testid="mobile-tasks-create-open"
+            @click="openCreate"
+          >
+            <svg viewBox="0 0 24 24" class="mx-tasks__btn-icon" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+            </svg>
+          </button>
           <button
             v-if="!loading && !failed && tasks.length > 0"
             type="button"
@@ -510,7 +560,9 @@ function selectFilter(filter: TaskScopeFilter): void {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 2px;
+  /* #764：新建任务按钮靠伪元素把命中区撑到 44×44（44-32=12，左右各外扩 6px），
+     gap 必须 ≥ 6px 才不让相邻按钮的命中区互相盖住（与手机顶栏 `.mx-topbar__actions` 同一修法）。 */
+  gap: 6px;
 }
 
 .mx-tasks__icon-btn {
@@ -530,6 +582,21 @@ function selectFilter(filter: TaskScopeFilter): void {
 .mx-tasks__icon-btn:active {
   background: var(--surface-panel-muted);
   color: var(--text-primary);
+}
+
+/* #764：新建任务入口的 44×44 命中区（视觉尺寸不变，仍是 32×32 图标按钮）。 */
+.mx-tasks__icon-btn--create {
+  position: relative;
+}
+
+.mx-tasks__icon-btn--create::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
 }
 
 .mx-tasks__btn-icon {
