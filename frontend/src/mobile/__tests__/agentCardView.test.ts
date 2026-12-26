@@ -9,6 +9,7 @@ import {
   configModeOf,
   hasMoreActivities,
   isClosedTask,
+  memoryStarHintKey,
   memoryStarMark,
   taskPriorityLabelKey,
   taskStatusLabelKey,
@@ -94,11 +95,27 @@ describe('Agent 卡片：任务与记忆', () => {
     expect(taskPriorityLabelKey('HIGH')).toBe('agent.taskPriority.HIGH');
   });
 
-  it('记忆星标用符号表达（不新增语言包键）', () => {
-    expect(memoryStarMark('summary')).toBe('★★');
+  /**
+   * #763：Operator「应该是金星和银星，不是两颗星」—— 档位不再用星的数量表达。
+   * 星标符号恒为单颗 ★，档位改由 `data-star-level` 上的金/银配色区分（见 MobileAgentMemoryPanel 的
+   * `[data-star-level]` 规则）；本用例守「不会退回 ★★」与「非星标档不出符号」。
+   */
+  it('记忆星标：单颗 ★（档位不靠符号个数），无星标则空串', () => {
+    expect(memoryStarMark('summary')).toBe('★');
     expect(memoryStarMark('title')).toBe('★');
     expect(memoryStarMark('none')).toBe('');
     expect(memoryStarMark('')).toBe('');
+  });
+
+  /**
+   * 单颗星之后档位只剩颜色这一条通道 —— 读屏/色觉障碍读者什么也读不到。
+   * 这条守的是「档位有文本等价物」，且键与 PC `starBadgeHint()` 完全同一批（不新增语言包条目）。
+   */
+  it('记忆星标的档位文案键与 PC 同批（金/银之外的第二条通道）', () => {
+    expect(memoryStarHintKey('summary')).toBe('agent.memoryStarSummaryHint');
+    expect(memoryStarHintKey('title')).toBe('agent.memoryStarTitleHint');
+    expect(memoryStarHintKey('none')).toBe('');
+    expect(memoryStarHintKey('')).toBe('');
   });
 
   it('「加载更多」要求后端明确 has_more 且已有内容，不按条数猜', () => {
