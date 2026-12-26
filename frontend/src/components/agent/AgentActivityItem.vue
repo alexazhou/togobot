@@ -492,7 +492,7 @@ const toolArgsParts = computed(() =>
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
 }
 
 .agent-activity-item__tool-args-tail {
@@ -500,7 +500,7 @@ const toolArgsParts = computed(() =>
   max-width: 55%;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
 }
 
 .agent-activity-item[data-status='started'] .agent-activity-item__summary {

@@ -916,4 +916,36 @@ describe('#622 查询类工具专用排版（真 i18n，zh-CN）', () => {
     expect(v.toolResult).toBe('【小马哥】房间消息处理完成');
     expect(v.expandedToolResult).toBe(false);
   });
+
+  it('tool_call（console）：直接提取 command 字符串，有非空 payload 时附带 JSON', () => {
+    const plain = view({
+      activity_type: 'tool_call',
+      detail: 'console',
+      metadata: {
+        tool_name: 'console',
+        tool_arguments: { command: 'config ls --section llm_providers' },
+      },
+    });
+    expect(plain.toolArguments).toBe('config ls --section llm_providers');
+
+    const withEmptyPayload = view({
+      activity_type: 'tool_call',
+      detail: 'console',
+      metadata: {
+        tool_name: 'console',
+        tool_arguments: { command: 'config validate', payload: {} },
+      },
+    });
+    expect(withEmptyPayload.toolArguments).toBe('config validate');
+
+    const withPayload = view({
+      activity_type: 'tool_call',
+      detail: 'console',
+      metadata: {
+        tool_name: 'console',
+        tool_arguments: { command: 'team create', payload: { name: 'alpha' } },
+      },
+    });
+    expect(withPayload.toolArguments).toBe('team create {"name":"alpha"}');
+  });
 });

@@ -477,6 +477,21 @@ export function getActivityToolArguments(t: Translate, activity: AgentActivity, 
     }
   }
 
+  if (toolName === 'console') {
+    const args = toolArguments as { command?: unknown; payload?: unknown };
+    const command = readTrimmedString(args.command);
+    if (command) {
+      const { payload } = args;
+      if (
+        payload != null &&
+        (typeof payload !== 'object' || Object.keys(payload as Record<string, unknown>).length > 0)
+      ) {
+        return `${command} ${JSON.stringify(payload)}`;
+      }
+      return command;
+    }
+  }
+
   if (toolName === 'write_file' || toolName === 'read_file' || toolName === 'read_image' || toolName === 'edit') {
     const filePath = readTrimmedString((toolArguments as { file_path?: unknown }).file_path);
     if (filePath) {
