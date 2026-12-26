@@ -38,6 +38,12 @@ const timeLabel = computed(() => formatRoomListTime(props.task.updated_at ?? pro
  * `paused` 都画普通分段圆环，光看环分不出「暂停」。
  */
 const isPaused = computed(() => props.task.status === 'ON_HOLD');
+/**
+ * #747：等待依赖（PENDING）时加沙漏图标 —— 与 PC 看板 `card-pending-icon` 同一语义
+ * （`PENDING` 在手机端环上与 `TODO` 共用「待开始」分段环，光看环分不出「在等依赖」）。
+ * 与 `ON_HOLD` 的暂停图标互斥：行内最多只出现一个（按 `task.status` 二选一）。
+ */
+const isPending = computed(() => props.task.status === 'PENDING');
 </script>
 
 <template>
@@ -59,6 +65,25 @@ const isPaused = computed(() => props.task.status === 'ON_HOLD');
           :title="owner"
           loading="lazy"
         >
+
+        <span
+          v-if="isPending"
+          class="mx-task-row__pending-icon"
+          role="img"
+          :title="t('agent.taskStatus.PENDING')"
+          :aria-label="t('agent.taskStatus.PENDING')"
+          data-testid="row-pending-icon"
+        >
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M4.2 2.5h7.6M4.2 13.5h7.6M5.2 2.5v2.3L8 8l2.8-3.2V2.5M5.2 13.5v-2.3L8 8l2.8 3.2v2.3"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </span>
 
         <span
           v-if="isPaused"
@@ -240,6 +265,28 @@ const isPaused = computed(() => props.task.status === 'ON_HOLD');
 }
 
 .mx-task-row__paused-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/*
+ * #747：等待依赖（PENDING）沙漏图标。与 PC 看板 `card-pending-icon` 同形
+ * （16 viewBox：上下两条横档 + 两段漏斗，stroke-width 1.4），尺寸 / 位置 / 配色
+ * 与上面 #744 的暂停图标同规格（18px、`flex: 0 0 auto`、同一个 warning 混色）。
+ * 两种状态互斥（按 `task.status` 二选一），因此图标区宽度不变，不会顶动头像与状态环。
+ */
+.mx-task-row__pending-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  color: color-mix(in srgb, var(--state-warning) 78%, var(--text-primary) 22%);
+}
+
+.mx-task-row__pending-icon svg {
   display: block;
   width: 100%;
   height: 100%;
