@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { currentViewportSize, isDropInsideRect, resolveTauriDropScale } from '../dropHitTest';
 
 /** 一个 200×100 的输入框矩形（CSS 像素）。 */
@@ -136,12 +136,36 @@ describe('resolveTauriDropScale', () => {
     expect(resolveTauriDropScale(2)).toBe(1);
   });
 
-  it('Windows（tgconfig.windowsCustomTitlebar 为真）返回 devicePixelRatio', () => {
+  it('Windows（tgconfig.platform === "windows"）返回 devicePixelRatio', () => {
     const prev = window.tgconfig;
-    window.tgconfig = { ...prev, windowsCustomTitlebar: true };
+    window.tgconfig = { ...prev, platform: 'windows' };
     try {
       expect(resolveTauriDropScale(2)).toBe(2);
     } finally {
+      window.tgconfig = prev;
+    }
+  });
+
+  it('tgconfig.platform 优先于 UA 嗅探：platform=macos 且 UA 含 Windows 仍返回 1', () => {
+    const prev = window.tgconfig;
+    window.tgconfig = { ...prev, platform: 'macos' };
+    const uaSpy = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Windows NT 10.0; Win64; x64');
+    try {
+      expect(resolveTauriDropScale(2)).toBe(1);
+    } finally {
+      uaSpy.mockRestore();
+      window.tgconfig = prev;
+    }
+  });
+
+  it('未注入 tgconfig.platform 时退回 UA 嗅探：UA 含 Windows ⇒ dpr', () => {
+    const prev = window.tgconfig;
+    window.tgconfig = { ...prev, platform: undefined };
+    const uaSpy = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64)');
+    try {
+      expect(resolveTauriDropScale(2)).toBe(2);
+    } finally {
+      uaSpy.mockRestore();
       window.tgconfig = prev;
     }
   });

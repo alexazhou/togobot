@@ -37,15 +37,17 @@ function isFiniteNumber(value: unknown): value is number {
  * - Windows（WebView2）：`wry` 返回物理像素 ⇒ 返回 `devicePixelRatio`；
  * - macOS（WKWebView）/ Linux（GTK）：`wry` 返回逻辑像素 ⇒ 返回 `1`。
  * 若 `devicePixelRatio` 非法或 <= 0，返回 `null`（fail-closed）。
+ * 平台优先读 Rust 注入的 `window.tgconfig.platform`（编译期 `std::env::consts::OS`）；
+ * 未注入时（旧壳 / 测试环境）退回 `navigator.userAgent` 嗅探。
  */
 export function resolveTauriDropScale(devicePixelRatio: number | null | undefined): number | null {
   if (!isFiniteNumber(devicePixelRatio) || devicePixelRatio <= 0) {
     return null;
   }
-  const isWindows = typeof window !== 'undefined' && (
-    window.tgconfig?.windowsCustomTitlebar === true
-    || /windows/i.test(window.navigator?.userAgent ?? '')
-  );
+  const platform = typeof window !== 'undefined' ? window.tgconfig?.platform : undefined;
+  const isWindows = platform !== undefined
+    ? platform === 'windows'
+    : typeof window !== 'undefined' && /windows/i.test(window.navigator?.userAgent ?? '');
   return isWindows ? devicePixelRatio : 1;
 }
 

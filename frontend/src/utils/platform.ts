@@ -12,6 +12,8 @@ declare global {
       overlayTitlebar?: boolean;
       /** Windows 使用无边框窗口、由前端自绘标题栏时为 true。 */
       windowsCustomTitlebar?: boolean;
+      /** Rust 注入的编译期平台（`std::env::consts::OS`）：`macos` / `windows` / `linux`。 */
+      platform?: string;
     };
   }
 }

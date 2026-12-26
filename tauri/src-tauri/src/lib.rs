@@ -167,10 +167,11 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
         logger::log("shell", "frontend debug logging enabled");
     }
     builder = builder.initialization_script(format!(
-        "window.tgconfig = Object.assign(window.tgconfig || {{}}, {{ frontendDebug: {}, overlayTitlebar: {}, windowsCustomTitlebar: {} }});",
+        "window.tgconfig = Object.assign(window.tgconfig || {{}}, {{ frontendDebug: {}, overlayTitlebar: {}, windowsCustomTitlebar: {}, platform: \"{}\" }});",
         debug_enabled,
         cfg!(target_os = "macos"),
-        cfg!(target_os = "windows")
+        cfg!(target_os = "windows"),
+        std::env::consts::OS
     ));
 
     let result = builder.build();

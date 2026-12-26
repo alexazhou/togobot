@@ -517,7 +517,7 @@ describe('ChatComposer 拖入文件（Tauri 形态）', () => {
   it('Windows DPR = 2 时按物理像素换算：命中插入、按 CSS 直比会误判的点不插入', async () => {
     setDevicePixelRatio(2);
     const prevConfig = window.tgconfig;
-    window.tgconfig = { ...prevConfig, windowsCustomTitlebar: true };
+    window.tgconfig = { ...prevConfig, platform: 'windows' };
     try {
       const wrapper = mountComposer();
       await flushPromises();
