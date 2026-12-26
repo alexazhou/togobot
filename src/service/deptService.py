@@ -281,9 +281,8 @@ async def delete_dept(
     - 删除后同步部门房间。
 
     `dry_run=True` 时**零副作用**：所有校验（存在性 / 根部门 / 子部门阻断）照常执行、
-    返回将要删除的清单，但不落库、不同步房间。实现红线（draft §2.3）：预演必须
-    「算出来就返回」，**禁止**「真执行 + 事务回滚」——回滚会留下自增序列、事件、
-    缓存失效等不可见副作用，且回滚失败时是静默改库。
+    返回将要删除的清单，但不落库、不同步房间。预演必须「算出来就返回」，
+    禁止「真执行 + 事务回滚」，避免回滚留下自增序列、事件、缓存失效等副作用。
     """
     all_depts = await gtDeptManager.get_all_depts(team_id)
     dept_map: dict[int, GtDept] = {d.id: d for d in all_depts if d.id is not None}

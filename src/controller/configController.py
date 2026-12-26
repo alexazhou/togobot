@@ -33,8 +33,8 @@ class ConfigHandler(BaseHandler):
         availability_config_defaults = LlmAvailabilityConfig().model_dump(mode="json")
 
         # 可用模型清单（只读、**不含任何密钥**）：供前端「模型」下拉直接选供应商的具体模型。
-        # 与 `llmService.resolve_model` 的 `模型名@供应商` 取值格式配套；只列**启用中**的 provider
-        # 与其**启用中**的模型——禁用条目一旦被选中，运行时解析会失败（#482）。
+        # 与 `llmService.resolve_model` 的 `模型名@供应商` 取值格式配套；只列启用中的 provider
+        # 与其启用中的模型，避免选中禁用条目导致运行时解析失败。
         available_models = [
             {
                 "provider": provider.name,

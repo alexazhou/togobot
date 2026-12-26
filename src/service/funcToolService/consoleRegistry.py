@@ -2,7 +2,7 @@
 
 命令表一旦手抄，新增或改名参数时表和签名就各说一套。本模块不认识任何具体工具名，命令全部从声明派生；`build()` 是纯函数，不碰全局也不 import `core` / `tools`（`tools` 在 `get_table()` 内延迟 import），否则单测只能整包导入才跑得起来。`get_table()` 只负责「确保 `tools` / `consoleTool` 已导入再收表」。
 
-单测用 `build()` 造假工具、`clear_cache()` 重置。设计见 §4.1。
+单测用 `build()` 造假工具、`clear_cache()` 重置。
 """
 
 from __future__ import annotations
@@ -46,11 +46,9 @@ def _resource_rank(resource: str) -> tuple[int, str]:
 
 @runtime_checkable
 class ConsoleExtension(Protocol):
-    """不能 1:1 映射到单个工具的子树（`mcp` / `openapi` / `graphql`）的插件协议（§4.4）。
+    """不能 1:1 映射到单个工具的子树（`mcp` / `openapi` / `graphql`）的插件协议。
 
-    P0 只定义协议与冲突校验位置：`console()` 仍按既有硬分派调用 `consoleMcp` /
-    `consoleSpec`（设计 §6 P0 不做边界明确「P3 才做 extension 化」）。把协议先立在
-    注册表里，是为了让 P3 接入时不必再动命令表结构。
+    `console()` 目前仍按既有分派调用 `consoleMcp` / `consoleSpec`，先在此定义协议与冲突校验位置。
     """
 
     resources: tuple[str, ...]
@@ -137,22 +135,19 @@ class ResolvedCommand:
     def excluded_param_names(self) -> frozenset[str]:
         """声明 `ConsoleCommand(exclude=...)` 的参数：该命令上不暴露、也不接受。
 
-        一工具多命令的参数裁剪点（D1=A / #323）：`get_dept_info` / `get_room_info` /
-        `get_agent_info` 是「列表 + 单查二合一」，`ls` 与 `get` 各自挂载时都继承了全部
-        参数，于是 `get` 上出现永不生效的 `--name`（C-16）、`ls` 上出现会跳进单查分支
-        的 `--*-id` / `--name`（C-12）；`container note` 的 `--record-id` 则必然与必填的
-        `<container_id>` 撞车（C-21）。这些都是**命令级不可达**参数，在声明里裁掉。
+        一工具多命令的参数裁剪点：`get_dept_info` / `get_room_info` / `get_agent_info`
+        是「列表 + 单查二合一」，`ls` 与 `get` 各自挂载时都继承了全部参数，因此按命令裁掉不可达参数。
         """
         return frozenset(self.decl.exclude)
 
     @property
     def positional_param_names(self) -> frozenset[str]:
-        """位置槽绑定的工具参数真名（§4.1：直接用 `{a.target.name for a in positional_args}`）。"""
+        """位置槽绑定的工具参数真名。"""
         return frozenset(arg.target.name for arg in self.positional_args)
 
     @property
     def locators(self) -> tuple[str, ...]:
-        """同一定位语义的**互斥参数组**（#334 / C-16 家族：`dept rm` 的 `<id>` 与 `--name`）。
+        """同一定位语义的互斥参数组（如 `dept rm` 的 `<id>` 与 `--name`）。
 
         空元组 = 该命令没有「二选一」定位（单一必填定位不要声明）。非空时
         `consoleTool._check_conflicts` 按三个来源（位置 / 选项 / payload）合起来计数，
@@ -264,7 +259,7 @@ class ResolvedCommand:
 
     @property
     def display_options(self) -> tuple[str, ...]:
-        """展示清单（kebab + 别名），不含兼容旧名、**不含位置槽绑定的参数**（§4.1）。"""
+        """展示清单（kebab + 别名），不含兼容旧名、不含位置槽绑定的参数。"""
         positional = self.positional_param_names
         return tuple(
             form for form, real in self.command_options_map.items() if "_" not in form and real not in positional
@@ -295,7 +290,7 @@ class ResolvedCommand:
 
     @property
     def required_option_names(self) -> tuple[str, ...]:
-        """必填的**非位置**参数：声明 `Arg(required=True)` ∪ 签名无默认值（§5.1 第 4 步）。"""
+        """必填的非位置参数：声明 `Arg(required=True)` ∪ 签名无默认值。"""
         positional = self.positional_param_names
         declared = {arg.target.name for arg in self.decl.args if not arg.positional and arg.required}
         derived = {name for name in self.schema_required if name not in positional}
@@ -320,7 +315,7 @@ class ResolvedCommand:
 
 @dataclass(frozen=True)
 class CommandTable:
-    """派生出的命令表：`specs` 是全部命令，索引是两份不同用途的视图（§4.1）。
+    """派生出的命令表：`specs` 是全部命令，索引是两份不同用途的视图。
 
     - `by_path`：**路由**用，索引主名 + 全部 action 别名（`dept rm` 与 `dept remove` 均可）；
     - `by_resource`：**展示**用，只收 `primary_action`，按 `RESOURCE_ORDER` / `ACTION_ORDER`
@@ -390,7 +385,7 @@ HELP_SPEC = ResolvedCommand(decl=ConsoleCommand("help"), tool=None)
 
 
 def _validate_arg(cmd: ResolvedCommand, arg: Arg, *, seen_positional: list[Arg]) -> None:
-    """单个参数的声明一致性校验（§4.2「参数与类型一致性」「位置参数与别名约束」）。"""
+    """单个参数的声明一致性校验。"""
     name = arg.target.name
     if name not in cmd.param_schemas:
         raise ValueError(
@@ -447,7 +442,7 @@ def _validate_arg(cmd: ResolvedCommand, arg: Arg, *, seen_positional: list[Arg])
 
 def _validate_command(cmd: ResolvedCommand, *, seen_keys: dict[str, str], two_segment_resources: set[str],
                       extension_resources: set[str]) -> None:
-    """单条命令的声明一致性校验（§4.2 全部 fail-fast 规则）。"""
+    """单条命令的声明一致性校验（fail-fast 规则）。"""
     decl = cmd.decl
     if isinstance(decl.action, tuple) and not decl.action:
         raise ValueError(f"资源 {decl.resource!r} 的 action 元组为空：元组必须至少有一个动作名。")
@@ -522,7 +517,7 @@ def build(
     *,
     strict: bool = False,
 ) -> CommandTable:
-    """由 `FuncTool`（必须带 `spec`）+ 扩展构造命令表（**纯函数**，设计 §4.1 C-b）。
+    """由 `FuncTool`（必须带 `spec`）+ 扩展构造命令表（纯函数）。
 
     Args:
         func_tools: 全部工具（普通 + 容器两组都要传，否则容器命令会缺席）。

@@ -27,10 +27,7 @@ export interface ResourceListQuery {
 
 export interface ResourceListResult {
   items: ResourceItem[];
-  /**
-   * 服务端给出的总条数。**契约未定义**该字段（step2 §4.2 只写了 `limit`/`offset`），
-   * 因此允许为 `null`：调用方用 `hasMore` 判断是否还能翻页，不拿 `total` 猜。
-   */
+  /** 服务端给出的总条数（允许为 `null`）：调用方用 `hasMore` 判断是否还能翻页。 */
   total: number | null;
   hasMore: boolean;
 }
@@ -51,7 +48,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 /**
  * 从响应里取数组。**找不到数组字段时返回空数组**——这是有意的宽容，但有个已知缺口：
  * 若后端出现「HTTP 200 + 错误体」（非 2xx 已被 `raiseForResponse` 拦住，所以今天不会发生），
- * 界面会显示「0 条」而不是报错。等 #434 定稿把形状收窄成唯一 `{resources, total}` 时，
+ * 界面会显示「0 条」而不是报错。
+ * 待办：等资源列表接口把形状收窄成唯一 `{resources, total}`（issue #434）后，
  * 这里应改成「形状不匹配即抛错」。
  */
 function pickArray(payload: unknown): unknown[] {
@@ -78,9 +76,10 @@ function pickNumber(value: unknown): number | null {
 /**
  * 列表响应解析：**对返回形状宽容，对数据缺失严格**。
  *
- * 接口契约只定了 `limit` / `offset`，没定外层是数组还是 `{ resources, total }`，
- * 也没定是否有总数。这里同时接受「裸数组」与「带数组字段的对象」，总数缺失时置 `null`，
- * 由 `pagination.has_more` 或「本页是否满页」推导 `hasMore`。等 #434 落地后按实际形状收窄。
+ * 接口同时接受「裸数组」与「带数组字段的对象」，总数缺失时置 `null`，
+ * 由 `pagination.has_more` 或「本页是否满页」推导 `hasMore`。
+ * 待办：接口契约目前只定了 `limit` / `offset`，没定外层形状与是否有总数；
+ * 等 #434 落地后按实际形状收窄。
  */
 export function parseResourceList(payload: unknown, requestLimit: number, requestOffset: number): ResourceListResult {
   const items = pickArray(payload).filter((entry): entry is ResourceItem => {
@@ -145,7 +144,7 @@ export async function getResource(teamId: number, resourceId: number): Promise<R
 /**
  * 内容流：带 `Authorization` 拉 Blob（桌面端跨源 + 强鉴权下唯一可行路径）。
  *
- * `options.suppressGlobalError`（#448）：预览/下载弹窗自己会给出场景化提示
+ * `options.suppressGlobalError`：预览/下载弹窗自己会给出场景化提示
  * （"资源预览失败 / 下载失败" + 资源路径），传 true 避免同一次失败弹两条。
  */
 export async function fetchResourceContent(

@@ -1,8 +1,6 @@
-"""团队资源 DAL（#433，表 `resources`）。
+"""团队资源 DAL（表 `resources`）。
 
-设计依据：`docs/design/2026-12-02-resource-storage/step2_technical.md` §2.2 / §3-1。
-
-本层只做存取，**不做权限与路径校验**（那些在 `resourceService`）。唯一需要在这里
+本层只做存取，不做权限与路径校验（由 `resourceService` 负责）。唯一需要在这里
 正确处理的是**前缀过滤的字符串语义**：
 
 `prefix` / `mime_type` 前缀一律走 B-Tree 友好的**半开区间**（`col >= p AND col < next(p)`），
@@ -76,7 +74,7 @@ def apply_filters(
     共用是刻意的：分页列表与「跨页总数」若各写一套条件，迟早出现「列表 3 条、总数 5 条」
     这种对不上的读数，而两边单测各自都能过。
 
-    `include_system=False`（默认）排除系统保留前缀 `/.system/%`（#526）：聊天图片等
+    `include_system=False`（默认）排除系统保留前缀 `/.system/%`：聊天图片等
     系统功能资源不混进「设置 → 资源管理」。要按路径显式查那批资源时传 True ——
     注意 `prefix="/.system/"` 单独给**不足以**取到它们，两个条件会叠加成空集。
     """
@@ -154,7 +152,7 @@ async def get_resource(team_id: int, resource_id: int) -> Optional[GtResource]:
 async def update_description(
     team_id: int, resource_id: int, description: str
 ) -> Optional[GtResource]:
-    """只允许改 `description`（内容与路径不可变：step1 §2「只读不覆盖」）。"""
+    """只允许改 `description`（内容与路径不可变）。"""
     resource = await get_resource(team_id, resource_id)
     if resource is None:
         return None
@@ -221,9 +219,8 @@ async def count_resources(
 async def get_resources_by_ids(team_id: int, resource_ids: list[int]) -> dict[int, GtResource]:
     """批量按 id 取本团队资源，返回 `{resource_id: GtResource}`（缺的键就是不存在/跨团队）。
 
-    调用方（#526 聊天附件校验）每幕最多 4 个 id，但仍走一条 `IN (...)` 而不是 N 次单查：
-    这条路径在每次发图消息时都会走，N+1 的成本没必要留着，且批量取天然带团队条件，
-    跨团队 id 直接落成「缺键」，与「不存在」同一口径（不泄露 id 在别处存在）。
+    统一走一条 `IN (...)` 查询而不是 N 次单查，避免发图路径上的 N+1 开销；
+    查询自带 `team_id` 条件，跨团队 id 直接落成缺键，不泄露存在性。
     """
     ids = [int(rid) for rid in resource_ids]
     if not ids:

@@ -131,7 +131,7 @@ async def count_room_messages(room_id: int) -> int:
 
 
 async def count_room_messages_since(room_id: int, seq: int) -> int:
-    """统计房间内 `seq >= seq` 的消息条数（#516：Operator 未读数）。
+    """统计房间内 `seq >= seq` 的消息条数（Operator 未读数）。
 
     与 `count_room_messages` 的区别是带下界：读游标的语义是「下一条待读的 seq」，
     所以未读 = `[游标, +∞)` 的条数。用 `COUNT(*)` 而不是 `max_seq - 游标`，
@@ -149,7 +149,7 @@ async def count_room_messages_since(room_id: int, seq: int) -> int:
 
 
 async def count_room_messages_since_by_room_ids(read_index_by_room: dict[int, int]) -> dict[int, int]:
-    """批量统计「每个房间 `seq >= 各自游标`」的消息条数（#516）。
+    """批量统计每个房间 `seq >= 各自游标` 的消息条数。
 
     房间列表接口一次要算出所有房间的 Operator 未读；每房间阈值不同，逐房间
     `COUNT(*)` 会变成 N+1 次查询，因此拼成一条带 OR 条件的 GROUP BY。
@@ -184,7 +184,7 @@ async def count_room_messages_since_by_room_ids(read_index_by_room: dict[int, in
 
 
 async def get_last_message_seq(room_id: int) -> int | None:
-    """返回房间内最大的 seq；房间没有消息时返回 None（#516）。"""
+    """返回房间内最大的 seq；房间没有消息时返回 None。"""
     row = await (
         GtRoomMessage
         .select(fn.MAX(GtRoomMessage.seq).alias("max_seq"))  # type: ignore[attr-defined]

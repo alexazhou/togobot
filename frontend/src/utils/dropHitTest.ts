@@ -1,5 +1,5 @@
 /**
- * 桌面端拖放落点命中判定（#340）。
+ * 桌面端拖放落点命中判定。
  *
  * 背景：Tauri 的 `onDragDropEvent` 是 **webview 级**事件，不带「命中哪个 DOM」的信息，
  * `payload.position` 是**物理像素**（相对 webview 左上角）；而 `getBoundingClientRect()`
@@ -8,7 +8,7 @@
  * 兜底原则是 **fail-closed**：拿不到 position、rect 尺寸为 0、DPR 非法 ⇒ 一律判「未命中」。
  * 宁可漏插（用户再拖一次），也不能乱插（把路径塞进用户没打算插入的草稿里）。
  *
- * #734：可选传入视口逻辑尺寸做量纲一致性校验（物理坐标不可能超过 `窗口逻辑尺寸 × DPR`）。
+ * 可选传入视口逻辑尺寸做量纲一致性校验（物理坐标不可能超过 `窗口逻辑尺寸 × DPR`）。
  * 有意**不**做成「按逻辑/物理两种解释都试一遍」：那会把命中区放大一个 DPR 倍，同样是乱插。
  */
 
@@ -53,7 +53,7 @@ export function currentViewportSize(): ViewportSize | null {
  * @param viewport 可选的窗口逻辑尺寸（CSS 像素）。给定时先做**量纲一致性校验**：
  *   `position` 是物理像素，最多到 `窗口逻辑尺寸 × DPR`；超出这个范围的坐标不可能是本次拖拽
  *   在窗口内的物理坐标（平台/版本量纲不一致或脏数据）⇒ 直接判未命中（fail-closed）。
- *   为 `null`/省略时跳过这条校验（保持 #340 的行为）。
+ *   为 `null`/省略时跳过这条校验。
  */
 export function isDropInsideRect(
   position: PhysicalPoint | null | undefined,

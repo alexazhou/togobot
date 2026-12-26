@@ -80,7 +80,7 @@ async def get_active_by_title(
 ) -> GtAgentMemory | None:
     """按标题查该 Agent 的活跃记忆（同名防重）。
 
-    - 只查 `ACTIVE`：已归档的同名记忆允许新建同题槽位（step2 §7.2 明写）。
+    - 只查 `ACTIVE`：已归档的同名记忆允许新建同题槽位。
     - `exclude_id` 用于更新场景排除自身。
     """
     query = GtAgentMemory.select().where(
@@ -122,8 +122,7 @@ async def list_memories(
 async def list_starred_memories(team_id: int, agent_id: int) -> list[GtAgentMemory]:
     """该 Agent 的活跃星标记忆（System Prompt 快照装配用）。
 
-    排序与 `list_memories` 一致：SUMMARY 优先，再按 `updated_at` 倒序
-    （step2 §3.1 第 1 条）。
+    排序与 `list_memories` 一致：SUMMARY 优先，再按 `updated_at` 倒序。
     """
     return list(
         await GtAgentMemory.select()
@@ -145,9 +144,9 @@ async def list_starred_memories(team_id: int, agent_id: int) -> list[GtAgentMemo
 async def list_active_for_search(team_id: int, agent_id: int) -> list[GtAgentMemory]:
     """检索候选集：该 Agent 全部 `ACTIVE` 记忆（不打分，打分在 service 层按字段权重做）。
 
-    刻意**不在 SQL 里做关键词过滤**：step2 §4.1 的权重规则（title +4 / tags +3 /
-    summary +2 / content +1）需要按字段逐一命中计数，SQL 的 `LIKE` 无法表达
-    「命中哪个字段计几分」；且单 Agent 记忆量本身很小，全量拉到内存打分更准确。
+    刻意不在 SQL 里做关键词过滤：权重规则（title +4 / tags +3 / summary +2 / content +1）
+    需要按字段逐一命中计数，SQL 的 `LIKE` 无法表达「命中哪个字段计几分」；且单 Agent 记忆量很小，
+    全量拉到内存打分更准确。
     """
     return list(
         await GtAgentMemory.select()
@@ -171,8 +170,8 @@ async def count_active_starred(
 
     - `star_level=None`：统计全部星标（TITLE + SUMMARY）；
     - `star_level=SUMMARY`：只统计概要级。
-    - `exclude_id` 必须传自身 id：step2 §2.3 明写「除本条记录外」，否则
-      `title -> summary` 升级、以及同级别重复保存都会把自己算进去，造成误报。
+    - `exclude_id` 必须传自身 id（排除本条记录），否则
+      `title -> summary` 升级以及同级别重复保存都会把自己算进去，造成误报。
 
     归档记忆天然不计入（`status == ACTIVE` 硬条件）。
     """

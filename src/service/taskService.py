@@ -52,18 +52,15 @@ async def _is_claimed(task: GtAgentTask, stages: list) -> bool:
 
     5 处消费点（`can_cancel`、`_apply_stage_update`、`hold` / `resume` / `cancel` 权限裁定、
     `agentTurnRunner` 注入模板的 `can_cancel`）必须同源调用本函数；任何一处再写
-    `task.status not in (PENDING, TODO)` 都会与这里漂移（那正是 Bug ④ 的成因）。
+    `task.status not in (PENDING, TODO)` 都会与这里漂移。
 
-    **只看节点链、不看顶层状态，也不看游标是否越过首棒**（#459 定稿口径，小马哥 03:45）：
+    **只看节点链、不看顶层状态，也不看游标是否越过首棒**：
 
     - 当前节点 `ACTIVE` ⇒ 这一棒已认领；`READY` / `WAITING` ⇒ 未认领；
-    - **不用 `cursor > 0` 作近似**：那是拿「任务开工过」当「当前棒被认领」用，一旦引入
-      `READY` 这个「轮到但未开工」态，近似就失真——交棒未认领期间创建人会失去取消权
-      （权限漂到审核人），而任务单要求的是「创建人保权」。
+    - 不用 `cursor > 0` 作近似：引入 `READY` 态后，「任务开工过」不等于「当前棒已认领」。
 
-    为什么必须删掉 status 分支：审核节点「轮到但未认领」（`READY`）与「已认领」（`ACTIVE`）
-    在 #466 之后虽已有两个顶层状态（`WAIT_REVIEW` / `REVIEWING`）可区分，但状态列是**物化
-    缓存**、可能落后于节点表；权限判定必须读真值来源（节点状态），不能反推。
+    为什么不读 status 列：审核节点 `READY` / `ACTIVE` 虽分别对应 `WAIT_REVIEW` / `REVIEWING`，
+    但状态列是物化缓存、可能落后于节点表；权限判定必须读真值来源（节点状态）。
 
     顶层状态仍是闸门语义（`CANCELLED` / `ON_HOLD`）的唯一载体——那两个推不出来，由调用方
     先用 `task.status` 各自挡掉（`can_cancel` / `_apply_task_action` 都是这么做的）。
@@ -85,8 +82,7 @@ async def can_cancel(task: GtAgentTask, caller_id: int) -> bool:
     - **认领之后**：仅当前持棒人——由 `_holder_of` 判定：主表 `current_owner_id` 优先，缺失时
       取纠偏后的当前节点 `owner_id`。
 
-    本函数是 **async**：与调用方同签名（`_load_stages` 要读阶段表），#444 之后
-    `_is_claimed` 已不再查事件表。
+    本函数是 async（`_load_stages` 需读阶段表）。
     """
     if task.status in (TaskStatus.DONE, TaskStatus.CANCELLED):
         return False
@@ -104,7 +100,7 @@ def _resolve_status_for_stage(node_type: StageNodeType) -> TaskStatus:
     """**已认领**（节点 `ACTIVE`）时：节点类型 → 顶层状态。
 
     `EXECUTION → IN_PROGRESS`、`REVIEW → REVIEWING`（验收中）。
-    未认领的 `REVIEW` 节点（`READY`）**不走这里**，见 `_status_from_stages`（#466）。
+    未认领的 `REVIEW` 节点（`READY`）不走这里，见 `_status_from_stages`。
     """
     return TaskStatus.REVIEWING if node_type == StageNodeType.REVIEW else TaskStatus.IN_PROGRESS
 
@@ -117,22 +113,13 @@ def _stage_field(stage, key: str, default=None):
 
 
 async def _load_stages(task: GtAgentTask) -> list:
-    """读取任务节点链（按 `stage_index` 升序）——**节点链是唯一真值，缺失即失败**。
+    """读取任务节点链（按 `stage_index` 升序）—— 节点链是唯一真值，缺失即抛 `task_stage_missing`。
 
-    #459（Operator 03:00 决定）：删掉「按 v2 字段合成节点链」的兜底。理由：那段合成
-    本质是「用顶层状态反推节点链」，正是本单要修的病根；留着它就等于在代码里保留第二套
-    判定口径，且合成出来的链会**又慢又可能错**地参与权限与状态计算。
-
-    缺链只可能是「`0022` 之后新增、但节点行没写成功的异常行」（SQL 直插主表 / 造数夹具）：
-    `0022` 已给全部历史任务插过节点行，现网缺链任务 **0 条**。这种行必须**显式失败**，
-    让人看见并修数据，而不是拿到一条编出来的链继续算。
-
-    失败形态是抛 `TogoException(error_code="task_stage_missing")`：工具层有统一兜底
-    （`funcToolService/core.run_tool_call` 的 `except Exception`）把它转成带 `error_code`
-    的错误回执，Agent/Operator 当场能看到，不会静默。
-
-    返回元素一律是 `GtAgentTaskStage`，下游统一用 `_stage_field()` 访问（保留 dict 兼容，
-    测试夹具可直接给 dict 链）。
+    缺链只可能是异常行（`0022` 之后新增、但节点行没写成功的行，如 SQL 直插主表 / 造数夹具）：
+    `0022` 已给全部历史任务插过节点行，现网缺链任务 0 条 —— 所以这里必须显式失败（抛
+    `TogoException(error_code="task_stage_missing")`，工具层统一兜底成带 `error_code` 的回执，
+    Agent / Operator 当场看得见），不按主表字段反推伪造节点链。
+    返回元素一律是 `GtAgentTaskStage`，下游统一用 `_stage_field()` 访问（保留 dict 兼容以支持测试夹具）。
     """
     stages = await gtAgentTaskStageManager.get_stages_by_task(task.id)
     if stages:
@@ -192,7 +179,7 @@ def _effective_cursor(task: GtAgentTask, stages: list) -> int:
 
 
 # ---------------------------------------------------------------------------
-# 顶层 TaskStatus 的派生与**唯一写入点**（#444）
+# 顶层 TaskStatus 的派生与唯一写入点
 # ---------------------------------------------------------------------------
 
 def _cursor_from_stages(stages: list) -> int:
@@ -214,9 +201,8 @@ def _status_from_stages(stages: list) -> TaskStatus:
 
     - 全链 `APPROVED` ⇒ `DONE`；
     - 当前节点 `ACTIVE`（已认领）⇒ 按节点类型 `IN_PROGRESS` / `REVIEWING`（验收中）；
-    - 当前节点 `READY` 且是 **REVIEW** ⇒ `WAIT_REVIEW`（**待验收**：棒已交到审核人手上、
-      但还没认领；#466 拆分后不再与「验收中」共用一个值——那正是「认领验收时时间线显示
-      『待验收 → 待验收』」的根因）；`EXECUTION` 的 `READY` 仍为 `TODO`，二者必须对照；
+    - 当前节点 `READY` 且是 **REVIEW** ⇒ `WAIT_REVIEW`（待验收：棒已交到审核人手上但还没认领）；
+      `EXECUTION` 的 `READY` 仍为 `TODO`；
     - 当前节点 `READY`(EXECUTION) / `WAITING`（轮到未开工 / 还没轮到）⇒ `TODO`。
     """
     if not stages:
@@ -262,14 +248,12 @@ def _derive_task_status(
 ) -> TaskStatus:
     """节点状态 → 顶层 `TaskStatus`（**唯一派生口径**，纯函数、不读库）。
 
-    判定顺序固定为 `cancelled → hold → 依赖 → 链位置 → 完成`，**不可调换**：若把「依赖」
-    提到「hold」之前判，会出现「任务正挂起、依赖刚好满足、状态跳成 TODO」，暂停语义被
-    依赖进度覆盖（文档 §3 的反例）。
+    判定顺序固定为 `cancelled → hold → 依赖 → 链位置 → 完成`，不可调换：若把「依赖」
+    提到「hold」之前判，会出现任务正挂起时依赖刚好满足导致状态跳成 `TODO` 的问题。
 
-    依赖闸门**只拦未开工的任务**：已经在途（当前节点 `ACTIVE` / 游标已越过首棒）的任务
-    补加未完成依赖时状态保持不变（设计文档 §3 判定序：依赖在 `hold` 之后、链位置之前，
-    但不得覆盖「已开工」这一既成事实），否则会出现在途任务被依赖变更打回 `PENDING` 的
-    回归——判据见 `test_derive_status_dep_gate_does_not_demote_claimed_task`。
+    依赖闸门只拦未开工的任务：已经在途（当前节点 `ACTIVE` / 游标已越过首棒）的任务
+    补加未完成依赖时状态保持不变，否则会出现在途任务被依赖变更打回 `PENDING` 的回归
+    —— 判据见 `test_derive_status_dep_gate_does_not_demote_claimed_task`。
     """
     if cancelled:
         return TaskStatus.CANCELLED
@@ -385,12 +369,12 @@ def _default_node_type(position: int, first_is_execution: bool) -> StageNodeType
 def _normalize_stage_specs(stages, *, first_is_execution: bool = False) -> tuple[list[dict], dict | None]:
     """把 `stages` 参数归一成 `[{owner_id, node_type, name}]`；不合法时返回错误回执。
 
-    接受两种写法（step1 §5.1）：`{"owner_id": 7, "node_type": "REVIEW", "name": "组长初审"}`
-    与简写整数 `7`（等价于 `REVIEW` 节点）。**整数简写默认 REVIEW** 而不是 EXECUTION：
+    接受两种写法：`{"owner_id": 7, "node_type": "REVIEW", "name": "组长初审"}`
+    与简写整数 `7`（等价于 `REVIEW` 节点）。整数简写默认 `REVIEW` 而不是 `EXECUTION`：
     多级协作的常见目的是「加把关」，默认可删的执行节点等于默认可绕过审核。
 
     `first_is_execution=True` 只给 `create_task` 用：那里数组第 1 项是首棒，
-    整数/缺省 `node_type` 必须解释成 `EXECUTION`（设计 §2.1 形态 A）。
+    整数/缺省 `node_type` 必须解释成 `EXECUTION`。
     """
     if stages is None:
         return [], None
@@ -467,7 +451,7 @@ async def _validate_stage_owners(team_id: int, creator_id: int, owner_ids: list[
 
 
 def _compat_reviewer_for(stages: list, cursor: int) -> int | None:
-    """v2 兼容列 `reviewer_id` 的同步口径（step2 §2.3）。
+    """v2 兼容列 `reviewer_id` 的同步口径。
 
     「当前处于 `REVIEW` 节点 ⇒ 该节点负责人；否则 ⇒ **最后一个** `REVIEW` 节点负责人；
     无审核节点 ⇒ None」。后两条让 v2 的「最终验收人」语义在多级链里仍然成立。
@@ -481,7 +465,7 @@ def _compat_reviewer_for(stages: list, cursor: int) -> int | None:
 
 
 def _validate_chain_invariants(chain: list) -> dict | None:
-    """节点链全链不变量（设计 §2.1）：**任何产生/修改链的写库前统一调用**。
+    """节点链全链不变量：任何产生/修改链的写库前统一调用。
 
     校验两条：
     1. `len(chain) >= 1` 且 `chain[0].node_type == EXECUTION`（首棒永远是执行节点）；
@@ -528,7 +512,7 @@ async def _unfinished_dependencies(task: GtAgentTask) -> list[int]:
     return [dep.id for dep in dep_tasks if dep.status != TaskStatus.DONE]
 
 
-# 单任务写操作互斥（step2 §6.1）：按 task_id 的进程内锁，不同任务互不阻塞。
+# 单任务写操作互斥：按 task_id 的进程内锁，不同任务互不阻塞。
 # 锁本身不保证跨进程串行，真正的原子性由「持锁 + 单事务」共同兜底。
 _TASK_LOCKS: dict[int, "asyncio.Lock"] = {}
 
@@ -813,8 +797,7 @@ async def _handle_depends_on_change(
     # ---- 环检测（写库前，只读）----
     cycle = await _find_dependency_cycle(task.id, normalized)
     if cycle is not None:
-        # 自依赖与直接环/间接环**合并成同一个码**（小马哥 2026-11-17 00:51 命名口径），
-        # 具体是哪种由 message 说清：自依赖写 `self`，其余写 `#a -> #b -> #a` 路径。
+        # 自依赖与直接环/间接环合并成同一个码，具体原因由 message 说明。
         if cycle == [task.id, task.id]:
             reason_text = f"self（任务不能依赖自己：#{task.id}）"
         else:
@@ -855,8 +838,7 @@ async def _handle_depends_on_change(
     stages = await _load_stages(task)
     cursor = _effective_cursor(task, stages)
     # 只有「依赖闸门管得着的状态」（PENDING / TODO）才联动改状态；在途任务加/改依赖
-    # 一律保持原状态（设计 §3 判定序 + 依赖闸门只拦未开工任务），避免把在途任务按节点链
-    # 重算成别的状态。
+    # 一律保持原状态，避免把在途任务按节点链重算成别的状态。
     stage_updates: dict[int, StageStatus] = {}
     if old_status in (TaskStatus.PENDING, TaskStatus.TODO) and not unfinished:
         stage_updates = _ready_updates(stages, cursor)
@@ -936,7 +918,7 @@ async def _transition_with_event(
     - 任一写入失败即整体回滚，保证「每次成功流转必且仅有一条流转事件」（E1）；
     - 推送放在事务块外，回滚时不会出现「推了但没落库」。
 
-    **目标状态不再由调用方给**（#444）：本函数把 `stage_updates` 应用到 `stages` 上得到
+    **目标状态不再由调用方给**：本函数把 `stage_updates` 应用到 `stages` 上得到
     「动作完成后的链」，交给 `_sync_task_status` 单向派生——这是全仓唯一的顶层状态写入点。
     调用方只表达**动作意图**（改哪些节点、是不是搁置/取消），不表达结果状态。
 
@@ -1019,8 +1001,7 @@ async def auto_progress_dependents(team_id: int, completed_task_id: int) -> list
 async def _claim(caller_id: int, task_id: int, *, actor_id: int, note: str) -> dict:
     """认领的**唯一实现**（`claim_task` 与 `action="claim"` 两条入口共用）。
 
-    **能否认领只看节点链**（#459，Operator 02:54：「当前节点能否认领，应该仅取决于链条
-    状态」）：当前节点 `stage_status == READY`（轮到、未认领）⇒ 可认领；`ACTIVE` ⇒ 明确
+    **能否认领只看节点链**：当前节点 `stage_status == READY`（轮到、未认领）⇒ 可认领；`ACTIVE` ⇒ 明确
     拒绝「已认领」；`WAITING` ⇒ 还没轮到；`APPROVED` ⇒ 这一棒已过。
 
     三个**链上看不出来**的外部闸门仍用顶层状态显式拒：`DONE` / `CANCELLED`（链上都表现为
@@ -1094,7 +1075,7 @@ async def _claim(caller_id: int, task_id: int, *, actor_id: int, note: str) -> d
 async def claim_task(caller_id: int, task_id: int) -> dict:
     """调度侧认领入口（**薄壳**）：Agent 开启回合时把当前节点 `READY → ACTIVE`。
 
-    #444 起与 `action="claim"` 共用 `_claim` 的唯一实现，本函数只负责把「不适用」
+    与 `action="claim"` 共用 `_claim` 的唯一实现，本函数只负责把「不适用」
     翻译成调度侧幂等语义：认领不成立时一律返回 `{"action": "skipped"}`（调度链路
     不因认领失败中断）。写一条系统流转事件（`actor_id = SpecialAgent.SYSTEM`），
     不触发唤醒/通知，仅推送 `TASK_EVENT_APPENDED`。
@@ -1132,7 +1113,7 @@ async def create_task(
     - 后续项整数/缺省类型 = `REVIEW`，显式传 `EXECUTION` 即多段执行接力；
     - 全链落库前统一过 `_validate_chain_invariants`（首节点 EXECUTION、相邻 REVIEW 不同人）。
 
-    **节点状态四值**（#444）：`WAITING`（还没轮到）/ `READY`（轮到了、等认领）/
+    **节点状态四值**：`WAITING`（还没轮到）/ `READY`（轮到了、等认领）/
     `ACTIVE`（已认领、正在做）/ `APPROVED`（本棒已过）。首节点在「非创建即搁置且依赖已全
     DONE」时直接建成 `READY`（`gate_open`），否则留在 `WAITING`；后续节点一律 `WAITING`。
     `claim` 把 `READY → ACTIVE`，`advance` 把当前节点 `ACTIVE → APPROVED` 并把下一节点
@@ -1144,7 +1125,7 @@ async def create_task(
     `hold_on_create=True` 创建即 `ON_HOLD`（`note` 即搁置原因），优先于依赖推导；
     否则按 `depends_on` 推导 `PENDING`（有未完成依赖）或 `TODO`。
 
-    `folder_id`（#557）是任务目录；不传时按产品规则继承父任务的目录（父任务存在且已归类），
+    `folder_id` 是任务目录；不传时按规则继承父任务的目录（父任务存在且已归类），
     否则留在「未归类」（`NULL`）。目录必须属于同一 Team —— 否则前端会把任务归到一个
     本团队根本看不到的目录里。
     """
@@ -1213,7 +1194,7 @@ async def create_task(
             return toolResult.failure(f"依赖任务不属于当前团队：{wrong_team}", toolResult.PERMISSION_DENIED)
         dep_unfinished = [t.id for t in dep_tasks if t.status != TaskStatus.DONE]
 
-    # 目录归属（#557）：显式传了就校验「存在 + 同团队」；没传则继承父任务的目录。
+    # 目录归属：显式传了就校验「存在 + 同团队」；没传则继承父任务的目录。
     # 父任务不存在的场景不在这里报错 —— 子任务的 parent_id 只做展示分组，允许指向已删父。
     resolved_folder_id: Optional[int] = None
     if folder_id is not None:
@@ -1277,9 +1258,9 @@ async def create_task(
     _publish_event_appended(team_id, task, event)
 
     stage_hint = f"，节点链共 {len(chain)} 个节点" if len(chain) > 1 else ""
-    # #745：提示必须与「这次到底派没派」一致——只有 `TODO` 建单时调度器真的给当前持棒人入队
+    # 提示必须与「这次到底派没派」一致——只有 `TODO` 建单时调度器真的给当前持棒人入队
     # `TODO_TASK` job（`resolve_schedule_decision` 过滤 `PENDING` / 非持棒态），所以 `PENDING`
-    # / `ON_HOLD` 只说「什么时候才会通知」，不许谎称「已自动通知」。
+    # / `ON_HOLD` 只说「什么时候才会通知」，不误报「已自动通知」。
     holder_name = (await _resolve_display_names([first_owner])).get(
         first_owner, f"Agent#{first_owner}"
     )
@@ -1302,7 +1283,7 @@ async def move_task_folder(
     task_id: int,
     folder_id: Optional[int],
 ) -> dict:
-    """把任务归到某个目录；`folder_id=None` 表示移回「未归类」（#557）。
+    """把任务归到某个目录；`folder_id=None` 表示移回「未归类」。
 
     **只改 `folder_id`**：状态、节点链、事件时间线一概不碰 —— 目录是组织维度，
     与 `agent_task_stages` 的棒次流转正交。改完复用 `TASK_CHANGED` 广播
@@ -1442,7 +1423,7 @@ async def _apply_task_action(
         }
 
     if action == "claim":
-        # #444：认领两条入口（调度侧 `claim_task` / 显式 `action="claim"`）共用 `_claim`，
+        # 认领两条入口（调度侧 `claim_task` / 显式 `action="claim"`）共用 `_claim`，
         # 校验、写库、事件都只有一份实现；这里只把结果包成动作回执。
         result = await _claim(caller_id, task.id, actor_id=caller_id, note=note)
         if not result.get("success"):
@@ -1485,7 +1466,7 @@ async def _apply_task_action(
                 "error_code": "dependency_not_met",
             }
         if old_status == TaskStatus.PENDING:
-            # PENDING 只允许 claim（设计 §2.2 动作表）；依赖已就绪时也该显式认领一次
+            # PENDING 只允许 claim；依赖已就绪时也该显式认领一次
             return {
                 "success": False,
                 "message": "任务仍是 PENDING（依赖已就绪但尚未认领），请先 action=\"claim\" 再交棒",
@@ -1516,7 +1497,7 @@ async def _apply_task_action(
                 "to_stage": next_index,
                 # 交棒后下一棒是「轮到、未认领」⇒ READY；顶层状态由派生给出：
                 # REVIEW 节点派生 WAIT_REVIEW（待验收），EXECUTION 节点派生 TODO；
-                # 审核人认领后节点转 ACTIVE，顶层状态才升到 REVIEWING（验收中，#466）。
+                # 审核人认领后节点转 ACTIVE，顶层状态才升到 REVIEWING（验收中）。
                 "stage_updates": {cursor: StageStatus.APPROVED, next_index: StageStatus.READY},
                 "current_stage": next_index,
                 "current_owner_id": _stage_field(stages[next_index], "owner_id"),
@@ -1730,7 +1711,7 @@ async def _apply_task_action(
 
 
 # ---------------------------------------------------------------------------
-# 节点链编排权限：按「动作是否可逆」切，而非按身份切（need_fix_5 §3，Operator 2026-12-02 拍板）
+# 节点链编排权限：按「动作是否可逆」切，而非按身份切
 # ---------------------------------------------------------------------------
 
 _ORCH_APPEND = "append"
@@ -1758,7 +1739,7 @@ def _orchestration_denial(
     is_creator: bool,
     is_holder: bool,
 ) -> Optional[dict]:
-    """编排权限小表（need_fix_5 §3）：`None` = 放行，否则返回拒绝回执。
+    """编排权限小表：`None` = 放行，否则返回拒绝回执。
 
     | 动作 | 创建人 | 当前持棒人 | 其他成员 |
     |---|---|---|---|
@@ -1815,7 +1796,7 @@ async def _apply_stage_update(
 ) -> dict:
     """节点链编排：`append_stages` / `remove_stage_index` / `reassign_stage`（三者互斥）。
 
-    权限（need_fix_5 §3，按「动作是否可逆」切，见 `_orchestration_denial` 的小表）：
+    权限（按「动作是否可逆」切，见 `_orchestration_denial` 的小表）：
     - `append`：创建人随时可加；当前持棒人也可加（只能加在自己之后 = 链尾）；
     - `remove` / `reassign`：**仅创建人**（撤销承诺不可逆）。持棒人在认领后不再能减人/换人；
       创建人交棒之后**仍保留**编排链中尚未开始部分的能力。
@@ -2017,10 +1998,9 @@ async def _apply_stage_update(
             "error_code": "cannot_reassign_past_stage",
         }
     # 「在途」必须看**当前节点自身**是否已认领（`ACTIVE`），不能用 `claimed` 代理：
-    # `_is_claimed` 答的是「任务开工过没有」（游标 > 0 即为真），而 #466 之后交棒到审核
+    # `_is_claimed` 答的是「任务开工过没有」（游标 > 0 即为真），而交棒到审核
     # 节点时顶层状态是 `WAIT_REVIEW`、当前节点仍是 `READY`（未认领）——用 claimed 会把这个
-    # 「轮到但未开工」的可编排窗口一并挡掉（见 `_apply_stage_update` docstring
-    # 「未认领时的游标节点 READY 可动」）。判据：`test_444_ready_window_reassign_*`。
+    # 「轮到但未开工」的可编排窗口一并挡掉。
     current_stage_status = _stage_field(stages[cursor], "stage_status")
     if current_stage_status == StageStatus.ACTIVE and raw_index == cursor:
         return {
@@ -2298,17 +2278,11 @@ async def get_task(
 
     # v3：节点链视图（含各自局部状态与展示名），前端/TUI 据此渲染工作流进度条。
     #
-    # **只读详情不因缺链而失败**（小马哥 04:20 裁定，方案 a）：缺链行让
-    # `GET /tasks/<id>.json` 从 200 变 400，前端表现就是「任务详情打不开」，属边界外扩散。
-    # 这里降级成 `stages: []` + `stages_missing: True`。
-    #
-    # **`stages_missing` 不是「`stages` 为空」的同义词**：它只由「数据层是否报缺链」决定，
-    # 不由 `len(stages) == 0` 推导。所以「确实没有节点」这种形态（若某天 `_load_stages`
-    # 能正常返回空链）会得到 `stages_missing: False` + `stages: []`，与「缺链」可区分——
-    # 否则调用方无法分辨「数据坏了」和「本来就没有节点」，等于静默降级（裁定明确不允许）。
-    #
-    # 写 / 权限 / 状态派生路径**不受影响**：它们各自调 `_load_stages`，缺链仍抛
-    # `task_stage_missing`（本函数只是自己把它接住，不改 `_load_stages` 的契约）。
+    # 只读详情不因缺链而失败：缺链行降级成 `stages: []` + `stages_missing: True`，
+    # 避免把 `GET /tasks/<id>.json` 打成 400。
+    # `stages_missing` 由「数据层是否报缺链」决定，不从 `len(stages) == 0` 推导，
+    # 以便区分「数据坏了」与「本来没有节点」。
+    # 写 / 权限 / 状态派生路径不受影响，缺链仍抛 `task_stage_missing`。
     stages_missing = False
     try:
         stages = await _load_stages(task)
@@ -2568,7 +2542,7 @@ async def list_tasks(
     查全团队，此时 `caller_id=None`。服务层**不得**把 `view=None` 默认成 `"holding"`——
     那会让 `TeamTasksHandler` 因为 `caller_id=None` 直接报 `missing_target`（HTTP 500）。
     Agent 侧的智能默认（省略 `view` ⇒ `holding`，`--kw` ⇒ `team`）放在
-    `funcToolService.tools.list_tasks` 里做（设计 §3.3 严格分层）。
+    `funcToolService.tools.list_tasks` 里做。
 
     `view` 四种视角（目标成员 `target_id = owner_id if owner_id is not None else caller_id`）：
     - `holding`：`current_owner_id == target_id`（此刻棒在我手上）；
@@ -2756,7 +2730,7 @@ def needs_task_attention(agent_task: GtAgentTask, agent_id: int) -> bool:
 
 
 def needs_creator_terminal_notice(agent_task: GtAgentTask, agent_id: int) -> bool:
-    """门禁：`agent_id` 是否该收「任务终态通知」（#709 方案 A）。
+    """门禁：`agent_id` 是否该收「任务终态通知」。
 
     唯一真值 = `creator_id == agent_id` **且** 状态已是终态（`DONE` / `CANCELLED`）。
     与 `needs_task_attention` 天然互斥（那边只认在途四态）——终态任务由创建人收一条
@@ -2833,7 +2807,7 @@ async def get_latest_non_claim_task_event(agent_task_id: int) -> TaskEventSnapsh
         content=event.content,
         event_id=event.id,
         created_at=event.created_at,
-        # #695：带上 action_type，否则注入通知的同态流转只剩 `A→A` 看不出动作。
+        # 带上 action_type，否则注入通知的同态流转只剩 `A→A` 看不出动作。
         action_type=event.action_type,
     )
 
@@ -2854,7 +2828,7 @@ async def resolve_schedule_decision(
       进入终态时取消该任务名下未认领 job，且在实时事件触发（event is not None）时按条件
       通知创建人（排除特殊身份、创建人本人操作、创建人不存在或已离职）。
     - 非终态：过滤 PENDING、CLAIM、持棒人缺失/特殊身份/已离职，以及自评论/自搁置/非持棒态；
-      `CREATED`（建单）对**任何 actor** 都要求持棒态（#750：跨人 `ON_HOLD` 建单不派）；
+      `CREATED`（建单）对任何 actor 都要求持棒态（跨人 `ON_HOLD` 建单不派）；
       其余场景返回需要被调度的 current_owner_id。
     """
     if task.status in (TaskStatus.DONE, TaskStatus.CANCELLED):
@@ -2888,13 +2862,8 @@ async def resolve_schedule_decision(
     if owner_id is None or SpecialAgent.value_of(owner_id) is not None:
         return TaskScheduleDecision()
 
-    # #750：`CREATED`（建单）一律要求「接力棒此刻真在持棒态」——建单场景即 `TODO`。
-    # 原先这道 `needs_task_attention` 门禁只写在下面的「自建自派」分支里 ⇒ 跨人 ON_HOLD 建单
-    # （creator ≠ 持棒人）绕过它：先入 1 个 TODO_TASK job、把持棒人 worker 拉起来，再到消费侧
-    # 领取校验判 `task no longer needs attention (status=ON_HOLD)` 取消（一次无谓唤醒 + 一条
-    # CANCELLED job）。放在分支外 ⇒ 自建自派与跨人同一条口径。
-    # 只管 `CREATED`：`HOLD` 是「搁置也是触发源」的 #657 既有口径（`test_hold_produces_job_for_owner`），
-    # 本单不动。
+    # `CREATED`（建单）一律要求当前处于持棒态（即 `TODO`），避免跨人 `ON_HOLD` 建单
+    # 时先入队唤醒 worker 再在消费侧取消。`HOLD` 仍保持既有触发口径。
     if (
         event is not None
         and event.action_type == TaskEventAction.CREATED

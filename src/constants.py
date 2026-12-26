@@ -125,7 +125,7 @@ class MessageBusTopic(EnhanceEnum):
     TASK_CREATED = auto()              # 协作任务创建；payload: task(GtAgentTask)
     TASK_CHANGED = auto()              # 协作任务状态变更；payload: task(GtAgentTask), old_status(str)
     TASK_EVENT_APPENDED = auto()       # 任务事件追加（创建/流转/评论/系统推进）；payload: team_id(int), task(GtAgentTask), task_event(GtAgentTaskEvent)
-    TASK_FOLDER_CHANGED = auto()       # 任务目录树变动（#557）；payload: team_id(int), action(str: created|updated|deleted), folder(dict|None), deleted_folder_ids(list[int]), deleted_task_ids(list[int])
+    TASK_FOLDER_CHANGED = auto()       # 任务目录树变动；payload: team_id(int), action(str: created|updated|deleted), folder(dict|None), deleted_folder_ids(list[int]), deleted_task_ids(list[int])
 
 
 class RoomType(EnhanceEnum):
@@ -149,13 +149,8 @@ class SpecialAgent(EnhanceEnum):
     OPERATOR = -1  # 人类操作者虚拟身份
 
 
-# 房间读游标（`rooms.agent_read_index`）里代表「人类 Operator」的键（#516）。
-#
-# 该字典原先是 Agent 专用（key = 正数 Agent ID 的字符串），值语义为「下一条待读的 seq」。
-# Operator 复用同一个字段与同一套语义，键取其虚拟身份 ID 的字符串 `"-1"`：
-# - 不新增列 ⇒ 存量数据零迁移；
-# - 正数键与 `"-1"` 天然不冲突（Agent ID 恒正，见 `SpecialAgent`）；
-# - Operator 的未读 = `seq >= 游标值` 的消息条数，与 Agent 侧的判定口径完全一致。
+# 房间读游标（`rooms.agent_read_index`）里代表人类 Operator 的键。
+# 复用 Agent 游标字典（正数 Agent ID 字符串 -> 下一条待读 seq），`-1` 与正数键天然不冲突。
 OPERATOR_READ_INDEX_KEY = str(int(SpecialAgent.OPERATOR.value))
 
 
@@ -306,10 +301,7 @@ class LlmErrorCategory(EnhanceEnum):
 class TaskStatus(EnhanceEnum):
     """协作任务状态枚举。
 
-    `WAIT_REVIEW` / `REVIEWING` 是一对**同阶段两态**（#466）：棒交到审核节点 `READY`
-    ⇒ `WAIT_REVIEW`（待验收，尚未认领）；审核人认领、节点转 `ACTIVE` ⇒ `REVIEWING`
-    （验收中）。`REVIEWING` 的值不变，但语义从「待验收」收窄为「验收中」——这也是
-    修「认领验收时时间线显示『待验收 → 待验收』」的根因（原实现两态共用一个值）。
+    `WAIT_REVIEW`（待验收，审核节点 `READY`）与 `REVIEWING`（验收中，审核节点 `ACTIVE`）为同阶段两态。
     """
     TODO        = "TODO"
     PENDING     = "PENDING"
@@ -333,12 +325,10 @@ class TaskPriority(EnhanceEnum):
 # ---------------------------------------------------------------------------
 
 class StageNodeType(EnhanceEnum):
-    """工作流节点类型（v3）。
+    """工作流节点类型。
 
-    顶层 `TaskStatus` 由「棒落在哪类节点 + 该节点的局部状态」映射得出（#466）：
-    `EXECUTION → IN_PROGRESS`；`REVIEW` + `READY` → `WAIT_REVIEW`（待验收）、
-    `REVIEW` + `ACTIVE` → `REVIEWING`（验收中）。见
-    `docs/design/2026-11-14-agent-task-system-v3/step2_technical.md` §4.1。
+    顶层 `TaskStatus` 由当前节点类型与局部状态映射得出：
+    `EXECUTION → IN_PROGRESS`；`REVIEW` + `READY` → `WAIT_REVIEW`、`REVIEW` + `ACTIVE` → `REVIEWING`。
     """
     EXECUTION = "EXECUTION"   # 执行节点（映射 IN_PROGRESS）
     REVIEW    = "REVIEW"      # 审核节点（READY→WAIT_REVIEW / ACTIVE→REVIEWING；认领后任何人均不可删除）
@@ -373,21 +363,12 @@ class TaskEventAction(EnhanceEnum):
     COMMENT        = "COMMENT"
 
 
-# 单任务节点数上限：防止 Agent 异常循环「后置加签」把工作流撑到无法收敛
-# （step2_technical.md §6.2）。超限时由 taskService 拒绝 `append_stages`。
+# 单任务节点数上限，防止 Agent 异常循环加签导致工作流无法收敛。
 MAX_TASK_STAGES = 20
 
 
-# `update_agent / update_dept / update_room` 的 `clear_fields` 白名单（#196 PATCH 下沉）。
-#
-# 与 #181 的 `ClearField`（已在 Agent 任务接口统一 #417 中随 `clear_fields` 一起删除）
-# 同一套「Literal → frozenset 派生」口径。三张表**分开**而不是共用一个，是因为它们描述的是
-# **不同工具**的可清除面：合成一个大集合后，`update_agent(clear_fields=["max_rounds"])`
-# 这种跨工具的错配就只能靠服务层各自再拦一遍，白名单就不再是「这一个工具能清什么」
-# 的事实源。分开后每个 Literal 就是该工具面上的完整答案。
-#
-# 语义口径（draft §2.2 字段级语义表）：清除 = 回到「没有这层覆盖」的状态，
-# 不是写一个空值。各字段的落库形态由对应 save 工具实现决定。
+# `update_agent / update_dept` 的 `clear_fields` 白名单。
+# 按工具拆开维护，确保各 Literal 直接约束对应工具的可清除字段；语义为清除该层覆盖。
 AgentClearField = Literal["model", "allow_tools", "allow_skills"]
 ALLOWED_AGENT_CLEAR_FIELDS: frozenset[str] = frozenset(get_args(AgentClearField))
 
@@ -520,8 +501,7 @@ class ExecEnv(EnhanceEnum):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Docker 容器化 Agent 沙箱 —— 运行参数（本版不支持用户配置，全部硬编码）
-# 设计依据：docs/design/2026-10-31-docker-agent-sandbox/step2_technical.md §3.1
+# Docker 容器化 Agent 沙箱 —— 运行参数（全部硬编码）
 # ─────────────────────────────────────────────────────────────────────────────
 
 class ContainerArch(EnhanceEnum):
@@ -586,39 +566,29 @@ CONTAINER_GTSP_PATH = "/tmp/gtsp"
 CONTAINER_LOG_DIR = "/tmp/gtsp-logs"
 
 # Label 键：记录归属校验用。按容器名清理预记录前必须校验该 label 与期望值一致，
-# 否则绝不 docker rm -f——避免误删宿主上同名的外部容器（设计文档 §3.5）。
+# 否则绝不 docker rm -f，避免误删宿主上同名的外部容器。
 CONTAINER_LABEL_RECORD_ID = "com.togospace.container_record_id"
 
 # 自建容器内的两个挂载点
 CONTAINER_SELF_MOUNT_PATH = "/workspace/self"
 CONTAINER_SHARED_MOUNT_PATH = "/workspace/team_shared"
 
-# ── Agent 头像（#517 引入，#518 改为「形态 + 载荷」字符串）────────────────────────
+# ── Agent 头像（`<kind>:<payload>` 字符串）─────────────────────────────────────
 #
-# **命名契约（三处一个名字，2026-12-09 小马哥拍定）**：
-#   DB 列 = `avatar`、API 响应字段 = `avatar`、前端 props / store = `avatar`。
-#   不许出现「两名一实」（例如库里叫 avatar、接口叫 avatar_index）：同一个概念在层与层
-#   之间换名字，下一个人就得靠猜，且序列化漏字段这类 bug 会变得不可 grep。
-#
-# **规范形唯一（#518 追加要求）**：`builtin` 的编号统一补零到 3 位（`builtin:044`）。
-#   非补零写法（`builtin:44` / `builtin:1`）**合法但会被归一** —— 即在写库前
-#   `_normalize_avatar_ref` 转成规范形，而不是拒收：外部调用方不该被迫知道补零约定，
-#   而库里必须只有一种写法。二选一取「归一」，理由见 `agentController._normalize_avatar_ref`。
-#
-# 存储形态：`agents.avatar` 是**可空 TEXT**，值为 `<kind>:<payload>`
-#   * `NULL`          = **未设置** ⇒ 前端沿用「按 name 哈希」的老展示规则
-#   * `builtin:044`   = 内置素材（`frontend/public/avatars/NNN.png`，编号补零 3 位）
-#   * `user:<id>` / `url:<...>` = 未来形态，本版**尚未实现**
-# 「未设置」与「显式设为某个内置素材」必须是两个状态，所以不能用空串/0 代替 NULL；
-# 空串是**非法值**（写入被拒），不是「未设置」的第二种写法。
-#
-# 为什么是带前缀的字符串而不是整数下标（#518，Operator 判定）：
-#   整数只能表达「第几张内置图」，加不了「用户自选/上传」这类新形态；而且以后两种形态
-#   共用同一个数字空间时，「60」到底指内置还是用户的自选图无法区分。前缀编码把
-#   **形态**和**载荷**分开表达，新增形态不需要再改列。
-#
-# 编码空间能容纳未来形态，但**写入校验只放行已实现的 kind**（当前仅 `builtin`）：
-# 存进一个前端渲染不出来的形态等于写坏数据，等该形态真的实现时再往白名单加一项。
+# 命名契约（小马哥 2026-12-09 拍定）：DB 列 = `avatar`、API 响应字段 = `avatar`、
+# 前端 props / store = `avatar`。不许出现「两名一实」（例如库里叫 avatar、接口叫
+# avatar_index）——同一个概念在层与层之间换名字，下一个人就得靠猜，序列化漏字段
+# 这类 bug 还会变得不可 grep。
+# 规范形唯一：`builtin` 编号统一补零到 3 位（`builtin:044`）；非补零写法合法但写库前
+# 归一（`_normalize_avatar_ref`），外部调用方不必知道补零约定，库里只能有一种写法。
+# 为什么是带前缀的字符串而不是整数下标（Operator 判定）：整数只能表达「第几张内置图」，
+# 加不了「用户自选 / 上传」这类新形态；前缀把**形态**与**载荷**分开，新增形态不用改列。
+# 存储形态：`agents.avatar` 为可空 TEXT：
+#   - `NULL` = 未设置（前端沿用按 name 哈希的默认展示规则）；「未设置」与「显式设为某张
+#     内置图」必须是两个状态，所以不能用空串 / 0 代替 NULL
+#   - `builtin:044` = 内置素材（`frontend/public/avatars/NNN.png`）
+# 空串是非法值；写入校验仅放行当前已实现的 kind（`builtin`）——存一个前端渲染不出来的
+# 形态等于写坏数据，等该形态真实现时再往白名单加一项。
 AVATAR_KIND_BUILTIN = "builtin"
 
 # 内置素材编号区间：对应 `frontend/public/avatars/NNN.png`（1..116）。

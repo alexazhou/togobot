@@ -40,9 +40,9 @@ export function useRoomChatController(options: {
   roomId: MaybeRefOrGetter<number | null>;
   draft: Ref<string>;
   canCompose?: MaybeRefOrGetter<boolean>;
-  /** #716：是否允许撤回待读消息（控制房门控）；省略 = 不允许。 */
+  /** 是否允许撤回待读消息（控制房门控）；省略 = 不允许。 */
   canRecall?: MaybeRefOrGetter<boolean>;
-  /** #716：按 db_id 取本地那条消息（撤回前快照文本与附件数）；省略 = 拿不到快照。 */
+  /** 按 db_id 取本地那条消息（撤回前快照文本与附件数）；省略 = 拿不到快照。 */
   findMessage?: (messageId: number) => MessageInfo | null;
   t: (key: string, params?: Record<string, unknown>) => string;
   sendFailedMessage?: () => string;
@@ -53,7 +53,7 @@ export function useRoomChatController(options: {
   const sendError = ref('');
   const escalatingMessageIds = ref<number[]>([]);
   const imageDropUnsupportedNotice = ref('');
-  /** #716：撤回带图消息后的「N 张图片需重新选择」提示（信息类，走图片提示位而不是错误位）。 */
+  /** 撤回带图消息后的「N 张图片需重新选择」提示（信息类，走图片提示位而不是错误位）。 */
   const recallImageNotice = ref('');
   const imageAttachments = useChatImageAttachments();
 
@@ -166,7 +166,7 @@ export function useRoomChatController(options: {
   }
 
   /**
-   * #716：待读消息撤回。成功 / 幂等后本地同步由共用控制器做，草稿回填在这里按「空草稿
+   * 待读消息撤回。成功 / 幂等后本地同步由共用控制器做，草稿回填在这里按「空草稿
    * 才填（文本空白且没有待发图片），已有草稿不覆盖」落地。
    */
   const { recallingIds: recallingMessageIds, handleRecallMessage } = usePendingMessageRecall({

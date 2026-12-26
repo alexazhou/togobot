@@ -3,7 +3,7 @@
 **只做纯函数，不碰 DB / 进程 / 容器状态**：本模块同时被 `agentService`（driver）
 与 `containerService` 使用，避免 driver 为了拼一条命令而依赖容器编排服务。
 
-两种拉起形态（§3.2 形态 A / B）不能互换：
+两种拉起形态不能互换：
 - 自建容器：`docker start -a -i <id>`——容器本身就是「gtsp + tini」，attach 即
   接管 stdio，关 stdin 后 gtsp 退出、容器自然停回 exited；
 - 外部容器：`docker exec -i <id> /tmp/gtsp ...`——外部容器的主进程必须保持运行，
@@ -73,7 +73,7 @@ def build_container_exec_argv(container_id: str) -> list[str]:
 
 
 def build_container_attach_argv(container_id: str, *, is_managed: bool) -> list[str]:
-    """按容器类型构造 gtsp 拉起 argv（§3.2 形态 A / B）。
+    """按容器类型构造 gtsp 拉起 argv。
 
     自建容器用 `start -a -i`；外部容器用 `exec -i`。两种形态不能互换：对自建
     容器用 exec 会因容器未 running 而失败；对外部容器用 start 会二次启动主进程。

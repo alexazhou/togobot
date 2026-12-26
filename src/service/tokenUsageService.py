@@ -1,4 +1,4 @@
-"""Token 用量统计（#480）：按天 / 团队 / agent / 模型四个维度聚合 `agent_histories.usage`。
+"""Token 用量统计：按天 / 团队 / agent / 模型四个维度聚合 `agent_histories.usage`。
 
 设计要点（为什么这样做，而不是在 SQL 里一把 `GROUP BY`）：
 
@@ -13,10 +13,10 @@
    `sum(items)` 必然相等（同一批行、同一套加法），这本身就是一条可断言的不变式。
 3. **不 materialize 全表**。按 `id` keyset 分块（每块 20000 行）读，内存峰值与区间行数无关。
    分块条件 `id > last_id ORDER BY id` 让 SQLite 走 rowid 顺序扫描，不会因分页重复全表扫描。
-4. **模型维度优先 `usage.model`、回落 `agents.model`**（#480 口径变更）：历史行没有 `model`，
+4. **模型维度优先 `usage.model`、回落 `agents.model`**：历史行没有 `model`，
    按 agent **当前**模型归属；新写入的行自带 `model`，精确。两条来源的行数分开计数
    （`legacy_count`），避免把「回落值」当成精确值展示。
-5. **槽位必须穿透到底层模型，且必须标明「这是推算」**（#548）：历史回落值可能是槽位串
+5. **槽位必须穿透到底层模型，且必须标明「这是推算」**：历史回落值可能是槽位串
    （`primary@system`）——那是**配置里的位置**，不是模型。若原样当模型名展示，同一个模型会
    按槽位裂成好几格，且 `primary` 今天是 A 模型、明天换 B 模型后历史行会「跟着变」。所以
    读时用**当前**配置把槽位解析成 `model@provider`（`ModelKeyResolver`），但解析出来的名字
@@ -24,7 +24,7 @@
    解析不出来（槽位未配置 / provider 或 model 已不存在）⇒ `__unresolved__:<原值>`，
    既不静默丢行，也不把槽位名伪装成模型；无行内 model 且成员记录已缺失 ⇒
    `__unattributable__`，同样不冒充模型。
-6. **「成员还在、只是 `agents.model` 为空」不再单列成不可归属**（#549）：`resolve_model("")`
+6. **「成员还在、只是 `agents.model` 为空」按默认槽位推算**：`resolve_model("")`
    的默认规则就是 `default_models.primary`，所以这批历史行按**当前** primary 指向归到具体
    模型，但只能标 `inferred`（当年 primary 指向谁已不可考，是「推算的推算」），绝不并进
    `exact`。归并后若某格没有行就不再出现（不留 0 token 的空壳格）。
@@ -71,7 +71,7 @@ SKIP_NO_TOKEN_FIELDS = "no_token_fields"  # 是对象，但三个 token 字段�
 
 
 # ---------------------------------------------------------------------------
-# 模型维度的「归属质量」（#548）
+# 模型维度的「归属质量」
 # ---------------------------------------------------------------------------
 #: 该格所有行都自带 `usage.model` ⇒ 真模型名，可直接当事实。
 MODEL_STATUS_EXACT = "exact"
@@ -81,7 +81,7 @@ MODEL_STATUS_INFERRED = "inferred"
 MODEL_STATUS_MIXED = "mixed"
 #: 回落值是槽位但解析不出来（槽位未配置 / 目标 provider 或 model 已不存在）⇒ 不能当模型。
 MODEL_STATUS_UNRESOLVED = "unresolved"
-#: 行内没有 model，且成员记录也不在了 ⇒ 无从归属，不是「某个模型」（#549 后只剩这一种成因）。
+#: 行内没有 model，且成员记录也不在了 ⇒ 无从归属，不是「某个模型」。
 MODEL_STATUS_UNATTRIBUTABLE = "unattributable"
 
 #: 「不可归属」的桶 key。用不可能与真实模型标识（`model@provider`）相撞的前后缀。
@@ -133,13 +133,13 @@ class ParsedUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
-    #: 该行自带的模型标识（#480 起新写入的行才有）；`None` ⇒ 需要按 `agents.model` 回落。
+    #: 该行自带的模型标识；`None` ⇒ 需要按 `agents.model` 回落。
     model: str | None = None
 
 
 @dataclass(frozen=True)
 class ModelKeyResolver:
-    """把「一行」映射成模型维度的分桶 key（#548）。
+    """把「一行」映射成模型维度的分桶 key。
 
     三种来源、三种诚实度：
 
@@ -150,9 +150,8 @@ class ModelKeyResolver:
       ⇒ `__unresolved__:<原值>`；回落值为空 ⇒ `__unattributable__`。
       两者都不许把「槽位名」或「空串」当成一个模型名混进排行榜。
 
-    「回落值为空」只发生在**成员记录也不在了**的时候（#549）：成员还在、只是
-    `agents.model` 为空的那些行，调用方会先把回落值补成默认槽位（`DEFAULT_MODEL_SLOT`）
-    再进来，走同一套槽位解析 ⇒ 落成「具体模型 + inferred」，不再单列成不可归属。
+    「回落值为空」只发生在成员记录已不存在时：成员还在但 `agents.model` 为空的行，
+    调用方会先把回落值补成默认槽位（`DEFAULT_MODEL_SLOT`），走同一套槽位解析落成「具体模型 + inferred」。
 
     `slot_lookup=None` 表示「没有解析能力」——此时所有槽位都如实落进 `__unresolved__:`
     而不是退回槽位名。纯函数单测就是这么用的（不依赖配置加载）。
@@ -181,7 +180,7 @@ class ModelKeyResolver:
 
 
 def _fallback_model_for(meta: "AgentMeta | None") -> str | None:
-    """模型维度的回落值（`agents.model`）——「成员还在但没配模型」时用默认槽位（#549）。
+    """模型维度的回落值（`agents.model`）——「成员还在但没配模型」时用默认槽位。
 
     三种情况，别混：
 
@@ -309,7 +308,7 @@ def parse_usage_tokens(raw: Any) -> tuple[ParsedUsage | None, str | None]:
     model_raw = data.get("model")
     # 空串 / 纯空白 = 「这一行没记下模型」，与缺键同义：必须归一成 `None`，
     # 否则下游 `legacy_count`（`tokens.model is None`）会把它当成**精确值**，
-    # 一格同时宣称「没有行内 model」和「精确」——两个信号互相打架（#549）。
+    # 一格同时宣称「没有行内 model」和「精确」——两个信号互相打架。
     model = model_raw.strip() if isinstance(model_raw, str) and model_raw.strip() else None
     return (
         ParsedUsage(
@@ -367,9 +366,9 @@ class _Accumulator:
         # 空串/空白不会漏到这里：`parse_usage_tokens` 已把它们归一成 `None`（见那里的注释）。
         legacy_model = tokens.model is None
         self.total.add(tokens, legacy=legacy_model)
-        # 模型归属在这一层就定下来（#548）：槽位穿透、无法解析、不可归属三态都在
+        # 模型归属在这一层就定下来：槽位穿透、无法解析、不可归属三态都在
         # `ModelKeyResolver` 里判定，四个维度共用同一个 key，避免「model 维度一套、其它维度另一套」。
-        # `agents.model` 为空 ⇒ 传默认槽位（#549），与 `resolve_model` 的默认规则同源。
+        # `agents.model` 为空 ⇒ 传默认槽位，与 `resolve_model` 的默认规则同源。
         model_key = self.model_keys.key_for(tokens.model, _fallback_model_for(meta))
 
         day = _day_key(row.created_at)
@@ -379,7 +378,7 @@ class _Accumulator:
             # agent 已被删除（历史行还在）：团队/名字都无从归属，归入「未知」桶，
             # 而不是丢掉——丢掉会让四个维度的 sum 与其它维度对不上。
             #
-            # 但「模型」这一格要按行内是否自带 model 决定（#483 / #548）：
+            # 但「模型」这一格要按行内是否自带 model 决定：
             # `usage.model` 是**行自带的精确值**，与 agent 是否还存在无关；只有「没有行内 model
             # 且 agent 已删除」才是 `__unattributable__`，不能把两者混成一个「未设置」桶。
             self._bucket("team", None).add(tokens, legacy=legacy_model)
@@ -455,7 +454,7 @@ def _finalize(
             **bucket.as_dict(),
         }
         if group_by == "model":
-            # #548：让界面能区分「真模型名」与「按当前配置推算/无法归属」的三类格子。
+            # 让界面能区分「真模型名」与「按当前配置推算/无法归属」的三类格子。
             # 只加在 model 维度：其它维度的 legacy_count 是「该桶里有多少行模型不精确」，
             # 语义不同，不能套同一个 status。
             item["status"] = model_status_for(key, bucket)
@@ -488,7 +487,8 @@ def _label_for(
         if key == UNATTRIBUTABLE_MODEL_KEY:
             # 不冒充模型：这批是「行内无 model，且连成员记录都不在了」的历史行。
             # 不许写「无模型记录」——成员只是没配模型的那些行已经按 primary 归到 `inferred` 了
-            # （#549），再挂在这里会让「不可归属」既说错成因、又抢走本该推算的用量。
+            # 成员只是没配模型的那些行已经按 primary 归到 `inferred` 了，
+            # 再挂在这里会让「不可归属」既说错成因、又抢走本该推算的用量。
             return "不可归属（历史：成员记录已缺失）"
         if isinstance(key, str) and key.startswith(UNRESOLVED_MODEL_PREFIX):
             raw = key[len(UNRESOLVED_MODEL_PREFIX):]
@@ -525,7 +525,7 @@ async def _load_agent_meta() -> tuple[dict[int, AgentMeta], dict[int, str]]:
 def _config_slot_lookup() -> ModelSlotLookup:
     """把 `slot@system` 解析成具体 `model@provider`（读**当前**配置，不回写历史）。
 
-    这是 #548 里「推算」的唯一来源：历史行没记下当时的真实模型，只能按现在的槽位配置猜。
+    这是「推算」的唯一来源：历史行没记下当时的真实模型，只能按现在的槽位配置猜。
     所以解析结果必须与精确值区分（`legacy_count` + `status`），不能当事实展示。
 
     解析不出来一律返回空串（调用方落 `__unresolved__:`）：
@@ -646,7 +646,7 @@ def resolve_window(
     - 两端都不给 ⇒ 最近 30 天（含今天）；
     - **只给 `to`** ⇒ 窗口以 `to` 为右端往前推 30 天。不能拿「今天」当 `from` 缺省值：
       否则 `to` 早于 today−29 时 `from > to`，用户本意的「截止到这一天的一个月」会变成 400
-      `invalid_date_range`（#483 由验收人指出）；
+      `invalid_date_range`；
     - 只给 `from` ⇒ `to` 仍取今天；
     - 两端都给 ⇒ 不做推导，`from > to` 一律报错（这是真的写反了）。
     """
@@ -684,7 +684,7 @@ async def query_token_usage(
     end_exclusive = datetime.combine(end_date + timedelta(days=1), datetime.min.time())
 
     agents, team_labels = await _load_agent_meta()
-    # 槽位穿透用当前配置（读时归属，#548）；不回写历史行
+    # 槽位穿透用当前配置（读时归属）；不回写历史行
     acc = _Accumulator(model_keys=ModelKeyResolver(slot_lookup=_config_slot_lookup()))
     async for row in _scan_rows(
         start=start,

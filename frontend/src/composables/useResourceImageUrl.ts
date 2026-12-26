@@ -2,7 +2,7 @@ import { reactive } from 'vue';
 import { fetchResourceContent } from '../api/resources';
 
 /**
- * 消息流图片的 Blob URL 缓存（#527，设计 §3.1.3）。
+ * 消息流图片的 Blob URL 缓存。
  *
  * 为什么不能直接 `<img src="/teams/1/resources/42/content">`：桌面端/开启鉴权时该请求
  * 需要 `Authorization` 头，`<img>` 带不上。所以统一走 `fetchResourceContent`

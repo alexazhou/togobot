@@ -11,7 +11,7 @@ from pydantic import TypeAdapter
 from constants import ToolVisibility
 from util import llmApiUtil
 
-if TYPE_CHECKING:  # 只为类型标注：`toolSpec` 顶层不许 import 本模块（设计 §4.1 C-c）
+if TYPE_CHECKING:  # 只为类型标注：`toolSpec` 顶层不许 import 本模块
     from .toolSpec import ToolSpec
 
 logger = logging.getLogger(__name__)
@@ -142,15 +142,7 @@ def _parse_param_descriptions(docstring: str, valid_names: set[str]) -> dict[str
 def _type_adapter_json_schema(python_type: Any) -> Dict[str, Any]:
     """把 Python 注解交给 pydantic `TypeAdapter` 产出 JSON Schema 片段。
 
-    为什么不再手写映射（#195，Operator 2026-11-12 00:20 批准）：
-    旧实现把 `Optional[T]` **剥成 T**（见下方 git 历史），于是
-    「给了键、值是 null」这件事在 schema 里彻底丢失，校验层只能靠一条
-    `_is_ignorable_null` 豁免兜住 —— 那条豁免同时把 19 个**注解不含 None**
-    的字段（`create_task.description` 等）的 null 也放行了，最终一路撞到
-    `NOT NULL constraint failed`。用 TypeAdapter 后 nullability 直接进 schema，
-    豁免的前提消失（本地路径豁免在 #195 删除；外部路径的残留豁免在 #461 删除）。
-
-    两个例外保持原有语义（有既有用例钉住，不许静默变成别的东西）：
+    用 TypeAdapter 让 nullability 直接进入 schema，两个例外保持如下：
     - 裸 `list`：TypeAdapter 会给 `{"type":"array","items":{}}`，即「元素类型未知」，
       而本项目要求显式 `list[T]` ⇒ 仍抛 `TypeError`；
     - 无法建 schema 的类型：抛 `TypeError`（不静默兜底成 object）。
@@ -184,19 +176,10 @@ _NULL_SENSITIVE_KEYS = frozenset({"enum", "const", "not", "anyOf", "oneOf", "all
 def _flatten_nullable(schema: Dict[str, Any]) -> Dict[str, Any]:
     """`{"anyOf":[X, {"type":"null"}]}`（恰好一支纯 null）⇒ `X` 的 `type` 变 `[t, "null"]`。
 
-    为什么扁平化而不是留着 `anyOf`（#195 实测）：
-    - 体积：`anyOf` 原样 11871→13333B（+12.3%）；扁平化 12473B（+5.1%）；
-    - 不引入结构嵌套，错误文案与 `_describe` 的既有形态一致。
-
-    只在下列条件**全部**成立时扁平化，否则原样保留 `anyOf`：
+    只在下列条件全部成立时扁平化（减少结构嵌套与体积），否则原样保留 `anyOf`：
     1. 恰好两支，其中一支是纯 `{"type": "null"}`；
     2. 另一支的 `type` 是单值字符串；
     3. 另一支不含 `_NULL_SENSITIVE_KEYS`（`enum` 等会对 null 也生效的约束）。
-
-    条件 3 是实测补的：`Optional[Literal[...]]` 扁平化后 `enum` 会咬 `null`，
-    `create_task.status` / `list_tasks.scope` 传 null 从「合法」变「被拒」——
-    那是本单不该引入的误杀（反向判据 4.2 抓到的）。
-    多分支 Union（`Optional[Union[str, list[str]]]` 是三分支）不满足条件 1，保留 `anyOf`。
     """
     any_of = schema.get("anyOf")
     if not isinstance(any_of, list) or len(any_of) != 2:
@@ -227,9 +210,8 @@ def _normalize_schema(node: Any) -> Any:
        `{"const": "reviewer_id"}`，而 `_describe` 只会把 `enum` 译成
        「只能取 [...] 之一」，`const` 会退化成「不满足 const 约束」——错误文案降级。
        涉及参数：原为 `update_task.clear_fields`（`list[Literal['reviewer_id']]`，单值 `Literal`
-       才会产 `const`）。该参数已随 #417「动作动词」收敛移除；当前工具参数中的 `Literal` 均为
-       多值（如 `action` / `view` / `status` / `priority`），直接产 `enum` 不走此分支。
-       本条现为防御性保留：将来若重新引入单值 `Literal` 参数仍然生效。
+       当前工具参数中的 `Literal` 均为多值，直接产 `enum` 不走此分支，
+       本条为防御性保留（将来引入单值 `Literal` 时仍然生效）。
     2. **null 扁平化**：见 `_flatten_nullable`。
     """
     if not isinstance(node, dict):
@@ -259,18 +241,7 @@ def _normalize_schema(node: Any) -> Any:
 def python_type_to_json_schema(python_type: Any) -> Dict[str, Any]:
     """将 Python 类型转换为 JSON Schema 类型定义（基于 pydantic `TypeAdapter`）。
 
-    #195 改造前后对照（三个洞）：
-
-    | 注解 | 改造前 | 改造后 |
-    | --- | --- | --- |
-    | `Optional[str]` | `{"type": "string"}`（null 合法性丢失）| `{"type": ["string", "null"]}` |
-    | `dict[str, int]` | `{"type": "object"}` | `{"type": "object", "additionalProperties": {"type": "integer"}}` |
-    | `Union[str, int]` | `{"type": "object"}`（什么信息都没有）| `{"anyOf": [{"type": "string"}, {"type": "integer"}]}` |
-
-    **返回值每次都新建**（TypeAdapter 每个注解一份新 dict，本函数再复制结构），
-    因此调用方 `get_function_metadata` 往里写 `description` 不会串到别的参数上 ——
-    这也是这里**不加 `lru_cache`** 的原因：缓存会把 `description` 的写入带进共享对象，
-    同一个 `str` 注解的几十个参数会互相污染说明文案。
+    返回值每次都新建，因此调用方往里写 `description` 不会互相污染，这里不能加 `lru_cache`。
     """
     return _normalize_schema(_type_adapter_json_schema(python_type))
 
@@ -312,12 +283,8 @@ def get_function_metadata(func_name: str, func: Callable[..., Any]) -> Dict[str,
 
         properties[param_name] = schema
 
-    # C-03② / #334：**没有 `**kwargs`** 的工具封口。
-    #
-    # 不封口时未知键会穿透 schema 校验直达 `func(**args)`，在 Python 层抛 `TypeError`
-    # （错误体 `error_code: null`）。封口必须写在**唯一生成点**这里：校验用的 schema 与
-    # 下发给模型的 schema 都来自本函数（`test_schema_equals_what_is_sent_to_the_model`
-    # 用等值钉住这一点），只在校验侧偷偷加会让两侧漂移、也让模型不知道「不能给别的键」。
+    # 无 `**kwargs` 的工具封口：校验用 schema 与下发给模型的 schema 都来自本函数，
+    # 在此统一设置 `additionalProperties=False` 以保证两侧一致，避免未知键穿透到 Python 层抛 `TypeError`。
     #
     # 有 `**kwargs` 的可调用对象语义上接受任意关键字参数 ⇒ 不封口（`_drop_variadic_params`
     # 只把变长参数本身从 schema 摘掉，不改变这个语义）。

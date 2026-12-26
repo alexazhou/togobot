@@ -12,7 +12,7 @@ from util import assertUtil
 class SuperviseRequest(BaseModel):
     content: str = ""
     insert_immediately: bool = True
-    #: 图片附件引用（#526）：与房间发消息同一套校验（数量 / 归属 / 图片类型）。
+    #: 图片附件引用：与房间发消息同一套校验（数量 / 归属 / 图片类型）。
     resource_ids: list[int] = Field(default_factory=list)
 
 

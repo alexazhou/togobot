@@ -182,15 +182,7 @@ async def _fetch_first_row(cursor):
 
 
 async def _switch_journal_mode_to_wal(database: AioSqliteDatabase) -> None:
-    """把库切到 WAL 日志模式（读写不互挡），#611。
-
-    为什么必须切：默认的 `journal_mode=delete`（回滚日志）下**读写互斥**——
-    一条长时间持 SHARED 的读（例如 `/stats/token-usage.json` 在
-    `agent_histories`（331,520 行 / ≈706MB，`created_at` 无索引）上按 `created_at`
-    扫全表，dev 库克隆副本实测单条 `LIMIT 500` 冷 4.1s）会把同刻的写者挡在提交门外；
-    **写者一旦排队（PENDING）又把之后所有新读者一起挡住** ⇒ 全站 DB 请求一起卡到
-    那条长读结束、同一瞬间才解封。克隆副本实测：4.1s 长扫描期间写者等 3888ms、
-    新读者等 3629ms；同一个库切 WAL 后各 1ms。
+    """把库切到 WAL 日志模式，避免长时间只读查询（如统计全表扫描）阻塞写操作。
 
     `journal_mode` 是写在**库头**里的持久设置（不是 per-connection pragma），
     设一次即可；`synchronous` 才是 per-connection，不在这里动。

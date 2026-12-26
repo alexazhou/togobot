@@ -7,10 +7,10 @@ from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtScheduleJob import GtScheduleJob, ScheduleJobData
 from util import jsonUtil
 
-#: 「未完成 job」的统一定义（step2_technical.md §2）：PENDING（已创建未通知）、
-#: NOTIFIED（已通知待认领）、RUNNING（已认领处理中）、FAILED（被打断待重跑）。
-#: 去重、拉起、续起、结束判定必须共用这一个口径——**漏掉 NOTIFIED 会让「已通知但
-#: 还没认领」的 job 被当成已完成**（Agent 不再被拉起，消息/任务就此静默丢失）。
+#: 「未完成 job」的统一定义：PENDING（已创建未通知）、NOTIFIED（已通知待认领）、
+#: RUNNING（已认领处理中）、FAILED（被打断待重跑）。
+#: 去重、拉起、续起、结束判定必须共用这一个口径——漏掉 NOTIFIED 会让「已通知但
+#: 还没认领」的 job 被当成已完成，导致 Agent 不再被拉起、消息/任务静默丢失。
 UNFINISHED_JOB_STATUSES: tuple[ScheduleJobStatus, ...] = (
     ScheduleJobStatus.PENDING,
     ScheduleJobStatus.NOTIFIED,
@@ -133,9 +133,8 @@ async def get_first_unfinished_job(agent_id: int) -> GtScheduleJob | None:
     """获取 Agent 最早的未完成调度任务。
 
     未完成任务定义为 PENDING / NOTIFIED / RUNNING / FAILED。
-    排序规则：**纯 `id ASC`**（= 到达先后，先到先处理）——不再按 `job_type` 优先：
-    新方案里一次行动会清空整个队列，Agent 自己 `claim_job` 决定先处理哪条，
-    「消息一定先于协作任务」的隐含优先级已不存在（step2_technical.md §3.3）。
+    排序规则：纯 `id ASC`（按到达先后处理），不按 `job_type` 区分优先级，
+    由 Agent 自己 `claim_job` 决定处理顺序。
     """
     return await (
         GtScheduleJob
@@ -152,8 +151,7 @@ async def get_first_unfinished_job(agent_id: int) -> GtScheduleJob | None:
 async def has_unfinished_job(agent_id: int) -> bool:
     """Agent 是否还有未完成（PENDING / NOTIFIED / RUNNING / FAILED）的调度任务。
 
-    消费循环的循环条件、`confirm_job` 后的结束判定、拉起前的「队列空不拉起」判定
-    统一用这一个口径（step2_technical.md §2）。
+    消费循环条件、`confirm_job` 后的结束判定及拉起前队列检查统一使用该口径。
     """
     row = await (
         GtScheduleJob

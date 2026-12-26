@@ -69,7 +69,7 @@ const activeAgents = computed(() =>
 );
 const activeAgentCount = computed(() => activeAgents.value.length);
 const activeAgentNames = computed(() => activeAgents.value.map((agent) => displayName(agent)));
-/** #630：口径与手机端共用（`utils/composerAccess.isTeamEnabledFlag`）。 */
+/** 口径与手机端共用（`utils/composerAccess.isTeamEnabledFlag`）。 */
 const activeTeamEnabled = computed(() => isTeamEnabledFlag(activeTeam.value?.enabled));
 const activeTeamEnabledPending = ref<Record<number, boolean>>({});
 const isActiveTeamTogglePending = computed(() => (
@@ -421,7 +421,7 @@ html.bp-console-mobile .shell-settings {
 /*
  * macOS 覆盖式标题栏：顶部这条透明区域用于拖动窗口，同时让出红绿灯位置。
  *
- * 层级铁律（#319）：拖动带必须压在所有全屏遮罩之上。
+ * 层级铁律：拖动带必须压在所有全屏遮罩之上。
  * Tauri 的拖动判定是 document 级 mousedown + e.composedPath()（tauri 2.x
  * src/window/scripts/drag.js），命中路径上有没有拖动带说了算，与 pointer-events 无关；
  * 一旦被 `position: fixed; inset: 0` 的遮罩盖住，顶部就再没有可命中的拖动目标，

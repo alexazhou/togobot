@@ -138,7 +138,7 @@ async def get_latest_event_with_content_by_to_status(
 
 
 async def delete_events_by_task_ids(task_ids: list[int]) -> int:
-    """删除若干任务的全部事件（#557 删除目录时级联清理；避免留下孤立时间线）。"""
+    """删除若干任务的全部事件（删除目录时级联清理，避免留下孤立时间线）。"""
     if not task_ids:
         return 0
     return await (

@@ -18,8 +18,8 @@ export type RoomNameSource = Pick<
 export type RoomOwnerAgent = Pick<AgentInfo, 'id' | 'name' | 'i18n'>;
 
 /**
- * #623：控制房（含「没有控制房成员」的占位条目）所属的 agent id；非控制房返回 null。
- * - 占位条目：owner 直接写在 `placeholder_agent_id`（#568）；
+ * 控制房（含「没有控制房成员」的占位条目）所属的 agent id；非控制房返回 null。
+ * - 占位条目：owner 直接写在 `placeholder_agent_id`；
  * - 真实控制房：私聊且成员含 Operator ⇒ 除 Operator 外那名 agent（`controlRoomAgentId`）。
  */
 export function controlRoomOwnerAgentId(room: RoomNameSource): number | null {
@@ -33,11 +33,8 @@ export function controlRoomOwnerAgentId(room: RoomNameSource): number | null {
 /**
  * 房间展示名。
  *
- * #623（Operator 2026-12-18）：「对控制房间，前端在处理的时候，统一取 agent 的 display name
- * 作为房间名字，忽略 room 自己的名字」。
- *
- * - 控制房（含占位条目）：取 `agents` 里所属 agent 的展示名（`displayName(agent)`）—— 旧控制房
- *   的 `room.name` / `room.i18n` 是历史值（后端 #608 只改了新建控制房的命名），不能再当展示名；
+ * - 控制房（含占位条目）：取 `agents` 里所属 agent 的展示名（`displayName(agent)`），
+ *   不直接用房间自身的 `room.name` / `room.i18n`；
  * - 非控制房（群聊 / 部门房）：口径不变，`i18nText(room.i18n, 'display_name', room.room_name)`；
  * - 拿不到 `agents` 或表里查无此人：回退到房间自己的名字（宁可显示旧名，也不要空标题）。
  */

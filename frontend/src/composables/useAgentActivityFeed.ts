@@ -42,9 +42,9 @@ export function useAgentActivityFeed(options: {
   contentRef: Ref<HTMLElement | null>;
   onFollowChange?: (following: boolean) => void;
   onError?: () => string;
-  /** #716：待读消息撤回的场景化提示（`image` = 已撤回但需重新选图；`error` = 失败）。 */
+  /** 待读消息撤回的场景化提示（`image` = 已撤回但需重新选图；`error` = 失败）。 */
   onPendingRecallNotice?: (message: string, kind: PendingRecallNoticeKind) => void;
-  /** #716：待读消息撤回成功后的草稿回填时机（宿主决定空草稿才填与高度自适应）。 */
+  /** 待读消息撤回成功后的草稿回填时机（宿主决定空草稿才填与高度自适应）。 */
   onPendingRecalled?: (snapshot: RecalledMessageSnapshot) => void;
 }) {
   const loadedActivities = ref<AgentActivity[]>([]);
@@ -56,10 +56,8 @@ export function useAgentActivityFeed(options: {
   let requestToken = 0;
 
   /**
-   * #572：向上翻页的**意图**只能由用户输入证明（`useStickToBottom` 的同一原则：
-   * 不拿 scroll 事件猜原因——前者分不清「用户主动往上」与「惯性/程序性改 scrollTop」）。
-   * 上一版只比相邻两次 scrollTop（`scrollingUp && scrollTop <= 24`），手机惯性在恢复锚点后
-   * 会继续把 scrollTop 打回顶部，于是一次上滑连拉好几页。现在：输入事件置位、触发即消费。
+   * 向上翻页的意图只能由用户输入证明（不拿 scroll 事件猜原因，
+   * 避免手机惯性滚动触发连续多页加载）：输入事件置位、触发即消费。
    */
   let userPulledUp = false;
   let touchStartY: number | null = null;
@@ -83,7 +81,7 @@ export function useAgentActivityFeed(options: {
   const escalatingPendingIds = ref<number[]>([]);
 
   /**
-   * #716：待读消息撤回（活动督导面板是控制房专属入口 ⇒ 默认 `canRecall = true`）。
+   * 待读消息撤回（活动督导面板是控制房专属入口，默认 `canRecall = true`）。
    * 撤回成功 / 幂等后的本地同步在共用控制器里；草稿回填与提示交给宿主（面板 → Dialog 输入框）。
    */
   const { recallingIds: recallingPendingIds, handleRecallMessage: handlePendingRecall } = usePendingMessageRecall({
@@ -322,7 +320,7 @@ export function useAgentActivityFeed(options: {
   }
 
   /**
-   * #716：输入框聚焦时按 ↑ 触发撤回 —— 撤回**最新一条**可撤回的待读消息。
+   * 输入框聚焦时按 ↑ 触发撤回 —— 撤回最新一条可撤回的待读消息。
    * 返回是否真的触发了（宿主据此决定要不要 `preventDefault`）。
    */
   function recallLatestPending(): boolean {

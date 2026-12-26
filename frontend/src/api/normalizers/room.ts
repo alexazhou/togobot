@@ -25,21 +25,21 @@ export function normalizeRoom(room: RawRoomInfo): RoomInfo {
       ? gtRoom.tags.filter((tag): tag is string => typeof tag === 'string')
       : [],
     biz_id: typeof gtRoom?.biz_id === 'string' && gtRoom.biz_id.trim() ? gtRoom.biz_id : null,
-    // #472：`pin_order` 是唯一的置顶真相源。非整数 / 负数一律归 null（= 未置顶），
+    // `pin_order` 是唯一的置顶真相源。非整数 / 负数一律归 null（= 未置顶），
     // 别把脏数据（如字符串 "3"）当成「已置顶在第 3 位」——那会让列表顺序莫名变化。
     pin_order: typeof gtRoom?.pin_order === 'number'
       && Number.isInteger(gtRoom.pin_order)
       && gtRoom.pin_order >= 0
       ? gtRoom.pin_order
       : null,
-    // #634：「不显示」标记。只有明确 true / 1 才算隐藏 —— 脏数据（字符串 "1"、缺省）
+    // 「不显示」标记。只有明确 true / 1 才算隐藏 —— 脏数据（字符串 "1"、缺省）
     // 一律按**显示**算，别让列表凭一个解析失败的值凭空少一格。
     hidden: gtRoom?.hidden === true || gtRoom?.hidden === 1,
     current_turn_agent_id: Number.isFinite(currentTurnAgentId) && currentTurnAgentId > 0
       ? currentTurnAgentId
       : null,
     agent_read_index: normalizeAgentReadIndex(room.agent_read_index),
-    // #516：未读数的服务端初值。非整数 / 负数一律归 0（脏数据不该点亮角标）。
+    // 未读数的服务端初值。非整数 / 负数一律归 0（脏数据不该点亮角标）。
     operator_unread: typeof room.operator_unread === 'number'
       && Number.isInteger(room.operator_unread)
       && room.operator_unread > 0

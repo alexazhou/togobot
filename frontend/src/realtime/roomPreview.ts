@@ -10,7 +10,7 @@ export type ResolveRoomPreviewOptions = {
 };
 
 /**
- * #527：图片消息在会话列表里的正文占位。
+ * 图片消息在会话列表里的正文占位。
  * 纯图片 → `[图片]`；图文混排 → `[图片] + 正文`（正文照常折行）。不留空白。
  */
 export function resolveMessagePreviewText(message: Pick<MessageInfo, 'content' | 'attachments'>): string {

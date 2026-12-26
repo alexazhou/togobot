@@ -1,19 +1,15 @@
 <script setup lang="ts">
 /**
- * #558 T7：看板卡片。
+ * 看板卡片。
  *
- * 视觉语言整体沿用 `AgentTaskCard.vue` 的 token 与徽标配色（step3 §3.3「复用说明」），
+ * 视觉语言整体沿用 `AgentTaskCard.vue` 的 token 与徽标配色，
  * 只按看板列宽重排：标题 2 行截断 + 右上优先级、元信息行（#id / 处理人 / 验收人）、
  * 父子角标（主任务 `子任务 2/3`，子任务 `父 #120`）。
  *
- * 状态徽标（#624）：原来是文字标签，现改成**手机端同款圆形状态进度环**（`TaskStatusRing`，
- * 一个独立组件，两端共用）。状态文字不丢：仍在该环的 `aria-label`/`title` 上
- * （`agent.taskStatus.<status>`），读屏与 hover 拿到的还是原来的状态名。
- * ON_HOLD 直接把 `task.status` 交给这个环（环自己画 `paused` 暂停态），不在环旁边
- * 另挂独立暂停图标——与手机端 `MobileTaskRow` 同一份呈现，也不会出现两个暂停标识（#722）。
+ * 状态徽标使用圆形状态进度环（`TaskStatusRing`，PC 与手机端共用）。
+ * ON_HOLD 直接把 `task.status` 交给该环绘制暂停态，不再在环旁另挂暂停图标。
  *
- * 拖拽：`draggable` 只写 `dataTransfer`，**不在这里发请求**——落点（T6 侧边栏）
- * 负责 emit，容器组件负责调 API（分层：卡片只做展示 + 交互表达）。
+ * 拖拽：`draggable` 只写 `dataTransfer`，不在这里发请求——落点侧边栏负责 emit，容器组件负责调 API。
  */
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -79,7 +75,7 @@ function handleDragStart(event: DragEvent): void {
   if (!event.dataTransfer) {
     return;
   }
-  // 落点（T6 目录树）按 text/plain 里的任务 id 归类，见接口冻结清单 §6。
+  // 落点（目录树）按 text/plain 里的任务 id 归类。
   event.dataTransfer.setData('text/plain', String(props.task.id));
   event.dataTransfer.effectAllowed = 'move';
 }

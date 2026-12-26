@@ -26,8 +26,7 @@ def validate_model_slot_refs(
 ) -> dict | None:
     """校验 default_models 各槽位引用的模型是否存在于 providers 中。
 
-    实现已下沉至 `configService.validate_model_slot_refs`（#664 T2）；保留同名薄委托，
-    兼容既有导入路径。
+    实现已下沉至 `configService.validate_model_slot_refs`；保留同名薄委托，兼容既有导入路径。
     """
     return configService.validate_model_slot_refs(providers, default_models)
 
@@ -160,7 +159,7 @@ class LanguageHandler(BaseHandler):
     async def post(self) -> None:
         body = json.loads(self.request.body)
         lang = body.get("language", "")
-        # 语言枚举校验在 configService（#664 T2）
+        # 语言枚举校验在 configService
         configService.validate_language(lang)
         configUtil.set_language(lang)
         self.return_json({"status": "ok", "language": lang})

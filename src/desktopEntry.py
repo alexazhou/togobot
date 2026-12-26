@@ -2,7 +2,7 @@
 
 职责只有四件事，业务代码零改动：
 1. 从环境变量读取桌面参数（缺失/非法时报错退出）
-2. 在内存中覆盖 SettingConfig：bind_host 以配置文件为准（#487）、强制开启 token 鉴权
+2. 在内存中覆盖 SettingConfig：bind_host 以配置文件为准、强制开启 token 鉴权
 3. 通过 stdout 单行 marker 向 Rust 外壳汇报启动阶段（迁移开始/结束、就绪、错误）
 4. 监听 stdin EOF：父进程退出（含被 kill -9）时 OS 关闭管道，后端据此优雅停机
 
@@ -33,7 +33,7 @@ DESKTOP_ENV_PORT = "TOGOSPACE_DESKTOP_PORT"
 DESKTOP_ENV_TOKEN = "TOGOSPACE_DESKTOP_TOKEN"
 DESKTOP_ENV_PARENT_PID = "TOGOSPACE_PARENT_PID"
 
-# 只在配置里的 bind_host 缺失/空白时使用（配置损坏的兜底），不再是强制值（#487）。
+# 只在配置里的 bind_host 缺失或为空时作为坏配置兜底。
 FALLBACK_BIND_HOST = "127.0.0.1"
 
 # 可预期的启动失败分类，供 Rust 侧按 code 展示不同文案。
@@ -64,19 +64,10 @@ class DesktopParams:
 # ── 输出编码 ─────────────────────────────────────────────────────────────────
 
 def _configure_output_encoding() -> None:
-    """把 stdout/stderr 固定成 UTF-8，并给不可编码字符留兜底（#245）。
+    """把 stdout/stderr 固定成 UTF-8，并给不可编码字符留 `backslashreplace` 兜底。
 
-    Windows 上冻结体的 stdout 走 ANSI 代码页（控制台/管道默认 cp1252），而 marker 的
-    message 是中文 ⇒ `print` 抛 `UnicodeEncodeError`，错误处理器自己再崩，进程以 1 退出，
-    真实失败原因完全看不到（#243 实测：`encodings\\cp1252.py:19 encode` → exit 1）。
-
-    这里只改「怎么写」，不改「写什么」：
-    - `encoding="utf-8"`：Rust 外壳按 UTF-8 解析 marker 行，中文可读；
-    - `errors="backslashreplace"`：万一终端仍不支持，退化成 `\\uXXXX` 也不抛异常 ——
-      宁可少显示字符，也不能让输出异常吞掉真实错误与退出码语义。
-
-    幂等；在 `main()` 第一行调用，先于任何 marker 输出。流被替换成非 TextIO
-    （测试捕获、`pythonw` 下 stdout 为 None 等）时静默跳过。
+    Windows 冻结体默认走 ANSI 代码页（如 cp1252），输出中文 marker 会抛
+    `UnicodeEncodeError` 并掩盖真实错误。幂等调用；流不可重配置或为 None 时跳过。
     """
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
@@ -95,9 +86,7 @@ def _emit_marker(payload: str) -> None:
 
     Rust 侧按行匹配该前缀驱动启动状态机，格式必须保持稳定。
 
-    编码二层兜底（#245）：正常路径已在 `main()` 里把 stdout 切到 UTF-8；万一字符仍编不出来
-    （流不可重配置、终端字符集特殊），退化成 ASCII 转义直接写字节。marker 写失败只记日志、
-    绝不向上抛 —— 否则错误路径的 `return 2` 会被输出异常顶成 exit 1，真实原因反而丢失。
+    编码兜底：若流不支持 UTF-8 重配置，退化成 ASCII 转义直接写字节；marker 写失败只记日志不抛异常。
     """
     line = f"{MARKER_PREFIX}{payload}"
     try:
@@ -185,8 +174,7 @@ def _apply_desktop_overrides(params: DesktopParams) -> bool:
     - `auth.enabled` / `auth.token` 需要落盘，浏览器访问同一后端时也使用同一 token。
       桌面模式**始终**强制开启鉴权，与 `bind_host` 取值无关。
 
-    注：容器形态的 `0.0.0.0` 默认值由 **Dockerfile 在镜像构建期**改模板得到（#489），
-    与这里无关；本函数只在 `TOGOSPACE_DESKTOP=1` 时被调用。
+    注：容器形态的 `0.0.0.0` 默认值由 Dockerfile 在构建期改模板得到，本函数只在桌面模式下调用。
 
     Returns:
         是否写回了 setting.json（只有鉴权项确实变化时才写，避免每次启动都改文件）。

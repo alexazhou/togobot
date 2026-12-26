@@ -15,7 +15,7 @@ import ChatImagePreviewStrip from './ChatImagePreviewStrip.vue';
  * 高度计算与拖拽逻辑仍在 `useChatComposerResize`（父组件调用后把 `composerStyle` 与
  * `dragging` 传下来），本组件只负责结构与交互事件，保持模板层级与 class 名不变。
  *
- * 拖入文件（#339）：两端都走我们自己的实现，不依赖内核默认行为——
+ * 拖入文件：两端都走我们自己的实现，不依赖内核默认行为——
  * - 浏览器：`drop` 事件里取 `DataTransfer.files[i].name`（**只有文件名，拿不到绝对路径，
  *   这是浏览器安全限制**），`preventDefault()` 阻止默认行为（否则整页会跳去打开文件）；
  * - 桌面（Tauri）：Tauri 默认 `dragDropEnabled: true` 会拦下 webview 的原生 drop
@@ -23,12 +23,12 @@ import ChatImagePreviewStrip from './ChatImagePreviewStrip.vue';
  *   因此改为订阅 `getCurrentWebview().onDragDropEvent`，从 `payload.paths` 取**绝对路径**。
  *   同期监听 DOM `drop` 只为兜底 `preventDefault`，不做插入，避免双插。
  *
- * 落点判定（#340）：`onDragDropEvent` 是 webview 级事件，不带「命中哪个 DOM」，所以必须自己判——
+ * 落点判定：`onDragDropEvent` 是 webview 级事件，不带「命中哪个 DOM」，所以必须自己判——
  * 用 `payload.position`（物理像素）与输入区 `getBoundingClientRect()`（CSS 像素）按
  * `devicePixelRatio` 换算后比较，**未命中就什么都不做**；position / rect / DPR 任一不可用一律
  * 视为未命中（fail-closed：宁可漏插，不可乱插）。浏览器侧 DOM `drop` 天然只在本输入框上触发。
  *
- * #734：两端热区统一为视觉高亮框 `.composer-editor` 整块（DOM 监听也挂同一元素）；Tauri
+ * 两端热区统一为视觉高亮框 `.composer-editor` 整块（DOM 监听也挂同一元素）；Tauri
  * `enter/over/leave` 驱动高亮与提示层，`drop` 时按类型分流；提示文案分图片/文件两套；
  * 有打开的弹窗盖在输入框上方时判未命中（不穿透）。
  */
@@ -39,14 +39,14 @@ const props = withDefaults(defineProps<{
   dragging: boolean;
   composerStyle: StyleValue;
   notice: string;
-  /** #527：待发送图片（状态由 `useChatImageAttachments` 持有，本组件只渲染）。 */
+  /** 待发送图片（状态由 `useChatImageAttachments` 持有，本组件只渲染）。 */
   attachments?: PendingImageItem[];
-  /** #527：是否允许发送（有文字或有图片、且不在上传中）。缺省退化为「有文字才可发」。 */
+  /** 是否允许发送（有文字或有图片、且不在上传中）。缺省退化为「有文字才可发」。 */
   canSend?: boolean;
-  /** #527：图片相关的即时提示（被拒原因 / 桌面端拖拽不支持等），空串不显示。 */
+  /** 图片相关的即时提示（被拒原因 / 桌面端拖拽不支持等），空串不显示。 */
   imageNotice?: string;
   /**
-   * #716：输入框聚焦且草稿为空时，按 ↑ 触发撤回（对齐 Claude Code 的「↑ 取回」手感）。
+   * 输入框聚焦且草稿为空时，按 ↑ 触发撤回。
    * 仅控制房开启；其它房间保持浏览器原生行为（光标上移）。
    */
   canRecallOnUp?: boolean;
@@ -64,13 +64,13 @@ const emit = defineEmits<{
   submit: [];
   resizeStart: [event: PointerEvent];
   composingChange: [value: boolean];
-  /** #527：粘贴 / 选图 / 拖拽得到的图片文件（校验与去重由共享 composable 负责）。 */
+  /** 粘贴 / 选图 / 拖拽得到的图片文件（校验与去重由共享 composable 负责）。 */
   addImages: [files: File[]];
   removeImage: [localId: string];
   retryImage: [localId: string];
-  /** #527：桌面端拖入图片时拿不到文件内容（只能拿到路径），提示改用粘贴/选图。 */
+  /** 桌面端拖入图片时拿不到文件内容（只能拿到路径），提示改用粘贴/选图。 */
   imageDropUnsupported: [];
-  /** #716：空草稿下按 ↑ 请求撤回「最新一条可撤回的待读消息」。 */
+  /** 空草稿下按 ↑ 请求撤回「最新一条可撤回的待读消息」。 */
   recallKey: [];
 }>();
 
@@ -79,7 +79,7 @@ const editorRef = ref<HTMLElement | null>(null);
 let stopDragDropListener: (() => void) | null = null;
 
 /**
- * 盖在输入框上方、会挡住拖放落点的「弹窗/遮罩」选择器（#734 弹窗遮挡保护）。
+ * 盖在输入框上方、会挡住拖放落点的「弹窗/遮罩」选择器。
  * - `.ui-modal__overlay`：通用 ModalDialog；
  * - `.agent-detail-overlay`：Agent 活动弹窗（AgentActivityDialogShell，Teleport 到 body）；
  * - `[role="dialog"]`：大图预览、头像选择等其它打开的对话框。
@@ -87,7 +87,7 @@ let stopDragDropListener: (() => void) | null = null;
 const DIALOG_OVERLAY_SELECTOR = '[role="dialog"], .ui-modal__overlay, .agent-detail-overlay';
 
 /**
- * #734：落点（CSS 像素）是否被一个打开的弹窗/遮罩盖住。
+ * 落点（CSS 像素）是否被一个打开的弹窗/遮罩盖住。
  *
  * 判据：存在匹配选择器、尺寸为正、矩形包含落点、且**不包含本输入框**的元素。
  * （本输入框若就在弹窗内部 —— 例如弹窗里的聊天框 —— 弹窗不是「盖住它」的遮挡，不能误判。）
@@ -124,7 +124,7 @@ function isBlockedByDialogOverlay(cssX: number, cssY: number): boolean {
 /**
  * 桌面端拖放落点是否命中输入区（物理像素 ÷ DPR 后与 CSS 像素矩形比较，fail-closed）。
  *
- * #734：命中热区 = **视觉高亮框 `.composer-editor` 整块**（含图片预览条、底部提示/发送行）——
+ * 命中热区 = 视觉高亮框 `.composer-editor` 整块（含图片预览条、底部提示/发送行）——
  * 看到哪里高亮就能在哪里松手；DOM 侧 `@dragenter/@dragover/@dragleave/@drop` 也挂在同一元素上，
  * 两端热区同源。弹窗盖在输入框上方时判未命中（不穿透到底部聊天框）。
  * 坐标还带视口量纲校验（`currentViewportSize`），超出「窗口逻辑尺寸 × DPR」的物理坐标判未命中。
@@ -157,7 +157,7 @@ function insertDroppedItems(items: readonly string[]): void {
     element.selectionStart ?? element.value.length,
     element.selectionEnd ?? element.value.length,
     block,
-    // 双插保护（#339 R1）：桌面端若 webview 原生也已插入同一路径，这里不再重复插入。
+    // 双插保护：桌面端若 webview 原生也已插入同一路径，这里不再重复插入。
     { skipIfAlreadyBeforeCaret: true },
   );
   if (value === element.value) {
@@ -174,7 +174,7 @@ let pasteEventSeen = false;
 let pasteFallbackTimer: number | null = null;
 
 /**
- * #527：粘贴图片。**只在剪贴板没有纯文本时** `preventDefault`——
+ * 粘贴图片。**只在剪贴板没有纯文本时** `preventDefault`——
  * 设计要求「文本 + 图片同时存在时，文本照常插入光标处、图片进预览条」，
  * 所以有文本时放行默认粘贴，只旁路取走图片文件。
  */
@@ -250,12 +250,12 @@ function handleDrop(event: DragEvent): void {
   const dropped = Array.from(event.dataTransfer?.files ?? []);
   const images = pickImageFiles(dropped);
   if (images.length > 0) {
-    // #527：图片进待发列表，**不再**把文件名当文本插进草稿（那会污染用户正文）。
+    // 图片进待发列表，不再把文件名当文本插进草稿。
     emit('addImages', images);
   }
   const rest = dropped.filter((file) => !images.includes(file));
   if (rest.length > 0) {
-    // #734：优先完整路径（File.path / text/uri-list 的 file:// URI / webkitRelativePath），
+    // 优先完整路径（File.path / text/uri-list 的 file:// URI / webkitRelativePath），
     // 拿不到才回退文件名（纯浏览器从文件管理器拖入只有文件名，这是安全限制）。
     insertDroppedItems(extractBrowserDroppedFilePaths(event.dataTransfer, rest));
   }
@@ -266,7 +266,7 @@ function dragCarriesFiles(event: DragEvent): boolean {
 }
 
 /**
- * 拖拽悬停高亮 + 提示文案类型（#734：由布尔升级为三态）。
+ * 拖拽悬停高亮 + 提示文案类型。
  * - `'image'` → `chat.imageDropHint`（松手添加图片）
  * - `'file'`  → `chat.fileDropHint`（松手插入文件路径）
  * - `null`    → 未悬停 / 已离开 / 已松手，不显示提示层
@@ -295,7 +295,7 @@ function handleDragLeave(event?: DragEvent): void {
 /** 桌面端当前拖入项的类型（`enter` 时从 `payload.paths` 记录；`over` 只带坐标，沿用这份）。 */
 let tauriDragKind: DropHintKind = null;
 
-/** Tauri `onDragDropEvent` 全生命周期（#734：enter / over / leave 也驱动高亮与提示层）。 */
+/** Tauri `onDragDropEvent` 全生命周期（enter / over / leave 同步驱动高亮与提示层）。 */
 function handleTauriDragDropEvent(event: {
   payload?: { type?: string; paths?: string[]; position?: { x: number; y: number } };
 }): void {
@@ -335,7 +335,7 @@ function handleTauriDragDropEvent(event: {
     return;
   }
 
-  // #527：桌面端只能拿到绝对路径，读不到文件内容 ⇒ 图片走不通这条通道。
+  // 桌面端只能拿到绝对路径，读不到文件内容 ⇒ 图片走不通这条通道。
   // 这里把图片路径**滤掉**，并抛事件让上层提示「请用粘贴或选图按钮」。
   const paths = payload.paths ?? [];
   const imagePaths = paths.filter((path) => isImagePath(path));
@@ -390,7 +390,7 @@ function handleEnterKey(e: KeyboardEvent): void {
 }
 
 /**
- * #716：↑ 键触发撤回。
+ * ↑ 键触发撤回。
  *
  * 只在「本房间可撤回 + 草稿全空 + 没挂待发图片」时接管按键——草稿非空时 ↑ 仍是普通的光标
  * / 多行上移（不抢编辑器默认行为），空草稿下也没别的可失去，才不会误伤用户。
@@ -658,7 +658,7 @@ function handleArrowUpKey(e: KeyboardEvent): void {
   border-bottom: 1px dashed var(--border-subtle);
 }
 
-/* 与 Agent 督导输入区的「选择图片」文本按钮同形（#527 反馈：emoji 换成文本） */
+/* 与 Agent 督导输入区的「选择图片」文本按钮同形 */
 .composer-image-picker {
   flex-shrink: 0;
   padding: 1px 6px;

@@ -5,7 +5,7 @@ import { applyRoomMessageRemoved, normalizeMessage, removeRoomMessageLocally } f
 import type { MessageInfo } from '../types';
 
 /**
- * 撤回成功那一刻的快照（#716）。
+ * 撤回成功那一刻的快照。
  *
  * 撤回成功后消息会从本地缓存里消失，草稿回填只能靠**撤回前**量到的文本与附件数。
  */
@@ -42,7 +42,7 @@ export interface PendingMessageRecallController {
 }
 
 /**
- * 控制房待读消息撤回的共用控制器（#716）：聊天页与 Agent 活动督导面板同一份实现。
+ * 控制房待读消息撤回的共用控制器：聊天页与 Agent 活动督导面板同一份实现。
  *
  * 链路：`POST /rooms/<roomId>/messages/<dbId>/recall.json` →（成功 / 幂等）本地移除 +
  * 会话列表联动 → 草稿回填 + 场景化提示。错误按后端 `error_code` 分流：

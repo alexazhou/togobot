@@ -4,8 +4,7 @@ import type { MemberDriverOption } from '../composables/useMemberEditorDialog';
 /**
  * 组织架构树（`DraftOrgNode`）的**纯模型层**：构造 / 遍历 / 前后端映射 / 差异基线。
  *
- * 从 `TeamTreeEditor.vue` 抽出来的第一批（#213 P3）：这些函数原本夹在 1196 行的 SFC
- * `<script setup>` 里，没有状态、只吃参数，抽出来后可以直接单测，也让组件只剩状态与交互。
+ * 从 `TeamTreeEditor.vue` 抽离的纯模型函数，不依赖组件状态与 i18n，便于直接单测。
  *
  * 约定：本文件**不依赖 Vue 响应式、不读组件状态、不调 i18n**。原本读 `t()` 的两处
  * （部门名自动编号前缀、驱动下拉的「自动」项）改成显式传参，避免把 i18n 依赖带进来。

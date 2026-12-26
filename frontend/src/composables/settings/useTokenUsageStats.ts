@@ -95,7 +95,7 @@ export function useTokenUsageStats(options: {
   const isModelDimension = computed(() => dimension.value === 'model');
 
   /**
-   * 参与名次的格子（#548）。`unattributable` 是「无法归属的历史行」的合计，**不是模型**：
+   * 参与名次的格子。`unattributable` 是「无法归属的历史行」的合计，**不是模型**：
    * 留在名次里就会看起来像某个模型、还会被排名，所以从排行序列里摘出去、单独展示。
    * 其它维度没有这个状态，滤掉是空操作（也就不用分支到两份渲染逻辑）。
    */
@@ -306,7 +306,7 @@ export function useTokenUsageStats(options: {
   }
 
   /**
-   * 该格要挂的归属标记（#549 起细分）：`inferred` / `mixed` / `mixedMostly` / `unresolved`，
+   * 该格要挂的归属标记：`inferred` / `mixed` / `mixedMostly` / `unresolved`，
    * 没有就返回 `null`。`mixed` 按推算占比再分成「含推算」与「以推算为主」—— 推算占绝大多数时
    * 只说「含推算」会让人以为精确占多数。
    *

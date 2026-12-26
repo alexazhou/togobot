@@ -19,8 +19,7 @@ from model.dbModel.gtAgentTaskStage import GtAgentTaskStage
 async def create_stages(task_id: int, stages: list[dict]) -> list[GtAgentTaskStage]:
     """按顺序批量创建初始节点链（`stages[0]` 的 `stage_index` = 0）。
 
-    每项形如 `{owner_id, node_type, name?}`；`node_type` 缺省为 `REVIEW`
-    （「只给 owner_id 整数」的简写口径，见 step1 §5.1）。
+    每项形如 `{owner_id, node_type, name?}`；`node_type` 缺省为 `REVIEW`。
     """
     rows = [
         {
@@ -196,7 +195,7 @@ async def delete_stage_and_reindex(task_id: int, stage_index: int) -> None:
 async def get_task_ids_by_upcoming_owner(owner_id: int) -> list[int]:
     """「后续节点包含我」的任务 id 列表：`owner_id`、`WAITING` 且 **`stage_index > 0`**。
 
-    必须限定 `stage_index > 0`（设计 §3.3）：新建任务未认领时 `stages[0]` 也是 `WAITING`，
+    必须限定 `stage_index > 0`：新建任务未认领时 `stages[0]` 也是 `WAITING`，
     但节点 0 的负责人本来就是 `current_owner_id`，再加进来只会把「现在就该我干」的任务
     伪装成「即将轮到我」。配合主表 `current_owner_id == me` 做 OR 合并（`view="upcoming"`）。
     """

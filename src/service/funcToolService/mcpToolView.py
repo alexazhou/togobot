@@ -1,21 +1,12 @@
-"""MCP 工具清单的视图层：**归一化与渲染的唯一实现**（工具面与 console 面共用）。
+"""MCP 工具清单的视图层：归一化与渲染的唯一实现（工具面与 console 面共用）。
 
-#441 之前「列工具清单」有两份走法：`_call_spec → mcp2cli`（只认 openapi / graphql）与
-console `mcp list <name>` 的 MCP SDK 路径（`_list_from_ref`）。于是同一个已登记的
-kind=mcp 条目，console 能列出工具、Agent 工具 `list_mcp_servers` 却必然报
-`mcp_invalid_kind`。本模块把**清单的视图**（工具名 / 参数 schema / 人读渲染）收敛成
-一份，供两边调用。
-
-合并边界（#441 契约，写死在这里免得下次被"顺手合并"）：
-
-- **合并**：归一化（`normalize_tool` / `normalize_tools`）与渲染（`render_tools_text`），
-  即"同一份清单长得一样"；
+设计边界：
+- **统一**：归一化（`normalize_tool` / `normalize_tools`）与渲染（`render_tools_text`）；
 - **不合并**：数据来源与失败语义。console 面走 SDK（`list_tools_via_sdk`），工具面按
-  `kind` 分派（mcp → SDK，openapi/graphql → mcp2cli）。连不上就是失败——**任何一侧都
-  不得回落到注册表配置冒充成功**（那是假绿，比报错更坏）。
+  `kind` 分派（mcp → SDK，openapi/graphql → mcp2cli）。连不上就是失败，任何一侧都
+  不得回落到注册表配置冒充成功。
 
-为什么 `EX_CALL` 也放在这里：渲染尾行与 help / 错误指路共用同一个示例串。两处各抄一份
-的话，改文案时两份一起改、判据照样绿，等于没测（同一纪律见 `consoleMcp` 顶部注释）。
+`EX_CALL` 放在这里供渲染尾行、help 与错误指路共用，保证示例串唯一。
 """
 
 from __future__ import annotations
@@ -75,8 +66,7 @@ def render_tools_text(
 ) -> str:
     """工具清单的人读形态（`--brief` 只名字；`--all-parameters` 加参数表）。
 
-    逐字沿用 console `mcp list` 既有输出（#441 前在 `consoleMcp._render_tools`），
-    只换位置不换形态 —— console 侧用例按文本逐行断言，任何措辞变动都属退化。
+    output 格式与 console 侧用例逐行断言一致，改动措辞会影响既有输出契约。
     """
 
     lines = [f"{server}：{len(tools)} 个工具"]

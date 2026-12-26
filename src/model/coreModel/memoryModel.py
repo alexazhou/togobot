@@ -5,9 +5,8 @@
 `convert_to_builtin_type`），而 `EnumField` 落库也是 `name`。也就是说，若直接把
 `GtAgentMemory` 丢给 JSON dump，对外会得到 `"star_level": "SUMMARY"`。
 
-对外契约要的是**小写 value**（step2 §2.2「保留固定小写字符串 value」，与
-`agentModel.AgentRuntimeInfo._serialize_agent` 对 `driver` 的处理是同一个先例：
-`data["driver"] = value.driver.value`）。所以这里每个模型都用 `field_serializer`
+对外契约要的是小写 value（与 `agentModel.AgentRuntimeInfo._serialize_agent` 对 `driver`
+的处理一致：`data["driver"] = value.driver.value`）。所以这里每个模型都用 `field_serializer`
 把枚举写到 `.value`，HTTP 侧走 `memory_api_dict()` 同样口径。
 
 DB 存 `name`、对外出 `value`、模板读 `mem.star_level.value` —— 三者各有明确定义，

@@ -50,7 +50,7 @@ export interface TeamTreeEditorEmit {
 export type Translate = (key: string, named?: Record<string, unknown>) => string;
 
 /**
- * 组织架构树编辑器的状态与交互（从 `TeamTreeEditor.vue` 抽出的第二批，#213 P3）。
+ * 组织架构树编辑器的状态与交互（从 `TeamTreeEditor.vue` 抽离）。
  *
  * 组件本体只剩 props / emits 与模板绑定；本文件负责草稿树、成员/部门编辑态、保存与差异基线。
  * 纯计算部分在 `utils/teamTreeModel.ts`（不依赖 Vue，可单测）。

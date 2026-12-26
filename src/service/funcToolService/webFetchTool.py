@@ -23,7 +23,7 @@ from aiohttp.abc import AbstractResolver, ResolveResult
 from bs4 import BeautifulSoup
 from markdownify import markdownify as _to_markdown
 
-# ── 定版常量（#191 §3，不要做成配置项） ────────────────────────────────────
+# ── 定版常量（不作为配置项） ────────────────────────────────────────────────
 
 #: 输出字符上限：超出即截断，并在正文末尾写明原文长度。
 MAX_CONTENT_CHARS = 100_000
@@ -46,7 +46,7 @@ USER_AGENT = (
 #: 原文会被改写（`<div>` 丢失、`*` 变成列表项、`#` 变成标题）。
 PASSTHROUGH_CONTENT_TYPES = ("text/plain", "text/markdown")
 
-#: JSON 响应（#621）：`application/json` 与带 `+json` 结构化语法后缀的类型。
+#: JSON 响应：`application/json` 与带 `+json` 结构化语法后缀的类型。
 #: 为什么按后缀收而不是逐项枚举：RFC 6839 注册的 `+json` 后缀语义就是「底层表示按
 #: `application/json` 处理」，现实写法（`application/problem+json`、`application/ld+json`、
 #: `application/vnd.api+json`、`application/manifest+json`、`application/geo+json`…）逐项枚举
@@ -206,7 +206,7 @@ async def _assert_host_allowed(hostname: str, port: int) -> dict[str, Any] | Non
 
 
 class _HostBlocked(Exception):
-    """resolver 侧拒绝：解析到的地址全部落在禁止网段（#194）。
+    """resolver 侧拒绝：解析到的地址全部落在禁止网段。
 
     **为什么不用「返回空列表」表达拒绝**：`connector.py` 的
     `_DNSCacheTable.next_addrs` 对空列表 `next(loop)` 会抛 `StopIteration`，
@@ -228,7 +228,7 @@ class _HostBlocked(Exception):
 
 
 class _GuardedResolver(AbstractResolver):
-    """把「解析」与「校验」合并成一次，只返回通过校验的地址（#194 核心）。
+    """把「解析」与「校验」合并成一次，只返回通过校验的地址。
 
     `TCPConnector` 只会连本 resolver 返回的地址 ⇒ **不存在第二次解析**，
     因此「校验用的 IP」与「实际连接的 IP」不可能不同 —— DNS rebinding 的时间窗
@@ -471,8 +471,8 @@ async def fetch_markdown(url: str) -> dict[str, Any]:
     }
 
     current_url = url.strip()
-    # #194：校验与连接共用同一份解析结果。`_GuardedResolver` 自己解析、自己校验、
-    # 只把通过校验的 IP 交给 connector ⇒ connector 不会（也无法）再解析一次。
+    # 校验与连接共用同一份解析结果。`_GuardedResolver` 自己解析、自己校验、
+    # 只把通过校验的 IP 交给 connector，确保不会再次解析（消除 DNS rebinding 时间窗）。
     connector = aiohttp.TCPConnector(resolver=_GuardedResolver())
     try:
         async with aiohttp.ClientSession(

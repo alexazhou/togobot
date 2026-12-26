@@ -24,9 +24,9 @@ const props = withDefaults(defineProps<{
   expanded: boolean;
   canEscalate: boolean;
   escalating: boolean;
-  /** #716：是否允许撤回（控制房门控；普通群聊 / 私聊房不传，默认 false）。 */
+  /** 是否允许撤回（控制房门控；普通群聊 / 私聊房不传，默认 false）。 */
   canRecall?: boolean;
-  /** #716：该条正在撤回中（按钮变「撤回中…」并禁用、与「立即引导」双向互斥）。 */
+  /** 该条正在撤回中（按钮变「撤回中…」并禁用、与「立即引导」双向互斥）。 */
   recalling?: boolean;
 }>(), {
   canRecall: false,
@@ -52,9 +52,8 @@ const truncationObserver = createResizeObserver(() => measureTruncation());
  * 收起态文案：所有换行与连续空白合并成一个空格。
  * 不做这一步的话，多行消息在单行容器里会在换行处直接被切断，看起来像内容缺失。
  *
- * #716：带图片附件 / 纯图片消息补 `[图片]` 前缀（口径复用会话列表的
- * `resolveMessagePreviewText`：纯图 → `[图片]`，图文 → `[图片] + 正文`），否则纯图待读条
- * 在浮层里是一行空白。
+ * 带图片附件 / 纯图片消息补 `[图片]` 前缀（口径复用会话列表的
+ * `resolveMessagePreviewText`），避免纯图待读条在浮层里显示为空白。
  */
 const previewText = computed(() => (
   renderMarkdownPreviewText(resolveMessagePreviewText(props.item.message)).replace(/\s+/g, ' ').trim()
@@ -160,7 +159,7 @@ const showEscalate = computed(
 );
 
 /**
- * #716：「撤回」只对**房间允许撤回**（控制房）且**Operator 本人发出、已落库**的消息显示；
+ * 「撤回」只对房间允许撤回（控制房）且 Operator 本人发出、已落库的消息显示；
  * 「排队中」与「将尽快注入」两种状态下都可以撤回（已点过立即引导但 Agent 还没读到，仍可撤回）。
  */
 const showRecall = computed(
@@ -238,7 +237,7 @@ function handleFullClick(event: MouseEvent): void {
 
 function handleEscalate(event: MouseEvent): void {
   event.stopPropagation();
-  // #716：撤回中同样禁用「立即引导」（双向互斥，防同时提交撤回与引导）。
+  // 撤回中同样禁用「立即引导」（双向互斥，防同时提交撤回与引导）。
   if (props.escalating || props.recalling) {
     return;
   }
@@ -328,13 +327,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <!--
-      #609：状态徽标 = 单色图标 + 悬停才出现的文字（Operator 2026-12-17 02:32 报：彩色 emoji 与侧边栏工具栏
-      那批单色图标不是一路；且「排队中」三个字不必常驻）。
-
-      图标用自绘的几何路径（`stroke: currentColor`），跟着主题/状态色走，不引入任何 emoji 与第三方图标字体：
-      - 排队中 → 沙漏轮廓；将尽快注入 → 闪电轮廓（原来的 ⚡ 也是彩色 emoji，同一槽位只统一一种画法）。
-      文字仍留在 DOM 里（`.pending-message-status__label`）：触屏无 hover 时它常驻可见，
-      有 hover 的设备上由 CSS 收成 1px 的读屏专用文本，改为 hover 时在提示里显示（见下方 tooltip 的 `__label`）。
+      状态徽标 = 单色图标 + 悬停才出现的文字。
+      图标用自绘的几何路径（`stroke: currentColor`），跟着主题/状态色走：
+      - 排队中 → 沙漏轮廓；将尽快注入 → 闪电轮廓。
+      文字仍留在 DOM 里（`.pending-message-status__label`）：触屏无 hover 时常驻可见，
+      有 hover 的设备上由 CSS 收成读屏专用文本，改为 hover 时在 tooltip 中显示。
     -->
     <span
       ref="tooltipAnchorRef"
@@ -383,7 +380,7 @@ onBeforeUnmount(() => {
     >
       {{ escalating ? t('chat.guidingNow') : t('chat.guideNow') }}
     </button>
-    <!-- #716：撤回按钮排在「立即引导」之后（产品方案 §3.2 的操作区顺序）。 -->
+    <!-- 撤回按钮排在「立即引导」之后。 -->
     <button
       v-if="showRecall"
       type="button"
@@ -398,7 +395,7 @@ onBeforeUnmount(() => {
     <!--
       tooltip 挂到 body 上：待读浮层的列表是滚动容器，画在卡片内部的提示会被
       overflow 裁掉（实测第一条只剩 7px 可见）。fixed 定位不受任何祖先裁剪。
-      #609 起提示是两行：第一行是状态短标签（排队中 / 将尽快注入，即 hover 才出现的文字），第二行是原说明文案。
+      提示第一行是状态短标签（排队中 / 将尽快注入），第二行是说明文案。
     -->
     <Teleport to="body">
       <span v-if="tooltipVisible" class="pending-message-tooltip" :style="tooltipStyle">
@@ -496,7 +493,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* #609：单色图标跟徽标的文字色走（排队中=次要文字色，将尽快注入=琥珀色），不再有彩色 emoji。 */
+/* 单色图标跟徽标的文字色走（排队中=次要文字色，将尽快注入=琥珀色）。 */
 .pending-message-status__icon {
   width: 13px;
   height: 13px;
@@ -505,7 +502,7 @@ onBeforeUnmount(() => {
 }
 
 /*
- * #609：有 hover 的设备上，状态文字不常驻在徽标里（收成 1px 的读屏专用文本，仍可被辅助技术读到），
+ * 有 hover 的设备上，状态文字不常驻在徽标里（收成 1px 的读屏专用文本，仍可被辅助技术读到），
  * 改为 hover 时在提示里显示（`.pending-message-tooltip__label`）。
  * 触屏 / 无 hover 设备上没有「hover」这回事 ⇒ 文字照旧常驻，否则状态就看不见了。
  */
@@ -559,7 +556,7 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-/* #609：提示第一行是状态短标签（hover 才出现的「排队中 / 将尽快注入」），第二行是原说明文案。 */
+/* 提示第一行是状态短标签（hover 才出现的「排队中 / 将尽快注入」），第二行是说明文案。 */
 .pending-message-tooltip__label {
   color: var(--text-primary);
   font-weight: 600;

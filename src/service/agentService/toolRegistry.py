@@ -137,11 +137,7 @@ CATEGORY_CONFIG: dict[str, ToolCategory] = {
 
 #: ADMIN 类工具被 enabled 拒绝时的「可解释失败」文案（#224 引入）。
 #:
-#: 为什么需要：ADMIN 工具对普通 Agent 是 enabled=False，统一在 `execute_tool_call`
-#: 的 enabled 分支被拦、返回裸的「工具无权限使用」——某些工具需要 admin_denied +
-#: 可执行建议（console 面与直调面都要）。只收「拒绝是设计预期、且裸权限错误会把
-#: Agent 引向死胡同」的工具。**当前为空**：MCP 注册表三工具 #277 起归 WRITE、不再
-#: 要求管理员（Operator 20:21 需求），保留本表结构供未来 ADMIN 工具复用。
+#: 只收「拒绝是设计预期、且裸权限错误会把 Agent 引向死胡同」的工具，保留本表结构供未来 ADMIN 工具复用。
 _TOOL_PERMISSION_DENIED_HINTS: dict[str, str] = {}
 
 
@@ -191,11 +187,9 @@ class ToolExecutionResult:
 def _execution_result(tool_call_id: str, result: dict[str, Any]) -> ToolExecutionResult:
     """把工具返回体包装成 `ToolExecutionResult`（成功判定与错误消息的唯一口径）。
 
-    返回体**必须是 dict**，但签名上的 `dict` 只是注解，没有任何运行时强制力（#164 V7c）：
+    返回体必须是 dict，但签名注解无运行时强制力：
     `post_process` 是外部回调，返回 None / list / str 时，`result.get(...)` 会抛
-    AttributeError —— 而这里在调用链的最外层、`try` 之外，一抛就是 turn 级崩溃。
-    所以先判类型，坏形状降级成「结果格式异常」的失败返回体，口径与同函数族里
-    「序列化失败」的处理一致：**工具级失败，不外抛**。
+    AttributeError。先判类型并降级为失败返回体，保证工具级失败不外抛。
     """
     if not isinstance(result, dict):
         logger.warning(
@@ -225,10 +219,8 @@ class RegisteredTool:
     handler: ToolHandler
     category: ToolCategory | None = None
     self_interrupt: bool = False
-    #: 动态自中断判定（#154 D6）：同一个工具「有时自中断、有时不自中断」时用它。
-    #: 例如 `console` 只有路由到 `reload` 子命令才自中断，其余子命令都是普通返回；
-    #: 这种情况静态 `self_interrupt` 表达不了 —— 它在注册时一次性定死，而这时
-    #: 还不知道模型会传什么参数。判定器接收本次 tool_call，返回是否需要自中断。
+    #: 动态自中断判定：用于同一个工具按参数决定是否自中断的场景
+    #: （例如 `console` 仅路由到 reload 子命令时自中断）。
     self_interrupt_predicate: Callable[[Any], bool] | None = None
     enabled: bool = True
     #: 静态基准可见性（`ToolVisibility`）。实际可见性按 D2 开关动态解析，见
@@ -380,12 +372,12 @@ class AgentToolRegistry:
                 tool,
                 funcToolService.run_tool_call,
                 self_interrupt=fn_name == "reload_team",
-                # `console` 只有路由到 reload 子命令才自中断，靠参数判定（#154 D6）。
+                # `console` 只有路由到 reload 子命令才自中断，靠参数判定。
                 self_interrupt_predicate=funcToolService.get_self_interrupt_predicate(fn_name),
             )
 
     async def execute_tool_call(self, tool_call: llmApiUtil.OpenAIToolCall, context: ToolCallContext) -> ToolExecutionResult:
-        """执行一次工具调用；工具可抛 `ForwardToolCall` 把调用转交给另一个工具（#160）。
+        """执行一次工具调用；工具可抛 `ForwardToolCall` 把调用转交给另一个工具。
 
         为什么这件事用异常而不是返回值、为什么 `console` 不许自己重算权限（「鉴权与
         执行只有一份实现」）：正本在 `exception.ForwardToolCall` 的 docstring，本处
@@ -408,7 +400,7 @@ class AgentToolRegistry:
         # 显式声明为 `str | dict`：第 1 跳从 tool_call 取到的是 JSON 字符串，第 2 跳
         # 起被下面的 `forward.tool_args` 换成 dict（省掉一次 json 往返）。handler 契约
         # 就是 `str | dict`（见 `ToolHandler`），这里不声明就只剩 `str`，转发那一行
-        # 会与声明冲突（#205 修的 mypy error；只加宽局部声明，运行时行为不变）。
+        # 会与声明冲突（加宽局部声明为 `str | dict`，运行时行为不变）。
         function_args: str | dict[str, Any] = tool_call.function_args
 
         post_processors: list[Callable[[dict[str, Any]], dict[str, Any]]] = []
@@ -423,9 +415,7 @@ class AgentToolRegistry:
             if registered.enabled is False:
                 hint = _TOOL_PERMISSION_DENIED_HINTS.get(function_name)
                 if hint is not None:
-                    # #224：注册表两工具的拒绝是设计预期（T6 归 ADMIN），给含可执行
-                    # 建议的 admin_denied，而不是裸权限错误（console 面与直调面同走
-                    # 此分支，两份文案天然一致）。
+                    # 给含可执行建议的 admin_denied，而不是裸权限错误。
                     return _execution_result(
                         tool_call_id,
                         {"success": False, "error_code": "admin_denied", "message": hint},
@@ -501,24 +491,15 @@ class AgentToolRegistry:
             except Exception as e:
                 # 这是 handler 之外的兜底（`run_tool_call` 已把自身异常转成返回体，能到这里的
                 # 是取 schema / 注入上下文时的意外，或第三方 handler 自己抛的）。
-                # #189：形状与 error_code 口径收敛到 `toolResult.error_result`，不再自己拼；
-                # 「工具调用失败:」前缀保留 —— 它是既有对外文案（`test_tool_registry` 有断言）。
+                # 形状与 error_code 口径收敛到 `toolResult.error_result`；
+                # 「工具调用失败:」前缀保留（既有对外文案）。
                 result = error_result(e, prefix="工具调用失败: ")
 
             # 正常返回：把转发链上积攒的后处理按**逆序**应用（后转发的先处理）。
             #
-            # 为什么要在这里兜 `except`（#164）：`post_process` 是外部回调，抛异常时
-            # 原来会穿透 `execute_tool_call` → `_run_tool_to_item` → `_advance_step` →
-            # `_run_turn_loop` → `run_queue_turn`（只捕 CancelledError）→ `jobConsumer`
-            # 的 `except Exception`，结果是 **job FAILED + agent 置 FAILED**，属 turn 级
-            # 崩溃而非工具级失败。更糟的是崩在 `finalize_history_item` 之前，TOOL 条目
-            # 永久停在 INIT，续跑时会命中 `_advance_step` 的 TOOL/INIT 分支把**同一个
-            # tool_call 重放一遍**（实测 1→2，非幂等命令 = 重复副作用）。
-            # 降级成工具失败返回后：条目正常 finalize 成 FAILED，而 FAILED 的 tool
-            # 不重试（`_advance_step` 的 FAILED/CANCELLED 分支），执行次数停在 1。
+            # `post_process` 是外部回调，异常必须在此降级为工具失败，避免穿透到 turn 级崩溃。
             for post_process in reversed(post_processors):
-                # 入参侧只留证据不强制（#164 C）：入参是上一步的产出，真出问题在
-                # 返回值侧兜；这里若 raise 就又制造了一个外抛点，与本次修复目的相反。
+                # 入参侧只留证据不强制外抛，避免制造新的未捕获异常。
                 if not isinstance(result, dict):
                     logger.debug(
                         "post_process 入参不是 dict: tool_call_id=%s, type=%s",

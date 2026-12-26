@@ -78,15 +78,14 @@ class TspAgentDriver(AgentDriver):
         super().__init__(host, config)
         self._client: Optional[TSPClient] = None
         self._tsp_tools: dict[str, llmApiUtil.OpenAITool] = {}
-        # TSP driver 是唯一暴露容器工具的驱动（§6.1）：容器工具做的就是切换
-        # gtsp 的执行环境，别的驱动没有 gtsp 可切。
-        # 注册面用全量工具（#166-A）：模型暴露面由 registry 按 `tool_visible` 过滤。
+        # TSP driver 是唯一暴露容器工具的驱动：容器工具用于切换 gtsp 的执行环境。
+        # 注册面用全量工具，模型暴露面由 registry 按 `tool_visible` 过滤。
         self._local_tools: list[llmApiUtil.OpenAITool] = funcToolService.get_all_tools(
             include_container_tools=True
         )
         self._connect_lock = asyncio.Lock()
 
-        # 执行环境（只在内存，重启一律回宿主，§4.1）。
+        # 执行环境（仅内存状态，重启一律回宿主）。
         # `_current_container` 是唯一状态源：None = 宿主，非 None = 容器；
         # `exec_env` / `current_container_id` 都由它派生，避免两个字段不同步。
         # 环境状态**只由 connect() 成功时更新**：disconnect() 只关连接、清 client
@@ -120,7 +119,7 @@ class TspAgentDriver(AgentDriver):
             "exclude": options.get("tool_exclude") or None,
         }
 
-    # ─── 执行环境（§4.1 / §4.3）──────────────────────────────────────────
+    # ─── 执行环境 ──────────────────────────────────────────────────────
 
     @property
     def exec_env(self) -> ExecEnv:
@@ -146,7 +145,7 @@ class TspAgentDriver(AgentDriver):
         )
 
     async def enter_container(self, container_id: str) -> tuple[ContainerTarget, ContainerState]:
-        """切换到指定容器，返回 `(目标, 进入前状态)`（§5.1）。
+        """切换到指定容器，返回 `(目标, 进入前状态)`。
 
         流程：
         1. `resolve_enter_target` 解析目标并取实时状态（含 12 位 ID 校验、存在性、
@@ -171,8 +170,7 @@ class TspAgentDriver(AgentDriver):
             # 1. 容器确实不在了（`container_lost` / `container_not_found`）：这次进入
             #    必然失败，挂起池里那份记录也随之作废，必须在这里淘汰。否则它永远
             #    等不到「下次健康检测」——健康检测在 resolve 之后，走不到；结果就是
-            #    死 client 与它的管道 fd 一直留着（step1 §3.3 步骤 2 要求「自动清理
-            #    失效的挂起记录」）。
+            #    死 client 与它的管道 fd 一直留着。
             # 2. 只是这次查不清（`container_enter_failed`：inspect 超时 / daemon 抖动
             #    / 输出异常）：容器还在、挂起会话也健康，**不许**淘汰。关掉那个 client
             #    会让容器内 gtsp 收到 EOF 退出，自建容器 PID 1 一死就停机、保活的后台
@@ -218,7 +216,7 @@ class TspAgentDriver(AgentDriver):
         ok = await self.connect(ExecEnv.CONTAINER, target)
         if not ok:
             # 进入失败：本次调用内把宿主连接恢复出来，避免 Agent 失去可用环境。
-            # 注意这是「该操作自身的失败处理」，不是运行中的自动回落（§4.3）。
+            # 注意这是该操作自身的失败处理，不是运行中的自动回落。
             restored = await self.connect(ExecEnv.HOST)
             if not restored:
                 logger.error(
@@ -502,7 +500,7 @@ class TspAgentDriver(AgentDriver):
             len(self._tsp_tools),
         )
 
-        # 只在环境**实际变化**时广播（§8）：重连同一个环境不该刷 UI，
+        # 只在环境实际变化时广播：重连同一个环境不该刷 UI，
         # 否则容器断了自动重连会把「进入容器」这个动作重复上报。
         new_container_id = self.current_container_id
         if env != previous_env or new_container_id != previous_container_id:
@@ -510,7 +508,7 @@ class TspAgentDriver(AgentDriver):
         return True
 
     def _publish_container_state(self) -> None:
-        """广播当前执行环境（§8 `AGENT_CONTAINER_STATE_CHANGED`）。
+        """广播当前执行环境（`AGENT_CONTAINER_STATE_CHANGED`）。
 
         用 `publish` 而不是 `await publish`：这是状态通知，不该让环境切换的
         成功与否取决于订阅者；messageBus 自身也是同步投递。
@@ -547,7 +545,7 @@ class TspAgentDriver(AgentDriver):
     ) -> bool:
         """切换到指定执行环境；成功返回 True，失败返回 False（环境保持原值）。
 
-        这是对外的环境切换入口（§4.3）。`enter_container` / `exit_to_host` 都
+        这是对外的环境切换入口。`enter_container` / `exit_to_host` 都
         通过它切环境，因此「切一半失败」不会留下不一致的状态。
 
         Args:
@@ -565,7 +563,7 @@ class TspAgentDriver(AgentDriver):
             return await self._connect_target(env, container if env == ExecEnv.CONTAINER else None)
 
     async def disconnect(self) -> None:
-        """关闭当前 stdio 连接并清空工具（**不重置环境状态**，§4.3）。
+        """关闭当前 stdio 连接并清空工具（不重置环境状态）。
 
         为什么不能重置环境状态：`exit_to_host` 的流程是
         `disconnect()` → `connect(HOST)`。如果 disconnect 就把
@@ -582,7 +580,7 @@ class TspAgentDriver(AgentDriver):
     async def _ensure_connected(self) -> bool:
         """确保 TSP client 已连接，若断开则**只重连当前环境**。
 
-        绝不跨环境回落（§4.3）：容器断开就重连容器，宿主断开就重连宿主。
+        绝不跨环境回落：容器断开就重连容器，宿主断开就重连宿主。
         悄悄回落到宿主会让 Agent 的后续操作作用在错误的文件系统上——容器里写的
         文件突然写到宿主，这比直接失败危险得多。
 
@@ -704,8 +702,7 @@ class TspAgentDriver(AgentDriver):
                 return invalid_json_args(function_name, function_args, e)
 
         # 远端工具的参数校验：schema 来自 `self._tsp_tools[name].function.parameters`
-        # ——它与 `_load_tsp_tools()` 用 `OpenAIFunctionParameter(**tool.input_schema)`
-        # 构造、下发给模型的是同一份结构，所以没有第二份真相（小马哥 1015 裁定 (a')）。
+        # ——与 `_load_tsp_tools()` 构造并下发给模型的是同一份结构，确保单真值。
         # 远端 schema 由对端决定，可能不合规范 ⇒ 取不到/schema 非法时本函数返回 None
         # （已记 warning）并**继续执行**，绝不因为 schema 坏了把正常调用拦死。
         remote_schema = toolArgsValidation.get_remote_tool_parameters_schema(

@@ -401,10 +401,7 @@ class AgentHistoryStore:
         return False
 
     async def finalize_cancel_turn(self) -> None:
-        """取消当前 active turn：将 INIT 占位填充为 CANCELLED，补写缺失的 TOOL 记录，追加 ROOM_TURN_FINISH。
-
-        处理逻辑参见 V17 技术文档 §3.2。
-        """
+        """取消当前 active turn：将 INIT 占位填充为 CANCELLED，补写缺失的 TOOL 记录，追加 ROOM_TURN_FINISH。"""
         # 先从数据库 reload，确保内存与数据库一致
         # 避免 CancelledError 中断持久化导致的内存/数据库不一致问题
         await self.reload_from_db()

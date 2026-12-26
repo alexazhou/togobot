@@ -51,7 +51,7 @@ const agentContextUsageState = ref<Record<number, AgentContextUsage>>({});
 const teamDeptTreeState = ref<Record<number, DeptTreeNode | null>>({});
 const teamTasksState = ref<Record<number, AgentTask[]>>({});
 /**
- * #558：任务目录缓存（按 team 隔离，平铺列表，树形由 `utils/taskBoard.ts` 派生）。
+ * 任务目录缓存（按 team 隔离，平铺列表，树形由 `utils/taskBoard.ts` 派生）。
  *
  * 只存后端给的事实（id / name / parent_id），**不存派生的 children 与计数**——
  * 切目录、改筛选都走纯函数零延迟，避免缓存里出现第二份口径。
@@ -79,7 +79,7 @@ export function normalizeMessage(teamId: number, raw: RawMessageInfo): MessageIn
     sender_id: raw.sender_id,
     sender_display_name: resolveMessageSenderDisplayName(teamId, raw.sender_id),
     content: raw.content,
-    // #527：HTTP 历史与 WS 实时都经这里，`attachments` 口径必须一条路，缺省兜成 `[]`。
+    // HTTP 历史与 WS 实时都经这里，`attachments` 口径保持一致，缺省兜成 `[]`。
     attachments: normalizeMessageAttachments(raw.attachments),
     time: raw.send_time,
     // 类型上 seq 恒有值，运行时仍兜一层：旧库未跑迁移 0019 时后端可能给 null，
@@ -115,7 +115,7 @@ function messageIdentity(message: MessageInfo): string {
   if (message.db_id !== null) {
     return `db:${message.db_id}`;
   }
-  // #527：纯图片消息 `content` 为空，只靠 sender+time 撞键（同一毫秒连发两张图）。
+  // 纯图片消息 `content` 为空，不能只靠 sender+time 撞键（同一毫秒连发两张图）。
   // 把附件 `resource_id` 摘要纳入，保证每条临时消息身份唯一。
   const attachmentKey = (message.attachments ?? [])
     .map((attachment) => attachment.resource_id)
@@ -220,7 +220,7 @@ function markRoomAsReadInternal(teamId: number, roomId: number): void {
 }
 
 /**
- * #716：一条消息被撤回（HTTP 撤回成功后的本地幂等移除 + WS `message_removed` 共用）。
+ * 一条消息被撤回（HTTP 撤回成功后的本地幂等移除 + WS `message_removed` 共用）。
  *
  * 只动**真的存在的那一个 team 的房间表**：teamId 缺失（调用方拿不到团队）时按 roomId
  * 在已装载的房间表里找；都找不到就不改列表（宁可不动，也不凭空造一个空 team 列表）。
@@ -255,7 +255,7 @@ export type RoomMessageRemovedUpdate = {
 };
 
 /**
- * 撤回后的会话列表与消息缓存联动（#716）。
+ * 撤回后的会话列表与消息缓存联动。
  *
  * - 会话列表：用服务端给的**最新一条消息**算预览与时间（变空置「暂无消息」，不回退旧预览
  *   残留已撤回消息的文本）；`unread` 用后端重算的 `operator_unread`，当前激活房间保持 0。
@@ -297,7 +297,7 @@ export function applyRoomMessageRemoved(update: RoomMessageRemovedUpdate): void 
 }
 
 /**
- * 从**已加载**的房间消息缓存里摘掉一条（#716）。
+ * 从已加载的房间消息缓存里摘掉一条。
  *
  * 只处理已经加载过的房间（`roomMessagesState` 里没有该条目就直接返回 false）：未加载过的
  * 房间不写消息缓存。重复调用幂等（第二条起返回 false）。
@@ -439,7 +439,7 @@ export function setActiveRealtimeContext(teamId: number | null, roomId: number |
   if (teamId !== null && roomId !== null) {
     markRoomAsReadInternal(teamId, roomId);
     // 进入房间即视为「读到当前最新」（与既有交互一致），把游标持久化到服务端：
-    // 刷新页面/换端之后，未读数仍能按服务端游标算出来（#516）。
+    // 刷新页面/换端之后，未读数仍能按服务端游标算出来。
     roomReadHandler?.(roomId, resolveLastKnownSeq(roomId));
   }
 
@@ -587,11 +587,7 @@ export function getTeamTasks(teamId: number | null): AgentTask[] {
 }
 
 /**
- * #570：按 id 在**已缓存的团队任务列表**里找一条任务快照。
- *
- * 详情弹窗对外只收 `taskId`（自取数据），原来「详情回来前用列表快照垫屏」的那份快照
- * 改成自己从 store 找 —— 所以这里给一个跨团队的查找入口。找不到返回 null（调用方自己
- * 决定是显示加载态还是空着），不猜、不造占位任务。
+ * 按 id 在已缓存的团队任务列表里找一条任务快照（供详情弹窗垫屏）。
  */
 export function findCachedTask(taskId: number | null): AgentTask | null {
   if (taskId === null) {
@@ -613,7 +609,7 @@ export function setTeamTasks(teamId: number, tasks: AgentTask[]): void {
   };
 }
 
-// ─── 任务目录缓存（#558） ───────────────────────────────────────
+// ─── 任务目录缓存 ─────────────────────────────────────────────
 
 export function getTeamTaskFolders(teamId: number | null): TaskFolder[] {
   if (teamId === null) {
@@ -749,7 +745,7 @@ export function registerTeamReloadHandler(handler: TeamReloadHandler | null): vo
 }
 
 /**
- * 「把这个房间标记为已读」的持久化处理器（#516），由 action 层注册。
+ * 「把这个房间标记为已读」的持久化处理器，由 action 层注册。
  *
  * store 不 import 业务 fetch（P4 分层）：这里只负责在**该标记已读的时刻**把
  * 「本房间 + 本地已看到的最大 seq」交给 action 层，由它决定怎么发请求/合并节流。
@@ -775,15 +771,8 @@ function resolveLastKnownSeq(roomId: number): number | undefined {
 export function applyRealtimeEvent(event: FrontendRealtimeEvent): void {
   if (event.type === 'message') {
     /**
-     * #546：实时消息的 `sender_display_name` 要与**历史路径**同口径。
-     *
-     * `room_messages` 表里没有这一列（名字是读时派生的）：HTTP 历史走 `normalizeMessage` →
-     * `resolveMessageSenderDisplayName`，能拿到 `OPERATOR` / `SYSTEM` / 成员展示名；
-     * 而 WS 实时路径的字段来自后端广播，operator 与系统消息没有人给它赋值 ⇒ 空串。
-     * 于是同一条 operator 消息，「刷新后显示 OPERATOR、实时收到时显示空」——手机端就渲染成 `—`。
-     *
-     * 这里在**进 store 之前**补一次（两条路径进 store 的 `MessageInfo` 从此一致），
-     * 不碰后端：能派生的名字本来就不该由后端持久化。
+     * 实时消息的 `sender_display_name` 与历史路径保持同口径：
+     * WS 广播里 operator 与系统消息该字段为空串，在进 store 前由前端派生补齐。
      */
     const incoming: MessageInfo = event.message;
     const nextMessage: MessageInfo = incoming.sender_display_name
@@ -804,7 +793,7 @@ export function applyRealtimeEvent(event: FrontendRealtimeEvent): void {
 
         if (shouldResetUnread) {
           // 前台房间收到的消息即刻算已读：除了内存清零，还要把游标推到这条消息上，
-          // 否则刷新后会把这些「已经看过的」消息重新算成未读（#516）。
+          // 否则刷新后会把这些「已经看过的」消息重新算成未读。
           roomReadHandler?.(event.roomId, nextMessage.seq);
         }
 
@@ -812,12 +801,12 @@ export function applyRealtimeEvent(event: FrontendRealtimeEvent): void {
           ...room,
           preview: formatPreview(
             nextMessage.sender_display_name || resolveMessageSenderDisplayName(event.teamId, nextMessage.sender_id),
-            // #527：纯图片消息正文为空，直接取 content 会让会话列表预览变空白。
+            // 纯图片消息正文为空，使用 `[图片]` 占位避免列表预览空白。
             resolveMessagePreviewText(nextMessage),
           ),
           last_message_time: nextMessage.time || room.last_message_time,
           unread: shouldResetUnread ? 0 : room.unread + 1,
-          // #634：房间来了新消息 ⇒ 后端会自动解除「不显示」，前端同步就地置回 false，
+          // 房间来了新消息 ⇒ 后端会自动解除「不显示」，前端同步就地置回 false，
           // 让被隐藏的会话立刻回到列表（不用等下一次房间表重拉）。
           hidden: false,
         };

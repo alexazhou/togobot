@@ -84,7 +84,7 @@ export async function updateSystemConfig(payload: SystemConfigUpdatePayload): Pr
 }
 
 /**
- * #636 访问认证（契约由后端 #635 定）：
+ * 访问认证配置：
  * - `GET /system/auth.json` → `{enabled, token}`（当前落库值）
  * - `POST /system/auth.json` `{enabled, token}` → 保存并立即生效；`enabled=true` 时 token 必须非空
  * - `POST /system/auth/generate_token.json` → `{token}`（**只返回，不落库**，由用户点保存才生效）

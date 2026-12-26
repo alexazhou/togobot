@@ -1,7 +1,7 @@
 import type { RoomState } from '../types';
 
 /**
- * 「当前身份能不能在这个房间发言」的共用判定（#630）。
+ * 「当前身份能不能在这个房间发言」的共用判定。
  *
  * 口径与后端 `chatRoom.can_post_message(sender_id)` 对齐：只有当 `sender_id` 在房间
  * 成员（`agents`）里才可发言。Operator 的固定 id 是 `-1`，所以「Operator 在房间成员

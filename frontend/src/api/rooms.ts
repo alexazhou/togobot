@@ -53,7 +53,7 @@ export type RoomPinResult = {
 };
 
 /**
- * 置顶 / 取消置顶（#465；#472 起回显只有 `pin_order` 一列）。返回**持久化后的真实值**，
+ * 置顶 / 取消置顶（回显只有 `pin_order` 一列）。返回持久化后的真实值，
  * 调用方据此更新本地 store，不必重拉整张房间表（置顶是纯展示属性，重拉会连同预览/未读一起抖动）。
  */
 export async function setTeamRoomPinned(teamId: number, roomId: number, pinned: boolean): Promise<RoomPinResult> {
@@ -70,7 +70,7 @@ export type RoomHideResult = {
 };
 
 /**
- * #634：设置 / 解除「不显示该聊天」。
+ * 设置 / 解除「不显示该聊天」。
  *
  * 契约：`POST /teams/{team_id}/rooms/{room_id}/hide.json`，body `{"hidden": true|false}`
  * → `{"hidden": <bool>}`（可能附带 `status`）。与置顶同一路数：**不重拉房间表**，调用方用
@@ -104,7 +104,7 @@ export type RoomPinMoveResult = {
 };
 
 /**
- * 调整置顶段内顺序（#472）。
+ * 调整置顶段内顺序。
  *
  * `toIndex` 指**置顶段内**的目标位置（0-based），越界由服务端钳到首/尾。
  * 上移箭头 = 当前位置 - 1，下移 = 当前位置 + 1；用目标位置而不是「上移/下移」，
@@ -163,9 +163,9 @@ export async function getRoomLastMessages(roomIds: number[]): Promise<RawRoomLas
 }
 
 /**
- * 发送房间消息（#527：可携带图片附件）。
+ * 发送房间消息（可携带图片附件）。
  *
- * `resourceIds` 是**已上传**的团队资源 ID（设计 §2.2 契约字段名 `resource_ids`）；
+ * `resourceIds` 是已上传的团队资源 ID（字段名 `resource_ids`）；
  * 允许 `content` 为空（纯图片）。上传由调用方在发送前完成，这里只发消息。
  */
 export async function postRoomMessage(
@@ -191,7 +191,7 @@ export async function escalateMessageToImmediate(roomId: number, msgId: number):
 }
 
 /**
- * 撤回一条尚未被 Agent 读取的消息（#715 后端契约，`msgId` = 消息 `db_id`）。
+ * 撤回一条尚未被 Agent 读取的消息（`msgId` = 消息 `db_id`）。
  *
  * 成功 200 返回 10 键（`status` + `room_id` / `message_id` / `seq` / `latest_message` /
  * `operator_unread` / `operator_read_index` / `agent_read_index` / `state` /
@@ -238,7 +238,7 @@ export type RoomReadResult = {
 };
 
 /**
- * 把 Operator 的读游标持久化到服务端（#516）。
+ * 把 Operator 的读游标持久化到服务端。
  *
  * `readSeq` = 本地已经看到的最大消息 seq；省略表示「按服务端当前最新消息推进」
  * （用于刚进入房间、本地还没有消息列表的时刻）。服务端只增不减，因此乱序/延迟到达

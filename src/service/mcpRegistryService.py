@@ -1,20 +1,12 @@
-"""全局 MCP server 注册表 service（#273：Operator 2026-11-15 17:54 需求变更）。
+"""全局 MCP server 注册表 service。
 
-分层边界：命令面只转发；name 解析在 `tools.mcp_call` 入口；**业务规则在本层**；
+分层边界：命令面只转发；name 解析在 `tools.mcp_call` 入口；业务规则在本层；
 工具薄壳只做上下文提取、参数转发、异常转 `toolResult`。
 
-#273 相对 #224 半成品的三处变更：①去 team_id（全局共享，唯一约束=全局唯一 name）；
-②alias → name（不留兼容别名，功能从未发布）；③新增 enable（禁用≠删除：`mcp call`
-报「已禁用」、`mcp ls` 仍列出并标注；注册表本身不进 Agent 工具列表，「禁用⇒工具
-列表消失」无结构落地）。
-
-凭证纪律（#277，Operator 2026-11-15 20:21/20:22 需求变更，覆盖 #273 的「只存引用」）：
-- **值原样存**（明文），不再校验/要求任何前缀（`env:` / `file:` / `keychain:` 三种
-  引用语法一并移除，不做兼容）；结构校验保留（headers/env 两层 + kind 匹配）；
-- 明文由此会进 argv ⇒ **脱敏改为「出口打码」**：日志、异常文案、返回体在输出前
-  把凭证值替换为 `***`（`mcpTool._mask_secret_values` / `mask_config_for_display`），
-  本层不负责输出面；
-- 解析链（`env:VAR` → 环境变量值）已删除（#277）：注入直接用字面值。
+特性说明：
+- 全局共享，唯一约束为全局唯一 name；禁用不等于删除（`mcp call` 报已禁用，`mcp ls` 仍列出并标注）；
+- 凭证纪律：值原样存（明文），结构校验保留（headers/env 两层 + kind 匹配）；
+  日志、异常文案、返回体在输出前把凭证值替换为 `***`（`mcpTool._mask_secret_values` / `mask_config_for_display`）。
 """
 from __future__ import annotations
 
@@ -33,16 +25,14 @@ from dal.db import gtMcpServerManager
 
 logger = logging.getLogger(__name__)
 
-#: name 格式（沿 #224 半成品的别名格式）：小写字母开头，`[a-z0-9_-]`，≤32 字符。
+#: name 格式：小写字母开头，`[a-z0-9_-]`，≤32 字符。
 #: 依据是解析器边界（shlex / `--` 前缀当选项 / `-h` 全局短路），不是偏好。
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 #: kind 合法值：「来源是什么」。MCP 的传输差异不进 kind，见 VALID_PROTOCOLS。
 #:
-#: ⚠️ **不要**以为这就是 `mcpTool._SOURCE_FLAGS` 的键集：那里只有
-#: `openapi` / `graphql`（mcp2cli 的两个来源开关），`mcp` 走的是原生 SDK 路径，
-#: 由 `tools._call_spec` 按 kind 分派（#441）。旧注释写「与 `_SOURCE_FLAGS` 同一口径」
-#: 是错的——两套口径宽度不同正是本单的根因，别再被这句话带回去。
+#: 注意区分 `mcpTool._SOURCE_FLAGS`：那里只有 `openapi` / `graphql`（mcp2cli 的两个来源开关），
+#: `mcp` 走的是原生 SDK 路径，由 `tools._call_spec` 按 kind 分派。
 VALID_KINDS = ("mcp", "openapi", "graphql")
 
 #: protocol 合法值（仅 kind=mcp 有意义）：MCP 的三种传输，与 mcp2cli 引擎的
@@ -116,14 +106,12 @@ def validate_protocol(protocol: str | None, kind: str) -> str | None:
 
 
 def validate_config(config: dict | None, kind: str, protocol: str = "") -> dict:
-    """凭证**结构**校验（#277：值原样存，不再校验前缀）。返回归一后的存储形态。
+    """凭证结构校验，返回归一后的存储形态。
 
-    - `{}` / `None` ⇒ `{}`（空凭证统一存 `{}`）；
-    - 结构只能是 `{"headers": {...}, "env": {...}}` 两层；**值原样存**（明文，
-      不做任何前缀/形态校验——Operator 20:21 明确改为直接存值）；
-    - headers 层只配 kind=mcp 的 HTTP 传输（sse / streamable_http）、env 层只配
-      kind=mcp 的 stdio（错配 ⇒ `mcp_credential_kind_mismatch`）——静默存下调用时
-      永不生效的凭证，比报错更坏。openapi / graphql 是 HTTP 来源，headers 同样合法。
+    - `{}` / `None` ⇒ `{}`；
+    - 结构只能是 `{"headers": {...}, "env": {...}}` 两层，值原样存（明文）；
+    - headers 层只配 kind=mcp 的 HTTP 传输（sse / streamable_http）或 openapi/graphql，
+      env 层只配 kind=mcp 的 stdio，错配抛 `mcp_credential_kind_mismatch`。
 
     值是明文 ⇒ 脱敏责任在**输出面**（日志/返回体/异常文案打码，见模块 docstring），
     校验层不做打码（存的就是值，展示才打码）。
@@ -192,8 +180,7 @@ async def resolve_name(name: str) -> GtMcpServer | None:
 def entry_summary(entry: GtMcpServer) -> dict:
     """注册项的**脱敏**摘要（ls / rm / name_exists 附带说明共用同一份形态）。
 
-    `config_masked`（#277）：值已明文存储，查看面统一给掩码（保留少量前缀
-    便于识别、主体打码）；启用/禁用条目走同一份代码路径，打码形态天然一致。
+    `config_masked`：值已明文存储，查看面统一给掩码（保留少量前缀便于识别、主体打码）。
     """
     return {
         "name": entry.name,
@@ -209,7 +196,7 @@ def entry_summary(entry: GtMcpServer) -> dict:
 
 
 def config_of(entry: GtMcpServer) -> dict:
-    """从注册项取出凭证（#277：**值原样**，注入时直接用字面值，无解析链）。"""
+    """从注册项取出凭证（值原样，注入时直接用字面值）。"""
     config = entry.config or {}
     return {
         "headers": dict(config.get("headers") or {}),
@@ -302,12 +289,10 @@ async def delete_server(name: str) -> GtMcpServer:
 
 
 async def set_enabled(name: str, enable: bool) -> GtMcpServer:
-    """启用 / 禁用一个注册项（#273）。
+    """启用 / 禁用一个注册项。
 
-    禁用 ≠ 删除：条目保留，`mcp ls` 仍列出并标注；禁用后 `mcp call` 明确报
-    `mcp_server_disabled`（不是「不存在」）。注意：注册表本身不进 Agent 可用工具
-    列表，「禁用⇒工具从列表消失」无结构落地（#273 未做）。不存在抛
-    `mcp_name_not_found`。
+    禁用 ≠ 删除：条目保留，`mcp ls` 仍列出并标注；禁用后 `mcp call` 报
+    `mcp_server_disabled`。不存在抛 `mcp_name_not_found`。
     """
     name_n = validate_name(name)
     existing = await gtMcpServerManager.get_by_name(name_n)

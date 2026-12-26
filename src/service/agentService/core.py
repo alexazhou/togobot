@@ -47,7 +47,7 @@ async def rename_agent_workdir(
 
     只做目录移动。改名前的容器清理由调用方负责（见 `update_agent`）：容器的
     bind mount 在创建时固化了 `<team>/agent/<old_name>` 这个绝对路径，目录一
-    改名旧容器就指向不存在的路径，所以调用方必须在移动前清掉旧容器（§7）。
+    改名旧容器就指向不存在的路径，所以调用方必须在移动前清掉旧容器。
     """
     if old_name == new_name:
         return []
@@ -58,7 +58,7 @@ async def rename_agent_workdir(
 
 
 # ---------------------------------------------------------------------------
-# 执行环境切换（§5.1 / §5.2）——执行环境属于 Driver，容器侧只提供原语
+# 执行环境切换 —— 执行环境属于 Driver，容器侧只提供原语
 # ---------------------------------------------------------------------------
 
 
@@ -78,7 +78,7 @@ async def enter_container(agent_id: int, container_id: str) -> tuple[ContainerTa
 
 
 async def exit_to_host(agent_id: int, keep_alive: bool = False) -> bool:
-    """把 Agent 的执行环境切回宿主（§5.2）；编排由 Driver 负责。
+    """把 Agent 的执行环境切回宿主；编排由 Driver 负责。
 
     `keep_alive=True` 是保活挂起：容器与会话继续存活，下次 `enter_container`
     直接复用。清理路径（`switch_agent_to_host`）必须保持默认 `False`——那里要的是
@@ -94,7 +94,7 @@ async def exit_to_host(agent_id: int, keep_alive: bool = False) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# 容器清理（§7）——目录改名/删除前必须先把 bind mount 固化的旧容器清掉
+# 容器清理 —— 目录改名/删除前必须先把 bind mount 固化的旧容器清掉
 # ---------------------------------------------------------------------------
 
 
@@ -139,8 +139,7 @@ async def _reset() -> None:
     if close_tasks:
         await asyncio.gather(*close_tasks, return_exceptions=True)
     _agents.clear()
-    # MCP 原生 session（#291 T5）：Agent 全部卸载后，进程级的会话/连接也不能留下 ——
-    # stdio server 是真实子进程，进程退出前不关就变成孤儿。幂等，无 session 时返回 0。
+    # Agent 全部卸载后，进程级的 MCP 会话与连接（含 stdio 子进程）也必须一并关闭。
     try:
         closed = await mcpSessionService.shutdown()
         if closed:
@@ -346,8 +345,8 @@ async def _unload_team_agents(team_id: int) -> None:
         await asyncio.gather(*close_tasks, return_exceptions=True)
     for agent_id in keys_to_remove:
         _agents.pop(agent_id, None)
-    # MCP 原生 session（#291 T5）：team 卸载 ⇒ 该 team 下所有 Agent 的会话与连接一起关。
-    # 放在 `pop` 之后是刻意的：先摘掉 Agent，再释放连接，关连接过程中不会再被新调用复用。
+    # team 卸载 ⇒ 该 team 下所有 Agent 的 MCP 会话与连接一起关；
+    # 放在 `pop` 之后，先摘掉 Agent 再释放连接，避免关连接过程中被新调用复用。
     try:
         closed = await mcpSessionService.close_team_sessions(team_id)
         if closed:
@@ -529,7 +528,7 @@ def get_team_runtime_status_map(team_id: int) -> dict[int, AgentStatus]:
 
 
 def get_exec_env_state(agent_id: int) -> ExecEnvState:
-    """读取某个 Agent 的执行环境（§8 列表页字段）。
+    """读取某个 Agent 的执行环境。
 
     未加载的 Agent 恒为 `host`：执行环境只存在于 Driver 内存，后端重启后一律
     回到宿主，所以「不在内存里」与「在宿主」是同一个事实，不能凭库里有什么去猜。
@@ -652,9 +651,8 @@ def duplicate_agent_display_names(agents: list[GtAgent]) -> list[str]:
     缺省回退逻辑 —— 校验标准必须等于真正会被写进库、被控制房命名读到的那份值，
     否则「校验通过但建控制房仍撞名」。
 
-    #612：display name 同队唯一。背景是 #608 把新建控制房的房间名改成了
-    `display_name`，而房间名撞名会让 `create_room` 抛 `room_exists`；此前只有
-    agent 的 `name` 有唯一性校验，`display_name` 没有。
+    display name 必须同队唯一，因为新建控制房的房间名直接取 `display_name`，
+    撞名会导致 `create_room` 抛 `room_exists`。
     """
     display_names = [agent.display_name for agent in agents]
     return sorted({name for name in display_names if display_names.count(name) > 1})
@@ -663,8 +661,8 @@ def duplicate_agent_display_names(agents: list[GtAgent]) -> list[str]:
 def _with_effective_i18n(data: GtAgent, existing_by_id: dict[int, GtAgent]) -> GtAgent:
     """返回一个「写库后有效 i18n」的探针 Agent（不落库、不改入参）。
 
-    #616：入参 `i18n is None` = 未提供 ⇒ 有效值取库里 existing 的原值（新建则 `{}`）。
-    校验（#612 的 display name 唯一）必须看有效值，否则与真正写进库的结果不一致。
+    入参 `i18n is None` 表示未提供，有效值取库里 existing 的原值（新建则 `{}`），
+    确保 display name 唯一性校验与最终落库值一致。
     """
     if data.i18n is not None:
         return data
@@ -678,8 +676,8 @@ def _with_effective_i18n(data: GtAgent, existing_by_id: dict[int, GtAgent]) -> G
 async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> list[GtAgent]:
     """全量覆盖成员列表：有 id 更新，无 id 创建，不在列表的设为离职状态。返回在职成员列表。
 
-    入参 `GtAgent` 的「未提供」一律用字段值 `None` 表示（#616 i18n、#617 allow_tools /
-    allow_skills 同口径）：**已有成员 `None` ⇒ 保留库里原值**（不覆写）；显式值（含 `[]` /
+    入参 `GtAgent` 的「未提供」一律用字段值 `None` 表示（`i18n` / `allow_tools` /
+    `allow_skills` 同口径）：**已有成员 `None` ⇒ 保留库里原值**（不覆写）；显式值（含 `[]` /
     `{}`）按请求值写；**新建成员**没有原值可保留，`None` 即取列默认（`{}` / `None`）。
     因此调用方必须把「请求里没带」原样传成 `None`，不能自己先 `or []` / `or {}`。
     """
@@ -705,14 +703,8 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
             error_code="duplicate_agent_name",
         )
 
-    # #612：display name 也必须在同队内唯一 —— 全量覆盖的入参就是最终在职集合，
-    # 所以只在这批 data 之间比。放在任何写入之前，撞名不落库。
-    #
-    # #616：比的是**写库后的有效显示名**，不是入参里的字面值 —— 入参 `i18n` 为 `None`
-    # 表示「未提供 ⇒ 保留原值」，此时有效 i18n 来自库里那条 existing。若仍拿
-    # `data.display_name`（i18n 为空 ⇒ 回退 name）比，会出现两类错：
-    #   · 假拒：更新请求没带 i18n 时，入参的显示名被算成 name（实际会保留 i18n 值）；
-    #   · 漏拒：新建成员的 name 恰好等于某既有成员保留的 display_name 时看不出来。
+    # display name 同队唯一（在任何写入之前校验，撞名不落库）。
+    # 比对的是写库后的有效显示名：入参 `i18n` 为 `None` 表示保留 existing 原值。
     duplicate_display_names = duplicate_agent_display_names([
         _with_effective_i18n(data, existing_by_id) for data in agents_data
     ])
@@ -747,12 +739,11 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
             agent.model = data.model or ""
             agent.driver = data.driver or DriverType.TSP
             agent.employ_status = EmployStatus.ON_BOARD
-            # #616：`data.i18n is None` = 未提供 ⇒ 保留 existing 的原值（上面 `agent` 就是它）。
+            # `data.i18n is None` 表示未提供，保留 existing 原值。
             if data.i18n is not None:
                 agent.i18n = data.i18n
-            # #617：`allow_tools` / `allow_skills` 与 i18n 同口径 —— `None` = 未提供 ⇒ 保留原值；
-            # 显式 list（含 `[]`）按请求值生效。`None` 的运行时含义是「默认授权 / 全部技能」，
-            # 不是「无权限」；把省略当 None 写回，等于把成员悄悄改回默认授权。
+            # `allow_tools` / `allow_skills` 同口径：`None` 表示未提供，保留原值；
+            # 显式 list（含 `[]`）按请求值生效，避免把省略误写成默认授权。
             if data.allow_tools is not None:
                 agent.allow_tools = data.allow_tools
             if data.allow_skills is not None:
@@ -771,7 +762,7 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
                 employ_status=EmployStatus.ON_BOARD,
                 # 新建没有「原值」可保留，未提供就是 `{}`（与改造前一致）。
                 i18n=data.i18n if data.i18n is not None else {},
-                # #617：新建同样没有原值可保留，未提供就是 `None`（默认授权 / 全部技能）。
+                # 新建无原值可保留，未提供就是 `None`（默认授权 / 全部技能）。
                 allow_tools=data.allow_tools,
                 allow_skills=data.allow_skills,
                 avatar=None if not data.avatar else data.avatar,
@@ -781,7 +772,7 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
 
     # 2. 先同步 Agent 私有目录；目录冲突会在写库前报错，不会产生数据库变更
     #    改名会改变私有目录的绝对路径，而容器 bind mount 在创建时已固化该路径，
-    #    所以必须在移动目录**之前**清掉旧容器（§7）。清理是 best-effort，
+    #    所以必须在移动目录之前清掉旧容器。清理是 best-effort，
     #    失败不阻塞改名（rm 不掉的容器下次 enter_container 会报 container_lost）。
     for renaming_id in renamed_agent_ids:
         await switch_agent_to_host(renaming_id)
@@ -807,7 +798,7 @@ async def overwrite_team_agents(team_id: int, agents_data: list[GtAgent]) -> lis
         workspaceUtil.rollback_agent_workdirs(team.name, moved_dirs)
         raise
 
-    # 4. 离职成员的容器要在删目录前清掉（§7）：DB 已提交，这些 Agent 不会再被
+    # 4. 离职成员的容器要在删目录前清掉：DB 已提交，这些 Agent 不会再被
     #    加载，它们的容器只挂着自己的私有目录，目录一删就是死容器。
     #    名字被在岗成员复用时仍要清——容器属于离职者本人，不是名字。
     for offboard_id in ids_to_offboard:

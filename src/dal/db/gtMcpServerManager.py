@@ -1,4 +1,4 @@
-"""`mcp_servers` 表的纯 CRUD（#273 全局版，照 `gtRoleTemplateManager.py` 惯例）。
+"""`mcp_servers` 表的纯 CRUD（照 `gtRoleTemplateManager.py` 惯例）。
 
 **有意不提供 upsert 默认路径**：覆盖别人登记的 name 必须显式走 `overwrite`
 （service 层先显式查、再显式改，正确性靠唯一索引兜底，不靠那次查询）。

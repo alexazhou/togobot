@@ -228,8 +228,7 @@ async def get_or_create_control_room(team_id: int, agent_id: int) -> tuple[ChatR
     先查找 team 下包含该 agent_id 的 PRIVATE 房间；若不存在则自动创建并激活。
     返回 (ChatRoom, created)，created=True 表示本次新建。
 
-    新建时落 `RoomTag.CONTROL` 标签（#464）：识别控制房从此以标签为准，
-    **不再依赖**「PRIVATE + 含 -1」的隐式条件（历史存量由迁移 `0025` 补齐）。
+    新建时落 `RoomTag.CONTROL` 标签，识别控制房以标签为准，不再依赖「PRIVATE + 含 -1」的隐式条件。
     """
     gt_team = await gtTeamManager.get_team_by_id(team_id)
     assert gt_team is not None, f"team_id={team_id} not found"
@@ -247,9 +246,7 @@ async def get_or_create_control_room(team_id: int, agent_id: int) -> tuple[ChatR
 
     # 不存在则创建新控制房间
     gt_agent = await gtAgentManager.get_agent_by_id(agent_id)
-    # #608：控制房名用 agent 的**显示名**（`i18n.display_name` 按当前语言解析，缺省回退 `name`，
-    # 即 `GtAgent.display_name` 属性），不再用内部 `name`。只影响「新建」这一条路径 ——
-    # 已存在的控制房在上面 `gt_room is not None` 分支原样返回，不改名、不回填。
+    # 控制房名使用 agent 的显示名（`GtAgent.display_name`），仅影响新建路径，已有控制房保持原名。
     agent_name = gt_agent.display_name if gt_agent else str(agent_id)
 
     saved_room = await create_room(
@@ -257,9 +254,7 @@ async def get_or_create_control_room(team_id: int, agent_id: int) -> tuple[ChatR
         name=agent_name,
         agent_ids=[SpecialAgent.OPERATOR.value, agent_id],
         max_rounds=-1,
-        # #464：控制房创建即打标签，Agent 侧据此按标签筛出来（#467 起需显式带自己的成员条件：
-        # `get_room_info(tag="CONTROL", member_names=["<自己的名字>"])`；#668 起列表已只含
-        # 调用者自己所在的房间，`tag="CONTROL"` 即可定位自己的控制房）。
+        # 控制房创建即打标签，Agent 侧据此按标签筛出来。
         tags=[RoomTag.CONTROL.value],
     )
 
@@ -337,8 +332,7 @@ async def update_room_agents(room_id: int, agent_ids: list[int]) -> None:
 
     room.agent_ids = agent_ids
     await gtRoomManager.save_room(room)
-    # 非 Agent 键（`"-1"` = Operator 读游标）必须原样保留，否则改一次成员就把
-    # 「刷新后不丢未读」的游标抹平（#516）。
+    # 非 Agent 键（`"-1"` = Operator 读游标）必须原样保留，避免调整成员时丢失 Operator 未读状态。
     next_read_index = {
         key: value for key, value in (persisted_read_index or {}).items()
         if key == OPERATOR_READ_INDEX_KEY
@@ -681,8 +675,7 @@ async def delete_managed_room(team_id: int, room_id: int, dry_run: bool = False)
     - DEPT 房间（有 'DEPT' tag）禁止删除。
     - 处于 SCHEDULING 状态的房间禁止删除。
 
-    `dry_run=True` 时**零副作用**：校验照常执行、不落库（draft §2.3 实现红线：
-    算出来就返回，禁止「真执行 + 事务回滚」）。
+    `dry_run=True` 时**零副作用**：校验照常执行、不落库（禁止「真执行 + 事务回滚」）。
     """
     room_db = await gtRoomManager.get_room_by_id(room_id)
     if room_db is None or room_db.team_id != team_id:
@@ -701,7 +694,7 @@ async def delete_managed_room(team_id: int, room_id: int, dry_run: bool = False)
 
 
 async def _pinned_room_ids_by_order(team_id: int, exclude_room_id: int | None = None) -> list[int]:
-    """按「置顶段内的真实顺序」返回该团队已置顶房间的 id（#472）。
+    """按置顶段内的真实顺序返回该团队已置顶房间的 id。
 
     顺序真值只有 `pin_order` 一个：升序即显示顺序；同值（理论上不该出现，脏数据兜底）
     再按 `id` 升序，保证结果稳定、可复现。
@@ -716,7 +709,7 @@ async def _pinned_room_ids_by_order(team_id: int, exclude_room_id: int | None = 
 
 
 async def _apply_pin_order(team_id: int, ordered_room_ids: Sequence[int]) -> None:
-    """把 `ordered_room_ids` 的位置写回 `pin_order`（0..n-1 密集整数，#472）。
+    """把 `ordered_room_ids` 的位置写回 `pin_order`（0..n-1 密集整数）。
 
     为什么每次整段重编号、不做间隙法：房间总量小（当前 82 间、置顶通常个位数），
     整段重写最不容易算错；间隙法只会多出「间隙耗尽要重排」这条分支，代价大于收益。
@@ -737,14 +730,14 @@ async def _apply_pin_order(team_id: int, ordered_room_ids: Sequence[int]) -> Non
 
 
 async def set_room_pinned(room_db: GtRoom, pinned: bool) -> GtRoom:
-    """置顶 / 取消置顶（#465；单列口径见 #472）。**只由 Operator 的 HTTP 接口调用，不进 Agent 工具面。**
+    """置顶 / 取消置顶。**只由 Operator 的 HTTP 接口调用，不进 Agent 工具面。**
 
     为什么独立成一个函数而不是加进 `update_room`：置顶是纯展示属性，且要求
     「只有 Operator 能置顶」——工具面（console `room update` / funcTool）一律不暴露它；
     把它写在这里、只被 `TeamRoomPinHandler` / `TeamRoomMovePinHandler` 调用，
     能力边界就是代码结构本身。
 
-    语义（#472）：
+    语义：
     - `pinned=True`：**新置顶项插到置顶段最前**（`pin_order=0`），其余项整体顺延，
       整段重编号；已经置顶的房间重复点置顶**不动位置**（否则多点一次就会把用户刚拖好的顺序打乱）。
     - `pinned=False`：`pin_order` 清回 NULL，其余项重编号成 0..n-1（不留空洞）；
@@ -781,7 +774,7 @@ async def set_room_pinned(room_db: GtRoom, pinned: bool) -> GtRoom:
 
 
 async def move_room_pin(room_db: GtRoom, to_index: int) -> GtRoom:
-    """把**已置顶**房间移动到置顶段内的 `to_index` 位置（0-based，#472）。
+    """把**已置顶**房间移动到置顶段内的 `to_index` 位置（0-based）。
 
     - `to_index` 指向置顶段内的目标位置，越界钳到首/尾（负数 → 0，超长 → 末位）；
     - 服务端把该房间从段内取出 → 插入目标位置 → 整段重编号，全部写入在
@@ -810,9 +803,9 @@ async def move_room_pin(room_db: GtRoom, to_index: int) -> GtRoom:
 
 
 async def set_room_hidden(room_db: GtRoom, hidden: bool) -> GtRoom:
-    """隐藏 / 恢复显示房间（#633）。**只由 Operator 的 HTTP 接口调用，不进 Agent 工具面。**
+    """隐藏 / 恢复显示房间。**只由 Operator 的 HTTP 接口调用，不进 Agent 工具面。**
 
-    语义（Operator 2026-12-19 01:25 拍板）：
+    语义：
     - `hidden=True`：房间从会话列表消失（`rooms.hidden=1`）；
     - `hidden=False`：显式恢复显示（从搜索结果点进房间时前端就调这个）；
     - **不动未读**：Operator 读游标（`agent_read_index["-1"]`）与 `operator_unread` 一个字节不改；

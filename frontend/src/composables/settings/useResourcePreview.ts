@@ -8,9 +8,9 @@
  *
  * **不含**：模态框 / 键盘 Esc / 抽屉动画（PC 有、手机没有），以及提示长什么样——
  * 提示通过注入的 `notifyFailure` 交给两端各自的通道：
- * - PC：`showGlobalRequestError({ title, path, detail })`（#448 的全局错误层）；
+ * - PC：`showGlobalRequestError({ title, path, detail })`（全局错误层）；
  * - 手机：面板 `emit('notify', message, 'error')`。
- * `dedupeFailureNotice` 保留 PC #448 的去重语义（同一次尝试里「阶段 + 原因」相同只提示一次），
+ * `dedupeFailureNotice` 保留 PC 端的去重语义（同一次尝试里「阶段 + 原因」相同只提示一次），
  * 手机端本来没有去重，默认关闭，避免改变它现有的提示条数。
  */
 
@@ -49,7 +49,7 @@ export interface UseResourcePreviewOptions {
   fetchContent?: FetchResourceContent;
   /**
    * 失败提示通道。`reason` 已保证非空（拿不到原因时退回既有可操作文案）。
-   * 默认对同一「阶段 + 原因」去重一次（PC #448）；设 `dedupeFailureNotice: false` 可关闭。
+   * 默认对同一「阶段 + 原因」去重一次；设 `dedupeFailureNotice: false` 可关闭。
    */
   notifyFailure?: (phase: PreviewFailurePhase, reason: string, resource: ResourceItem | null) => void;
   dedupeFailureNotice?: boolean;
@@ -115,7 +115,7 @@ export function useResourcePreview(options: UseResourcePreviewOptions) {
       return;
     }
     if (dedupe) {
-      // 去重键沿用 #448 的两档口径：拉流失败与图片渲染失败同属「preview」一档。
+      // 去重键沿用两档口径：拉流失败与图片渲染失败同属「preview」一档。
       const bucket = phase === 'download' ? 'download' : 'preview';
       const key = `${bucket}:${reason}`;
       if (notifiedFailureKey.value === key) {
@@ -168,7 +168,7 @@ export function useResourcePreview(options: UseResourcePreviewOptions) {
     isLoading.value = true;
     try {
       // suppressGlobalError：失败提示由本模块编排（带资源路径与「预览」语境），
-      // 不让 api 层再弹一条泛化的「请求失败」——同一次失败只弹一条（#448）。
+      // 不让 api 层再弹一条泛化的「请求失败」——同一次失败只弹一条。
       const content = await fetchContent(scopeTeamId, resource.id, { suppressGlobalError: true });
       contentType.value = content.contentType || resource.mime_type;
       serverFileName.value = content.fileName;
@@ -229,7 +229,7 @@ export function useResourcePreview(options: UseResourcePreviewOptions) {
     }
   }
 
-  /** `<img>` 渲染失败（#448 主症路径）：fetch 已成功，只有这里能补一次提示。 */
+  /** `<img>` 渲染失败：fetch 已成功，只有这里能补一次提示。 */
   function handleImageError(): void {
     const reason = options.t(failureKeys.preview);
     errorMessage.value = reason;

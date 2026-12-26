@@ -59,7 +59,7 @@ const memoryPanelCount = ref(0);
 const superviseContent = ref('');
 const supervising = ref(false);
 const superviseError = ref('');
-/** #716：撤回成功但带图片附件的提示（「N 张图片需重新选择」），与发送失败提示分行显示。 */
+/** 撤回成功但带图片附件的提示（「N 张图片需重新选择」），与发送失败提示分行显示。 */
 const superviseRecallNotice = ref('');
 const superviseFocused = ref(false);
 const superviseComposing = ref(false);
@@ -228,23 +228,23 @@ async function copyFailureMessage(): Promise<void> {
 }
 
 /**
- * #527：督导输入区与房间输入区共用同一份图片共享层。
+ * 督导输入区与房间输入区共用同一份图片共享层。
  * 团队 ID 取 Agent 详情里的 `team_id`（上传必须落在该团队下）。
  */
 const superviseImages = useChatImageAttachments();
 const superviseSectionRef = ref<HTMLElement | null>(null);
 /**
- * #734：悬停提示类型（`'image'` 图片 / `'file'` 非图片 / `null` 未悬停）。
+ * 悬停提示类型（`'image'` 图片 / `'file'` 非图片 / `null` 未悬停）。
  * 高亮 class 仍沿用 `is-image-drag`（样式不变），但拖入文件同样点亮。
  */
 const superviseDropHintKind = ref<DropHintKind>(null);
 const superviseImageDropActive = computed(() => superviseDropHintKind.value !== null);
-/** #734：桌面端拖入图片路径时的说明（该通道只能拿到路径、读不到文件内容）。 */
+/** 桌面端拖入图片路径时的说明（该通道只能拿到路径、读不到文件内容）。 */
 const superviseDropNotice = ref('');
 let stopSuperviseDropListener: (() => void) | null = null;
 
 onBeforeUnmount(() => {
-  // #527：组件卸载时释放 blob 预览 URL，避免内存泄漏。
+  // 组件卸载时释放 blob 预览 URL，避免内存泄漏。
   superviseImages.dispose();
   stopSuperviseDropListener?.();
   stopSuperviseDropListener = null;
@@ -293,14 +293,14 @@ function handleSuperviseDrop(event: DragEvent): void {
   if (images.length > 0) {
     superviseImages.addFiles(images);
   }
-  // #734：非图片文件不再丢弃 —— 转成路径/文件名插入督导草稿的光标处。
+  // 非图片文件转成路径/文件名插入督导草稿的光标处。
   const rest = files.filter((file) => !images.includes(file));
   if (rest.length > 0) {
     insertSupervisePaths(extractBrowserDroppedFilePaths(event.dataTransfer, rest));
   }
 }
 
-/** #734：把拖入项插到督导输入框当前光标处；插入后恢复光标并自适应高度。 */
+/** 把拖入项插到督导输入框当前光标处；插入后恢复光标并自适应高度。 */
 function insertSupervisePaths(items: readonly string[]): void {
   const textarea = superviseTextareaRef.value;
   const block = buildDropText(items);
@@ -345,7 +345,7 @@ function isDropInsideSuperviseSection(position: { x: number; y: number } | null 
 /** 桌面端当前拖入项的类型（`enter` 从 `payload.paths` 记录；`over` 只带坐标，沿用这份）。 */
 let superviseTauriDragKind: DropHintKind = null;
 
-/** #734：Tauri `onDragDropEvent` 全生命周期 —— 高亮 / 提示文案 / 松手插入路径。 */
+/** Tauri `onDragDropEvent` 全生命周期 —— 高亮 / 提示文案 / 松手插入路径。 */
 function handleSuperviseTauriDragDrop(event: {
   payload?: { type?: string; paths?: string[]; position?: { x: number; y: number } };
 }): void {
@@ -495,7 +495,7 @@ function handleSuperviseEnter(e: KeyboardEvent): void {
   void sendSupervise();
 }
 
-/** #716：撤回的即时提示。`error` 类复用发送失败那一行，`image` 类单独一行（不是错误）。 */
+/** 撤回的即时提示。`error` 类复用发送失败那一行，`image` 类单独一行（不是错误）。 */
 function handleSuperviseRecallNotice(message: string, kind: PendingRecallNoticeKind): void {
   if (kind === 'image') {
     superviseRecallNotice.value = message;
@@ -504,7 +504,7 @@ function handleSuperviseRecallNotice(message: string, kind: PendingRecallNoticeK
   superviseError.value = message;
 }
 
-/** #716：撤回成功 → 空草稿（且无待发图片）时回填原文并重算高度。 */
+/** 撤回成功 → 空草稿（且无待发图片）时回填原文并重算高度。 */
 function handleSuperviseRecalled(snapshot: RecalledMessageSnapshot): void {
   if (superviseContent.value.trim() !== '' || superviseImages.items.value.length > 0) {
     return;
@@ -517,7 +517,7 @@ function handleSuperviseRecalled(snapshot: RecalledMessageSnapshot): void {
 }
 
 /**
- * #716：↑ 键触发撤回 —— 只在草稿全空、没挂待发图片、非输入法组词时接管；
+ * ↑ 键触发撤回 —— 只在草稿全空、没挂待发图片、非输入法组词时接管；
  * 面板里没有可撤回的待读消息时不拦默认行为（光标照常上移）。
  */
 function handleSuperviseArrowUp(e: KeyboardEvent): void {
@@ -541,7 +541,7 @@ watch(
   () => {
     activeTab.value = 'activities';
     taskPanelCount.value = 0;
-    // #734：开关弹窗 / 换 Agent 时清掉拖拽高亮态，避免残留。
+    // 开关弹窗 / 换 Agent 时清掉拖拽高亮态，避免残留。
     superviseDropHintKind.value = null;
     superviseTauriDragKind = null;
     superviseError.value = '';
@@ -724,11 +724,11 @@ watch(
       >
         <div class="agent-supervise-section__input-row">
           <div class="agent-supervise-section__editor" :class="{ 'is-focused': superviseFocused }">
-            <!-- #734：拖拽悬停提示层（按拖入类型切文案），与主聊天框一致 -->
+            <!-- 拖拽悬停提示层（按拖入类型切文案），与主聊天框一致 -->
             <div v-if="superviseDropHintKind" class="agent-supervise-section__drop-hint">
               {{ superviseDropHintKind === 'image' ? t('chat.imageDropHint') : t('chat.fileDropHint') }}
             </div>
-            <!-- #527：待发送图片预览条，与房间输入区共用同一组件 -->
+            <!-- 待发送图片预览条，与房间输入区共用同一组件 -->
             <ChatImagePreviewStrip
               :items="superviseImages.items.value"
               @remove="superviseImages.remove"
@@ -1049,7 +1049,7 @@ watch(
   outline-offset: -1px;
 }
 
-/* #734：悬停提示层盖在输入框上（不拦指针，拖放事件仍落到 section） */
+/* 悬停提示层盖在输入框上（不拦指针，拖放事件仍落到 section） */
 .agent-supervise-section__drop-hint {
   position: absolute;
   inset: 0;

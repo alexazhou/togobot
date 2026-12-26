@@ -26,20 +26,14 @@ class Migration:
 
 
 class DatabaseAheadOfCodeError(RuntimeError):
-    """数据库比当前代码新：账本里存在本代码没有的迁移（#270）。
+    """数据库比当前代码新：账本里存在本代码没有的迁移。
 
-    为什么必须 fail fast：#270 的真实事故是 `0022` 已入库、但 5 小时里跑的是旧代码，
-    那段时间写入的任务缺少节点链与 `current_owner_id`，界面用 fallback 合成假节点链，
-    把「数据不存在」掩盖成「看起来有」。所以「库比代码新」时宁可拒绝启动，
-    也不能让旧代码继续往一个新结构的库里写数据。
+    旧代码继续读写新结构的库会导致数据不完整，因此必须 fail fast。
+    判据按文件名比对，已执行过的迁移只许新增、不可改名或改内容。
 
-    **迁移纪律（#274 N-2）**：判据按**文件名**比对，所以已执行过的迁移文件名不可变更。
-    迁移只许新增（`0023_…`），不许改名、不许改内容——改名会让账本里那个旧名字永久
-    被判成「代码缺失」，本错误里 ② 分支就是提示这件事。
-
-    属性：`missing` 列出「库中已执行、当前代码缺失」的迁移名（已排序），
-    `code_latest` / `db_latest` 分别给出代码侧与库侧的最新迁移，便于一眼定位差距，
-    `code_names` 是代码侧迁移名清单（用于区分「真·库超前」与「迁移被改名」）。
+    属性：`missing` 列出库中已执行但当前代码缺失的迁移名（已排序），
+    `code_latest` / `db_latest` 分别给出代码侧与库侧的最新迁移，
+    `code_names` 是代码侧迁移名清单（用于区分「库超前」与「迁移被改名」）。
     """
 
     def __init__(
@@ -173,11 +167,7 @@ def list_migration_files(migrations_dir: Path) -> list[Path]:
 
 
 def list_unparsed_files(migrations_dir: Path, migration_files: list[Path]) -> list[str]:
-    """目录里存在、但**不符合迁移命名规则**的文件名（#274 N-2）。
-
-    为什么需要：迁移被改名成 `.txt`/`.bak` 之后就不算迁移了，单看「已解析的迁移名」
-    会以为代码里根本不存在这个版本号的文件，排查时白白去找「哪段代码新增了这条迁移」。
-    """
+    """目录里存在、但不符合迁移命名规则的文件名（用于识别被改名为 .txt/.bak 的迁移文件）。"""
     if not migrations_dir.is_dir():
         return []
     parsed = {p.name for p in migration_files}
@@ -202,11 +192,7 @@ def missing_migrations_in_code(
     applied_names: set[str] | list[str],
     code_names: list[str],
 ) -> list[str]:
-    """返回「库中已执行、当前代码缺失」的迁移名（#270）。
-
-    反向差集：`applied - code`。反过来（`code - applied`）是待补执行的迁移，
-    那是既有行为（自动补执行），不在本函数语义内。
-    """
+    """返回库中已执行但当前代码缺失的迁移名（`applied - code`）。"""
     code_set = set(code_names)
     return sorted(name for name in applied_names if name not in code_set)
 
@@ -217,10 +203,7 @@ def _ensure_db_not_ahead_of_code(
     db_path: Path,
     unparsed_names: list[str] | None = None,
 ) -> None:
-    """库比代码新 ⇒ 直接拒绝，不写库、不跳过（#270）。
-
-    放在「应用待执行迁移」之前：拒绝启动时库必须保持原样，一个字节都不动。
-    """
+    """库比代码新时直接拒绝启动，在应用任何迁移前执行以保持库原样。"""
     missing = missing_migrations_in_code(applied_names, code_names)
     if not missing:
         return
@@ -241,12 +224,10 @@ def _ensure_db_not_ahead_of_code(
 
 
 def _rollback_if_in_transaction(conn: sqlite3.Connection) -> None:
-    """把连接从「事务未结束」状态拉回干净状态（#253 M-1）。
+    """将处于未结束事务中的连接回滚到干净状态。
 
-    为什么需要：`executescript()` 会**先隐式 COMMIT 当前事务**、再逐条执行脚本内容，
-    完全绕过 `with conn:` 的事务管理。若迁移脚本自带 `BEGIN; … COMMIT;` 且中途报错，
-    连接会停在「事务已开、尚未提交」的状态；此时若再走进 `with conn:`（例如把该
-    迁移记为已应用），就会把**半个脚本**提交掉。故在异常分支的最前面先兜底回滚。
+    `executescript()` 会先隐式 COMMIT 当前事务并绕过 `with conn:` 管理；若脚本自带
+    `BEGIN; … COMMIT;` 且中途报错，连接会停留在未提交状态，需在异常分支前兜底回滚。
     """
     if conn.in_transaction:
         conn.rollback()
@@ -342,9 +323,7 @@ def migrate_database(
         applied_names = {m.name for m in fetch_applied_migrations(conn)}
         migration_files = list_migration_files(resolved_migrations_dir)
 
-        # ── 闸门（#270）：库比代码新 ⇒ 拒绝启动，且在应用任何迁移之前判 ──────────
-        # 反向差集非空意味着这个库被更新的代码迁过；旧代码继续跑会把数据写成
-        # 「结构新、写入旧」的半残状态（#270 的真实事故），所以这里 fail fast。
+        # 在应用任何迁移前检查库是否超前于代码，避免旧代码读写新结构。
         _ensure_db_not_ahead_of_code(
             applied_names,
             [p.name for p in migration_files],
@@ -515,9 +494,7 @@ def main(argv: list[str] | None = None) -> int:
                 workspace_root=_resolve_cli_workspace_root(args),
             )
         except DatabaseAheadOfCodeError as exc:
-            # 与后端启动路径统一（#274 N-4）：exit=2 + 可读错误，不打裸 traceback。
-            # 两条路径同一个语义（库比代码新 ⇒ 拒绝），退出码也统一为 2；
-            # `check` 的 1 表示「库未初始化」，是不同的语义，保持不变。
+            # 与后端启动路径保持一致：返回退出码 2 并输出可读错误。
             print(f"[TOGO] ERROR {exc}", file=sys.stderr)
             return 2
         if applied_now:

@@ -11,9 +11,9 @@ export type RawRoomInfo = {
     tags?: unknown;
     max_turns?: unknown;
     agent_ids?: unknown;
-    /** #472：置顶序号；null / 缺省 = 未置顶，非 null = 置顶段内 0-based 位置。 */
+    /** 置顶序号；null / 缺省 = 未置顶，非 null = 置顶段内 0-based 位置。 */
     pin_order?: unknown;
-    /** #634：是否「不显示」（布尔；SQLite 直出时可能是 0/1）。缺省 = false。 */
+    /** 是否「不显示」（布尔；SQLite 直出时可能是 0/1）。缺省 = false。 */
     hidden?: unknown;
   };
   state?: string;
@@ -21,7 +21,7 @@ export type RawRoomInfo = {
   current_turn_agent_id?: unknown;
   agents?: unknown;
   agent_read_index?: unknown;
-  /** #516：Operator 未读数（服务端按持久化读游标算）。缺省 = 0。 */
+  /** Operator 未读数（服务端按持久化读游标算）。缺省 = 0。 */
   operator_unread?: unknown;
 };
 
@@ -34,8 +34,7 @@ export type RawAgentInfo = Partial<AgentInfo> & {
   special?: 'operator' | 'system' | null;
   allow_tools?: string[] | null;
   allow_skills?: string[] | null;
-  /** 头像编号（#517）：`null` = 未设置（沿用名字哈希）。 */
-  /** 头像引用 `<kind>:<payload>`（#517 引入、#518 改为字符串）；缺省/null = 未设置。 */
+  /** 头像引用 `<kind>:<payload>`；缺省/null = 未设置（沿用名字哈希）。 */
   avatar?: string | null;
 };
 
@@ -96,7 +95,7 @@ export type RawAgentTask = Partial<AgentTask> & {
   current_owner_id?: unknown;
   current_owner_name?: unknown;
   stages?: unknown;
-  /** #581：列表接口补的只读派生字段（阶段总数 / 已 APPROVED 数；#643 起均含创建节点）。 */
+  /** 列表接口补的只读派生字段（阶段总数 / 已 APPROVED 数，均含创建节点）。 */
   stage_total?: unknown;
   stage_done?: unknown;
 };
@@ -183,7 +182,7 @@ export type RawFrontendConfig = {
   context_config_defaults?: { context_window_tokens?: number; reserve_output_tokens?: number; compact_trigger_ratio?: number; compact_summary_max_tokens?: number };
 };
 
-/** 消息附件（服务端 `attachments` 数组的一项，见设计 §2.1）。 */
+/** 消息附件（服务端 `attachments` 数组的一项）。 */
 export type RawMessageAttachment = {
   resource_id: number;
   filename?: string;
@@ -195,7 +194,7 @@ export type RawMessageInfo = {
   room_id?: number;
   sender_id: number;
   content: string;
-  /** #527：老消息 / 老后端没有该字段时为 `undefined`，归一化层兜成 `[]`。 */
+  /** 老消息没有该字段时为 `undefined`，归一化层兜成 `[]`。 */
   attachments?: RawMessageAttachment[] | null;
   send_time: string;
   /** 插入即分配，业务层恒有值（迁移 0019 会补齐存量）。 */

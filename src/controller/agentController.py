@@ -26,16 +26,14 @@ from util import assertUtil
 class AgentSaveItem(BaseModel):
     """Agent 保存项：id 可选，有则更新，无则创建。
 
-    三个「可省略」字段（`i18n` / `allow_tools` / `allow_skills`）统一走**三元语义**
-    （#616 i18n、#617 allow_tools / allow_skills）：
+    三个「可省略」字段（`i18n` / `allow_tools` / `allow_skills`）统一走三元语义：
 
-    - 省略 / `null` ⇒ 已有成员**保持原值**；新建成员落列默认（`{}` / `None`）；
+    - 省略 / `null` ⇒ 已有成员保持原值；新建成员落列默认（`{}` / `None`）；
     - 显式给值（`i18n` 的 dict、两个 allow_* 的 list，含 `{}` / `[]`）⇒ 按请求值生效。
 
-    这么定是因为成员列表页目前不编辑这三个字段，请求里天然不会带它们；若按「缺席 =
-    清空」，每次点保存都会把工具/preset 设好的 `display_name`、授权面抹掉（#608 的控制房
-    命名就读 `display_name`，`allow_tools=None` 又是「默认授权」而不是「无权限」）。
-    注意 `[]` 是**显式空集**（不授权任何工具/技能），与省略不是一回事。
+    成员列表页不编辑这三个字段，请求里不会带它们；若按「缺席 = 清空」，每次保存都会
+    抹掉预设好的 `display_name` 和授权面（`allow_tools=None` 表示默认授权，而 `[]`
+    表示显式不授权任何工具/技能）。
     """
     id: Optional[int] = None
     name: str
@@ -130,7 +128,7 @@ class TeamAgentsSaveHandler(BaseHandler):
                     allow_tools=item.allow_tools,
                     allow_skills=item.allow_skills,
                     # 别写成 `item.i18n or {}`（同理别写 `item.allow_tools or []`）：那样省略与
-                    # `{}` / `[]` 不可区分，「未带字段」会被当成「清空」（#616 / #617）。
+                    # `{}` / `[]` 不可区分，「未带字段」会被当成「清空」。
                     # `None` 原样传下去，由 `overwrite_team_agents` 解释成「未提供 ⇒ 保留原值」。
                     i18n=item.i18n,
                     # 同理：显式传 `avatar: null` 用 `""` 哨兵通知下层清空，省略则传 `None` 保留原值。
@@ -326,8 +324,7 @@ class AgentResumeHandler(BaseHandler):
         assertUtil.assertNotNull(agent, None, f"运行时 Agent ID '{agent_id}' 不存在", "agent_not_found")
         assertUtil.assertTrue(agent.status == AgentStatus.FAILED, None, f"Agent ID={agent.gt_agent.id} 当前状态不是 FAILED（当前: {agent.status.name}）", "agent_not_failed")
 
-        # 拉起前提统一（step2_technical.md §3.5）：队列为空不拉起消费协程。
-        # 没有未完成 job 时「续跑」无从谈起，直接告知调用方，不空转一轮。
+        # 队列为空不拉起消费协程，没有未完成 job 时直接返回，避免空转一轮。
         if not await gtScheduleJobManager.has_unfinished_job(agent.gt_agent.id):
             self.return_json({"status": "no_job", "agent_id": agent.gt_agent.id})
             return
@@ -373,7 +370,7 @@ class AgentCompactHandler(BaseHandler):
 
     只有「没装载进内存 / 正在执行 / 已经开始压缩 / 没有可压缩的历史」四种是用户能预期到的拒绝，翻成 400；其余（LLM 失败、摘要为空）必须照原样报 500，裹成业务拒绝就变成了掩盖故障。也别为「Agent 不存在」加 400 分支：运行时「不存在」和「没装载」查的是同一个内存字典，区分不开，那个分支永远走不到。
 
-    新增异常时先确认状态码与 `error_code`，改完跑 `tests/unit/controller/test_agent_compact_handler.py`；完整映射表与两条副作用见 `docs/design/2026-11-06-agent-memory-system/step2_technical.md` §7.3。
+    新增异常时先确认状态码与 `error_code`，改完跑 `tests/unit/controller/test_agent_compact_handler.py`。
     """
 
     async def post(self, agent_id_str: str) -> None:
@@ -441,8 +438,7 @@ class AgentModifyPropertiesRequest(BaseModel):
     model: str | None = None
     allow_tools: list[str] | None = None
     allow_skills: list[str] | None = None
-    # 头像引用（#517 引入、#518 改为字符串形态）。显式传 `null` = 清除设置、回到
-    # 「按 name 哈希」；字段缺席 = 不改动（与上面三个字段一致，靠 `model_fields_set` 区分）。
+    # 头像引用：显式传 `null` = 清除设置、回到按 name 哈希；字段缺席 = 不改动（靠 `model_fields_set` 区分）。
     # 值形如 `<kind>:<payload>`，当前只放行 `builtin:<1..116>`，见 `_assert_valid_avatar_ref`。
     #
     # 用 `StrictStr` 而不是 `str`：宽松模式下 pydantic 会做类型转换，`1` / `true` 这类

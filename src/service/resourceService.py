@@ -1,11 +1,9 @@
-"""团队资源服务（#433，设计任务 3–4）。
-
-设计依据：`docs/design/2026-12-02-resource-storage/step2_technical.md` §2.1 / §3。
+"""团队资源服务。
 
 **物理布局**
 
     <RESOURCES_ROOT>/                 # appPaths.RESOURCES_ROOT（派生自 STORAGE_ROOT）
-    ├── .staging/                     # 上传临时区；startup 只回收过期残留（#436）
+    ├── .staging/                     # 上传临时区；startup 只回收过期残留
     └── team_<team_id>/<uuid前2位>/<uuid><ext>
 
 **写删一致性（两个方向都守）**
@@ -15,18 +13,16 @@
 - 删：**先删库再删盘**。反过来的话，删盘成功、删库失败会留下「列表里有、下载 404」
   的鬼记录；先删库后即使删盘失败，最多是磁盘上一份无人引用的文件（可被后续清扫）。
 
-**路径的边界在哪里（#442 起放开的两条与仍保留的一条）**
+**路径的边界在哪里**
 
-上传源与下载目标**不再限定在团队工作目录 / Agent 工作目录内**：`ln -s /etc/hosts x.csv`、
-`download_resource(..., dest_path="/tmp/out.csv")`、`dest_path="../../x.csv"` 都会被接受
-（Operator 2026-12-03 明确授权放开，理由是 Agent 侧本来就能用别的方式搬运同样的文件，
-只拦目录边界只增加了使用成本）。**这两条不再做边界判定，不要在实现里补一层等价拦截。**
+上传源与下载目标不限定在团队工作目录 / Agent 工作目录内：`ln -s /etc/hosts x.csv`、
+`download_resource(..., dest_path="/tmp/out.csv")`、`dest_path="../../x.csv"` 都会被接受。
+这两条不做目录边界判定。
 
 **但容器模式仍保留自己的挂载边界**（`_require_within_mount`）：`upload_from_agent` /
 `download_to_agent_env` 的挂载支路在调用下面这两个宿主函数之前，会要求映射出来的宿主
 路径落在该 Agent 的挂载目录内（`/workspace/self` ↔ `agent_workdir`、`/workspace/team_shared`
-↔ `shared`）。否则容器里的 Agent 用 `/workspace/self/../../../etc/hosts` 就能读写宿主任意
-路径——那是「容器隔离失效」，不是 Operator 要放开的那两条。
+↔ `shared`），防止容器内路径逃逸到宿主任意路径。
 
 仍保留的边界是**资源库内部**那一条：`storage_rel_path` 从库里读回来要再验一次
 `blob_path`（`storage_rel_path` 必须规范且落在 `resources_root` 内）——库被外部改过 /
@@ -35,9 +31,9 @@
 
 **不在本层做的事**
 
-- 不做 HTTP 分块输出与 `Content-Disposition`（`resourceController`，任务 7）；
-- 不做 Agent 工具签名与 console 命令（`tools.py`，任务 6）；
-- 不做 MIME 的安全性降级（那是「对外输出」的策略，任务 7 按响应头处理）。
+- 不做 HTTP 分块输出与 `Content-Disposition`（`resourceController`）；
+- 不做 Agent 工具签名与 console 命令（`tools.py`）；
+- 不做 MIME 的安全性降级（`resourceController` 按响应头处理）。
 """
 
 from __future__ import annotations
@@ -71,7 +67,7 @@ s_status = ServiceStatusInfo(name="resourceService")
 STAGING_DIR_NAME = ".staging"
 
 #: `.staging/` 残留的**过期判定阈值**（秒）：只有 mtime 早于「现在 − 该阈值」的条目才会被
-#: `_clean_staging()` 删除（#436）。
+#: `_clean_staging()` 删除。
 #:
 #: 为什么需要阈值而不是「启动就清空」：`.staging/` 在 `STORAGE_ROOT` 下，而 `STORAGE_ROOT`
 #: 可能被**多个进程/实例共享**（并行测试就是日常的多进程场景）。无条件清空会把别的进程
@@ -98,25 +94,23 @@ ERR_RESOURCE_EXISTS = "resource_exists"
 ERR_RESOURCE_DELETE_FORBIDDEN = "resource_delete_forbidden"
 ERR_TEAM_NOT_FOUND = "team_not_found"
 ERR_CONTAINER_UNAVAILABLE = "container_unavailable"
-#: 写进了系统保留前缀（`/.system/`）但不是聊天附件子目录（#526）。
+#: 写进了系统保留前缀（`/.system/`）但不是聊天附件子目录。
 ERR_RESOURCE_PATH_RESERVED = "resource_path_reserved"
-#: 聊天消息附件校验失败（#526）：数量超限 / 不是图片 / 不属于本团队。
+#: 聊天消息附件校验失败：数量超限 / 不是图片 / 不属于本团队。
 ERR_CHAT_ATTACHMENT_TOO_MANY = "chat_attachment_too_many"
 ERR_CHAT_ATTACHMENT_NOT_IMAGE = "chat_attachment_not_image"
 
-#: 系统功能资源保留前缀（#526，设计 step2 §2.2）：不进入「设置 → 资源管理」列表与总数。
+#: 系统功能资源保留前缀：不进入「设置 → 资源管理」列表与总数。
 #: 常量本体在 `util.resourceUtil`（dal 层拼过滤条件也要用，见那里的说明），此处只是
 #: 本模块内的别名，避免调用方为了用一次常量跨层 import。
 SYSTEM_RESERVED_PREFIX = resourceUtil.SYSTEM_RESERVED_PREFIX
 #: 聊天图片目录（`/.system/chat/<yyyyMMdd>/<短随机前缀>_<filename>`）。
 #:
 #: 它是对外上传接口**唯一**放行的 `/.system/` 子前缀：聊天图片由前端经公开上传接口
-#: 直接写入这里（契约 step2 §3.1「发送时上传到 `/.system/chat/`」，不新造上传接口），
-#: 因此不能整段禁掉 `/.system/`；而其余 `/.system/**` 一律拒绝——保留前缀的用途是
-#: 「让系统资源不混进用户资源列表」，不是「给客户端一块任意可写的隐藏空间」。
+#: 直接写入这里，因此不能整段禁掉 `/.system/`；而其余 `/.system/**` 一律拒绝。
 CHAT_ATTACHMENT_PREFIX = resourceUtil.CHAT_ATTACHMENT_PREFIX
 
-#: 单条消息允许携带的图片数量上限（契约 step2 §2.3，前端同口径做预校验）。
+#: 单条消息允许携带的图片数量上限（前端同口径做预校验）。
 MAX_CHAT_ATTACHMENT_COUNT = 4
 
 #: 允许作为聊天附件发送的 MIME（与前端 `useChatImageAttachments` 的 accept 列表一致）。
@@ -540,7 +534,7 @@ async def upload_from_host_path(
 ) -> GtResource:
     """从宿主路径入库（Agent 在宿主环境上传走这里）。
 
-    源路径可以是宿主上**任意位置**（不再要求落在团队工作目录内，#442）：唯一的门槛是
+    源路径可以是宿主上任意位置（不限定在团队工作目录内）：唯一的门槛是
     「存在且是普通文件」。软链接按 `realpath` 之后的落点判，所以指向普通文件的软链接
     也会被接受。
     """
@@ -601,7 +595,7 @@ async def list_resources(
 ) -> dict:
     """分页列表 + 同口径总数（`items` / `total` 一次给全，调用方不用再算）。
 
-    `include_system=False`（默认）时排除系统保留前缀 `/.system/%`（#526）：聊天图片
+    `include_system=False`（默认）时排除系统保留前缀 `/.system/%`：聊天图片
     不进「设置 → 资源管理」。列表与总数**必须**传同一个值，否则会出现「列表不含、
     总数含」的对不上读数。
     """
@@ -632,10 +626,9 @@ async def list_resources(
 
 
 async def build_chat_attachments(team_id: int, resource_ids: list[int]) -> list[dict]:
-    """把前端传来的 `resource_ids` 校验并构造成**可信**的附件元信息列表（#526）。
+    """把前端传来的 `resource_ids` 校验并构造成可信的附件元信息列表。
 
-    校验四件事（设计 step2 §2.3-1，全部以服务端 `resources` 表为准，不信前端传的
-    path/mime）：
+    校验四件事（全部以服务端 `resources` 表为准，不信前端传的 path/mime）：
 
     1. 数量：去重后不超过 `MAX_CHAT_ATTACHMENT_COUNT`；
     2. 归属：每个 id 都必须属于当前团队 —— 跨团队与不存在统一报 `resource_not_found`，
@@ -826,10 +819,10 @@ async def delete_all_team_resources(team_id: int) -> dict:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 容器环境桥接（任务 4）
+# 容器环境桥接
 #
 # 三路分派，先看路径再看环境：
-#   1. 宿主（`ExecEnv.HOST`）：直接读宿主路径（任意宿主路径，#442 起不再限定工作目录）；
+#   1. 宿主（`ExecEnv.HOST`）：直接读宿主路径（不限定工作目录）；
 #   2. 受管容器的两个挂载点：`/workspace/self` → `agent_workdir`、
 #      `/workspace/team_shared` → `<team_workdir>/shared`，**映射回宿主处理**，
 #      不绕 docker（挂载点本来就是同一份文件）；`team_shared` 只允许读，不允许写；
@@ -876,13 +869,10 @@ def map_container_path_to_host(
 def _require_within_mount(
     host_path: str, root: str, *, message: str, error_code: str
 ) -> None:
-    """容器模式下的挂载边界（#442）。
+    """容器模式下的挂载边界。
 
-    宿主侧的目录边界已按 Operator 授权去掉（任意宿主路径都可上传/下载），但**容器里的
-    Agent 只应看到它自己挂载的那两个目录**：`/workspace/self/../../../etc/hosts` 映射回
-    宿主就是 `<agent_workdir>/../../../etc/hosts`，若这里不再判一次，容器隔离在这条通道
-    上就等于没有——那超出了「去掉上传源/下载目标限制」的授权范围。
-
+    容器里的 Agent 只应看到它自己挂载的那两个目录：`/workspace/self/../../../etc/hosts`
+    映射回宿主就是 `<agent_workdir>/../../../etc/hosts`，必须在此拦截以保证容器隔离。
     宿主模式（`ExecEnv.HOST`）不走本函数。
     """
     if resourceUtil.is_path_within(os.path.realpath(host_path), os.path.realpath(root)):

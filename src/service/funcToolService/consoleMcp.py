@@ -2,7 +2,7 @@
 
 这套子命令需要三层子命令、两个位置参数和 `name=value` 形式的具名参数；通用链路（`consoleParsing._parse_options` + `consoleRegistry` 的命令表）假定一条命令只有一个位置参数、选项从工具签名派生，套不进去，硬塞进去 34 条既有命令的解析会跟着一起改，`mcp list`（原生）和 `mcp ls`（mcp2cli）两条入口也会变得分不清。
 
-`consoleTool.console()` 只在 `tokens[0] == "mcp"` 时进本模块，解析自带（只从 `consoleParsing` 借 `HELP_FLAGS` 与 `_error_payload`），别去改那条通用链路；改完跑 `tests/unit/service/funcToolService/test_console_mcp_usability_281.py`。命令写法见 `docs/design/2026-11-16-mcp-native-session/step1_product.md` §2，为什么这么分层见 step2 §8。"""
+`consoleTool.console()` 只在 `tokens[0] == "mcp"` 时进本模块，解析自带（只从 `consoleParsing` 借 `HELP_FLAGS` 与 `_error_payload`），别去改那条通用链路；改完跑 `tests/unit/service/funcToolService/test_console_mcp_usability_281.py`。"""
 from __future__ import annotations
 
 import json
@@ -16,9 +16,7 @@ from . import consoleParsing as cp
 from . import mcpToolView
 from .consoleParsing import ConsoleError
 from .mcpToolView import EX_CALL, render_tools_text
-# `_save_binary` 是 #300 已交付的落盘入口（内部即 `_persist()`：超限/扩展名/magic 校验/
-# 写入/占位全在一处）。这里**只调用、不复制**：mcpContent.py 属已验收契约（#300），本单
-# 一个字节都不改，避免出现第二条落盘实现与第二套占位口径。
+# `_save_binary` 是统一的落盘入口（超限/扩展名/magic 校验/写入/占位全在一处），只调用不复制。
 from .mcpContent import _save_binary as _save_mcp_binary
 from .mcpContent import render_content_text
 
@@ -29,8 +27,7 @@ from .mcpContent import render_content_text
 EX_LIST = "mcp list <server-name>"
 EX_LIST_SCHEMA = "mcp list <server-name>.<tool-name> --schema"
 EX_LIST_STDIO = "mcp list --stdio '<server-command>' --brief"
-# `EX_CALL` 只有一份实现（`mcpToolView`）：渲染尾行、help、错误指路共用，
-# 工具面（`list_mcp_servers` 的 hint）也引同一串。#441 把它挪到视图层。
+# `EX_CALL` 只有一份实现（`mcpToolView`）：渲染尾行、help、错误指路与工具面 hint 共用。
 EX_CALL_NAMED = "mcp call <server-name>.<tool-name> <parameter-name>=<parameter-value>"
 EX_CONFIG_LIST = "mcp config list"
 EX_CONFIG_ADD = "mcp config add <server-name> <server-url>"
@@ -43,9 +40,8 @@ _BOOL_FLAGS = frozenset({"schema", "brief", "all-parameters", "overwrite", "help
 #: 需要值的选项（`--k v` 或 `--k=v`）。
 _VALUE_FLAGS = frozenset(
     {
-        # 只列**当前子命令集合实际消费**的选项（need_fix_4 §七模块4.1）：`kind` / `tool` /
-        # `extra` / `name` / `target` 是已移除的旧语法（`mcp ls <spec>` / `mcp call --tool`）
-        # 留下的，留着它们只会让 `--kind x` 这类死选项"吃掉"后面的值，报错更难读。
+        # 只列当前子命令集合实际消费的选项，`kind` / `tool` / `extra` / `name` / `target`
+        # 等已移除的旧选项不列入，避免误吞后续位置参数。
         "output",
         "stdio",
         "args",
@@ -66,7 +62,7 @@ _ERROR_NOT_FOUND = "mcp_name_not_found"
 
 
 def _error(code: str, message: str, *, example: str, **extra: Any) -> dict[str, Any]:
-    """统一的失败返回体：错误码 + 原因 + 一行可复制示例（产品 §4.1 第 3 条）。"""
+    """统一的失败返回体：错误码 + 原因 + 一行可复制示例。"""
     body: dict[str, Any] = {
         "success": False,
         "error_code": code,
@@ -83,7 +79,7 @@ def _error(code: str, message: str, *, example: str, **extra: Any) -> dict[str, 
 
 
 def _reject_duplicate_option(options: dict[str, Any], key: str) -> None:
-    """标量选项重复出现 ⇒ `duplicate_option`（沿用 #218 的既有口径）。
+    """标量选项重复出现 ⇒ `duplicate_option`。
 
     不静默取最后一个：`--kind mcp --kind openapi` 这种写法是误输入，后写覆盖会把
     「我本来想选 openapi」变成「实际走了 mcp」，而调用方看到的是一次成功。
@@ -102,7 +98,7 @@ def parse_tokens(tokens: list[str]) -> tuple[list[str], dict[str, Any], dict[str
 
     - `--flag=value` ⇒ 选项；`--flag value` ⇒ 选项（flag 在 `_VALUE_FLAGS` 里才吞值）；
     - `--flag` 未知且后面跟非 `--` 值 ⇒ 仍按「吞值」处理（宽容），避免把值当位置参数；
-    - `name=value`（不以 `-` 开头、含 `=`）⇒ 具名参数（仅 `call` 使用，产品 §4.1）；
+    - `name=value`（不以 `-` 开头、含 `=`）⇒ 具名参数（仅 `call` 使用）；
     - 其余 ⇒ 位置参数。
     """
     positional: list[str] = []
@@ -189,9 +185,8 @@ def _output_mode(options: dict[str, Any]) -> str:
 def _render_tools(server: str, tools: list[Any], *, brief: bool, full: bool) -> str:
     """工具清单的人读形态（`--brief` 只名字；`--all-parameters` 加参数表）。
 
-    实现搬到 `mcpToolView.render_tools_text`（#441：与 Agent 工具 `list_mcp_servers`
-    共用同一份渲染）。这里保留同名薄封装，是为了让本模块内的调用点与既有无
-    （文本逐行断言）的用例不动——**换位置，不换形态**。
+    实现搬到 `mcpToolView.render_tools_text`（与 Agent 工具 `list_mcp_servers`
+    共用同一份渲染）。这里保留同名薄封装以保持内部调用与既有断言不变。
     """
 
     return render_tools_text(server, tools, brief=brief, full=full)
@@ -200,9 +195,7 @@ def _render_tools(server: str, tools: list[Any], *, brief: bool, full: bool) -> 
 def _content_text(result: Any, tool_name: str = "") -> str:
     """`CallToolResult` ⇒ 文本（多模态段按 `content[].type` 分发，见 `mcpContent`）。
 
-    改造前这里只做「有 `text` 取 text，否则把 `data` 拼进去」，`type` / `mimeType` 全丢
-    ⇒ 截图类工具会把近 1MB 裸 base64 灌进上下文（need_fix_3 §2）。现在 image/audio 段落盘
-    并返回路径占位，`tool_name` 只用于文件名溯源。
+    image/audio 段按类型落盘并返回路径占位，避免裸 base64 灌进上下文。
     """
     return render_content_text(
         getattr(result, "content", None) or [], tool_name=tool_name or "mcp"
@@ -281,7 +274,7 @@ def _split_server_tool(target: str) -> tuple[str, str]:
     """`<server-name>.<tool-name>` ⇒ `(server, tool)`；按**第一个点**切。
 
     registry name 规则（`^[a-z][a-z0-9_-]{0,31}$`）不含点，所以第一个点之前必然是 server
-    名；工具名里即使含点也整体归 tool。少一个点或空段都当语法错误（产品 §2.3 只定义了点式）。
+    名；工具名里即使含点也整体归 tool。少一个点或空段都当语法错误。
     """
     name, sep, tool = target.partition(".")
     if not sep or not name.strip() or not tool.strip():
@@ -309,7 +302,7 @@ async def _cmd_list(positional: list[str], options: dict[str, Any], context: Any
     stdio = options.get("stdio")
     target = positional[0] if positional else None
 
-    # `--stdio '<命令>'` ⇒ 临时 stdio 来源（产品 §2.2）
+    # `--stdio '<命令>'` ⇒ 临时 stdio 来源
     if stdio:
         if len(positional) > 1:
             raise ConsoleError(
@@ -337,7 +330,7 @@ async def _cmd_list(positional: list[str], options: dict[str, Any], context: Any
         ref = await sessions.resolve_ref(target, protocol=options.get("protocol"))
         return await _list_from_ref(ref, options, mode, context)
 
-    # `<server-name>.<tool-name> --schema` ⇒ 单工具 schema（产品 §2.2）
+    # `<server-name>.<tool-name> --schema` ⇒ 单工具 schema
     if "." in target:
         return await _list_one_tool_schema(target, options, mode, context)
 
@@ -350,7 +343,7 @@ async def _list_one_tool_schema(
 ) -> dict[str, Any]:
     name, tool_name = _split_server_tool(target)
     if not options.get("schema"):
-        # 方案 A（产品 §2.2 只定义了点式 + `--schema` 的形态）：不猜，直接指路。
+        # 点式 + 未传 `--schema`：不猜，直接指路真实可用的形态。
         # 指路必须指向**真实可用**的形态：只有点前那段确实是注册表名时才给
         # `mcp list <name>`；否则（典型是 URL 被误当点式）改给两选一指引 ——
         # 指错路的文案比不指路更坏。
@@ -447,7 +440,7 @@ def _maybe_json_object(raw: Any, flag: str) -> Optional[dict[str, Any]]:
 
 
 def _coerce_by_schema(value: str, spec: Any) -> Any:
-    """按工具 `inputSchema` 的类型转换（产品 §4.1 第 2 条）。
+    """按工具 `inputSchema` 做类型转换。
 
     `string` **保留原文**（`a=1` 传 `1` 不变成数字）；其余类型按 JSON 解析，失败报错。
     """
@@ -504,7 +497,7 @@ async def _cmd_call(positional: list[str], options: dict[str, Any], context: Any
         key, _, value = item.partition("=")
         named_from_positional[key] = value
 
-    # 拿一次工具清单：既校验工具存在，也用它的 inputSchema 做类型转换（产品 §4.1）。
+    # 拿一次工具清单：既校验工具存在，也用它的 inputSchema 做类型转换。
     listed = await _with_connection(context, ref, "list_tools")
     tool_obj = None
     for tool in getattr(listed, "tools", None) or []:
@@ -717,7 +710,7 @@ async def _cmd_config(positional: list[str], options: dict[str, Any], context: A
         kind = "mcp"
         protocol = str(options["protocol"]) if options.get("protocol") is not None else None
         if protocol is None:
-            # 产品 §4.1：HTTP/SSE 按 URL 探测（缺省 streamable_http），stdio 命令则 stdio。
+            # HTTP/SSE 按 URL 探测（缺省 streamable_http），stdio 命令则 stdio。
             protocol = "stdio" if not target.lower().startswith(("http://", "https://")) else None
         # 写注册表转发回 `save_mcp_server`：Write 权限、`admin_denied` 提示、全局唯一
         # name 校验都在工具里，子树不重写一份。
@@ -817,11 +810,7 @@ async def _cmd_resource(
             # 既无 text 又无 blob：协议上不该出现，保持改前的占位口径。
             texts.append("<binary 0 bytes>")
             continue
-        # 二进制资源（B66）：落盘 + 一行事实型提示。
-        # 改前这里是 `<binary N bytes>` —— 只有长度、内容既看不见也拿不到，等于白读一次。
-        # 落盘复用 #300 的 `_save_binary`（内部 `_persist`）：同一 temp 目录、同一
-        # `mcp-{name}-{uuid8}.{ext}` 命名、同一 mimeType→扩展名映射，没有第二套实现。
-        # 提示只陈述事实（有文件、在哪、多大、什么类型），不写使用建议（Operator 23:29）。
+        # 二进制资源：落盘 + 一行事实型提示（复用 `mcpContent._save_binary`），不写使用建议。
         mime_type = str(getattr(item, "mimeType", "") or "")
         texts.append(_save_mcp_binary(str(blob), mime_type, ref.display, "资源"))
     body["text"] = "\n".join(texts)

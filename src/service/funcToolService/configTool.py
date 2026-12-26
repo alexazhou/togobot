@@ -1,10 +1,8 @@
-"""Console 配置只读命令（`config` 命令组 Phase 1，#665 T3）。
-
-设计依据：`docs/design/2026-12-09-console-config/step2_technical.md` §6。
+"""Console 配置只读命令（`config` 命令组）。
 
 4 个工具全部 `ToolVisibility.CONSOLE_ONLY`（只从 console `config ...` 可达、不进入模型顶层
 工具表），且不声明 `self_interrupt`（只读命令不触发 turn 自中断）。本模块只是薄封装：
-查询 / 路径解析 / 脱敏 / 校验 / LLM 测试全部在 `service.configService`（T1、T2），这里只做
+查询 / 路径解析 / 脱敏 / 校验 / LLM 测试全部在 `service.configService`，这里只做
 「参数 → configService 只读 API → 工具返回体」与文本 / 结构化输出格式化：
 
 - `config ls`       → `config_ls`：`configService.list_config`，文本或 `--json` 结构化输出；
@@ -38,7 +36,7 @@ __all__ = ["config_get", "config_ls", "config_test", "config_validate"]
 def _error_payload(exc: configService.ConfigServiceError) -> dict:
     """`ConfigServiceError` → 工具失败体：`error_code` 沿用服务层 code，extra 原样带出。
 
-    `message` 过一遍 `sanitize_error_message`（step2 §4.2）：正常情况下服务层文案不含值，
+    `message` 过一遍 `sanitize_error_message`：正常情况下服务层文案不含值，
     这里是兜底 —— 若未来某条错误文案拼进了异常原文，也不至于把密钥带出去。
     """
     payload: dict[str, Any] = {
@@ -64,7 +62,7 @@ def _section_to_dict(section: configService.ConfigSection) -> dict:
     }
 
 
-#: 一层缩进（`config ls` 文本模式：#736 起按「列表项分组」而非路径段数缩进）。
+#: 一层缩进（`config ls` 文本模式按列表项分组而非路径段数缩进）。
 _INDENT_UNIT = "  "
 
 #: 敏感项未设置时的文本（已设置统一 `configService.MASKED_PLACEHOLDER`）。
@@ -76,7 +74,7 @@ def _format_masked_value_text(value: Any) -> str:
 
     点分敏感项（`api_key` / `token` / `extra_headers` 单项）与整张 `extra_headers` 都是
     `mask_config_tree` 产出的脱敏对象，这里一律出 `***`，不再出 `<已设置>` /
-    `<已设置（N 项：...）>`（#736 范式 5）。
+    `<已设置（N 项：...）>`。
     """
     if isinstance(value, dict) and value.get("sensitive") is True:
         return configService.MASKED_PLACEHOLDER if value.get("is_set") else _UNSET_SENSITIVE_TEXT
@@ -86,7 +84,7 @@ def _format_masked_value_text(value: Any) -> str:
 def _is_empty_value(value: Any) -> bool:
     """「空值」判据：敏感项看 `is_set`，容器看是否为空，标量看 `None` / 空串。
 
-    只用来判「`default` 来源是否还值得打印」（#736 范式 3）；`False` / `0` 不算空。
+    只用来判「`default` 来源是否还值得打印」；`False` / `0` 不算空。
     """
     if isinstance(value, dict):
         if value.get("sensitive") is True:
@@ -98,7 +96,7 @@ def _is_empty_value(value: Any) -> bool:
 
 
 def _render_section_lines(section: configService.ConfigSection) -> list[str]:
-    """把一个分段渲染成 `config ls` 文本行——五条通用范式，零特判（#736）。
+    """把一个分段渲染成 `config ls` 文本行——五条通用范式，零特判。
 
     1. **剥段名前缀**：分段头 `[<section>]` 已标明分段，行内路径去掉第 1 段 `<section>`；
     2. **列表项抽作分组标题**：按 `name` 寻址的模型列表项（`llm_providers.<供应商>`、

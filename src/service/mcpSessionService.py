@@ -2,7 +2,7 @@
 
 把一条连接给两个 Agent 复用、或者让 transport 和 `ClientSession` 待在不同的 asyncio Task，关闭时会抛 anyio 跨 Task 报错，stdio 子进程和 HTTP 客户端也一起泄漏。mcp SDK 的这两个对象都必须进出同一个 Task，所以每条连接由一个专用 owner task 用 `AsyncExitStack` 持有；身份只能来自 `ToolCallContext`，命令行参数改不了它。
 
-新增或改动连接逻辑时保持「进入和退出都在 owner task 内」，改完跑 `tests/integration/test_funcToolService/test_mcp_session_service.py`；会话键、连接键与状态机见 `docs/design/2026-11-16-mcp-native-session/step2_technical.md` §3.1 / §4.1。"""
+新增或改动连接逻辑时保持「进入和退出都在 owner task 内」，改完跑 `tests/integration/test_funcToolService/test_mcp_session_service.py`。"""
 from __future__ import annotations
 
 import asyncio
@@ -51,7 +51,7 @@ def _fail(error_code: str, message: str) -> TogoException:
 
 
 def _require_identity(team_id: Any, agent_id: Any) -> tuple[int, int]:
-    """会话键只从可信上下文来；缺任一段直接拒（step2 §3.1，不回退全局会话）。"""
+    """会话键只从可信上下文来；缺任一段直接拒（不回退全局会话）。"""
     try:
         team = int(team_id)
         agent = int(agent_id)
@@ -85,7 +85,7 @@ class ServerRef:
     """一次访问的目标（已解析成传输层可直接用的形态）。
 
     `name` 只在 `kind == "registered"` 时有值；`signature` 是配置快照指纹，用于
-    「地址/协议/凭证变了 ⇒ 关旧建新」（step2 §3.2）。
+    在地址、协议或凭证变化时关旧建新。
     """
 
     kind: str
@@ -213,7 +213,7 @@ class ManagedMcpConnection:
     """一条被 owner task 持有的 MCP 连接。
 
     外部只用 `open()` / `close()` / `call()`；`owner_task` 之外**不得**直接操作
-    transport 或 `ClientSession`（跨 task 退出 anyio 上下文会报错，step2 §4.1）。
+    transport 或 `ClientSession`（跨 task 退出 anyio 上下文会报错）。
     """
 
     def __init__(self, ref: ServerRef) -> None:
@@ -281,7 +281,7 @@ class ManagedMcpConnection:
         )
 
     async def _run(self) -> None:
-        """owner task：进入/退出 transport 与 session 都在本 task 内（step2 §4.1）。"""
+        """owner task：进入/退出 transport 与 session 都在本 task 内。"""
         try:
             async with contextlib.AsyncExitStack() as stack:
                 entered = await stack.enter_async_context(self._transport())
@@ -429,7 +429,7 @@ def _get_or_create(key: tuple[int, int]) -> AgentMcpSession:
 
 
 async def start_session(team_id: Any, agent_id: Any) -> dict[str, Any]:
-    """`mcp session start`：**幂等**开启，不预建连接、不重置已有连接（产品 §3.1）。"""
+    """`mcp session start`：幂等开启，不预建连接、不重置已有连接。"""
     key = _require_identity(team_id, agent_id)
     session = _get_or_create(key)
     session.active = True
@@ -474,7 +474,7 @@ async def stop_session(team_id: Any, agent_id: Any) -> dict[str, Any]:
 async def acquire_connection(team_id: Any, agent_id: Any, ref: ServerRef) -> ConnectionLease:
     """取一条可用连接：活动 session 内**复用/懒建**并按需保留；否则给一次性连接。
 
-    并发安全：同一 `ServerKey` 的建连由该键的锁串行化（step2 §4.2），第二个调用者拿到
+    并发安全：同一 `ServerKey` 的建连由该键的锁串行化，第二个调用者拿到
     的是第一个建好的连接，不会重复拉起 stdio 子进程。
     """
     key = _require_identity(team_id, agent_id)
@@ -513,7 +513,7 @@ async def acquire_connection(team_id: Any, agent_id: Any, ref: ServerRef) -> Con
 async def _check_existing(
     ref: ServerRef, connection: ManagedMcpConnection
 ) -> tuple[Optional[tuple[str, str]], bool]:
-    """配置快照懒校验（step2 §3.2）。
+    """配置快照懒校验。
 
     返回 `(error, stale)`：
     - `error` 非空 ⇒ 条目已移除 / 已禁用，调用方**关连接并报错**；
@@ -602,7 +602,7 @@ async def close_team_sessions(team_id: Any) -> int:
 
 
 async def shutdown() -> int:
-    """后端退出：关闭全部会话（重启后不恢复，产品 §3.3）。"""
+    """后端退出：关闭全部会话（重启后不恢复）。"""
     keys = list(_sessions)
     for key in keys:
         session = _sessions.pop(key, None)

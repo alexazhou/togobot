@@ -41,7 +41,7 @@ class ChatRoom:
         # **刻意不放进 `RoomMessageStore._agent_seq_read`**：那份字典是 Agent 排队/注入
         # 逻辑的输入，塞一个非 Agent 的负数键进去会污染「每个键都是一个房间 Agent」这个前提。
         # 这里做层内隔离，只在「导出给外部/持久化」时把两者合并到同一个
-        # `agent_read_index` 字典里（#516 的存储口径）。
+        # `agent_read_index` 字典里。
         self._operator_read_index: int | None = None
         self._store = RoomMessageStore(gt_room=room)
         # 基于回合基准序号的发言门禁（替代旧 _turn_speakers / current_turn_has_content）：
@@ -72,7 +72,7 @@ class ChatRoom:
         """当前发言人 Agent ID；房间不在 SCHEDULING 时为 None。
 
         与 `to_dict()["current_turn_agent_id"]` 同源（同一 `_build_current_turn_agent_id`），
-        单列一个属性是为了让「等房间空闲」这类高频探测不必每次构造整个 dict（#491）。
+        单列一个属性是为了让「等房间空闲」这类高频探测不必每次构造整个 dict。
         """
         return self._build_current_turn_agent_id()
 
@@ -282,7 +282,7 @@ class ChatRoom:
         # 唯一写入路径：插入即分配 seq，无论 insert_immediately 与房间状态。
         await self._store.append_and_assign_seq(message, publish=True)
 
-        # #633：有消息落库 ⇒ 房间不再「不显示」。条件更新（`WHERE hidden = 1`）：
+        # 有消息落库 ⇒ 房间不再「不显示」。条件更新（`WHERE hidden = 1`）：
         # 非隐藏房零写入；只在真的清掉了行时才改运行时对象（列表接口读的是运行时快照
         # `gt_room.to_json()`，不同步的话界面会继续显示旧值）。
         # 位置在消息插入**之后** = 「隐藏提交之后落库的消息才算新消息」，以写库顺序为准。

@@ -67,7 +67,7 @@ class TaskEventsHandler(BaseHandler):
 
 
 class MoveTaskFolderRequest(BaseModel):
-    """任务改目录（#557）：`folder_id=None` 表示移回「未归类」。"""
+    """任务改目录：`folder_id=None` 表示移回「未归类」。"""
 
     folder_id: int | None = None
 

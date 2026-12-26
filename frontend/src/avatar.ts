@@ -2,7 +2,7 @@
 //
 // 两层：
 //   1. **默认**：由 Agent 名字哈希决定（老规则，不改）——`hash(name) % AVATAR_COUNT + 1`。
-//   2. **显式设置**（#517 引入、#518 改为字符串形态）：Agent 在 `agents.avatar` 里存了
+//   2. **显式设置**：Agent 在 `agents.avatar` 里存了
 //      `<kind>:<payload>` 引用时（当前只有 `builtin:NNN`），覆盖哈希结果。
 //
 // 为什么用「名字 → 引用」的进程内注册表，而不是让每个调用点自己读 Agent 对象：
@@ -23,7 +23,7 @@
 // 设置后所有正在展示该 Agent 的位置自动重渲染。用普通 `Map` 不会触发更新。
 //
 // 编码形态的解析/校验**不在本文件**：在无 Vue 依赖的 `avatarRef.ts` 里，与
-// `api/normalizers/agent.ts` 共用同一份 kind 白名单与编号范围（#518）。
+// `api/normalizers/agent.ts` 共用同一份 kind 白名单与编号范围。
 import { reactive } from 'vue';
 import { avatarIndexFromRef, avatarUrlByIndex, isValidAvatarIndex, normalizeAvatarRef } from './avatarRef';
 

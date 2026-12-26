@@ -1,5 +1,5 @@
 /**
- * 拖入文件 → 聊天框插入文本的纯逻辑（#339）。
+ * 拖入文件 → 聊天框插入文本的纯逻辑。
  *
  * 两端能力差异是**物理限制**，不是实现取舍：
  * - 桌面（Tauri）：`onDragDropEvent` 的 `paths` 是本地**绝对路径**；
@@ -8,7 +8,7 @@
  * 所以两端「行为」一致（光标处插入、多文件逐行、行边界干净、不触发跳转），
  * 但「内容强度」不同：桌面给绝对路径，浏览器给文件名。
  *
- * #734：浏览器端若能拿到完整路径就先取完整路径（`File.path` 扩展属性 / `text/uri-list` 的
+ * 浏览器端若能拿到完整路径就先取完整路径（`File.path` 扩展属性 / `text/uri-list` 的
  * `file://` URI / `webkitRelativePath`），拿不到才回退文件名 —— 见 `extractBrowserDroppedFilePaths`。
  */
 
@@ -42,7 +42,7 @@ export function buildDropText(items: readonly string[]): string {
  * - 插入点前一个字符**不是空白** ⇒ 块前补一个换行；插入点后一个字符**不是空白** ⇒ 块后补一个换行。
  *   （避免出现 `看他file:///a.txt吗` 这种粘连，也让多文件逐行时不会粘到上一行末尾）
  * - `options.skipIfAlreadyBeforeCaret` 为真且「光标前紧邻的文本已经就是这一块」⇒ 不重复插入。
- *   这是**双插保护**（#339 R1）：桌面端若 webview 原生也把同一路径插了进去（原生插入会把光标放在
+ *   这是**双插保护**：桌面端若 webview 原生也把同一路径插了进去（原生插入会把光标放在
  *   路径之后），事件通道随后再插一次就会重复；有这条判断就只留一份。代价：用户不输入任何内容
  *   连续两次拖同一个文件时，第二次是空操作（可接受，且可预测，不依赖计时窗口）。
  */
@@ -80,7 +80,7 @@ export function insertDroppedText(
 }
 
 /**
- * #734：把 `file://` URI（来自 `text/uri-list`）还原成本地路径；不是 `file://` 或解析失败返回 `null`。
+ * 把 `file://` URI（来自 `text/uri-list`）还原成本地路径；不是 `file://` 或解析失败返回 `null`。
  *
  * - POSIX：`file:///Users/a%20b/c.ts` → `/Users/a b/c.ts`
  * - Windows：`file:///C:/foo/bar.ts` → `C:\foo\bar.ts`
@@ -156,7 +156,7 @@ function readDroppedFilePath(file: File): string | null {
 }
 
 /**
- * #734：浏览器端拖入的非图片文件 → 待插入路径列表（逐项与 `files` 对齐）。
+ * 浏览器端拖入的非图片文件 → 待插入路径列表（逐项与 `files` 对齐）。
  *
  * 优先取完整路径，拿不到再退化（纯浏览器从 Finder/Explorer 拖入只有文件名，这是安全限制）：
  * 1. `File.path` 扩展属性（非空字符串）；

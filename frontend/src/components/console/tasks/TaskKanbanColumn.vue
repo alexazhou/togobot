@@ -1,14 +1,14 @@
 <script setup lang="ts">
 /**
- * #558 T7：看板单列。
+ * 看板单列。
  *
- * 三个布局约束来自 step1 §4.3：
+ * 三个布局约束：
  * 1. **列头吸顶**：滚动列内卡片时列标题与数量始终可见；
  * 2. **列内独立纵向滚动**：每列自己的 `overflow-y`，不带动其它列；
  * 3. **终态列分批**：`已完成` / `已取消` 先渲染 `batchSize`（30）条，点「加载更多」再加一批，
  *    避免历史项目几百条终态任务一次渲染把面板拖卡。
  *
- * 空列不隐藏：渲染虚线空槽 + 轻文案，保持列结构稳定（step1 §4.3「空态表现」）。
+ * 空列不隐藏：渲染虚线空槽 + 轻文案，保持列结构稳定。
  */
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
@@ -22,7 +22,7 @@ const props = withDefaults(defineProps<{
   agentLabels: Record<number, string>;
   agentAvatars?: Record<number, string>;
   childProgress: Map<number, ChildProgress>;
-  /** 终态列每批渲染条数（step1 §4.3「如 30 条」）。 */
+  /** 终态列每批渲染条数（默认 30 条）。 */
   batchSize?: number;
   /** 列头显示的总数（无客户端筛选时优先用服务端全量口径，缺省回退 tasks.length）。 */
   totalCount?: number | null;

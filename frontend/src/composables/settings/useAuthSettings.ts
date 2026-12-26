@@ -10,10 +10,9 @@ import { applyAuthConfigState } from '../useAuthSession';
 import { startRealtimeClient, stopRealtimeClient } from '../../realtime/wsClient';
 
 /**
- * 访问认证（#636）：跨端共享的「读取 / 生成口令 / 保存」状态与接口。
+ * 访问认证：跨端共享的「读取 / 生成口令 / 保存」状态与接口。
  *
- * PC `AdvancedSettingsSection.vue` 与手机 `AdvancedPanel.vue` 共用这一份逻辑，
- * 接口按后端 #635 的契约：
+ * PC `AdvancedSettingsSection.vue` 与手机 `AdvancedPanel.vue` 共用这一份逻辑，接口契约：
  * - `GET /system/auth.json` → `{enabled, token}`（当前落库值，进页面时拉一次）；
  * - `POST /system/auth.json` `{enabled, token}` → 保存并**立即生效**；
  * - `POST /system/auth/generate_token.json` → `{token}`（**只返回不落库**，填进输入框，

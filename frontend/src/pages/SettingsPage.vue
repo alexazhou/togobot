@@ -38,7 +38,7 @@ const settingsMainRef = ref<HTMLElement | null>(null);
 const settingsScrollbarHovered = ref(false);
 
 /**
- * 头部「切换到手机版」入口是否给：**只在浏览器（web 服务）里给**（#547）。
+ * 头部「切换到手机版」入口只在浏览器（web 服务）里显示。
  *
  * 设备切换全靠后端 Tornado 的 `/` 分流：点 `/?view=mobile` → 后端写 `tg_view` Cookie 再 302 回干净 `/`。
  * Tauri 桌面壳不经这条路（打包态主窗口是 `WebviewUrl::App("index.html")`，走 tauri 资源协议），
@@ -137,9 +137,8 @@ function clearSettingsScrollbarHover(): void {
         @select="openSection"
       >
         <template v-if="showDeviceSwitch" #footer>
-          <!-- #543 手动设备切换（方案 §4.2）：普通 `<a>` 整页导航，由后端 `/?view=mobile`
-               写 `tg_view` Cookie 后 302 回干净 `/`，不依赖客户端脚本。
-               #547：Tauri 壳不经后端 `/` 分流，切不动，故只在浏览器形态渲染。 -->
+          <!-- 手动设备切换：普通 `<a>` 整页导航，由后端 `/?view=mobile` 写 `tg_view` Cookie 后
+               302 回干净 `/`，不依赖客户端脚本；Tauri 壳不经后端 `/` 分流，仅在浏览器渲染。 -->
           <a class="settings-device-switch" href="/?view=mobile" @click.prevent="deviceSwitchConfirmOpen = true">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <rect x="6" y="2" width="12" height="20" rx="2.5" />

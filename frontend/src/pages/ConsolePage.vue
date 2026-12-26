@@ -465,7 +465,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-/* 任务视图：左侧对话列表整列去掉，主区独占（step1 §2「全宽」）。 */
+/* 任务视图：隐藏左侧对话列表，主区全宽展示。 */
 .workspace-grid-tasks {
   grid-template-columns: minmax(0, 1fr);
 }

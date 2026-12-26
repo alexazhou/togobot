@@ -83,11 +83,9 @@ async def save_role_template(template: GtRoleTemplate) -> GtRoleTemplate:
 
     existing = await get_role_template_by_name(template.name)
     if existing is not None:
-        # #595：同名已存在时必须走 UPDATE，不能走 `INSERT ... ON CONFLICT(name) DO UPDATE`。
-        # 本表 id 是 `INTEGER PRIMARY KEY AUTOINCREMENT`（assets/migrate/0001.sql）：SQLite 在
-        # 判定冲突**之前**就把下一个自增值取走了，冲突回滚后号不退回 —— 于是每次启动导入 preset
-        # （对已存在的 SYSTEM 模板逐个 upsert）都会让 `sqlite_sequence.role_templates.seq`
-        # 白涨一格。改成「先查后更新」后，重复导入不再消耗自增号。
+        # 同名已存在时必须走 UPDATE，不能走 `INSERT ... ON CONFLICT(name) DO UPDATE`：
+        # SQLite 在判定冲突前就会推进 AUTOINCREMENT 序列，重复导入 preset 时会导致
+        # `sqlite_sequence.role_templates.seq` 无谓增长。改成先查后更新。
         await (
             GtRoleTemplate.update(
                 soul=template.soul,
@@ -98,8 +96,7 @@ async def save_role_template(template: GtRoleTemplate) -> GtRoleTemplate:
             .aio_execute()
         )
     else:
-        # 不存在才插入。仍保留 ON CONFLICT 兜底：并发下另一条连接可能刚好先插入同名行，
-        # 这时退化成更新（该罕见并发路径不在 #595 要修的「重复导入」范围内）。
+        # 不存在才插入，保留 ON CONFLICT 兜底并发下的同名竞态。
         await (
             GtRoleTemplate.insert(
                 name=template.name,

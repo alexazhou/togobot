@@ -82,8 +82,8 @@ export async function loadTeamRooms(teamId: number): Promise<RoomState[]> {
         previousRoom,
         lastMessageTime: timeMap.get(room.room_id),
       }),
-      // #516：未读数的初值来自服务端（按持久化的 Operator 读游标算出），
-      // 不再硬编码 0 —— 否则刷新页面就把未读丢光了。
+      // 未读数的初值来自服务端（按持久化的 Operator 读游标算出），
+      // 避免刷新页面丢失未读状态。
       unread: room.operator_unread ?? 0,
       current_turn_agent_id: room.current_turn_agent_id ?? null,
     };
@@ -149,7 +149,7 @@ export async function loadRoleTemplates(): Promise<RoleTemplateSummary[]> {
 }
 
 /**
- * #516：把「房间已读」游标持久化到服务端。
+ * 把「房间已读」游标持久化到服务端。
  *
  * 为什么要合并节流：触发点是「进入房间」和「前台房间每收到一条消息」，聊天室一次刷新
  * 可能连着来好几条，逐条打 HTTP 没必要。同一房间在窗口内多次调用只发一次，取最大 seq。

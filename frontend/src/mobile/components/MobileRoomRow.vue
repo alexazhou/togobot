@@ -8,7 +8,7 @@ import { ROOM_TAG, type AgentInfo, type RoomState } from '../../types';
 import { cleanRoomPreview, roomDisplayName } from '../../utils/roomDisplay';
 
 /**
- * 手机端列表行（#492 标准 1/3）：通栏行 + 1px 分割线，不要独立卡片。
+ * 手机端列表行：通栏行 + 1px 分割线。
  *
  * 视觉规格来自 `docs/design/2026-12-06-mobile-ui-redesign/`：
  * 圆形头像（群聊为组合头像）→ 名称 + 置顶标记 + 群角标 → 时间；下一行 摘要 + 未读红点。
@@ -22,10 +22,8 @@ const props = defineProps<{
   /**
    * 当前团队的成员表（用来把 `room.agents` 的 id 还原成头像/状态）。
    *
-   * #553：角色星标要靠 `isMainBot` / `isDepartmentLeader`，这两个字段**不是后端返回的**，
-   * 而是 `realtime/selectors.ts` 的 `useTeamAgentsWithDepartmentPath()` 用组织树算出来挂上去的
-   * ——PC 侧 `RoomListSection` 的 `agents` prop 就是那个富化结果。所以这里收富化后的类型，
-   * 数据源必须由页面用同一个 selector 提供（`MobileRoomListPage` 已改），否则星标恒不出现。
+   * 角色星标要靠 `isMainBot` / `isDepartmentLeader`，这两个字段由 `realtime/selectors.ts`
+   * 的 `useTeamAgentsWithDepartmentPath()` 用组织树算出来挂上去，需由页面用同一个 selector 提供。
    */
   agents: AgentWithRole[];
   /** 刚从聊天页返回时高亮该行（对应设计稿里首行的选中底色）。 */
@@ -34,7 +32,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: 'open', room: RoomState): void;
-  /** #634：长按（约 500ms）/ 右键调起行菜单。菜单里有什么由页面决定 —— 本组件只报「谁被长按了」。 */
+  /** 长按（约 500ms）/ 右键调起行菜单。菜单里有什么由页面决定 —— 本组件只报「谁被长按了」。 */
   (event: 'longpress', room: RoomState): void;
 }>();
 
@@ -70,25 +68,9 @@ const isDeptRoom = computed(() => (props.room.tags ?? []).includes(ROOM_TAG.DEPT
 const collageMembers = computed(() => members.value.slice(0, 4));
 
 /**
- * 状态点口径**与 PC 一致**（#538，Operator 2026-12-12 21:18 拍板「绿点对齐 PC 端口径」）。
- *
- * 参照实现：`components/console/RoomListSection.vue` 的 `privateRoomAgent()` +
- * 模板里的 `.room-avatar-status`，即**只认单聊房（`room_type === 'private'` 且恰好 1 名成员）**，
- * 按这名成员自身的 `agent.status` 决定：
- * - `active` → 绿点（带脉冲）；
- * - `failed` → 红点；
- * - 其余（`idle` / `closed`）→ 不画点；
- * - 群聊无论成员什么状态都不画点（PC 群聊也不画）。
- *
- * 旧口径（2026-12-06 定，本单已覆盖）：房间 `current_turn_agent_id` 非空才亮。它的语义是
- * 「这个房间正在跑回合」，比 PC 的「这名 Agent 在干活」窄一层——Agent 在别的房间/任务上
- * 干活时 PC 亮、手机不亮，就是 Operator 报的现象。
- *
- * **已知风险（本单要求照实上报，不许自行折中）**：`active` 的语义是「该 Agent 的消费循环
- * 正在处理 job」，不是「网络在线」。已核后端 `agentService/jobConsumer.py`：循环体每次迭代
- * 先 `_set_status(ACTIVE)`，退出（含 `job is None` break）后走「清理逻辑」`_set_status(IDLE)`，
- * 异常路径置 `FAILED` 后 break ⇒ **不会常亮**。`failed` 则会一直保持到该 Agent 下次开跑或
- * 状态被更新，这是 PC 现有表现，手机对齐后同样如此（不是本单引入）。
+ * 状态点口径与 PC 一致：只认单聊房（`room_type === 'private'` 且恰好 1 名成员），
+ * 按该成员自身的 `agent.status` 决定：
+ * - `active` → 绿点（带脉冲）；`failed` → 红点；其余不画点；群聊不画点。
  */
 const statusDot = computed<'active' | 'failed' | null>(() => {
   // 与 PC `privateRoomAgent()` 同口径：非单聊房（含群聊）一律不画点。
@@ -117,10 +99,8 @@ const title = computed(() => roomDisplayName(props.room, props.agents));
 const pinned = computed(() => props.room.pin_order !== null && props.room.pin_order !== undefined);
 
 /**
- * #553：私聊房间的角色星标，口径与 PC `RoomListSection.privateRoomRoleBadge()` **完全一致** ——
- * 只认单聊房（`room_type === 'private'` 且恰好 1 名成员）、按这名成员的角色分两种：
- * 主 Bot（金色星，`agent.mainBot`）/ 部门主管（银色星，`agent.deptMainBot`）；
- * 群聊与普通成员都不显示。判据字段来自组织树富化（见 props.agents 注释），不是后端返回值。
+ * 私聊房间的角色星标，口径与 PC `RoomListSection.privateRoomRoleBadge()` 一致：
+ * 只认单聊房，分主 Bot（金色星）/ 部门主管（银色星），判据字段来自组织树富化。
  */
 type RoleBadge = { kind: 'main-bot' | 'leader'; label: string };
 
@@ -179,7 +159,7 @@ function toggleRoleTip(): void {
 onBeforeUnmount(clearRoleTipTimer);
 
 /**
- * #634：长按行调起「不显示该聊天」菜单（手机没有 hover，行长按 / 右键是行级操作的惯用手势）。
+ * 长按行调起行操作菜单（手机没有 hover，长按 / 右键是行级操作的惯用手势）。
  *
  * 与 PC 的 hover 展开入口不同，手机只能靠手势，所以这里把三个容易互相踩的点钉住：
  * 1. **阈值**：按住 500ms 且位移 ≤ 10px 才算长按 —— 手指在滚动列表时必然先 `touchmove`，
@@ -320,9 +300,7 @@ function avatarTitle(agent: AgentInfo): string {
 }
 
 /**
- * #535：头像按**内部名** `agent.name` 取，与 PC 同口径。
- * 原先传的是 `avatarTitle()`（展示名，随语言变）⇒ 内部名 ≠ 展示名的成员两端头像不同；
- * 展示名仍用于 `alt`（可读性），不影响取图。
+ * 头像按内部名 `agent.name` 取，与 PC 同口径；展示名用于 `alt`。
  */
 function avatarUrl(agent: AgentInfo): string {
   return getAgentAvatarUrl(agent.name);
@@ -386,16 +364,13 @@ function avatarUrl(agent: AgentInfo): string {
     <span class="mx-row__body">
       <span class="mx-row__head">
         <span class="mx-row__name">{{ title }}</span>
-        <!-- #634：已隐藏标记 —— 平时隐藏房根本不在列表里，只有搜索态放开 hidden 才看得到，
-             用它回答「这间房为什么一直没出现在列表里」。 -->
+        <!-- 已隐藏标记：仅在搜索命中隐藏房时出现。 -->
         <span
           v-if="room.hidden"
           class="mx-row__hidden-badge"
           data-testid="mx-room-hidden-badge"
         >{{ t('room.hiddenChat') }}</span>
-        <!-- #553 角色星标：与 PC 同一枚五角星（同一 path、同一金/银渐变、同一右上高光），
-             只把「说明」的触发方式从 hover 换成本端的点按 —— 手机没有 hover，
-             PC 的 `.room-tag-role:hover .room-tag-role__tip` 在触摸设备上永远不会出现。 -->
+        <!-- 角色星标：点按切换说明气泡（触摸设备无 hover）。 -->
         <span
           v-if="roleBadge"
           class="mx-row__role"
@@ -448,9 +423,7 @@ function avatarUrl(agent: AgentInfo): string {
         <span v-if="isGroup" class="mx-row__group-badge">
           {{ isDeptRoom ? t('room.deptGroup') : t('mobile.groupBadge') }}
         </span>
-        <!-- #554：行尾呼吸位。宽度不足时（超长房间名 + 星标）`.mx-row__time` 的
-             `margin-left: auto` 会被压到 0，星标与时间戳贴死；这个占位吃掉剩余空间、
-             但最多只能缩到 5px，保证行尾永远留出与旧 `gap: 5px` 等量的间距。 -->
+        <!-- 行尾呼吸位：确保超长房间名下星标与时间戳之间仍有最小间距。 -->
         <span class="mx-row__time-gap" aria-hidden="true"></span>
         <span class="mx-row__time">{{ timeText }}</span>
       </span>
@@ -487,7 +460,7 @@ function avatarUrl(agent: AgentInfo): string {
   font-family: inherit;
   text-align: left;
   -webkit-tap-highlight-color: transparent;
-  /* #634：长按要用来调起行菜单，所以关掉 iOS 的「长按放大/系统预览」通话表（callout）。 */
+  /* 关掉 iOS 的「长按放大/系统预览」callout，避免与行长按菜单冲突。 */
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -543,25 +516,7 @@ function avatarUrl(agent: AgentInfo): string {
   color: var(--text-secondary);
 }
 
-/* 状态点规格沿革（读这段再改尺寸）：
- *
- * ① #538：与 PC `.room-avatar-status` 对齐 → **7px + 2.5px 光环**，描边不用 `border`
- *    （会把 7px 吃成 3px 芯），改用 PC 那套外扩 `box-shadow` 光环。
- * ② #545（Operator 2026-12-13 报「绿点太小看不清」）：**口径变更 —— 手机端放大到
- *    12px + 3px 光环**。这是有意偏离 PC：放大后与 PC 不再逐像素一致是预期结果，
- *    PC 端仍是 7px / 2.5px，**不要**拿「与 PC 对齐」把这处改回去。
- *
- * 取 12px 的理由：
- *  • 相对 58px 头像 = 20.7%，与 WhatsApp（12/49）、Telegram 一类在线指示点的比例同级；
- *    7px 只有 12%，在 393pt 视口上约 1.85mm，正是「看不清」的成因；
- *  • 偶数尺寸在 DPR 2 / 3 下正好落在物理整像素（24px / 36px），边缘不糊；
- *  • 光环由 2.5px 提到 3px：点放大后若光环不变，环相对点变细（比例失衡），
- *    3px / 12px = 1:4，与 PC 的 2.5px / 7px ≈ 1:2.8 仍是同一类「细环」语言，但不再发虚。
- *
- * 点位**保留本端的头像右下角贴边（absolute）**，没有复制 PC 的流内定位：PC 的
- * `.room-avatar-status` 在 `.room-avatar-slot` 里是**流式子元素**（`position` 未声明），
- * 会换行落到 36px 头像**下方**——那是布局副产品，不是可复用的设计规格；手机端头像是 58px
- * 圆形，右下角贴边才是设计稿要的效果。这一条属「保留本端点位」，已在交付说明里写明。 */
+/* 状态点规格：手机端使用 12px + 3px 光环（大于 PC 的 7px/2.5px 以保证可读性），右下角贴边定位 */
 .mx-row__dot {
   position: absolute;
   right: 0;
@@ -612,17 +567,8 @@ function avatarUrl(agent: AgentInfo): string {
   min-width: 0;
 }
 
-/* #553：行内横向间距改「统一左间距制」，与 PC `38a16bfd` 的 `.room-title` 同一套逻辑 ——
- * `gap` 归零，**每个相邻元素各自声明 `margin-left`**，不再出现「gap 定基准 + 负 margin 回收」
- * 那种两套规则混搭（PC 旧实现是 `gap: 5px` 配 `.room-pin-cluster { margin-left: -6px }`）。
- *
- * 取值说明：本行所有非末位元素统一 5px（= 旧 `gap: 5px` 的实测间距，**视觉零变化**）。
- * 末位的 `.mx-row__time` 是行尾右顶元素，不参与「相邻元素间距」——#553 原本靠它的
- * `margin-left: auto` 吸右，但超长名字下 auto 会被压到 0（#554 的缺陷）；
- * 现在吸右交给 `.mx-row__time-gap` 这个弹性占位（最小 5px），见该规则处的说明。
- * PC 那边是 4px / 5px / 2px 三个值，是因为 PC 的图钉外面还套着 16px 的方形热区盒子，
- * 本端的图钉是裸图标（13px），套同一个盒子再去减内空白只会又回到「靠负 margin 抵账」。
- * 目标要的是「规则一致、可解释」，不是「像素与 PC 相同」。 */
+/* 行内横向间距采用统一左间距制（`gap: 0`，各相邻元素声明 `margin-left`），
+ * 末位时间戳的右对齐交给 `.mx-row__time-gap` 弹性占位（最小 4px）。 */
 .mx-row__head {
   display: flex;
   align-items: center;
@@ -640,12 +586,7 @@ function avatarUrl(agent: AgentInfo): string {
   white-space: nowrap;
 }
 
-/* #553 角色星标：14×14 盒 + 13px 星体（与 PC `.room-tag-role` / `.room-tag-role__icon` 同尺寸，
- * 不因手机字号大就放大成一块色斑）。命中区靠 `::after` 撑到 30×30，视觉尺寸不变。
- *
- * 30px 而不是 HIG 的 44px：44px 会横跨到左边房间名与右边图钉（星标中心到图钉中心仅 ~22px），
- * 变成「点名字也弹说明 / 点图钉区域也弹说明」的误触。星标只是补充信息，点不中不损失功能，
- * 取 30px 让它在两个邻居之间独占一块、互不覆盖。 */
+/* 角色星标：14×14 盒 + 13px 星体，命中区通过 `::after` 撑到 30×30（避免 44px 误触邻居）。 */
 .mx-row__role {
   position: relative;
   display: inline-flex;
@@ -711,10 +652,7 @@ function avatarUrl(agent: AgentInfo): string {
   filter: brightness(1.12);
 }
 
-/* #553：与 PC `.room-pin-mark svg` 同为 45°（正视图钉像「向上箭头」，转成斜插进桌面的样子
-   才读得出「被钉住了」；PC 那侧的完整理由写在 `RoomListSection.vue` 的 `.room-pin-mark` 注释里）。
-   尺寸/颜色沿用本端：13px / `--text-tertiary`（PC 是 12px / `--text-secondary`，本单只对齐倾角）。
-   间距改统一左间距制：5px（= 旧 `.mx-row__head { gap: 5px }` 的实测值，视觉不变）。 */
+/* 与 PC `.room-pin-mark svg` 同为 45° 倾角（正视图钉易与向上箭头混淆）。 */
 .mx-row__pin {
   flex: 0 0 auto;
   width: 13px;
@@ -725,7 +663,7 @@ function avatarUrl(agent: AgentInfo): string {
   transform: rotate(45deg);
 }
 
-/* #634：已隐藏标记，与群角标同一套胶囊（不抢名字的视觉重量）。 */
+/* 已隐藏标记，与群角标同一套胶囊。 */
 .mx-row__hidden-badge {
   flex: 0 0 auto;
   margin-left: 4px;
@@ -750,25 +688,13 @@ function avatarUrl(agent: AgentInfo): string {
   line-height: 1.5;
 }
 
-/* #554：行尾呼吸位（弹性占位）。
- *
- * 出问题的场景：超长房间名 + 角色星标同时出现时，名字一直占到 `min-width: 0` 允许的最小宽度，
- * `.mx-row__time` 的 `margin-left: auto` 没有剩余空间可吸 ⇒ 被压到 0，星标右缘与时间戳左缘
- * 盒距 0.00px（改前是 `gap: 5px` 给的 5.00px，墨迹 7.50px → 2.50px，验收判「视觉拥挤」）。
- *
- * 解法：把「吸右」从时间戳的 auto margin 换成一个弹性占位元素 ——
- * - 空间充足：`flex: 1 1 auto` 吸收全部剩余，时间戳仍顶到行右（`timeRight` 不变）；
- * - 空间不足：它收缩到 `min-width: 5px` 为止，于是行尾永远保留 5px（= 旧 gap 值，不引入新口径）；
- * - 用占位而不是 `:has()`：`:has(+ .mx-row__time)` 只能命中「星标紧邻时间」这一种搭配，
- *   「图钉紧邻时间」「群角标紧邻时间」「名字紧邻时间」都得各写一条；占位对所有行尾元素一视同仁，
- *   且不依赖 `:has` 的浏览器支持。 */
+/* 行尾呼吸位（弹性占位）：保证时间戳与左侧元素在超长名字下仍有最小间距。 */
 .mx-row__time-gap {
   flex: 1 1 auto;
   min-width: 4px;
 }
 
-/* #554：时间戳不再靠 auto margin 吸右 —— 吸右交给上面的占位元素，
- * 这样 `margin-left` 就不会在空间不足时被压成 0。 */
+/* 时间戳右对齐交给上面的占位元素，避免空间不足时 margin-left 被压成 0。 */
 .mx-row__time {
   flex: 0 0 auto;
   margin-left: 0;

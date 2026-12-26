@@ -1,13 +1,13 @@
 <script setup lang="ts">
 /**
- * #558 T8：任务视图容器（目录侧边栏 + 看板 + 详情弹窗）。
+ * 任务视图容器（目录侧边栏 + 看板 + 详情弹窗）。
  *
- * 分工（step2 §3）：
- * - 纯逻辑全在 `utils/taskBoard.ts`（冻结面，本文件不另算一份口径）；
+ * 分工：
+ * - 纯逻辑全在 `utils/taskBoard.ts`（本文件不另算一份口径）；
  * - 展示组件（`TaskFolderSidebar` / `TaskKanbanToolbar` / `TaskKanbanBoard` / 详情弹窗）只 emit；
  * - **所有请求、store 写入、错误提示、选中态回退都收在这里**，这样「失败后谁负责回滚」只有一个答案。
  *
- * 两处数字不同源（冻结清单 §4.2，验收按各自口径核，不要互相对数）：
+ * 两处数字不同源（冻结清单 §4.2，验收按各自口径核，**不要互相对数**）：
  * - 看板列头 / 顶栏汇总 = **已加载且筛选后**的卡片数（受 `tasks.json` limit 影响）；
  * - 目录徽标 / 删除确认框 = `counts.json` 的**服务端全量**子树口径。
  */
@@ -690,7 +690,7 @@ function handleTaskCreated(task: AgentTask): void {
       </div>
     </div>
 
-    <!-- #570：详情弹窗对外只收 taskId（自取详情/目录/成员名，改目录也自己发并回写 store）。 -->
+    <!-- 详情弹窗对外只收 taskId（自取详情/目录/成员名，改目录也自己发并回写 store）。 -->
     <AgentTaskDetailModal
       :task-id="selectedTaskId"
       @close="closeTaskDetail"

@@ -93,10 +93,10 @@ class EventsWsHandler(tornado.websocket.WebSocketHandler):
     def on_message(self, message):
         """处理客户端上行报文。
 
-        支持两种，**按 `type` 分派**（原来只认 `auth`，鉴权关闭时甚至不解析内容）：
+        支持两种，按 `type` 分派：
 
-        - `{"type": "auth", "token": ...}`  —— 鉴权握手（既有行为，不变）
-        - `{"type": "frontend_log", ...}`   —— 前端 console 日志（#197 新增）
+        - `{"type": "auth", "token": ...}`  —— 鉴权握手
+        - `{"type": "frontend_log", ...}`   —— 前端 console 日志
 
         `frontend_log` 只在**已授权**连接上处理：鉴权开启时必须在 `auth` 成功之后；
         鉴权关闭时 `open()` 即视为已授权。未授权时收到的 `frontend_log` **静默丢弃
@@ -154,7 +154,7 @@ class EventsWsHandler(tornado.websocket.WebSocketHandler):
         self._send_auth_ack()
         self._subscribe_events()
 
-    # ── 前端日志桥（#197）─────────────────────────────────────────────
+    # ── 前端日志桥 ────────────────────────────────────────────────────
 
     def _maybe_handle_frontend_log(self, data: dict) -> None:
         """把 `frontend_log` 报文交给 `frontendLog` 模块落盘；其它类型一律忽略。

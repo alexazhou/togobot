@@ -2,7 +2,7 @@
 
 截图类工具不传 `filePath` 时，旧代码会把近 1MB 的 base64 字符串整段塞进对话，模型读不懂，还占掉大量上下文，也没有任何「这是图片」的标记。MCP 返回的 `content[]` 有 `text` / `image` / `audio` / `resource_link` / `resource` 五种写法，旧代码只认 `text` 和 `data`，`type` 与 `mimeType` 全部丢掉，所以这里按 `content[].type` 分开处理。
 
-任何分支都不许把 base64 或资源正文拼回文本，失败也返回带原因的占位文本；改完跑 `tests/unit/service/funcToolService/test_mcp_multimodal_content.py`。每种类型的处理与文件何时删除见 `docs/design/2026-08-16-agent-multimodal-support/step2_technical.md` §10。"""
+任何分支都不许把 base64 或资源正文拼回文本，失败也返回带原因的占位文本；改完跑 `tests/unit/service/funcToolService/test_mcp_multimodal_content.py`。"""
 from __future__ import annotations
 
 import base64
@@ -98,22 +98,17 @@ def _render_item(item: Any, tool_name: str) -> Optional[str]:
         suffix = f"（{details}）" if details else ""
         return f"[资源链接: {uri}{suffix}]"
     if type_name == "resource":
-        # 内嵌资源：落盘 + 一行提示（Operator 2026-11-17 23:27 / #300 评论 1846）。
+        # 内嵌资源：落盘 + 一行提示。
         return _render_embedded_resource(item, tool_name)
     # 未知 type：结构兜底（不丢内容；base64 字段省略，见 `_strip_binary_fields`）。
     return _dump_structure(item)
 
 
 def _render_embedded_resource(item: Any, tool_name: str) -> str:
-    """`content[].type == "resource"`：内容落盘 + 提示，**正文与 base64 都不进上下文**。
+    """`content[].type == "resource"`：内容落盘 + 提示，正文与 base64 都不进上下文。
 
-    需求变更（#300 单评论 1846，Operator 23:27 原话「对 resource 应该 dump 到本地，
-    并且给 agent 注入提示」）取代原文档 §4「不展开 `resource`」；不变量改成
-    「不把内容正文塞进上下文」，落地形式就是落盘 + 一行提示。
-
-    带 `text` 的文本型资源同样只落盘、不内联（PM 明确这是他的假设；Operator 若要内联
-    另改）。落盘复用本模块的 temp 目录、`mcp-{tool}-{uuid8}.{ext}` 命名与
-    mimeType→扩展名映射 —— 与 image/audio 是同一条路，不新造第二套。
+    带 `text` 的文本型资源同样只落盘、不内联。落盘复用本模块的 temp 目录、
+    `mcp-{tool}-{uuid8}.{ext}` 命名与 mimeType→扩展名映射，与 image/audio 共用同一条路径。
     """
     resource = _field(item, "resource") or {}
     mime_type = str(_field(resource, "mimeType") or _field(resource, "mime_type") or "")

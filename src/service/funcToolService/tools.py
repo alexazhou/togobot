@@ -24,9 +24,9 @@ import service.roomService as roomService
 import service.skillService as skillService
 import service.thirdPartyService as thirdPartyService
 from service.funcToolService import mcpTool, webFetchTool
-# #665 T3：`config` 只读命令（config ls/get/validate/test）。导入函数名同时触发
+# `config` 只读命令（config ls/get/validate/test）。导入函数名同时触发
 # `configTool` 的 `@tool` 注册，并让 `consoleSchema._tool_metadata` / 快照脚本按
-# `getattr(tools, name)` 解析到它们（否则 help 用途行会退化成占位、快照静默漏项）。
+# `getattr(tools, name)` 解析到它们。
 from service.funcToolService.configTool import (  # noqa: F401
     config_get,
     config_ls,
@@ -46,7 +46,7 @@ import toolResult
 
 logger = logging.getLogger(__name__)
 
-# list_tasks 工具层 limit 的默认值：不传时照旧走这个内部默认值（#62 的兼容口径不变），
+# list_tasks 工具层 limit 的默认值：不传时走默认值，
 # 传了则透传并在工具层收敛到 [LIST_TASKS_MIN_LIMIT, LIST_TASKS_MAX_LIMIT]。
 # 收敛只发生在工具层——服务层 taskService.list_tasks 必须接受任意 limit，
 # 因为 Web 列表接口（agentController.py）按 500 / 1000 取数，收敛会截断页面数据。
@@ -216,10 +216,8 @@ async def _call_spec(
     """内部共享实现：解析全局注册表并按 `kind` 分派（mcp → 原生 SDK，openapi / graphql → mcp2cli）。
 
     「列工具清单」的**数据来源按 kind 分派**，视图（归一化/渲染）由 `mcpToolView` 统一，
-    见该模块 docstring 的合并边界。`kind == "mcp"` 有一条硬约束（#441 契约）：
-    **只对已登记的 server 有效**。未登记 + 显式 `kind="mcp"` 必须早报并指路，
-    不得尝试直连 —— `#291` 删掉的正是直连路径，走回去会摔在只认 openapi/graphql 的
-    `build_argv` 上（本单要修的就是那个现象，不能换个地方复活）。
+    见该模块 docstring 的合并边界。`kind == "mcp"` 只对已登记的 server 有效；
+    未登记 + 显式 `kind="mcp"` 必须早报并指路，不尝试直连。
     """
     registry_name: str | None = None
     resolved_from_registry = False
@@ -307,9 +305,8 @@ async def _call_spec(
         base = str(result.get("message") or "").rstrip()
         result["message"] = f"{base}{MCP_KIND_SUGGESTION}" if base else MCP_KIND_SUGGESTION.lstrip("\n")
     result["resolved_from_registry"] = resolved_from_registry
-    # #441 契约第 1 条：返回体要能自证「这条读数是哪一侧产生的」。`view` 区分
-    # 配置视角（无参，纯本地）与活体视角（有参，真连）；`kind_source` 说明生效的
-    # kind 来自注册表登记值还是调用方入参（`allow_default_kind_override` 的覆盖不再静默）。
+    # 返回体需自证读数来源：`view` 区分配置视角（无参，纯本地）与活体视角（有参，真连）；
+    # `kind_source` 说明生效的 kind 来自注册表登记值还是调用方入参。
     result.setdefault("view", "live")
     result.setdefault("kind", kind)
     result.setdefault("kind_source", "registry" if resolved_from_registry else "argument")
@@ -382,12 +379,10 @@ def _require_team_context(_context: ToolCallContext | None) -> tuple[bool, int]:
     return True, _context.team_id
 
 
-#: `mcp_call` 签名的 kind 默认值（#224 kind 冲突判定用它当「缺省」标记——缺省与显式
-#: 同值在签名层不可区分，设计稿 §3.6 已承认）。
+#: `mcp_call` 签名的 kind 默认值（用于冲突判定）。
 _MCP_CALL_DEFAULT_KIND = "openapi"
 
-#: `mcp ls` 无参时的固定提示（#281 P3）。一段话**同时覆盖「有配置 / 无配置」**两种状态
-#: —— 这正是 Operator 02:12 否掉动态拼装的理由之一：没有任何 server 时拼不出真实名称。
+#: `mcp ls` 无参时的固定提示，同时覆盖「有配置 / 无配置」两种状态。
 MCP_LS_HINT: str = (
     "本列表是已配置的 MCP server（`mcp config list` 是同一份数据的纯配置视角）。\n"
     "看某个 server 的工具清单：`mcp list <名称>`（MCP 原生）。\n"
@@ -397,8 +392,8 @@ MCP_LS_HINT: str = (
     "  mcp config add ctx7 https://mcp.context7.com/mcp"
 )
 
-#: `mcp ls <名称>` 有参时的固定调用模板（#281 P5）：`--tool` 取返回项里的 `name` 字段，
-#: `--args` 的键名抄该工具的 `parameters`。不按 parameters 生成骨架（那是动态拼装）。
+#: `mcp ls <名称>` 有参时的固定调用模板：`--tool` 取返回项里的 `name` 字段，
+#: `--args` 的键名抄该工具的 `parameters`。
 MCP_LS_CALL_HINT: str = (
     "调用工具：mcp call <server-name>.<工具名> --args '{\"参数名\":\"值\"}'"
     "   （工具名取上面的 name 字段，参数名见各工具的 parameters）。"
@@ -406,13 +401,9 @@ MCP_LS_CALL_HINT: str = (
     "graphql call <url-or-name> --tool <工具名>"
 )
 
-#: `mcp call` / `mcp ls <URL>` 按默认 `openapi` 解析失败时的提示（#281 P4）：实测两条
-#: 命令的 kind 都默认 `openapi`（`list_mcp_servers` 与 `mcp_call` 缺省都按 `openapi` 走，
-#: 传给 `mcp2cli` 的 argv 均以 `--spec` 开头，直接传 MCP server 的 URL 会报 405），
-#: 所以直接传 URL 时最容易踩到。
-#:
-#: #291：示例换到 MCP 原生路径（旧示例 `mcp call <URL> --kind mcp --tool …` 随 T0 移除，
-#: 直传路径不再接受 kind=mcp 的 URL 调用）。判据要求不变：**只追加、不改错误码**。
+#: `mcp call` / `mcp ls <URL>` 按默认 `openapi` 解析失败时的提示：
+#: `list_mcp_servers` 与 `mcp_call` 缺省都按 `openapi` 走，直接传 MCP server URL 会失败。
+#: 仅追加提示文案，不改错误码。
 MCP_KIND_SUGGESTION: str = (
     "\n若目标是 MCP server（本路径只认 OpenAPI / GraphQL）：\n"
     "  临时看工具：mcp list <URL> --brief      （MCP 原生，SDK 直连）\n"
@@ -422,7 +413,7 @@ MCP_KIND_SUGGESTION: str = (
 
 
 def _looks_like_http_url(target: str) -> bool:
-    """target 是否是 http(s) URL（#281 P4 的触发条件之一，纯字面判断）。"""
+    """target 是否是 http(s) URL（纯字面判断）。"""
     text = str(target or "").strip().lower()
     return text.startswith("http://") or text.startswith("https://")
 
@@ -441,11 +432,10 @@ async def save_mcp_server(
 ) -> dict:
     """把一个外部服务连接描述登记到**全局** MCP 注册表（`mcp config add` 的底层工具）。
 
-    登记**不创建任何 team 内实体**，只存一条指向外部服务的指针；注册表不分 team
-    （#273），所有团队都能用 `mcp call <name>` 复用。默认 insert-only：name 已存在
-    会拒绝，覆盖必须显式 `overwrite=true`。凭证**原样存值**（#277，Operator 需求变更：
-    不再校验前缀，明文直接入库；`env:` / `file:` / `keychain:` 引用语法一并移除，
-    不做兼容）；展示面（ls / 日志 / 异常文案）统一打码。
+    登记**不创建任何 team 内实体**，只存一条指向外部服务的指针；注册表不分 team，
+    所有团队都能用 `mcp call <name>` 复用。默认 insert-only：name 已存在会拒绝，
+    覆盖必须显式 `overwrite=true`。凭证原样存值（明文直接入库）；
+    展示面（ls / 日志 / 异常文案）统一打码。
 
     Args:
         name: 全局唯一名，小写字母开头、仅含小写字母/数字/下划线/连字符，最长 32 字符（如 `ctx7`）。
@@ -459,10 +449,10 @@ async def save_mcp_server(
         config: 凭证值，形如 `{"headers": {"Authorization": "Bearer sk-..."}}`
             （headers 配 HTTP 传输：mcp+sse / mcp+streamable_http / openapi / graphql）
             或 `{"env": {"API_KEY": "v123..."}}`（env 配 mcp+stdio，注入子进程环境变量）。
-            **值原样存**（#277）；查看面只见掩码。
+            值原样存；查看面只见掩码。
         overwrite: name 已存在时是否覆盖；默认 false（防误覆盖别人的登记）。
     """
-    # 注册表全局化（#273）后 team 上下文无作用域语义，不再设 _require_team_context 门；
+    # 注册表全局化后 team 上下文无作用域语义，不再设 _require_team_context 门；
     # created_by 仅审计（取 agent_id），无上下文时记 0。
     from exception import TogoException
     from service import mcpRegistryService
@@ -535,10 +525,9 @@ async def list_mcp_servers(
 
     **无参**（配置视角，`view="registry"`，纯本地、**不连接任何 server**）：
     返回 `{success, view, servers: [...], count}`——每条只含脱敏摘要
-    （`target_masked` / `config_masked` / `has_config` / `enable`；#277 起
-    凭证给**掩码**——保留少量前缀便于识别、主体 `***`，启用/禁用两态同一份代码
-    路径、打码形态一致），**不含** `result`。禁用条目**仍然列出**并标注 enable=false
-    （禁用 ≠ 删除，要看得见才好启用；#273）。
+    （`target_masked` / `config_masked` / `has_config` / `enable`；凭证给**掩码**——
+    保留少量前缀便于识别、主体 `***`，启用/禁用两态同一份代码路径、打码形态一致），
+    **不含** `result`。禁用条目**仍然列出**并标注 enable=false（禁用 ≠ 删除）。
 
     **有参**（活体视角，`view="live"`，**必须真连**；连不上就是失败，不会拿配置数据
     冒充成功）——按 kind 分派：
@@ -576,8 +565,7 @@ async def list_mcp_servers(
             "servers": servers,
             "count": len(servers),
             "resolved_from_registry": False,
-            # #281 P3：无参时给「下一步」。固定文案，有/无配置同一段（有配置的人看
-            # 第一句就知道怎么下钻，没配置的人看第二句就知道怎么登记）。
+            # 无参时给「下一步」固定文案，覆盖有/无配置两种状态。
             "hint": MCP_LS_HINT,
         }
         if len(servers) > 20:
@@ -600,8 +588,7 @@ async def list_mcp_servers(
         _context=_context,
         allow_default_kind_override=True,
     )
-    # #281 P5：工具清单拿到了，但「下一步怎么调」原本要靠猜（`--tool` 取哪个字段、
-    # `--args` 键名从哪抄）。成功时补一行固定模板；失败时不动（失败已有自己的指路）。
+    # 工具清单拿到了，成功时补一行固定调用模板；失败时保留原指路。
     if body.get("success"):
         body["hint"] = MCP_LS_CALL_HINT
     return body
@@ -613,19 +600,18 @@ async def set_mcp_server_enabled(
     enable: bool = True,
     _context: ToolCallContext = None,
 ) -> dict:
-    """启用 / 禁用全局 MCP 注册表里的一个 name（`mcp enable/disable` 的底层工具，#273）。
+    """启用 / 禁用全局 MCP 注册表里的一个 name（`mcp enable/disable` 的底层工具）。
 
     禁用 ≠ 删除：条目保留，`mcp config list` 仍列出并标注 enable=false；禁用的落地语义是
     `mcp call` 明确报 `mcp_server_disabled`（说「已禁用」，不是「不存在」）。
-    注意：注册表本身从不进入 Agent 可用工具列表，**没有**「禁用⇒该 server 工具从
-    工具列表消失」的结构落地（#273 未做按启用态过滤工具列表），勿如此宣称。
+    注意：注册表本身不进入 Agent 可用工具列表，启用态不影响工具暴露面。
     name 不存在返回 `mcp_name_not_found`。
 
     Args:
         name: 注册表里的 name（须与登记时完全一致）。
         enable: true=启用，false=禁用。
     """
-    # 注册表全局化（#273）后 team 上下文无作用域语义，不再设 _require_team_context 门
+    # 注册表全局化后 team 上下文无作用域语义，不再设 _require_team_context 门
     # （console 入口仍由 ADMIN 权限把关；created_by 仅审计，无上下文时记 0）。
     from exception import TogoException
     from service import mcpRegistryService
@@ -681,7 +667,7 @@ def _find_dept_node_by_name(node: GtDept | None, name: str) -> GtDept | None:
 
 
 def _locator_label(dept_id: int | None, name: str | None) -> str:
-    """生成「未找到」文案里的定位值片段（draft §2.1：错误文案带实际使用的定位值）。
+    """生成「未找到」文案里的定位值片段（错误文案带实际使用的定位值）。
 
     同时给出 id 与 name 时以 id 为准，文案也只报 id —— 报两个值会让调用方以为两个都没命中，
     实际只查了 id 那一个。
@@ -698,8 +684,7 @@ def _tool_error_result(exc: BaseException) -> dict[str, Any]:
     （`create_room` / `update_room` 共用的 `_upsert_room`、`delete_room`、`delete_dept`）
     根本不会经过 `run_tool_call` 的兜底 `except`，所以必须在这三处各自转换。
 
-    #189 起这里**不再自己拼**：形状与「取哪段文本、要不要带 error_code」的口径收敛到
-    `toolResult.error_result`（唯一实现），本函数只保留名字供既有调用点/用例引用。
+    口径收敛到 `toolResult.error_result`（唯一实现），本函数只保留名字供既有调用点引用。
     """
 
     return toolResult.error_result(exc)
@@ -708,7 +693,7 @@ def _tool_error_result(exc: BaseException) -> dict[str, Any]:
 def _role_template_summary(template: Any) -> dict[str, Any] | None:
     """把角色模板对象压成对外摘要 `{id, name, display_name}`（取不到对象/缺字段时返回 None）。
 
-    为什么三样都给（#687）：
+    为什么三样都给：
     - `id`：接口内部唯一标识，可直接回传 `get_role_template` 等按 id 定位的入口；
     - `name`：模板的**内部标识**，可回写 `create_agent` / `update_agent` 的 `role_template_name`；
     - `display_name`：当前语言的展示名，给人看/给报告引用；
@@ -869,14 +854,14 @@ def _normalize_clear_fields(
 ) -> tuple[list[str], dict[str, Any] | None]:
     """把 `clear_fields` 收口成去重后的字段名列表；不合法则返回失败返回体。
 
-    口径完全照 `taskService.update_task`（#181/#158 已验证的那一套），不发明新规则：
+    口径完全照 `taskService.update_task`：
 
     1. **类型收口先于归一**：`5` 直接迭代会抛未捕获 `TypeError`（模型看到 Python 堆栈措辞
        而不是错误码）；`dict` 可迭代且会拿到 keys，若 key 恰是合法字段名就会**静默清除**，
        属「输入形态错但意图被猜对」——正是要避免的静默取一边。
        接受 `str`（裸字符串兼容）或元素全为 `str` 的 `list`/`tuple`，其余一律报错。
     2. **白名单校验放在这里**（工具层），而不是只靠签名上的 `Literal`：`Literal` 生成的
-       enum 约束由 #189 校验层负责拦「直调/console 转发」两条路径；但工具也可能被直接
+       enum 约束由 schema 校验层负责拦「直调/console 转发」两条路径；但工具也可能被直接
        函数调用（测试、内部代码），这层是纵深防御，错误码 `invalid_clear_field`。
     3. **空数组合法**：`[]` = 「没要清任何字段」= 省略，不是错误（与 `list_tasks.status=[]`
        的「意图不明故报错」相反，见 `update_task` docstring 的口径说明）。
@@ -917,8 +902,7 @@ def _clear_field_conflict(
     """同一字段既给值又列入 `clear_fields` ⇒ 拒绝。
 
     两个参数表达相反的意图（设置 vs 清除），静默取一边就是「把猜测当授权」：
-    有歧义就报错，不猜。（`update_task` 侧的同类码 `ambiguous_reviewer_change` 已在
-    #417 接口统一中随 v2 参数一起删除；这条口径由本函数的 `ambiguous_clear_field` 承接。）
+    有歧义就报错，不猜。
     """
     both = [field for field, value in provided.items() if value is not None and field in clearing]
     if not both:
@@ -999,10 +983,7 @@ async def _room_view(
 ) -> dict[str, Any]:
     """把一个房间配置渲染成对外视图：列表项与详情项共用**同一份**构造。
 
-    为什么必须抽成一个函数（#335 / C-02）：原先列表分支与单查分支各手搓一份字典，
-    列表那份漏了 `room_id` —— 而 `room get <id>` 是唯一的详情入口、`room ls` 又是拿到
-    id 的唯一途径，少这一项就把「查房间」整条用户流程断死（提示教人拿 ID，却永远拿不到）。
-    两份手搓还会各自漂移（本次修复只补一处就会留下同形缺陷），所以合并成单点构造。
+    列表与详情共用单点构造，保证 `room_id` 等核心字段不遗漏、两档输出不漂移。
 
     `detail=True` 只额外追加 `current_turn` / `total_messages`（详情专属字段），
     其余字段两档完全一致。
@@ -1034,8 +1015,8 @@ async def _room_view(
 def _room_member_ids(room_config: Any) -> list[int]:
     """房间的**有效成员 id 列表**：剔除 `SYSTEM`，保留 `OPERATOR`。
 
-    这是「房间里有谁」的**唯一口径**：`members` 输出与「按成员过滤」都从这里取，
-    否则同一份数据会得出两个答案（#335 已经踩过一次这类漂移）。剔除 `SYSTEM` 是因为
+    这是「房间里有谁」的唯一口径：`members` 输出与「按成员过滤」都从这里取，
+    确保同一份数据不会得出两个答案。剔除 `SYSTEM` 是因为
     它不是人、不在 `members` 里出现；`OPERATOR` 是房间的真实成员，过滤时必须能命中它。
     """
     return [
@@ -1225,8 +1206,7 @@ async def get_room_info(
     房间不出现在列表里；按 id / name 单查是精确查找，不受此限（照旧返回该房间）。
     不传过滤参数时列出自己所在的全部房间；传入过滤参数后在该范围内再按「房间里包含的
     人 / 房间标签」过滤列表（详见各参数——与「自己所在」是**同时满足**）。
-    **两条路径的返回结构完全一致**：`{success, rooms}`，条数即 `len(rooms)`
-    （#467 删掉了 `count` 与 `applied_filters`）。
+    **两条路径的返回结构完全一致**：`{success, rooms}`，条数即 `len(rooms)`。
 
     **空数组 ≠ 没给条件**：`member_ids=[]` / `member_names=[]` 是「要求匹配 0 个成员」的
     合法意图 ⇒ 成功返回空列表 `rooms: []`；只有 `None`（不传）才表示「没有这个条件」。
@@ -1250,7 +1230,7 @@ async def get_room_info(
     normalized_name = None if name is None else name.strip()
 
     if room_id is None and normalized_name is None:
-        # #668：列表按「调用者自己所在的房间」过滤 —— 必须有调用者身份（agent_id）。
+        # 列表按「调用者自己所在的房间」过滤 —— 必须有调用者身份（agent_id）。
         # 单查分支不需要它（精确查找照旧返回，见下），所以校验只放在列表分支里。
         caller_id = _context.agent_id if _context is not None else None
         if caller_id is None or caller_id <= 0:
@@ -1263,7 +1243,7 @@ async def get_room_info(
                 f"match 只接受 {' / '.join(_ROOM_MEMBER_MATCHES)}；收到的值：{match!r}",
                 toolResult.INVALID_TOOL_ARGS,
             )
-        # 空数组 ≠ 没给条件（#467，反转 #453 口径）：`[]` 是「要求匹配 0 个成员」的合法意图，
+        # 空数组 ≠ 没给条件：`[]` 是「要求匹配 0 个成员」的合法意图，
         # 只有 `None`（不传）才是「没有这个条件」。这里判的是「参数是否给出」，不是「是否非空」。
         normalized_tag: str | None = None if tag is None else tag.strip()
         if normalized_tag is not None and normalized_tag not in _ROOM_TAG_VALUES:
@@ -1287,8 +1267,7 @@ async def get_room_info(
         room_configs = await gtRoomManager.get_rooms_by_team(team_id)
         rooms: list[dict[str, Any]] = []
         for room_config in room_configs:
-            # #668：只返回调用者自己所在的房间（房间成员关系为唯一口径，各类房间同此；
-            # 与成员/标签过滤是「同时满足」）。
+            # 只返回调用者自己所在的房间（与成员/标签过滤同时满足）。
             if caller_id not in _room_member_ids(room_config):
                 continue
             if filtering and not _room_matches_members(room_config, requested, match):
@@ -1296,9 +1275,7 @@ async def get_room_info(
             if normalized_tag is not None and normalized_tag not in (room_config.tags or []):
                 continue
             rooms.append(await _room_view(room_config, id_to_name, detail=False))
-        # 顶层键保持 `rooms`（数组）不变：`room ls` 的契约是列表，
-        # 改成单数 `room` 会破坏 `room get <id>` 的单查契约（文档 §9 已把该说法列为作废）。
-        # #467：过滤与不过滤返回同一结构 `{success, rooms}`，条数即 `len(rooms)`。
+        # 顶层键保持 `rooms`（数组）不变，过滤与不过滤返回同一结构 `{success, rooms}`。
         return {"success": True, "rooms": rooms}
 
     if room_id is not None:
@@ -1626,8 +1603,7 @@ async def wake_up_agent(agent_name: str, _context: ToolCallContext = None) -> di
             toolResult.AGENT_NOT_FAILED,
         )
 
-    # 拉起前提统一（step2 §3.5）：队列为空不拉起——唤醒一个没有未完成 job 的 Agent
-    # 只会让它空转一轮（写一次 ACTIVE 活动再退回 IDLE），对谁都没有产出。
+    # 队列为空不拉起：唤醒一个没有未完成 job 的 Agent 只会让它空转一轮。
     if not await gtScheduleJobManager.has_unfinished_job(target_agent.gt_agent.id):
         return toolResult.failure(
             f"{agent_name} 当前没有未完成的 job（队列为空），无需唤醒：消费循环只在有 job 时才拉起。",
@@ -2051,8 +2027,7 @@ async def _upsert_agent(
     if normalized_role_template_name is not None and not normalized_role_template_name:
         return {"success": False, "message": "角色模板名称不能为空。"}
 
-    # driver 是「给了就校验」：省略时按参数默认值 tsp 走，不进「保持现值」分支——
-    # driver 在 draft §2.2 里明确不可 clear，也没有「无驱动」状态，故它不属于 PATCH 面。
+    # driver 是「给了就校验」：省略时按参数默认值 tsp 走，不支持 clear（不属于 PATCH 面）。
     #
     # ⚠️ 为了让「省略」真的可表达，签名默认值必须是 `None`（不是 `DriverType.TSP.value`）：
     # 写成 `driver: str = "tsp"` 时，更新分支无法区分「调用方没传」与「调用方传了 tsp」，
@@ -2153,7 +2128,7 @@ async def _upsert_agent(
         if role_template is None:
             return toolResult.failure(f"未找到角色模板: {normalized_role_template_name}", toolResult.NOT_FOUND)
 
-    # #612：display name 同队唯一（与 `overwrite_team_agents` 同一口径、同一函数）。
+    # display name 同队唯一（与 `overwrite_team_agents` 同一口径、同一函数）。
     # 只有「本次写入可能改变 display name」时才查：新建、给了 name、或给了 i18n。
     # 只改 model / allow_tools 这类 PATCH 与显示名无关，多查一次全量只会白涨一次
     # 全表读。注意判据用**原始参数** `name`：`normalized_name` 在「按 id PATCH 且省略
@@ -2279,7 +2254,7 @@ async def _upsert_agent(
     payload["role_template_name"] = template_name
     message = f"已{action}成员 {normalized_name}。配置已保存，需要 reload_team 后生效。"
     if existing is None:
-        # need_fix_6 问题 5：未指定 model 时默认值事先不可见 ⇒ 回显实际生效的模型；
+        # 未指定 model 时默认值事先不可见，回显实际生效的模型。
         # 未指定就明说「走默认 X」，别让人事后再去查一遍 get_agent_info。
         configured_model, effective_model = _resolve_agent_models(saved)
         payload["effective_model"] = effective_model
@@ -2291,7 +2266,7 @@ async def _upsert_agent(
             )
         else:
             message += f"使用模型 {effective_model or configured_model}。"
-        # need_fix_6 问题 2：新成员默认离职态不解释，执行人会以为状态不对、甚至绕过工具查库。
+        # 新成员默认为离职态，提示加入部门/组织并 reload_team 后即在岗。
         message += (
             "新成员默认为离职态（employ_status=OFF_BOARD）：加入部门/组织并 reload_team 后即在岗，"
             "无需修改在职状态。"
@@ -2349,8 +2324,7 @@ async def create_dept(
             "message": f"部门 {name.strip()} 已存在；如需修改请用 update_dept。",
             "error_code": toolResult.INVALID_TOOL_ARGS,
         }
-    # 默认值是**工具契约**（设计 §2.2）：`None` 在更新分支上表示「保持现值」，与
-    # 「新建一个只有负责人的部门」不是同一件事，所以默认 [] 落在函数内，而不是命令行层。
+    # `None` 在更新分支上表示「保持现值」，与新建一个只有负责人的部门不同，所以默认 [] 落在函数内。
     return await _upsert_dept(
         name=name,
         responsibility=responsibility,
@@ -2433,8 +2407,8 @@ async def _upsert_dept(
 ) -> dict:
     """创建或更新组织（部门）。
 
-    ⚠️ **更新已有组织时，省略某个字段 = 保持该字段现值**（不是重置）。这是 #196 的行为
-    变更，理由与 `update_agent` 同：省略与「没打算改」在调用方视角下无法区分。
+    ⚠️ **更新已有组织时，省略某个字段 = 保持该字段现值**（不是重置）：
+    省略与「没打算改」在调用方视角下无法区分。
 
     Args:
         name: 组织名称，团队内唯一标识，建议使用小写字母和下划线。新建时必须给；更新时可省略（用 dept_id 定位）。
@@ -3441,8 +3415,8 @@ async def update_task(
     if not ok:
         return toolResult.failure("无法获取团队上下文", toolResult.MISSING_CONTEXT)
 
-    # 目录变更单独一条路径（#557）：它不是状态机动作，也不写事件时间线，
-    # 所以不塞进 taskService.update_task 的互斥判定里（那会牵动既有流转逻辑）。
+    # 目录变更单独一条路径：它不是状态机动作，也不写事件时间线，
+    # 所以不塞进 taskService.update_task 的互斥判定里。
     # 「移到未归类」无法用 `folder_id=None` 表达（None 与「没传」同形），故用 clear_folder 区分。
     if folder_id is not None or clear_folder:
         others = (action, note, target_stage, append_stages, remove_stage_index, reassign_stage)
@@ -3803,7 +3777,7 @@ async def load_skill(
 
 
 # ---------------------------------------------------------------------------
-# 容器沙箱工具（仅 TspAgentDriver 暴露，§6）
+# 容器沙箱工具（仅 TspAgentDriver 暴露）
 # ---------------------------------------------------------------------------
 
 
@@ -3820,8 +3794,8 @@ def _tool_agent_id(_context: ToolCallContext | None) -> int:
 def _container_agent(_context: ToolCallContext | None):
     """取当前 Agent。
 
-    容器工具只对 TSP driver 开放（§6.1 生效范围）：Native / Claude SDK 的工具
-    不经过 gtsp，切换「执行环境」对它们没有意义，暴露了只会误导模型。
+    容器工具只对 TSP driver 开放：Native / Claude SDK 的工具不经过 gtsp，
+    切换「执行环境」对它们没有意义，暴露了只会误导模型。
     执行环境切换由 Agent 转交 Driver，工具层不碰 Driver。
 
     动态导入（不在模块顶层 import agentService）：`tools.py` 被
@@ -4031,7 +4005,7 @@ async def list_containers(_context: ToolCallContext = None) -> dict[str, Any]:
             # 显式白名单：state.container_name 只供活动记录展示，不下发给模型
             "exec_env": state.exec_env.value,
             "current_container_id": state.current_container_id,
-            # 走 `to_tool_dict()` 而不是 `model_dump()`：§6.2 契约字段名是 `container_id`，
+            # 走 `to_tool_dict()` 而不是 `model_dump()`：契约字段名是 `container_id`，
             # 且不该暴露内部字段 `agent_id`。这是全仓唯一的映射点。
             "containers": [info.to_tool_dict() for info in infos],
         }

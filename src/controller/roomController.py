@@ -160,7 +160,7 @@ async def _get_team_room_or_404(team_id: int, room_id: int) -> GtRoom:
     return room
 
 
-# ── wait_idle（#491）：测试专用同步点的参数与探测 ────────────────────
+# ── wait_idle：测试专用同步点的参数与探测 ────────────────────
 _WAIT_IDLE_DEFAULT_TIMEOUT_MS = 15_000
 _WAIT_IDLE_MAX_TIMEOUT_MS = 30_000
 _WAIT_IDLE_POLL_INTERVAL_S = 0.05
@@ -197,8 +197,8 @@ def _read_runtime_room_state(runtime_room: ChatRoom) -> tuple[str, int | None]:
 
     **刻意不读消息条数**：内存里的 `runtime_room.messages` 是滑窗
     （`messageStore.WINDOW_SIZE = 100`，「更早的只在 DB」），与「房间真实消息总数」
-    不是同一个量。`wait_idle` 的 `message_count` / `min_messages` 一律走 DB `COUNT(*)`
-    （#499），两个分支（房间未装载 / 已装载）用同一个量具。
+    不是同一个量。`wait_idle` 的 `message_count` / `min_messages` 一律走 DB `COUNT(*)`，
+    保证房间未装载与已装载两个分支使用同一个量具。
     """
     return runtime_room.state.name, runtime_room.current_turn_agent_id
 
@@ -210,13 +210,11 @@ async def _probe_room_idle(room_id: int, min_messages: int) -> dict:
     运行时房间不存在、`state == INIT`、`message_count == 0`。
     第三条是关键：房间激活完成时必然会写入那条系统开场消息，所以「IDLE 且 0 条消息」
     只出现在激活流程中间（`enter_idle_from_init()` 之后、首条消息落库之前）。
-    把它判成空闲的话，调用方会在「首轮 agent 回复马上开始」的瞬间拿到 idle，
-    正是 #446 那条 flaky 的同一赛跑。
+    把它判成空闲的话，调用方会在「首轮 agent 回复马上开始」的瞬间拿到 idle 造成竞态。
 
     **`message_count` 的语义 = 房间真实消息总数**（DB `COUNT(*)`，
     `gtRoomMessageManager.count_room_messages`），不是内存窗口条数；`min_messages`
-    比的是同一个量。曾经的实现读内存窗口（恒 ≤100），于是
-    「房间明明已有 150 条、`min_messages=150`」会静默恒超时（#499）。
+    比的是同一个量（读内存窗口恒 ≤100 会导致 `min_messages=150` 恒超时）。
 
     同一时刻取值：`state` / `current_turn_agent_id` 来自同一个运行时对象的内存快照，
     唯一的 await 是查库（条数 + job），因此查库后再复核一次内存快照——两次不一致说明
@@ -263,7 +261,7 @@ async def _probe_room_idle(room_id: int, min_messages: int) -> dict:
     }
 
 
-# ── Operator 读游标（#516）────────────────────────────────────────────
+# ── Operator 读游标 ────────────────────────────────────────────
 #
 # 存储位置：`rooms.agent_read_index`（JSON）里的 `"-1"` 键，值 = 「下一条待读的 seq」。
 # 与 Agent 游标同字段同语义，因此不需要新列/数据迁移，正数键（Agent）与 `-1`（Operator）
@@ -366,7 +364,7 @@ async def _persist_operator_read_index(gt_room: GtRoom, next_seq: int) -> int:
 
 
 class RoomReadHandler(BaseHandler):
-    """POST /rooms/{room_id}/read.json — 持久化 Operator 的读游标（#516）。
+    """POST /rooms/{room_id}/read.json — 持久化 Operator 的读游标。
 
     调用时机由前端决定：进入房间、以及「房间正在前台时收到新消息」。前端带上它看到的
     最大 seq（`read_seq`），服务端只推进不后退 —— 这样「切房间后才到达的请求」既不会把
@@ -651,9 +649,8 @@ class TeamRoomWaitIdleHandler(BaseHandler):
        按「无法证明空闲」处理，宁可超时也不假 idle）
     外加 `message_count >= min_messages`。
 
-    **`message_count` = 房间真实消息总数**（DB `COUNT(*)`），不是内存窗口条数；两个分支
-    （运行时房间已装载 / 未装载）用同一个量具，#499 之前是「未装载走 DB、已装载走内存
-    窗口（恒 ≤100）」，同一字段两个来源。`min_messages` 比的就是这个真实总数。
+    **`message_count` = 房间真实消息总数**（DB `COUNT(*)`），不是内存窗口条数；
+    运行时房间已装载与未装载两个分支使用同一个量具。`min_messages` 比的就是这个真实总数。
 
     Query:
         timeout_ms：最长等待毫秒数，默认 15000，服务端夹到 [0, 30000] 并回显生效值

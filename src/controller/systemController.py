@@ -35,7 +35,7 @@ class SystemStatusHandler(BaseHandler):
             "read_only": demo_mode.read_only,
             "hide_sensitive_info": demo_mode.hide_sensitive,
             "development_mode": setting.development_mode,
-            # 前端日志桥开关（#197）：前端据此决定是否往 ws 发 console 日志。
+            # 前端日志桥开关：前端据此决定是否往 ws 发 console 日志。
             # 权威判定在**后端**（写入时再读一次环境变量），这里只是让前端少发无用流量。
             "frontend_debug": frontendLog.frontend_debug_enabled(),
             "version": __version__,
@@ -103,7 +103,7 @@ class UpdateConfigHandler(BaseHandler):
         bind_host = body.get("bind_host")
         bind_port = body.get("bind_port")
 
-        # 监听地址 / 端口校验在 configService（#664 T2）
+        # 监听地址 / 端口校验在 configService
         error = configService.validate_network_bind(bind_host, bind_port)
         if error:
             self.return_with_error(**error)
@@ -165,7 +165,7 @@ class AuthSettingHandler(BaseHandler):
 
         enabled = bool(request.enabled)
         provided_token = (request.token or "").strip()
-        # 口令校验在 configService（#664 T2）
+        # 口令校验在 configService
         error = configService.validate_auth_config(enabled, provided_token)
         if error:
             self.return_with_error(**error)

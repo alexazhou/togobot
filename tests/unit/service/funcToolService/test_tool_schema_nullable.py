@@ -1142,7 +1142,13 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # 交付树得 `7eb3af23…`；两侧 flatten 后逐键比对 = 内容变更 1 项 `['create_task.description']` /
 # 新增 `[]` / 删除 `[]`。结构化快照 diff 同样只有这一条 `description`
 # （`tests/fixtures/tool_schema_snapshot.json` 已用 `scripts/tool_schema_snapshot.py --update` 更新）。
-BASELINE_TEXT_DIGEST = "7eb3af2335c552d8c04d58a0ecfb1971d06b5e6e70db68e71e87a69dd1486524"
+# 注释清理 sweep（Operator 2026-12-26：注释里不再写 issue 号、去掉冗长说明）又动了 **3 项**描述：
+# `get_room_info.description`（删「（#467 删掉了 `count` 与 `applied_filters`）」）、
+# `save_mcp_server` 的 `config` 参数（删「（#277）」）、`set_mcp_server_enabled.description`（删「，#273」）
+# ⇒ digest `7eb3af23…` → `5899582f…`。实测（与上面的同口径）：改前整树得 `7eb3af23…`、
+# 改后 `5899582f…`，flatten 后逐键差异**恰好 3 项**，工具数 62 / 参数数 187 / 全部 `required` 不变；
+# 结构化快照同步（diff 亦仅这 3 行）。
+BASELINE_TEXT_DIGEST = "5899582f8e2fb5189bb4dbe8bb8ef5ec4e5283ecd14c9447cd5994da8099d606"
 
 
 def _text_digest() -> tuple[str, int, int]:

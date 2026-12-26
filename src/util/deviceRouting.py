@@ -1,14 +1,10 @@
-"""设备判定纯函数：PC / 手机「单入口 + 同 URL 分流」（#543）。
+"""设备判定纯函数：PC / 手机单入口同 URL 分流。
 
-权威规格：`docs/tech/11_refactor/frontend_single_entry_device_routing.md`
-（§3.1 判定规则、§3.3 手动切换机制、§4.1 后端落点）。
+本模块不耦合 Tornado 请求对象：调用方传入 `user_agent`、`Sec-CH-UA-Mobile`、`tg_view`
+三个原始字符串即可，便于脱离 HTTP 层直接单测。
 
-本模块**不耦合 Tornado 请求对象**：调用方把 user_agent / Sec-CH-UA-Mobile / tg_view
-三个原始字符串传进来即可，因此可以脱离 HTTP 层直接单测（文档 §4.1 第 1 条）。
-
-**为什么不引第三方 UA 解析库**（文档 §3.1 已定，此处不重复设计取舍）：这里只需要
-pc / mobile 二分类，标准库正则零依赖、规则透明、启动零开销；第三方库的外部正则
-数据文件在 PyInstaller 打包（`scripts/togo_desktop.spec`）时可能漏打，运行期才报错。
+不引第三方 UA 解析库：只需要 pc / mobile 二分类，标准库正则零依赖、规则透明、启动零开销，
+也能避免第三方库的外部正则数据文件在 PyInstaller 打包时漏打。
 """
 
 from __future__ import annotations
@@ -20,15 +16,15 @@ from urllib.parse import unquote
 DeviceTarget = Literal["pc", "mobile"]
 ViewOverride = Literal["pc", "mobile", "auto"]
 
-#: 手动覆盖用的 Cookie 名与查询参数名（文档 §3.3）
+#: 手动覆盖用的 Cookie 名与查询参数名
 COOKIE_NAME = "tg_view"
 QUERY_KEY = "view"
 
-#: 覆盖 Cookie 有效期：365 天（文档 §3.3 的 `Max-Age=31536000`）
+#: 覆盖 Cookie 有效期：365 天（`Max-Age=31536000`）
 COOKIE_MAX_AGE = 31536000
 
-# 手机端标识。刻意**不含** `iPad`，也不匹配不带 `Mobile` 的 `Android` ——
-# iPad / Android 平板按文档 §3.4 默认走 PC（大屏更适合工作台），需要时用户手动切。
+# 手机端标识。刻意不含 `iPad`，也不匹配不带 `Mobile` 的 `Android`：
+# iPad / Android 平板默认走 PC，需要时由用户手动切换。
 # `Mobile Safari` 命中的是 Android Chrome / 旧 WebView 这类 UA；iPadOS 桌面模式
 # UA 里是 `Mobile/15E148`（没有 `Mobile Safari` 字样），因此不会误判成手机。
 _MOBILE_UA_PATTERN = re.compile(
@@ -47,8 +43,8 @@ _MOBILE_UA_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# 鸿蒙系（HarmonyOS / OpenHarmony / ArkWeb）：**平台名与 `Mobile`/`Phone` 必须同时出现**
-# 才判手机，只出现平台名不判（#543 PM 2026-12-13 11:18 口径）。
+# 鸿蒙系（HarmonyOS / OpenHarmony / ArkWeb）：平台名与 `Mobile`/`Phone` 必须同时出现
+# 才判手机，只出现平台名不判（平板/PC 的 UA 不带 `Mobile`/`Phone`）。
 #
 # 依据华为官方《User-Agent 开发指导》的默认 UA 结构：
 #   Mozilla/5.0 ({DeviceType}; {OSName} {OSVersion}) … ArkWeb/{ver} {DeviceCompat} {扩展区}
@@ -62,7 +58,7 @@ _HARMONY_MOBILE_TOKEN_PATTERN = re.compile(r"Mobile|Phone", re.IGNORECASE)
 
 
 def _looks_like_mobile_ua(user_agent: str) -> bool:
-    """UA 是否属于手机端（文档 §3.1 第 3 级判定）。"""
+    """判断 UA 是否属于手机端。"""
     if _MOBILE_UA_PATTERN.search(user_agent):
         return True
     return bool(
@@ -74,8 +70,8 @@ def _looks_like_mobile_ua(user_agent: str) -> bool:
 def parse_view_override(query_view: str | None) -> ViewOverride | None:
     """归一 `?view=` 的原始值；非法值或缺失一律返回 None（走自动判定）。
 
-    大小写与首尾空白不敏感（`?view=PC ` 也认）。非法值**不报错、不 302**，
-    直接当作用户没写覆盖参数（文档 §3.3 只定义了 pc / mobile / auto 三值）。
+    大小写与首尾空白不敏感（`?view=PC ` 也认）。非法值不报错、不 302，
+    直接当作未写覆盖参数（仅支持 `pc` / `mobile` / `auto`）。
     """
     if not query_view:
         return None
@@ -94,7 +90,7 @@ def resolve_device_target(
     ch_mobile: str | None = None,
     cookie_view: str | None = None,
 ) -> DeviceTarget:
-    """按文档 §3.1 的优先级判定目标端：Cookie → Client Hints → UA 正则 → 默认 pc。
+    """按优先级判定目标端：Cookie → Client Hints → UA 正则 → 默认 pc。
 
     命中即停；因此 Cookie 的 `pc` 会压过手机 UA（用户手动选择优先于自动判定），
     这正是「记住我的选择」的语义。

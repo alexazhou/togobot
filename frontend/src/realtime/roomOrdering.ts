@@ -1,18 +1,14 @@
 /**
- * 会话列表的三段排序（#465；段 1 口径 #472 改为手工序号）。
+ * 会话列表的三段排序：
  *
  * Operator 2026-12-05 拍板的口径（不要自行改动）：
  *
  * ```
- * 段1  置顶房间（不分类型，pin_order ASC —— 就是用户手工排的顺序）
- * 段2  非置顶的控制房，且该 Agent 忙碌或失败（#568：active 之外 + failed）（last_message_time DESC）
+ * 段1  置顶房间（不分类型，pin_order ASC —— 用户手工排的顺序）
+ * 段2  非置顶的控制房，且该 Agent 忙碌或失败（active / failed）（last_message_time DESC）
  * 段3  其余全部：空闲控制房 + 群聊 + 部门房（last_message_time DESC）
  * 段内无消息的排段末，再按 id ASC 兜底
  * ```
- *
- * 段 1 的排序依据从「置顶时间倒序」改成「序号升序」是 #472 的核心：一旦允许手工上移/下移，
- * 置顶时间就不再等于用户想要的顺序（后置顶的默认插最前，但用户可能立刻把它拖到末尾）。
- * 段 2 / 段 3 的口径**一字未改**。
  *
  * 为什么排序在前端而不是后端：段 2 的「忙碌」要跟着 Agent 实时状态走
  * （任务开始时上浮、结束时回落段 3）。后端只在请求那一刻算一次，前端已经能收到
@@ -28,7 +24,7 @@ import type { AgentInfo, RoomState } from '../types';
 export const OPERATOR_AGENT_ID = -1;
 
 /**
- * #568：占位条目（「没有控制房的在职成员」的合成条目，见 `memberPlaceholderRooms.ts`）的哨兵 id。
+ * 占位条目（「没有控制房的在职成员」的合成条目，见 `memberPlaceholderRooms.ts`）的哨兵 id。
  * 恒为负 —— 真实房间 id 都是正数，永不冲突。`-agentId` 同时承担「这张卡片属于谁」。
  */
 export function placeholderRoomId(agentId: number): number {
@@ -56,12 +52,9 @@ export function controlRoomAgentId(room: Pick<RoomState, 'room_type' | 'agents'>
 }
 
 /**
- * 上浮（段 2）的 Agent 状态集合。
- *
- * #568（Operator 2026-12-15 02:08 拍板）：「失败与进行中同样上浮」——`active` 之外把
- * `failed` 也纳入段 2。对**已有控制房**与**占位条目**一视同仁（判据都是
- * `controlRoomAgentId(room)` 指向的那名 Agent 的状态）。群聊 / 部门房没有控制房 owner，
- * 天然不进段 2（口径：群聊/部门房不需要体现成员失败）。
+ * 上浮（段 2）的 Agent 状态集合（`active` 与 `failed` 同样上浮）。
+ * 对已有控制房与占位条目一视同仁（判据都是 `controlRoomAgentId(room)` 指向的 Agent 状态）；
+ * 群聊 / 部门房没有控制房 owner，不进段 2。
  */
 const SURFACED_AGENT_STATUSES = new Set(['active', 'failed']);
 
@@ -100,7 +93,7 @@ function compareTimeDesc(
 /**
  * 段 2 / 段 3：`last_message_time` 倒序 → 无值排段末 → 同值兜底。
  *
- * 兜底口径（#568）：
+ * 兜底口径：
  * - 两个都是**占位条目**（无真实房间）：按 `agent id` 升序（占位条目没有 room_id，`-agentId`
  *   升序会让 agent id 大的排前面，不符合「按 agent id 兜底」的直觉，所以单独比）；
  * - 占位条目**排在真实房间之后**（占位条目没有消息、没有置顶，是兜底可达入口，不该插进真实会话中间）；
@@ -128,8 +121,8 @@ function compareByLastMessage<T extends RoomState>(a: T, b: T): number {
 /**
  * 段 1：`pin_order` 升序 → `room_id` 升序兜底。
  *
- * 为什么不再掺 `last_message_time`：段 1 的位置现在由用户手工决定（上移/下移会整段重编号），
- * 再拿「有消息的在前」去插队会把用户刚排好的顺序打乱 —— 那与 #472 的口径直接冲突。
+ * 为什么不再掺 `last_message_time`：段 1 的位置由用户手工决定（上移/下移会整段重编号），
+ * 再拿「有消息的在前」去插队会把用户刚排好的顺序打乱。
  * 兜底只留 `room_id`，用于同序号脏数据（理论上不该出现），保证结果稳定、可复现。
  */
 function compareByPinOrder<T extends RoomState>(a: T, b: T): number {
@@ -144,11 +137,11 @@ export function isPinnedRoom(room: Pick<RoomState, 'pin_order'>): boolean {
 }
 
 /**
- * 本地按**服务端同一条规则**重排置顶段（#472）：把 `roomId` 放到 `pinOrder` 位置，
+ * 本地按服务端同一条规则重排置顶段：把 `roomId` 放到 `pinOrder` 位置，
  * 其余置顶项整段重编号为 0..n-1；`pinOrder === null` 表示取消置顶。
  *
- * 为什么前端也要算一遍：置顶/取消/移动的接口只回显**被操作那间房**的序号，而整段重编号
- * 会改动其余房间的值。重拉整张房间表会把 preview / 未读一起抖一次（#465 已定不这么做），
+ * 为什么前端也要算一遍：置顶/取消/移动的接口只回显被操作那间房的序号，而整段重编号
+ * 会改动其余房间的值；不重拉整张房间表以避免 preview / 未读抖动，
  * 所以这里按同一规则就地重算 —— 服务端返回的权威值直接喂进 `pinOrder`，其余项由规则确定。
  * 返回新数组，不修改入参。
  */
@@ -181,14 +174,14 @@ export function applyPinnedChange<T extends RoomState>(
 }
 
 /**
- * #634：是否「不显示」（隐藏）。缺省 / 非 true 一律按显示算（与归一化同口径）。
+ * 是否「不显示」（隐藏）。缺省 / 非 true 一律按显示算（与归一化同口径）。
  */
 export function isHiddenRoom(room: Pick<RoomState, 'hidden'>): boolean {
   return room.hidden === true;
 }
 
 /**
- * #634：把某一间房的 `hidden` 就地回写成服务端回显值（其余房间不动）。
+ * 把某一间房的 `hidden` 就地回写成服务端回显值（其余房间不动）。
  * 与 `applyPinnedChange` 同一路数：不回写 `pin_order` / 未读 / 预览，只动这一列。
  * 返回新数组，不修改入参。
  */

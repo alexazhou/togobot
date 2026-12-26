@@ -32,7 +32,7 @@ import { teams } from '../../teamStore';
 import { ROOM_TAG, type RoomState } from '../../types';
 
 /**
- * 手机端会话列表（#492）。
+ * 手机端会话列表。
  *
  * 结构：紧凑顶栏（团队切换 / 搜索 / 新建 / 主题）→ 通栏列表行 → 底部 tab（由 MobileApp 渲染）。
  * 视觉规格唯一来源是 `docs/design/2026-12-06-mobile-ui-redesign/`；数据、排序、成员解析全部
@@ -46,10 +46,8 @@ const { teamId, ready, error, switchTeam } = useMobileRuntime();
 
 const rooms = useTeamRooms(teamId);
 /**
- * #553：**必须用富化版**（`useTeamAgentsWithDepartmentPath`）而不是 `useTeamAgents` ——
- * 角色星标依赖 `isMainBot` / `isDepartmentLeader`，这两个字段只由这个 selector 用组织树算出来，
- * 后端 `/api/agents` 不返回。PC 侧 `ConsoleRoomListPanel` 用的就是同一个 selector，
- * 两端角色判定因此同源；换回 `useTeamAgents` 会让星标静默消失（不是报错）。
+ * 必须用富化版（`useTeamAgentsWithDepartmentPath`）而不是 `useTeamAgents`：
+ * 角色星标依赖 `isMainBot` / `isDepartmentLeader`，这两个字段只由该 selector 用组织树算出来。
  */
 const agents = useTeamAgentsWithDepartmentPath(teamId);
 
@@ -92,7 +90,7 @@ const searching = computed(() => normalizedQuery.value.length > 0);
 /**
  * 刚打开的会话：列表 ↔ 聊天之间来回时高亮该行（对应设计稿里首行的选中底色）。
  * **状态在模块作用域**（见 `useLastOpenedRoom`）——列表页从聊天页 back 回来会重新挂载，
- * 放组件 ref 里会归零、高亮永远不出现（#492 李哥实测钉死）。
+ * 放组件 ref 里会归零、高亮不会出现。
  * 整页刷新后仍清空：没有「当前会话」语义就不高亮，不落盘、不伪造。
  */
 const { lastOpenedRoomId, markRoomOpened, clearLastOpenedRoom } = useLastOpenedRoom();
@@ -100,7 +98,7 @@ const { lastOpenedRoomId, markRoomOpened, clearLastOpenedRoom } = useLastOpenedR
 const sheetOpen = ref(false);
 
 /**
- * #634 / #642：房间行长按菜单（对齐 PC `RoomListSection` 的右键菜单）。
+ * 房间行长按菜单（对齐 PC `RoomListSection` 的右键菜单）。
  *
  * - 行长按（`MobileRoomRow` 的 `longpress`）→ 底部弹层给出与 PC 右键一致的动作：
  *   **置顶 / 置顶调整（取消置顶 + 上移 / 下移）/ 不显示该聊天（重新显示）/ 删除房间**；
@@ -114,7 +112,7 @@ const { handleSetHidden } = useRoomHideActions(teamId, rooms);
 const { handleTogglePin, handleMovePin } = useRoomPinActions(teamId, rooms);
 const { handleDeleteRoom } = useRoomDeleteActions(teamId, rooms);
 const menuRoom = ref<RoomState | null>(null);
-/** #642：点「删除房间」后弹层内切到内联二次确认（与手机端设置面板同一形态，不用模态）。 */
+/** 点「删除房间」后弹层内切到内联二次确认（与手机端设置面板同一形态，不用模态）。 */
 const deleteConfirming = ref(false);
 
 /** 与 PC `RoomListSection` 同口径：置顶段内一共几间（决定下移的禁用边界）。 */
@@ -212,8 +210,7 @@ async function toggleMenuRoomHidden(): Promise<void> {
 }
 
 /**
- * #642：置顶 / 取消置顶（与 PC 右键「置顶」/「置顶调整 → 取消置顶」同一条路：
- * `useRoomPinActions` → `applyPinnedChange` 整段重编号，成功/失败提示由 requestJson 统一弹）。
+ * 置顶 / 取消置顶（与 PC 右键同源：`useRoomPinActions` → `applyPinnedChange`）。
  */
 async function toggleMenuRoomPin(): Promise<void> {
   const target = menuRoom.value;
@@ -226,7 +223,7 @@ async function toggleMenuRoomPin(): Promise<void> {
 }
 
 /**
- * #642：置顶段内上移 / 下移一格（`pin_order ± 1`）。边界在按钮上已禁用，这里再守一道：
+ * 置顶段内上移 / 下移一格（`pin_order ± 1`）。边界在按钮上已禁用，这里再守一道：
  * 越界直接不调接口（不报错、不静默移动错位）。
  */
 async function moveMenuRoomPin(delta: number): Promise<void> {
@@ -243,7 +240,7 @@ async function moveMenuRoomPin(delta: number): Promise<void> {
   await handleMovePin(target.room_id, toIndex);
 }
 
-/** #642：删除房间 —— 可删时先进内联二次确认（不可删时按钮已禁用并显示原因）。 */
+/** 删除房间 —— 可删时先进内联二次确认（不可删时按钮已禁用并显示原因）。 */
 function startMenuRoomDelete(): void {
   if (!menuRoom.value || !menuRoomCanDelete.value) {
     return;
@@ -272,7 +269,7 @@ onBeforeUnmount(() => {
 });
 
 /**
- * 下拉刷新（#523）：复用既有的 `loadTeamRooms`，不新造接口，也不删任何既有刷新入口。
+ * 下拉刷新：复用既有的 `loadTeamRooms`，不新造接口，也不删任何既有刷新入口。
  * 阈值 64px / 封顶 96px 是在 393×852 下捏出来的手感值（跟手位移做 0.5 阻尼）。
  */
 const refreshRooms = async (): Promise<void> => {
@@ -295,7 +292,7 @@ const activeAgents = computed(() =>
 const activeAgentNames = computed(() => activeAgents.value.map((agent) => displayName(agent)));
 
 /**
- * #568：点了「没有控制房的在职成员」占位条目 —— 与 PC `ConsoleRoomListPanel` 同一条路径：
+ * 点了「没有控制房的在职成员」占位条目 —— 与 PC `ConsoleRoomListPanel` 同一条路径：
  * 先懒创建控制房（`GET /agents/<id>/control_room.json`）→ 重拉房间表（占位条目随之消失）→ 再进房。
  * `openingPlaceholderAgentId` 期间忽略重复点击（防连点）。
  */
@@ -304,7 +301,7 @@ const openingPlaceholderAgentId = ref<number | null>(null);
 async function openRoom(room: RoomState): Promise<void> {
   const placeholderAgentId = placeholderAgentIdOf(room);
   if (placeholderAgentId === null) {
-    // #634：点选的是「不显示」的房间（只可能在搜索态里点到）→ 先解除隐藏再进房。
+    // 点选的是「不显示」的房间（只可能在搜索态里点到）→ 先解除隐藏再进房。
     // 解除失败也照常进房：全局错误提示已由 requestJson 弹出，别让一次失败把进房也拦住。
     if (room.hidden === true) {
       await handleSetHidden(room.room_id, false);
@@ -414,7 +411,7 @@ function rowActive(room: RoomState): boolean {
       :title="roomDisplayName(menuRoom, teamAgents)"
       @close="closeRoomMenu"
     >
-      <!-- #642：删除二次确认（内联，不弹模态；「取消」回到菜单） -->
+      <!-- 删除二次确认（内联，不弹模态；「取消」回到菜单） -->
       <MobileInlineConfirm
         v-if="deleteConfirming"
         tone="danger"
@@ -523,7 +520,7 @@ function rowActive(room: RoomState): boolean {
   display: none;
 }
 
-/* #642：长按弹层的动作列表（置顶 / 置顶调整 / 隐藏 / 删除 一列平铺）。 */
+/* 长按弹层的动作列表（置顶 / 置顶调整 / 隐藏 / 删除 一列平铺）。 */
 .mx-room-menu {
   display: flex;
   flex-direction: column;
@@ -551,7 +548,7 @@ function rowActive(room: RoomState): boolean {
   min-width: 0;
 }
 
-/* #634：行长按弹层里的动作按钮 —— 通栏一行、按 HIG 的最小命中高度 44px 起（这里是 48px），
+/* 行长按弹层里的动作按钮 —— 通栏一行、最小命中高度 48px，
    文案居中、无底色，与底部弹层其余条目（新建房间弹层的成员行）同一套观感。 */
 .mx-room-menu__action {
   display: flex;
@@ -574,7 +571,7 @@ function rowActive(room: RoomState): boolean {
   background: var(--surface-chip);
 }
 
-/* #642：边界禁用（上移 / 下移到头）与不可删（部门房 / 控制房）——禁用而不是点了报错。 */
+/* 边界禁用（上移 / 下移到头）与不可删（部门房 / 控制房）——禁用而不是点了报错。 */
 .mx-room-menu__action:disabled {
   opacity: 0.45;
   cursor: default;
@@ -593,7 +590,7 @@ function rowActive(room: RoomState): boolean {
   line-height: 1.4;
 }
 
-/* #642：删除二次确认（`MobileInlineConfirm` 根节点）——与手机端设置面板同一套内联确认观感。 */
+/* 删除二次确认（`MobileInlineConfirm` 根节点）——与手机端设置面板同一套内联确认观感。 */
 .mx-confirm {
   padding: 10px 12px;
   border-radius: 12px;

@@ -269,7 +269,7 @@ class AgentTurnRunner:
                     agent_id, task.id, exc,
                 )
         else:
-            # #709：终态创建人通知 —— 任务已进终态，**不得**再写 CLAIM 事件或改动节点状态
+            # 终态创建人通知：任务已进终态，不得再写 CLAIM 事件或改动节点状态
             logger.info(
                 "终态创建人通知：跳过任务认领置位: agent_id=%s, agent_task_id=%s, status=%s",
                 agent_id, task.id, task.status.value,

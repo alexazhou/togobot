@@ -25,7 +25,7 @@ s_status = ServiceStatusInfo(name="llmService")
 
 _INFER_RETRY_DELAYS_SECONDS = (2, 4, 8, 16, 32, 32, 32)
 
-#: 「没配模型」时实际使用的槽位（#549）：`agents.model` 为空 → 推理走 `default_models.primary`。
+#: 「没配模型」时实际使用的槽位：`agents.model` 为空 → 推理走 `default_models.primary`。
 #: 统计侧（`service/tokenUsageService.py`）要复现同一条默认规则来推算历史行的模型，
 #: 所以默认值只在这里定义一份，那边直接引用——两处各写一份字面量迟早会漂移。
 DEFAULT_MODEL_SLOT = "primary@system"
@@ -182,10 +182,9 @@ def _user_message_with_attachments(
 ) -> llmApiUtil.OpenAIMessage:
     """USER 消息 + 附件的唯一转换口：文本块与图片块**一次成文**。
 
-    为什么需要它（#306）：`AgentMessage.to_openai_message()` 对 USER 角色也会把附件注入成
+    为什么需要它：`AgentMessage.to_openai_message()` 对 USER 角色也会把附件注入成
     `image_url` block，若再走「为附件追加一条 USER 图片消息」的分支，同一张图的 base64 就会
-    在最终请求体里出现两遍（视觉识别请求 `visionFallback.recognize` 每次都命中）。
-    因此 USER 角色的附件在这里处理一次，调用方不再追加。
+    在最终请求体里出现两遍。因此 USER 角色的附件在这里处理一次，调用方不再追加。
 
     `supports_vision=False` 时图片不进请求体：有 `recognition` 用识别结果，否则用
     `VISION_UNAVAILABLE_PROMPT` 说明文本（沿用 TOOL 图片的既有降级语义）。
@@ -235,7 +234,7 @@ def _split_tool_result_messages(
     converted: list[llmApiUtil.OpenAIMessage] = []
     for msg in messages:
         if msg.role == llmApiUtil.OpenaiApiRole.USER and msg.attachments:
-            # USER 的附件在这里处理完就结束，不再走下面的追加分支（否则同一附件发两遍，见 #306）
+            # USER 的附件在这里处理完就结束，不再走下面的追加分支（避免同一附件发两遍）
             converted.append(_user_message_with_attachments(msg, supports_vision=supports_vision))
             continue
         converted.append(msg.to_openai_message())

@@ -60,8 +60,8 @@ def container_tool_names() -> tuple[str, ...]:
 def _assemble(func_tools: Iterable[FuncTool]) -> tuple[dict[str, FuncTool], dict[str, FuncTool]]:
     """把 `FuncTool` 按 `ToolSpec.group` 分成「默认」与「容器」两组（物理分离不变）。
 
-    分组的理由与之前一致：`get_tools()` 默认不带容器工具，Native / Claude SDK 的暴露面
-    零变化；容器工具只对 TspAgentDriver 暴露（§6.1 生效范围）。
+    分组的理由：`get_tools()` 默认不带容器工具，Native / Claude SDK 的暴露面
+    零变化；容器工具只对 TspAgentDriver 暴露。
     """
     default: dict[str, FuncTool] = {}
     container: dict[str, FuncTool] = {}
@@ -136,7 +136,7 @@ def get_all_tools(include_container_tools: bool = False) -> list[llmApiUtil.Open
 
     不受 D2 开关影响——开关只决定「模型能不能直接看到/调用」，不影响「注册表里
     有没有这个工具」。三个 Driver 都用本函数注册，`console` 的第 2 跳因此总能找到
-    转发目标（#166-A）。模型暴露面请用 `get_tools()`。
+    转发目标。模型暴露面请用 `get_tools()`。
 
     Args:
         include_container_tools: 是否包含容器沙箱工具。
@@ -159,7 +159,7 @@ def get_tools(include_container_tools: bool = False) -> list[llmApiUtil.OpenAITo
     Args:
         include_container_tools: 是否包含容器沙箱工具。默认 False——只有
             `TspAgentDriver` 需要（容器工具要切换 gtsp 执行环境），Native /
-            Claude SDK 暴露出来只会误导模型（§6.1 生效范围）。
+            Claude SDK 暴露出来只会误导模型。
     """
     return [
         tool for tool in get_all_tools(include_container_tools=include_container_tools)
@@ -213,8 +213,7 @@ async def _dispatch_tool_call(
     因此 schema 校验与内容错误（JSON 坏、参数类型不符）在这里统一发生一次
     （出口兜底在 `run_tool_call` 里，不在本函数）：
 
-    1. `json.loads` 失败（仅 str 入参）⇒ 结构化失败返回体（#189 之前是**静默
-       `args = {}` 继续执行**，坏 JSON 会让全可选参数的工具拿默认值真的跑起来）；
+    1. `json.loads` 失败（仅 str 入参）⇒ 结构化失败返回体（不按 `args = {}` 继续执行）；
     2. 参数形状/类型/枚举/必填按 `get_function_metadata()` 的 schema 校验 —— schema
        与下发给模型的是同一份产出（单一事实源），失败返回字段级错误 + `error_code`；
     3. 通过后才注入 `_context` 并调用函数。
@@ -275,7 +274,7 @@ async def _dispatch_tool_call(
         return result
 
     except ForwardToolCall:
-        # 转发信号必须原样上抛（#160）：它是控制流，不是失败。
+        # 转发信号必须原样上抛：它是控制流，不是失败。
         # 这一层是 `run_tool_call` 的兜底 `except Exception`，不先放行就会把
         # `console` 抛出的 `ForwardToolCall` 转成「函数执行失败」返回体，
         # 统一入口 `execute_tool_call` 再也看不到它 —— 整个转发设计会静默失效。
@@ -290,7 +289,7 @@ async def _dispatch_tool_call(
         # 日志用 `!r`：`str(e)` 现在是干净的业务消息，error_code 只留在 `args` /
         # `repr` 里；用 `{e}` 记日志会把错误码一起丢掉，排查时无法按码 grep。
         logger.error(f"函数执行失败: {e!r}")
-        # 返回体形状与 error_code 口径收敛到 `toolResult.error_result`（#189：唯一实现）；
+        # 返回体形状与 error_code 口径收敛到 `toolResult.error_result`；
         # 前缀 `函数执行失败: ` 是既有对外文案，保持不变。
         return error_result(e, prefix="函数执行失败: ", message=error)
 

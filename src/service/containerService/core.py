@@ -1,20 +1,17 @@
 """容器生命周期编排：配额、命名、目标解析、gtsp 注入与清理。
 
-设计依据：docs/design/2026-10-31-docker-agent-sandbox/step2_technical.md §3 / §5。
+**这一层只做编排，不打开 stdio 连接**：真正「进入容器」是 `TspAgentDriver` 的事。
+本模块负责把「容器存在且可执行」、「库里有这条记录」两件事对齐。
 
-**这一层只做编排，不打开 stdio 连接**：真正「进入容器」是 `TspAgentDriver` 的事
-（第 4 步）。本模块负责把「容器存在且可执行」、「库里有这条记录」两件事对齐。
-
-几个容易踩错、且都是设计要求（不是实现口味）的点：
-1. **先落预记录再 docker create**（§5.3）：`container_id=NULL` 的预记录同时占住
+几个核心设计要求：
+1. **先落预记录再 docker create**：`container_id=NULL` 的预记录同时占住
    配额与容器名，否则并发创建能绕过 `MAX_CONTAINERS_PER_AGENT`。
 2. **自建容器创建后立刻 `docker cp` 注入 gtsp**：`--entrypoint` 指向 `/tmp/gtsp`，
    容器内本来没有这个文件；注入失败要连带删容器 + 物理删除预记录。
 3. **补偿删除一律按 `container_id`，只有 `container_id IS NULL` 的预记录才按
-   `container_name` + label 校验后删**：按名删外部同名容器是不可接受的破坏性操作，
-   这是 P-1 风险的对策（§3.5 / §5.4）。
+   `container_name` + label 校验后删**：按名删外部同名容器是不可接受的破坏性操作。
 4. **创建成功不切环境**：`create_container` 只在宿主侧准备好容器，Agent 仍是宿主
-   环境，要显式 `enter_container` 才切换（§6.2 第 1 条）。
+   环境，要显式 `enter_container` 才切换。
 """
 from __future__ import annotations
 
@@ -59,7 +56,7 @@ from util import workspaceUtil
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# 错误码（§3.6）
+# 错误码
 # ---------------------------------------------------------------------------
 
 ERROR_DOCKER_DAEMON_UNAVAILABLE = "docker_daemon_unavailable"
@@ -81,19 +78,19 @@ ERROR_CONTAINER_INVALID_PARAMS = "container_invalid_params"
 # 后者现在的语义是「ID 传参二选一校验失败」，混在一起模型无法判断该改什么；
 # 这个码对应唯一且自明的处置：把说明缩短到 200 字符以内再重试。
 ERROR_CONTAINER_NOTE_TOO_LONG = "container_note_too_long"
-# 库里有记录、但容器本身已不存在（§5.1 只报错、不软删）。§3.6 表格没有这一项，
-# 但它是独立语义：混进 `container_not_found` 会让模型以为是自己 ID 传错了。
+# 库里有记录、但容器本身已不存在（只报错、不软删）。
+# 它是独立语义：混进 `container_not_found` 会让模型以为是自己 ID 传错了。
 ERROR_CONTAINER_LOST = "container_lost"
 # 容器记录写入时的数据库完整性错误（名称唯一性现由 record_id 保证）。
 # 裸 `IntegrityError` 对模型不可行动，必须包成带明确码的 `TogoException`。
 ERROR_CONTAINER_NAME_CONFLICT = "container_name_conflict"
 
-# 容器 ID 必须是 12 位十六进制短 ID（§6.3 严格 ID 传参）。
+# 容器 ID 必须是 12 位十六进制短 ID。
 # 拒绝镜像名：`docker inspect` 接受镜像名，若放行会让 Agent 拿镜像名当容器 ID。
 _SHORT_ID_PATTERN = re.compile(r"^[0-9a-f]{12}$")
 
 # 容器名允许的字符：Agent 名可能是任意 Unicode，但容器名只能用小写字母数字
-# 与 `_.-`（Docker 限制）。不合法时回退到 `agent-<agent_id>-<index>`（§3.5）。
+# 与 `_.-`（Docker 限制）。不合法时回退到 `agent-<agent_id>-<index>`。
 _CONTAINER_NAME_SAFE = re.compile(r"[^a-z0-9_.-]+")
 
 # 创建后立即注入时的容器名回退前缀
@@ -192,7 +189,7 @@ def build_create_argv(
     agent_workdir: str,
     shared_workdir: str,
 ) -> list[str]:
-    """构造 `docker create` 的完整 argv（§3.5）。
+    """构造 `docker create` 的完整 argv。
 
     硬性约束（每条都对应一次实测踩坑）：
     - **必须带 `-i`，绝不带 `-t`**：gtsp 走 stdio，伪终端会改写原始流；
@@ -228,7 +225,7 @@ def build_create_argv(
 
 
 def _classify_docker_error(exc: DockerCliError, fallback: str) -> str:
-    """把 docker 的 stderr 归到 §3.6 的错误码；无法归类时用调用方给的 `fallback`。
+    """把 docker 的 stderr 归到对应错误码；无法归类时用调用方给的 `fallback`。
 
     **兜底码必须由调用方传**，不能在这里写死 `container_create_failed`：本函数同时被
     创建路径和进入路径复用，写死会让「进入容器时 inspect 失败」报成「创建容器失败」，
@@ -251,7 +248,7 @@ async def _resolve_create_context(agent_id: int) -> tuple[int, str, str, str]:
     """解析创建容器需要的上下文：`(team_id, agent_name, agent_workdir, shared_workdir)`。
 
     工作目录必须在这里按当前名字重新算：`bind mount` 在创建时固化路径，
-    Agent 改名后旧路径失效（§7）。
+    Agent 改名后旧路径失效。
     """
     from dal.db import gtAgentManager, gtTeamManager
 
@@ -356,12 +353,12 @@ async def _resolve_image_arch(cli: DockerCli, image_ref: str, *, fallback: str) 
     """按镜像 ID 查架构；不支持时抛 `container_arch_unsupported`。
 
     容器 inspect 的 `.Platform` 只有 OS（如 `linux`），**没有架构**，
-    必须先取 `.Image`（镜像 ID）再 `docker image inspect`（§3.2 实测结论）。
+    必须先取 `.Image`（镜像 ID）再 `docker image inspect`。
 
     Args:
         fallback: 无法归类时的错误码；创建路径传 `ERROR_CONTAINER_CREATE_FAILED`，
             进入路径传 `ERROR_CONTAINER_ENTER_FAILED`。兜底码必须由调用方决定，
-            否则「进入时查架构失败」会被报成「创建容器失败」（§3.6）。
+            否则「进入时查架构失败」会被报成「创建容器失败」。
     """
     try:
         result = await cli.run(
@@ -394,7 +391,7 @@ async def _resolve_image_os(cli: DockerCli, image_ref: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 对外接口（§3.4）
+# 对外接口
 # ---------------------------------------------------------------------------
 
 
@@ -403,10 +400,9 @@ async def create_container(
 ) -> GtAgentContainer:
     """创建自建容器并注入 gtsp，返回已回填 `container_id` 的记录。
 
-    **只创建，不切换执行环境**（§6.2 第 1 条）：Agent 仍在宿主，
-    要 `enter_container` 才真正进去。
+    只创建，不切换执行环境：Agent 仍在宿主，要 `enter_container` 才真正进去。
 
-    失败补偿（§5.3）：`docker create` / 回填 / 注入任一步失败，都先
+    失败补偿：`docker create` / 回填 / 注入任一步失败，都先
     `docker rm -f` 删掉本次创建的容器（若已创建），再**物理删除**预记录，
     不留下占配额的行。
 
@@ -522,7 +518,7 @@ async def create_container(
         container_id = full_id[:12]
         await gtAgentContainerManager.set_container_id(record, container_id)
 
-        # 注入口径：自建容器创建后立即注入（§3.2）
+        # 注入口径：自建容器创建后立即注入
         await _copy_gtsp(cli, container_id, arch)
     except BaseException:
         # 补偿：先删容器（按 container_id，绝不用名字去 rm 别人的容器），
@@ -557,13 +553,13 @@ async def _cleanup_failed_create(
 
 
 async def _copy_gtsp(cli: DockerCli, container_id: str, arch: ContainerArch) -> None:
-    """`docker cp` 注入 Linux gtsp 到 `/tmp/gtsp`（§3.2）。
+    """`docker cp` 注入 Linux gtsp 到 `/tmp/gtsp`。
 
-    权限由源文件 `0755` 保证（`docker cp` 保留权限位），**不做容器内 chmod**
+    权限由源文件 `0755` 保证（`docker cp` 保留权限位），不做容器内 chmod
     （自建容器在 created / exited 状态无法 exec）。
 
     `docker cp` 不补父目录：镜像没有 `/tmp` 时注入必然失败，按
-    `container_not_executable` 处理，不做 staging 兜底（§3.2）。
+    `container_not_executable` 处理，不做 staging 兜底。
 
     创建路径与外部容器进入路径共用本函数；arch 由调用方解析，避免重复 inspect。
     """
@@ -615,7 +611,7 @@ async def _resolve_container_target(
         )
     if inspect_data is None:
         if record is not None:
-            # 库里有记录但容器没了：只报错，不在这里软删除（§5.1）
+            # 库里有记录但容器没了：只报错，不在这里软删除
             raise TogoException(
                 f"容器 {container_id} 已不存在（记录仍保留，可用 delete_container 清理）",
                 ERROR_CONTAINER_LOST,
@@ -646,7 +642,7 @@ async def _resolve_container_target(
 
 
 async def get_container_target(agent_id: int, container_id: str) -> ContainerTarget:
-    """解析容器连接目标：自建容器优先，否则按外部容器处理（§3.4）。
+    """解析容器连接目标：自建容器优先，否则按外部容器处理。
 
     Args:
         agent_id: 发起方 Agent（只用于自建容器的归属判定）
@@ -684,7 +680,7 @@ async def prepare_container_gtsp(target: ContainerTarget) -> None:
 
 
 # 按 Agent 的创建互斥锁：配额校验 → 选编号 → 插预记录必须在同一临界区内。
-# 锁只在进程内有效；同一 STORAGE_ROOT 多后端不并行是本项目的既有假设（§12）。
+# 锁只在进程内有效；同一 STORAGE_ROOT 下假定不并行运行多个后端实例。
 _agent_locks: dict[int, asyncio.Lock] = {}
 
 
@@ -985,7 +981,7 @@ async def _rm_pre_record_container(cli: DockerCli, record: GtAgentContainer) -> 
 
 
 async def delete_agent_containers(agent_id: int, *, current_container_id: str | None = None) -> int:
-    """批量删除某 Agent 的全部活跃自建容器（离职 / 改名 / §7 清理用）。
+    """批量删除某 Agent 的全部活跃自建容器（离职 / 改名清理用）。
 
     best-effort：单个失败只记 warning，继续处理其余记录，最后统一标记软删除。
     返回被标记删除的记录数。当前正在使用的容器会被跳过（由调用方先切回宿主）。
@@ -1035,7 +1031,7 @@ async def delete_team_containers_safely(team_id: int) -> int:
 async def _delete_records(
     records: list[GtAgentContainer], *, current_container_id: str | None
 ) -> int:
-    """批量删除的实现：吞掉全部异常，绝不阻塞调用方的目录/DB 操作（§7）。"""
+    """批量删除的实现：吞掉全部异常，绝不阻塞调用方的目录/DB 操作。"""
     if not records:
         return 0
 
@@ -1069,7 +1065,7 @@ async def _delete_records(
             logger.warning(
                 "删除容器失败（best-effort，继续）: record_id=%s", record.id, exc_info=True
             )
-            # rm 失败也标记软删除（§7：避免记录永久占配额）
+            # rm 失败也标记软删除，避免记录永久占配额
             try:
                 if await gtAgentContainerManager.mark_deleted(record):
                     deleted += 1
@@ -1086,7 +1082,7 @@ async def count_containers_by_agent_ids(agent_ids: list[int]) -> dict[int, int]:
 
 
 # ---------------------------------------------------------------------------
-# 进入前的状态判定（§1.2 / §4.1）
+# 进入前的状态判定
 # ---------------------------------------------------------------------------
 
 # 自建容器允许拉起的稳态：只有 created / exited。空闲 running 是异常残留
@@ -1097,7 +1093,7 @@ _MANAGED_ENTERABLE_STATES = frozenset({ContainerState.CREATED, ContainerState.EX
 def validate_enter_state(target: ContainerTarget, state: ContainerState | str) -> None:
     """校验「现在能不能进入这个容器」，不合法时抛 `TogoException`。
 
-    自建与外部容器的规则**不同**，且不能合并（§4.1 核心不变量）：
+    自建与外部容器的规则不同，且不能合并：
     - 自建容器：稳态只有 `created` / `exited` → 拉起；`running` ⇒
       `container_already_running`（空闲 running 属异常残留）；其他状态（paused /
       dead / restarting / removing）⇒ `container_enter_failed`，message 带实际状态。
@@ -1142,7 +1138,7 @@ def validate_enter_state(target: ContainerTarget, state: ContainerState | str) -
 
 
 # ---------------------------------------------------------------------------
-# 进入 / 退出流程（§5.1 / §5.2）不在本层：执行环境属于 Driver，
+# 进入 / 退出流程不在本层：执行环境属于 Driver，
 # 由 `TspAgentDriver.enter_container` / `exit_to_host` 编排并调用
 # 本层的 `resolve_enter_target` / `validate_enter_state` /
 # `prepare_container_gtsp` 原语。

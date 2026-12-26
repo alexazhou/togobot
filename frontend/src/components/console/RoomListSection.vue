@@ -23,7 +23,7 @@ const props = defineProps<{
   embedded?: boolean;
   emptyText?: string;
   /**
-   * #568：正在懒创建控制房的那名成员（占位条目的 agent id）。
+   * 正在懒创建控制房的那名成员（占位条目的 agent id）。
    * 该行进入加载态并拦住连点；`null` = 当前没有创建中的成员。
    */
   pendingAgentId?: number | null;
@@ -33,17 +33,17 @@ const emit = defineEmits<{
   selectRoom: [roomId: number];
   createRoom: [];
   selectAgent: [agentId: number];
-  /** #465：置顶 / 取消置顶。由容器组件负责调接口并回写 store。 */
+  /** 置顶 / 取消置顶。由容器组件负责调接口并回写 store。 */
   togglePin: [roomId: number, pinned: boolean];
-  /** #472：置顶段内移动。`toIndex` 是置顶段内的目标位置（0-based）。 */
+  /** 置顶段内移动。`toIndex` 是置顶段内的目标位置（0-based）。 */
   movePin: [roomId: number, toIndex: number];
   /**
-   * #568：点了「成员占位条目」（没有控制房的在职成员）。
+   * 点了「成员占位条目」（没有控制房的在职成员）。
    * 由容器组件去懒创建控制房并选中 —— 本组件不碰接口。
    */
   selectPlaceholder: [agentId: number];
   /**
-   * #634：「不显示该聊天 / 重新显示」。`hidden` 是目标态（true=隐藏，false=重新显示）。
+   * 「不显示该聊天 / 重新显示」。`hidden` 是目标态（true=隐藏，false=重新显示）。
    * 与置顶一样，接口调用与本地回写由容器组件负责 —— 本组件不碰接口。
    */
   setRoomHidden: [roomId: number, hidden: boolean];
@@ -53,7 +53,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 /**
- * #472：置顶段内的移动箭头。
+ * 置顶段内的移动箭头。
  *
  * `pin_order` 是后端保证的 0..n-1 密集整数，所以它同时就是「段内第几位」：
  * 上移 = 序号 - 1、下移 = 序号 + 1，边界由服务端钳位（这里只做按钮禁用，不自己算顺序）。
@@ -66,7 +66,7 @@ function isPinned(room: RoomState): boolean {
 }
 
 /**
- * #568：占位条目（没有控制房的在职成员合成的行）。它没有真实 room_id，
+ * 占位条目（没有控制房的在职成员合成的行）。它没有真实 room_id，
  * 点击要走「懒创建控制房」而不是直接 selectRoom；也不能置顶/移动置顶。
  */
 function isPlaceholder(room: RoomState): boolean {
@@ -278,7 +278,7 @@ function handleTogglePin(room: RoomState): void {
 }
 
 /**
- * #634：行内「不显示该聊天」入口的动作文案 —— 已隐藏的房间（只在搜索态可见）改成「重新显示」。
+ * 行内「不显示该聊天」入口的动作文案 —— 已隐藏的房间（只在搜索态可见）改成「重新显示」。
  * 图标同源：未隐藏画「眼睛 + 斜线」，已隐藏画「眼睛」（对应「不显示 / 重新显示」两个方向）。
  */
 function hideActionLabel(room: RoomState): string {
@@ -289,7 +289,7 @@ function handleToggleHidden(room: RoomState): void {
   emit('setRoomHidden', room.room_id, !room.hidden);
 }
 
-/** #472：上移 / 下移一格。目标位置交给容器组件调接口，这里只算 `pin_order ± 1`。 */
+/** 上移 / 下移一格。目标位置交给容器组件调接口，这里只算 `pin_order ± 1`。 */
 function handleMovePin(room: RoomState, delta: number): void {
   if (!isPinned(room)) {
     return;
@@ -588,14 +588,9 @@ function closeDeleteConfirm(): void {
                       </svg>
                       <span class="room-tag-role__tip">{{ privateRoomRoleBadge(room)!.label }}</span>
                     </span>
-                    <!-- #475：置顶入口与标记合并成一个 cluster，紧跟在房间名后面 —— 图钉是这个名字
-                         的状态标记，放在行尾（时间戳旁边）会被读成另一条信息。状态圆点排在图钉之后：
-                         图钉答「这个名字被钉住了吗」，圆点答「这个房间现在跑得怎么样」，先身份后状态。
-                         原来的结构是「`room-pin-mark`（带框图钉）+ 常驻 ↑↓ + `room-pin-toggle`（第二个图钉）」，
-                         一行里出现两枚图钉、四个置顶元素。现在：
-                         - 未置顶：只有一个「置顶」入口（hover/聚焦出现，行为与 #465 一致）；
-                         - 已置顶：只有一枚无边框图钉，hover/聚焦到它才展开
-                           「取消置顶 / 上移 / 下移」三个同风格操作，移开恢复单图标。 -->
+                    <!-- 置顶入口与标记合并成一个 cluster，紧跟在房间名之后（先身份后状态）：
+                         - 未置顶：只有一个「置顶」入口（hover/聚焦出现）；
+                         - 已置顶：只有一枚无边框图钉，hover/聚焦时展开「取消置顶 / 上移 / 下移」。 -->
                     <span
                       v-if="!isPlaceholder(room) && !isPinned(room)"
                       class="room-pin-toggle"
@@ -609,8 +604,7 @@ function closeDeleteConfirm(): void {
                       @keydown.enter.stop.prevent="handleTogglePin(room)"
                       @keydown.space.stop.prevent="handleTogglePin(room)"
                     >
-                      <!-- #555：图标来自 `src/assets/icons/pin.svg`（`?raw` 导入 + v-html），
-                           同一图形在全组件只保留一份定义；这里不再内联 path。 -->
+                      <!-- 图标来自 `src/assets/icons/pin.svg`（`?raw` 导入 + v-html）。 -->
                       <span class="room-pin-glyph room-pin-glyph--pin" aria-hidden="true" v-html="pinIconSvg"></span>
                     </span>
                     <div
@@ -645,8 +639,7 @@ function closeDeleteConfirm(): void {
                           @keydown.enter.stop.prevent="handleTogglePin(room)"
                           @keydown.space.stop.prevent="handleTogglePin(room)"
                         >
-                          <!-- #555：图钉 + 斜线两颗图标叠在同一坐标系里（两层同尺寸、同 viewBox），
-                               等价于原来「一个 svg 里两条 path」，但图钉 path 全组件只有一份。 -->
+                          <!-- 图钉 + 斜线两颗图标叠在同一坐标系里（两层同尺寸、同 viewBox）。 -->
                           <span class="room-pin-glyph room-pin-glyph--stack" aria-hidden="true">
                             <span class="room-pin-glyph__layer" v-html="pinIconSvg"></span>
                             <span class="room-pin-glyph__layer" v-html="pinSlashSvg"></span>
@@ -696,8 +689,7 @@ function closeDeleteConfirm(): void {
                     <span v-if="isDeptRoom(room)" class="room-tag room-tag-dept">
                       <span class="room-tag-dept__label">{{ t('room.deptGroup') }}</span>
                     </span>
-                    <!-- #634：已隐藏标记 —— 平时隐藏房根本不在列表里，只有搜索态（放开 hidden）才看得到，
-                         所以这枚标签只在搜索命中时出现，用来回答「这间房为什么一直没在列表里」。 -->
+                    <!-- 已隐藏标记：仅在搜索命中隐藏房时出现。 -->
                     <span
                       v-if="room.hidden"
                       class="room-tag room-tag-hidden"
@@ -1001,7 +993,7 @@ function closeDeleteConfirm(): void {
   background: var(--scrollbar-thumb-hover);
 }
 
-/* #568：占位条目点了之后正在懒创建控制房 —— 整行压暗 + 拦点击（防连点）。 */
+/* 占位条目点击后懒创建控制房期间：整行压暗并禁用点击。 */
 .room-card.is-pending {
   opacity: 0.55;
   cursor: progress;
@@ -1172,7 +1164,7 @@ function closeDeleteConfirm(): void {
   opacity: 0;
 }
 
-/* 进入瞬时、离开淡出（#400 方案 A）：
+/* 进入瞬时、离开淡出：
    基础规则里的 120ms transition 只管「离开」时的淡出；
    指针进入时本规则的 transition:none 生效，高亮当帧到位——快速划过列表时中间
    卡也能闪一下，而不是像 120ms 过渡那样只跑到 ~17% 就反向。
@@ -1371,8 +1363,7 @@ function closeDeleteConfirm(): void {
   line-height: normal;
 }
 
-/* #634：已隐藏标记 —— 中性灰（不是状态色），它是「一条说明」而不是告警，
-   视觉重量与部门群标签同级，避免在搜索结果里抢走名字的注意力。 */
+/* 已隐藏标记 —— 中性灰（不是状态色），避免在搜索结果里抢走名字注意力。 */
 .room-tag-hidden {
   margin-left: 4px;
   border: 1px solid var(--border-default);
@@ -1385,27 +1376,17 @@ function closeDeleteConfirm(): void {
   line-height: normal;
 }
 
-/* #475 置顶标记：一枚**无边框、无底色**的图钉（原来带圆角方框 + 底色的那个已被 Operator 否掉）。
-   颜色走中性灰（`--text-secondary`，与时间戳、未置顶时的置顶入口同一级），
-   整条置顶区不出现任何彩色 —— 「已置顶」靠图钉本身表意，不靠颜色强调。
-   视觉重量与同行的状态圆点、时间戳相当，不再为「可点」造一个框：可点区域由外层的 cluster 承担。
-
-   图形斜 45°：正视图钉（针尖朝正下方）看着像一枚「向上」的箭头，跟紧挨着的上移/下移混在一起；
-   转成斜插进桌面的样子后，一眼就读出「被钉住了」。 */
+/* 置顶标记：一枚无边框、无底色的中性灰图钉。
+   图形斜 45° 避免与相邻的上移/下移箭头混淆。 */
 .room-pin-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  /* #556：抬到兜底命中面之上 —— 收起态鼠标命中的仍是图钉本体（title 提示照旧），
-     hover 后本元素被 display:none 时才由 cluster::before 接管命中，见下方规则。 */
+  /* 抬到兜底命中面之上，保证收起态鼠标命中图钉本体且保留 title 提示。 */
   position: relative;
   z-index: 1;
-  /* #555：容器按实际图形收。原 16px 宽里有约 2.5px/边的纯空气——
-     内部 svg 只有 12×12，path 在 24 网格里只占 x≈6–19 / y≈2–20，
-     转 45° 后视觉外接约 11px 见方。现在盒宽 = svg 盒宽（12px），
-     盒内不再留"比图形大一圈"的空白；高度 18 保留，它承担垂直居中对齐
-     （`align-items: center` + `translateY(1px)`），不是"画大"。 */
+  /* 盒宽与 svg 图形一致（12px），高度 18px 负责垂直居中对齐。 */
   width: var(--room-pin-mark-w);
   height: 18px;
   color: var(--text-secondary);
@@ -1413,9 +1394,7 @@ function closeDeleteConfirm(): void {
   transition: opacity 120ms ease;
 }
 
-/* #555：图标统一由 `.room-pin-glyph` 容器承载（内部 svg 来自 `src/assets/icons/*.svg`，
-   用 `?raw` 导入 + `v-html` 注入）。v-html 插入的节点不会带上 scoped 的 `data-v-*` 属性，
-   所以选中内部 `<svg>` 必须走 `:deep()`，否则尺寸/旋转全部失效。 */
+/* 图标统一由 `.room-pin-glyph` 容器承载（`v-html` 注入节点无 scoped 属性，需 `:deep()`）。 */
 .room-pin-glyph {
   display: inline-flex;
   align-items: center;
@@ -1455,30 +1434,18 @@ function closeDeleteConfirm(): void {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
-  /* #556：收起态图钉盒宽 / cluster 高各只有一处定义 —— 图钉本体、兜底命中面（::before）
-     与命中面契约测试都读这两个变量，避免「改了图钉尺寸却忘改热区」各写一份漂移。 */
+  /* 收起态图钉盒宽 / cluster 高统一变量定义，供本体与兜底命中面共用。 */
   --room-pin-mark-w: 12px;
   --room-pin-cluster-h: 20px;
   height: var(--room-pin-cluster-h);
-  /* #555：3px = 2px（原间距）+ 1px（容器收窄后图形随之左移的补偿）。
-     目标是「星标墨迹 → 图钉墨迹」与「名字墨迹 → 星标墨迹」同为 7px（墨迹口径，实测见交付报告）。 */
+  /* 与星标墨迹保持对齐的左间距。 */
   margin-left: 3px;
   border-radius: 6px;
   outline: none;
 }
 
-/* #556：hover 抖动的根因与修法。
- *
- * 现象：鼠标停在图钉**右半边**（> 8px 处）时「上移 / 下移」永远长不出来。
- * 成因：hover 后收起态图钉 `.room-pin-mark` 被 `display: none`，cluster 的收缩到只剩
- * `.room-pin-actions` 的 `max-width`（0 → 64px 线性过渡）。光标若距 cluster 左边界 >8px，
- * 展开条还没长到光标处，cluster 的命中区就先容不下光标 ⇒ hover 丢失 ⇒ 图钉重现 ⇒ 死循环。
- *
- * 修法：给 cluster 一块**与收起态图钉同尺寸、透明、不参与视觉**的兜底命中面。
- * 它只在「图钉已消失、展开条还没长过来」这段窗口里承担命中，让 hover 不再中断；
- * 图钉本身抬到它上面（z-index: 1），所以工具提示与点击落点都不变。
- * 尺寸取 `--room-pin-mark-w` × `--room-pin-cluster-h`（= 收起态图钉盒宽 × cluster 高，#555 定下的盒宽），
- * 与图钉本体同一个变量源，不各写一份。
+/* hover 防抖动：给 cluster 一块与收起态图钉同尺寸的透明兜底命中面，
+ * 避免图钉隐藏后展开条尚未完全伸出时鼠标落空导致 hover 闪烁。
  */
 .room-pin-cluster::before {
   content: '';
@@ -1578,13 +1545,12 @@ function closeDeleteConfirm(): void {
     background 120ms ease;
 }
 
-/* #555：内部 svg 的尺寸与姿态由 `.room-pin-glyph--pin`（12×12 + rotate45）承担。
-   原来这里有一条 `.room-pin-toggle svg { … }`，v-html 注入后已匹配不到任何节点，删掉不留死规则。 */
+/* 内部 svg 的尺寸与姿态由 `.room-pin-glyph--pin`（12×12 + rotate45）承担。 */
 
 .room-card:hover .room-pin-toggle,
 .room-card:focus-visible .room-pin-toggle,
 .room-pin-toggle:focus-visible {
-  /* #555：与已置顶标记的盒宽同步收窄（原 16px，含 2px/边空气），钉上/钉下同宽同左边界。 */
+  /* 与已置顶标记的盒宽同步收窄（12px），保持对齐。 */
   width: 12px;
   margin-left: 3px;
   opacity: 1;

@@ -56,12 +56,11 @@ def _is_loopback_bind(host: str) -> bool:
 
 
 def _warn_exposure_if_unsafe(bind_host: str, auth_enabled: bool) -> None:
-    """裸跑形态暴露面告警（#277 追加，Operator 20:30 决策 A）。
+    """裸跑形态暴露面告警。
 
-    只做「可发现」：**实际 bind 非回环且 `auth.enabled=false`** ⇒ 打一条醒目告警，
-    **不阻断启动**、不改默认值、不改鉴权行为、不加配置项。告警只描述形态，
-    **不带 token 或任何凭证值**（判据 #1694：告警行 0 命中凭证）。
-    桌面端（desktopEntry.py）强制 127.0.0.1 + auth.enabled=True，天然不触发。
+    实际 bind 非回环且 `auth.enabled=false` 时打一条告警，不阻断启动、不改默认值。
+    告警内容只描述形态，不带 token 或任何凭证值。
+    桌面端（desktopEntry.py）强制开启 auth.enabled=True，不会触发。
     """
     if _is_loopback_bind(bind_host) or auth_enabled:
         return
@@ -107,28 +106,22 @@ def _run_database_migrations(
 
 
 def _pid_file_path() -> str:
-    """单实例 pid 文件：`<STORAGE_ROOT>/.run/backend.pid`（#560，点开头隐藏目录）。
+    """单实例 pid 文件：`<STORAGE_ROOT>/.run/backend.pid`。
 
-    **跟着 `STORAGE_ROOT` 走**，不跟代码目录走。理由：pid 是**运行实例**的锁，而 `STORAGE_ROOT`
-    才定义"这是哪一个实例"（数据目录 / 配置 / workspace 都由它派生）。放在代码目录下的两个
-    实测后果：① 同一份代码的"不同数据目录 + 不同端口"两个合法实例互斥；② 主仓 8180 在跑时，
-    在主仓目录里起的测试后端会被误拒（`test_migrate_guard_readability` 因假红 2 条）。
+    跟着 `STORAGE_ROOT` 走，不跟代码目录走：pid 是运行实例的锁，而 `STORAGE_ROOT`
+    才定义「这是哪一个实例」（数据目录 / 配置 / workspace 都由它派生），避免同一份代码的
+    不同数据目录实例互相误拒。
     """
     return os.path.join(appPaths.RUN_DIR, "backend.pid")
 
 
 def _skip_pid_handling(ignore_pid: bool = False) -> bool:
-    """是否整体跳过 pid 处理（既有语义，本单不改）：CLI `--ignore-pid` / 桌面模式 / 测试环境。"""
+    """是否整体跳过 pid 处理：CLI `--ignore-pid` / 桌面模式 / 测试环境。"""
     return bool(ignore_pid or appPaths.IS_DESKTOP_MODE or os.environ.get("TEAMAGENT_ENV") == "test")
 
 
 def _abort_no_pid_lock(what: str, exc: BaseException) -> NoReturn:
-    """pid 锁建不起来就**拒绝启动**（fail-closed），不抛裸 traceback。
-
-    口径来源：任务 #560 事件 #3500 第 3 条 —— 「不许静默跑成双实例」，PM 01:31 裁决 fail-closed。
-    两条受损方对比：停用锁 = 同一 STORAGE_ROOT 上两个实例写同一份库（数据损坏风险落在所有
-    使用者）；拒绝启动 = 一次目录权限操作，且报错直接告诉人怎么改。后者代价更小，故不留第三形态。
-    """
+    """pid 锁建不起来时拒绝启动（fail-closed），避免静默双实例写入同一份库。"""
     message = (
         f"[TOGO] ERROR 无法{what}（{exc}）\n"
         "        pid 锁建不起来就无法保证同一 STORAGE_ROOT 只有一个实例，"
@@ -329,20 +322,17 @@ async def main(
     else:
         await schedulerService.start_schedule()
 
-    # 请求体上限按资源单文件上限放大（#434）：tornado 默认 100MB 且不会自己拒绝，
-    # 超限时上传的资源在 `_ingest` 里才被拒 —— 那时整个文件已经进了内存。
-    # 这里放大到 `max_resource_size_bytes()`（默认 50MB）之上再留一倍余量：multipart
-    # 有边界与字段开销，且同一请求可能同时带 `resource_path` / `description`。
-    # 上限本身不改变业务判定：超限仍是 `resource_too_large`，只是拒得更早。
+    # 请求体上限按资源单文件上限放大：tornado 默认 100MB 且不会自己拒绝，
+    # 超限时上传的资源在 `_ingest` 里才被拒，那时整个文件已进内存。
+    # 在 `max_resource_size_bytes()` 之上留余量以容纳 multipart 边界与字段开销。
     resource_limit = resourceService.max_resource_size_bytes()
     max_body_size = resource_limit + resource_limit // 2 + 1024 * 1024
     web_server = tornado.httpserver.HTTPServer(route.application, max_body_size=max_body_size)
     try:
         web_server.listen(bind_port, bind_host)
-        # 只在**真正 bind 成功之后**打这行（#274 N-3）：迁移守卫拒绝启动时不该出现任何
-        # 「监听/已就绪」字样，否则 `grep 监听地址` 会把它误读成「已经起来了」。
+        # 只在真正 bind 成功之后打印就绪日志，避免迁移守卫拒绝启动时被误读为已就绪。
         logger.info("[启动] 已监听：%s:%d（HTTP 服务已就绪）", bind_host, bind_port)
-        # 出口告警（#277 F1）：bind 非回环 + 未开鉴权 ⇒ 提醒暴露面（不阻断启动）。
+        # bind 非回环 + 未开鉴权时提醒暴露面（不阻断启动）。
         _warn_exposure_if_unsafe(bind_host, app_config.setting.auth.enabled)
         if callbacks is not None and callbacks.on_ready is not None:
             callbacks.on_ready(bind_host, bind_port)
@@ -351,9 +341,7 @@ async def main(
         web_server.stop()
         schedulerService.shutdown()
         # `agentService.shutdown()` 会关掉各 Driver 的 stdio 连接；自建容器以 gtsp
-        # 为主进程运行，stdin 收到 EOF 后 gtsp 立即退出，容器随之停回 exited（§7）。
-        # 所以这里**不需要**再扫描或批量 stop 容器：既不会拖慢停机，也不会留下
-        # 「backend 说已停机、容器还在跑」的窗口。
+        # 为主进程运行，stdin 收到 EOF 后 gtsp 立即退出，容器随之停回 exited，无需额外逐个 stop 容器。
         await agentService.shutdown()
         await persistenceService.shutdown()
         await ormService.shutdown()
@@ -385,7 +373,6 @@ if __name__ == "__main__":
     try:
         asyncio.run(main(config_dir=args.config_dir, port=args.port))
     except DatabaseAheadOfCodeError as exc:
-        # 库比代码新（#270）：拒绝启动，不进入服务状态。用非 0 退出码 + 可读信息，
-        # 而不是让它掉进通用异常里变成一段 traceback（信息在、但不便于人看）。
+        # 库比代码新时拒绝启动，用非 0 退出码 + 可读信息替代裸 traceback。
         print(f"[TOGO] ERROR {exc}", file=sys.stderr)
         sys.exit(2)

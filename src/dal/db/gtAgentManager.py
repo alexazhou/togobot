@@ -303,7 +303,7 @@ async def batch_save_agents(team_id: int, agents: list[GtAgent]) -> None:
 
 
 async def save_agent(agent: GtAgent) -> None:
-    """单条更新入口：持久化 + 缓存失效边界（文档 §5.1 示意接口）。
+    """单条更新入口：持久化 + 缓存失效边界。
 
     只处理**已存在**的 agent（id 非空）；新建仍走 `batch_save_agents`，
     因为工号分配需要 `get_max_employee_number`。纯更新路径不该为一次 MAX 查询付钱。

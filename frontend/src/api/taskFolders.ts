@@ -11,9 +11,9 @@ import {
 import type { AgentTask, TaskFolder, TaskFolderTaskCounts } from '../types';
 
 /**
- * #558 任务目录（`task_folders`）HTTP 封装。
+ * 任务目录（`task_folders`）HTTP 封装。
  *
- * 契约以 #557（后端 T1~T4）为准，2026-12-13 与阿张对齐后定为：
+ * 端点约定：
  * - `GET  /teams/<id>/task_folders.json`            → `{ folders: [...], count }`（平铺、id ASC）
  * - `POST /teams/<id>/task_folders/create.json`     → `{ success, folder }`
  * - `POST /teams/<id>/task_folders/<fid>/modify.json` → `{ success, folder }`（字段缺席 = 不改）
@@ -156,7 +156,7 @@ export async function getTeamTaskFolderCounts(teamId: number): Promise<TaskFolde
 }
 
 /**
- * counts 接口里的「未归类」总量字段（2026-12-13 22:41 与阿张定稿的**真实字段名**）。
+ * counts 接口里的「未归类」总量字段。
  *
  * 后端实际返回：
  * ```

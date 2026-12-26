@@ -2,7 +2,7 @@ import type { AgentTask, AgentTaskPriority, AgentTaskStatus, TaskFolder } from '
 import { taskTimeValue } from './taskOrder';
 
 /**
- * #558 任务看板（目录树 + 4+1 列看板）的**纯逻辑层**。
+ * 任务看板（目录树 + 4+1 列看板）的纯逻辑层。
  *
  * 这一层只做数据派生，不碰 DOM、不碰 store、不发请求：
  * - 目录：平铺列表 → 树、子树集合、面包屑路径；
@@ -11,7 +11,7 @@ import { taskTimeValue } from './taskOrder';
  * - 看板：8 个状态 → 4 列（+ 开关控制的第 5 列「已取消」）、列内排序、多维筛选；
  * - 父子：主任务的子任务完成进度（卡片角标 `子任务 2/3`）。
  *
- * T6（目录侧边栏）与 T7（看板）都只消费这里导出的函数与常量，**不要在组件里另写一份**，
+ * 侧边栏与看板组件只消费这里导出的函数与常量，不要在组件里另写一份，
  * 否则列口径、计数口径会和单测验过的实现分叉。
  */
 
@@ -26,7 +26,7 @@ export interface TaskBoardColumn {
   terminal: boolean;
 }
 
-/** 默认常驻的 4 列（step1 §4.1 / §7.4 的映射）。 */
+/** 默认常驻的 4 列。 */
 export const TASK_BOARD_COLUMNS: readonly TaskBoardColumn[] = [
   {
     key: 'todo',
@@ -69,7 +69,7 @@ export function isTerminalStatus(status: AgentTaskStatus): boolean {
   return status === 'DONE' || status === 'CANCELLED';
 }
 
-/** 活跃任务 = 未完成且未取消（step1 §3.2 徽标口径）。 */
+/** 活跃任务 = 未完成且未取消。 */
 export function isActiveTask(task: AgentTask): boolean {
   return !isTerminalStatus(task.status);
 }
@@ -85,7 +85,7 @@ export interface TaskFolderNode {
   depth: number;
 }
 
-/** 同级目录按 id 升序（step2 §2.1：`(team_id, parent_id)` 索引 + `id ASC`）。 */
+/** 同级目录按 id 升序。 */
 function compareFolderId(left: TaskFolder, right: TaskFolder): number {
   return left.id - right.id;
 }
@@ -231,7 +231,7 @@ export function folderPath(folders: TaskFolder[], folderId: number | null): Task
 
 /**
  * 当前选中的任务范围：
- * - `'all'` 全部任务（step1 §3.1：不论是否归入目录）；
+ * - `'all'` 全部任务（不论是否归入目录）；
  * - `'unfiled'` 未归类（`folder_id` 为空**或指向已不存在的目录**——被删目录的残留不能丢）；
  * - `number` 目录 id（含其全部子目录）。
  */
@@ -258,7 +258,7 @@ export function filterTasksByScope(
   return tasks.filter((task) => task.folder_id !== null && subtree.has(task.folder_id));
 }
 
-/** 范围汇总：`共 N 个 · 未完成 M 个`（step1 §4.2 顶栏汇总）。 */
+/** 范围汇总：`共 N 个 · 未完成 M 个`。 */
 export function summarizeTasks(tasks: AgentTask[]): { total: number; active: number } {
   let active = 0;
   for (const task of tasks) {
@@ -355,7 +355,7 @@ export function sortColumnTasks(_column: TaskBoardColumn, tasks: AgentTask[]): A
 /**
  * 任务分列：返回**当前应显示的每一列**及其排序后的卡片。
  *
- * 列始终全部返回（空列也返回，保持列结构稳定，step1 §4.3「空态不隐藏列」），
+ * 列始终全部返回（空列也返回，保持列结构稳定），
  * 调用方按返回顺序渲染即可。
  */
 export function groupTasksByColumn(
@@ -412,7 +412,7 @@ export function hasActiveFilters(filters: TaskBoardFilters = {}): boolean {
 /**
  * 组合筛选：关键词 ∧ 成员 ∧ 优先级（三者同时生效）。
  *
- * 关键词口径（step1 §4.2「按任务标题或 #编号」）：
+ * 关键词口径（按任务标题或 `#编号`）：
  * - 去掉前导 `#` 后若是纯数字 → 同时匹配 `#id`（也允许输入 `560` 直接命中）；
  * - 同时做标题子串匹配（`toLowerCase`，英文大小写不敏感）。
  */
@@ -516,7 +516,7 @@ export interface TaskBoardView {
 /**
  * 看板视图的唯一入口：范围过滤 → 组合筛选 → 汇总 → 分列排序。
  *
- * 顺序很重要：**先过滤再分列**，否则列头数字会和可见卡片数对不上（step1 §1.3 / §7.4 要求一致）。
+ * 顺序很重要：**先过滤再分列**，否则列头数字会和可见卡片数对不上。
  */
 export function buildTaskBoardView(input: TaskBoardViewInput): TaskBoardView {
   const scoped = filterTasksByScope(input.tasks, input.folders, input.scope);

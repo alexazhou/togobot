@@ -6,10 +6,10 @@ import type { TaskBoardFilters, TaskScope } from '../../../utils/taskBoard';
 import { displayName } from '../../../utils';
 
 /**
- * #558 T7：看板顶部工具栏。
+ * 看板顶部工具栏。
  *
  * 左边：当前目录面包屑（可点回上级）+ 范围汇总「共 N 个 · 未完成 M 个」；
- * 右边：关键词 / 成员 / 优先级 / 「显示已取消」开关（step1 §4.2）。
+ * 右边：关键词 / 成员 / 优先级 / 「显示已取消」开关。
  *
  * 纯受控组件：不改内部状态，一切通过 `update:*` 事件上抛，筛选口径由容器的
  * `buildTaskBoardView` 统一计算（避免组件各自算一份导致列头数字和卡片对不上）。

@@ -2,7 +2,7 @@ import type { RawTaskFolder } from '../types/raw';
 import type { TaskFolder, TaskFolderTaskCounts } from '../../types';
 
 /**
- * #558 任务目录的归一化。
+ * 任务目录的归一化。
  *
  * 与任务一样走「原始 JSON → 前端强类型」这一层：后端字段可能是字符串数字、
  * 缺省或 null，组件里不该出现 `typeof x === 'number'` 这种防御。

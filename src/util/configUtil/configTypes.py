@@ -24,17 +24,7 @@ DeptNodePreset.model_rebuild()
 
 
 def _default_workspace_root() -> str:
-    """默认 workspace 根：一律跟着 `STORAGE_ROOT`（`appPaths.WORKSPACE_ROOT`）。
-
-    #654：测试环境曾特判成仓库根下的 `test_data/workspace` —— 那是**全仓同一个
-    目录**，测试基座按测试类隔离 `STORAGE_ROOT`（#438）对它无效，于是 xdist 多个
-    worker 的后端子进程共用同一份 workspace。而 API 用例里存在真实删成员私有目录的
-    路径（`agents/save.json` 只留 alice ⇒ bob 离职 ⇒ `remove_agent_workdirs` ⇒
-    rmtree `workspace/e2e/agent/bob`），另一个 worker 的后端若此刻正在起 agent，
-    gtsp 的 `--workdir` chdir 就会失败并立即退出（stdout 立刻 EOF）⇒
-    「TSP 首次连接失败: agent_id=2」⇒ 该类 setup 全 ERROR。
-    跟着 STORAGE_ROOT 走 ⇒ 每个测试类的后端各有一份 workspace，跨 worker 互不可见。
-    """
+    """默认 workspace 根：一律跟着 `STORAGE_ROOT`（`appPaths.WORKSPACE_ROOT`），确保各测试进程独立隔离。"""
     return appPaths.WORKSPACE_ROOT
 
 

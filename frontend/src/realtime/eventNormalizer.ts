@@ -53,7 +53,7 @@ export type FrontendRealtimeEvent =
   }
   | {
     /**
-     * #716：控制房待读消息被撤回（后端 `MessageBusTopic.ROOM_MSG_REMOVED`）。
+     * 控制房待读消息被撤回（后端 `MessageBusTopic.ROOM_MSG_REMOVED`）。
      *
      * 与 `message` / `message_changed` 的差别：**没有 `gt_message`**，改带删除后的最新一条
      * 消息（可为 null = 房间已空）+ 后端重算的权威 `operator_unread` + `agent_read_index`
@@ -164,10 +164,9 @@ export type FrontendRealtimeEvent =
   }
   | {
     /**
-     * #558：任务目录变动（新增 / 改名或移动 / 删除）。
+     * 任务目录变动（新增 / 改名或移动 / 删除）。
      *
-     * 删除事件由后端带上被删目录 id 与被一并删掉的任务 id（step2 §3「删除事件携带
-     * 被删目录 ID 与任务 ID 列表，供前端直接清理本地缓存」），前端据此直接清缓存，
+     * 删除事件由后端带上被删目录 id 与被一并删掉的任务 id，前端据此直接清缓存，
      * 不需要重拉整棵目录树。
      */
     type: 'task_folder_changed';
@@ -299,7 +298,7 @@ function normalizeAgentTask(value: unknown): AgentTask | null {
     status: (String(raw.status ?? '').trim().toUpperCase() || 'TODO') as AgentTask['status'],
     priority: (String(raw.priority ?? '').trim().toUpperCase() || 'NORMAL') as AgentTask['priority'],
     parent_id: typeof raw.parent_id === 'number' ? raw.parent_id : null,
-    // #558：`task_changed` / `task_created` 也带目录归属，缺省落成 null（=「未归类」），
+    // `task_changed` / `task_created` 也带目录归属，缺省落成 null（=「未归类」），
     // 否则实时推送会把卡片已有的归类信息冲成 undefined。
     folder_id: typeof raw.folder_id === 'number' && Number.isFinite(raw.folder_id)
       ? raw.folder_id
@@ -380,7 +379,7 @@ export function normalizeWsEventPayload(payload: unknown): FrontendRealtimeEvent
   }
 
   if (eventType === 'message_removed') {
-    // #716：`message_removed` 没有 `gt_message`：带的是删除后最新一条消息（可空）+ 权威未读数。
+    // `message_removed` 没有 `gt_message`：带的是删除后最新一条消息（可空）+ 权威未读数。
     const gtRoom = raw.gt_room as RawRecord | undefined;
     const teamId = Number(gtRoom?.team_id ?? 0);
     const roomId = Number(gtRoom?.id ?? 0);
@@ -604,7 +603,7 @@ export function normalizeWsEventPayload(payload: unknown): FrontendRealtimeEvent
     };
   }
 
-  // #558：目录变动。删除事件必须至少带一个被删目录 id，否则前端无从清理
+  // 目录变动。删除事件必须至少带一个被删目录 id，否则前端无从清理
   // （宁可丢掉这条事件让下次刷新兜底，也不要拿半个载荷去动缓存）。
   if (eventType === 'task_folder_changed') {
     const teamId = Number(raw.team_id ?? 0);
@@ -645,8 +644,8 @@ export function normalizeWsEventPayload(payload: unknown): FrontendRealtimeEvent
     };
   }
 
-  // 方案 B：事件级推送。业务事件在 wire 上叫 `task_event`——`event` 已被
-  // wsController 占用为「消息类型」，两者必须错开（见设计文档 §2.3）。
+  // 事件级推送。业务事件在 wire 上叫 `task_event`——`event` 已被
+  // wsController 占用为「消息类型」，两者必须错开。
   if (eventType === 'task_event_appended') {
     const task = normalizeAgentTask(raw.task);
     const event = normalizeAgentTaskEvent((raw.task_event ?? {}) as RawAgentTaskEvent);

@@ -1,7 +1,4 @@
-"""任务目录（`task_folders`）HTTP 接口（#557）。
-
-契约与前端约定见 `docs/design/2026-12-13-task-kanban-view/step2_technical.md` §3 与
-本单交付说明（路径、字段、WS 事件名）。
+"""任务目录（`task_folders`）HTTP 接口。
 
 **错误通道**：业务校验一律由 `taskFolderService` 抛 `TogoException`，`baseController.write_error`
 统一转成 400 + `error_code` / `error_desc` —— controller 只负责取参与团队存在性校验，

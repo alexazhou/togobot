@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * 任务目录侧边栏（#558 T6）。
+ * 任务目录侧边栏。
  *
- * 职责边界（接口冻结清单 §6）：
+ * 职责边界：
  * - **只 emit，不发请求、不写 store**：新建/重命名/移动/删除/拖放归类全部交给容器组件调 API，
  *   否则「谁负责失败回滚」会散落在递归子组件里。
  * - 树形结构、子树集合、计数口径一律走 `utils/taskBoard.ts` 的冻结导出，本文件不另算一份。
@@ -23,7 +23,7 @@ import {
 } from '../../../utils/taskBoard';
 import type { TaskFolder, TaskFolderTaskCounts } from '../../../types';
 
-/** 目录最大层级（step1 §3.1 建议 4 层）：depth 0..3。 */
+/** 目录最大层级（depth 0..3，最多 4 层）。 */
 const MAX_FOLDER_DEPTH = 4;
 
 const props = defineProps<{
@@ -32,18 +32,14 @@ const props = defineProps<{
   scope: TaskScope;
   loading?: boolean;
   /**
-   * 「全部任务」「未归类」两个系统视图的活跃数。
-   *
-   * 冻结清单 §6 说这两个数「由容器传入（容器从 counts 接口的 all/unfiled 字段拿）」，
-   * 但 `TaskFolderTaskCounts` 里并没有这两个字段 ⇒ 这里用**可选** prop 承接：
-   * 容器拿得到就传，拿不到就留空，徽标显示 `—` 并在 title 上标注降级，不显示 0。
+   * 「全部任务」「未归类」两个系统视图的活跃数（由容器从 counts 接口拿）。
+   * 拿不到时留空，徽标显示 `—` 并在 title 上标注降级，不显示 0。
    */
   systemCounts?: { all: number | null; unfiled: number | null } | null;
   /**
-   * 系统视图数字是否为**客户端估算**（服务端 counts 未返回 all/unfiled 时的兜底）。
-   *
-   * 冻结清单 §6 允许回落 `countActiveTasksByFolder`，但要求「在界面标注降级」：
-   * 客户端只统计已加载的任务（受 `tasks.json` limit 影响），与服务端全量口径不等价。
+   * 系统视图数字是否为客户端估算（服务端 counts 未返回 all/unfiled 时的兜底）。
+   * 客户端只统计已加载的任务（受 `tasks.json` limit 影响），与服务端全量口径不等价，
+   * 需在界面标注降级。
    */
   systemCountsDegraded?: boolean;
   showCancelled?: boolean;
@@ -61,9 +57,7 @@ const emit = defineEmits<{
 const { t, te } = useI18n();
 
 /**
- * 取文案：`locales/*.json` 里的 `taskFolder.*` 由 T8 统一补（清单 §7），
- * 在补上之前用中文兜底，避免界面直接渲染成 `taskFolder.allTasks` 这样的 key 名。
- * key 一旦存在就走 i18n，兜底自动失效。
+ * 取文案：优先走 i18n（`locales/*.json`），缺省时用中文兜底。
  */
 function label(key: string, fallback: string, params?: Record<string, string | number>): string {
   if (te(key)) {

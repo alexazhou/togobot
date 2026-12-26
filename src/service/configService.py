@@ -1,31 +1,8 @@
-"""系统配置只读业务层（Console 配置管理 Phase 1 底座，#663 T1）。
+"""系统配置业务层（只读查询、脱敏、校验与连通性测试）。
 
-设计依据：`docs/design/2026-12-09-console-config/step2_technical.md` §2–§4、§7。
-
-**分层边界**：`funcToolService` 位于 service 层、**不得反向 import controller**，而配置查询 /
-脱敏 / 路径解析原先只在各 controller 里；本模块把它们收拢成统一业务层，HTTP controller（T2 起）
-与 console 工具（T3 起）都调这里，避免双份逻辑漂移。
-
-**T1 只落地只读底座**：
-1. 基于 `SettingConfig.model_fields` **动态反射**的分段映射（`list_config` / `list_section_names`），
-   不写死字段清单：`SettingConfig` 新增字段会自动出现在对应分段或 `general` 聚合视图里；
-2. 生效值 vs 系统默认值的判定（`ConfigEntry.source` = `custom` / `default`），
-   口径是「当前生效值是否偏离默认实例 `SettingConfig()` 的对应值」，**不读磁盘原始 JSON**
-   （避免受 `exclude_defaults=True` 裁剪与模板预填影响）；
-3. 配置路径的词法解析与逐层导航（`parse_config_path` / `resolve_config_path` / `ConfigPathError`），
-   支持点号段与 `models["glm-5.4"]` 单/双引号下标及转义；
-4. 集中式敏感路径脱敏（`SENSITIVE_PATH_PATTERNS` 是唯一脱敏来源）：`mask_config_tree` 递归脱敏
-   复合对象、`format_config_value_text` 出文本模式、`sanitize_error_message` 做异常文本兜底；
-5. Phase 2 扩展预留：`READONLY_CONFIG_PATHS`（只读护栏清单）、`FIELD_METADATA` /
-   `effective_timing_for`（字段生效时机元数据）、所有入口统一接受 `setting` 入参（草稿层抽象）。
-
-**T2 增补（#664）**：
-6. 校验逻辑收拢（step2 §5.1）：细粒度校验函数 `validate_model_slot_refs` / `validate_language` /
-   `validate_third_party_services` / `validate_network_bind` / `validate_auth_config`（由三个
-   controller 委托调用，`error_code` / `error_desc` 原样保留），以及一次收全问题的
-   `validate_setting(setting)`（`ConfigValidationIssue(path, code, message)`）；
-7. LLM 连通性测试（step2 §5.2）：`test_llm_service`（自 `settingController._test_llm_service`
-   下沉）与目标解析 `test_llm_target(setting, target)`（`模型@供应商` / `llm_providers.<名>`）。
+**分层边界**：`funcToolService` 位于 service 层、不得反向 import controller，因此把
+配置查询 / 脱敏 / 路径解析 / 校验 / 连通性测试收拢在本模块，供 HTTP controller
+与 console 工具共用，避免双份逻辑漂移。
 
 **不写盘**：本模块不写盘、不触发配置重载、不改内存里的 `setting`，只读它的属性；
 唯一的对外副作用是 `test_llm_service` 主动发起一次 LLM 探针请求。
@@ -57,7 +34,7 @@ from util.configUtil.configTypes import (
 # 常量
 # ---------------------------------------------------------------------------
 
-#: 顶层独立分段的推荐展示顺序（step2 §2.1 表格）。**实际分段集合由 `SettingConfig.model_fields`
+#: 顶层独立分段的推荐展示顺序。**实际分段集合由 `SettingConfig.model_fields`
 #: 动态反射得出**，这里只决定排序；未来新增的对象/模型列表字段会追加在后，不会被漏掉。
 SECTION_DISPLAY_ORDER: tuple[str, ...] = (
     "llm_providers",
@@ -78,7 +55,7 @@ GENERAL_SECTION = "general"
 SOURCE_CUSTOM = "custom"
 SOURCE_DEFAULT = "default"
 
-#: 集中式敏感路径模式（**唯一脱敏来源**，step2 §4.1）。`*` 匹配任意单段（列表项名 / 字典键）。
+#: 集中式敏感路径模式（唯一脱敏来源）。`*` 匹配任意单段（列表项名 / 字典键）。
 #: 顺序有意义：更具体的模式在前。匹配语义见 `_sensitive_kind`。
 SENSITIVE_PATH_PATTERNS: tuple[tuple[str, ...], ...] = (
     ("llm_providers", "*", "api_key"),
@@ -150,7 +127,7 @@ class PathSegment:
 def parse_config_path(path: str) -> list[PathSegment]:
     """把配置路径文本解析成段序列。
 
-    语法（step2 §3.1）：点号段 `a.b.c` + 下标段 `models["glm-5.4"]` / `models['glm-5.4']`
+    语法：点号段 `a.b.c` + 下标段 `models["glm-5.4"]` / `models['glm-5.4']`
     （单双引号等价，引号内支持 `\\"` `\\'` `\\\\` 转义）。非法语法统一抛
     `ConfigPathError(code="invalid_config_path")`。
     """
@@ -312,7 +289,7 @@ def model_list_item_indexes(path: str) -> tuple[int, ...]:
 def resolve_config_path(setting: SettingConfig, segments: Sequence[PathSegment]) -> Any:
     """按段序列逐层导航，返回对应节点（可能是标量、字典、列表或 Pydantic 模型）。
 
-    导航规则（step2 §3.2）：模型按 `model_fields` 查字段；字典按键查；列表（`llm_providers` /
+    导航规则：模型按 `model_fields` 查字段；字典按键查；列表（`llm_providers` /
     `models`）按元素 `name` 精确匹配；标量之后还有剩余段也报不存在。
     """
     if not segments:
@@ -494,7 +471,7 @@ def _json_safe(value: Any) -> Any:
 
 
 def mask_config_tree(value: Any, segments: Sequence[PathSegment] = ()) -> Any:
-    """把配置节点转成 JSON 可序列化且**已脱敏**的结构（step2 §4.1 JSON 模式 + §4.2 递归）。
+    """把配置节点转成 JSON 可序列化且已脱敏的结构。
 
     - 敏感标量 / 字典单项 → `{"sensitive": true, "is_set": bool}`；
     - `extra_headers` 字典整体 → `{"sensitive": true, "is_set": bool, "keys": [...]}`；
@@ -527,7 +504,7 @@ def mask_config_tree(value: Any, segments: Sequence[PathSegment] = ()) -> Any:
 
 
 def format_config_value_text(value: Any) -> str:
-    """把 `mask_config_tree` 产出的已脱敏值渲染成**文本模式**（step2 §4.1）。
+    """把 `mask_config_tree` 产出的已脱敏值渲染成文本模式。
 
     敏感项：`<已设置>` / `<未设置>`；`extra_headers` 整体：`<已设置（N 项：Key1, Key2）>`。
     其余：布尔 `true`/`false`，`None` → `null`，容器 → 紧凑 JSON。
@@ -575,7 +552,7 @@ def _collect_sensitive_values(setting: SettingConfig) -> list[str]:
 
 
 def sanitize_error_message(message: str, setting: SettingConfig | None = None) -> str:
-    """异常文本兜底脱敏：把消息里出现的任何非空敏感值替换为 `***`（step2 §4.2）。
+    """异常文本兜底脱敏：把消息里出现的任何非空敏感值替换为 `***`。
 
     第三方 SDK / 网络库可能把 `api_key` 或 `Authorization` 头拼进异常字符串，所以在写日志与
     返回之前统一兜底一次。`setting` 缺省取当前已加载配置；配置未加载时原样返回（无值可泄）。
@@ -853,7 +830,7 @@ def _source_for_node(node: Any, default_node: Any, segments: tuple[PathSegment, 
 
 
 def get_config(path: str, setting: SettingConfig | None = None) -> ConfigEntry:
-    """按配置路径取单个节点（叶子或复合对象）：值已脱敏、来源已标注（step2 §6.2）。
+    """按配置路径取单个节点（叶子或复合对象）：值已脱敏、来源已标注。
 
     - 复合对象（如 `llm_providers.default`、`auth`）会**递归脱敏**其下全部敏感子节点；
     - 来源口径与 `list_config` 一致：全部叶子都等于默认值才算 `default`，否则 `custom`。
@@ -873,12 +850,12 @@ def get_config(path: str, setting: SettingConfig | None = None) -> ConfigEntry:
 # Phase 2 扩展预留（Phase 1 不参与任何输出，仅供 Phase 2 复用）
 # ---------------------------------------------------------------------------
 
-#: Phase 2 写入护栏：这些路径永远禁止通过 console 修改（step2 §7.1）。
+#: 只读护栏：这些路径禁止通过 console 修改。
 READONLY_CONFIG_PATHS: tuple[str, ...] = ("version",)
 
 
 class EffectiveTiming(str, Enum):
-    """字段生效时机（step2 §7.2）。"""
+    """字段生效时机。"""
 
     IMMEDIATE = "immediate"                    # 立即生效
     NEXT_USE = "next_use"                      # 下次使用配置时生效
@@ -937,7 +914,7 @@ def is_readonly_config_path(path: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# 校验（#664 T2：step2 §5.1）
+# 校验
 # ---------------------------------------------------------------------------
 
 #: `default_models` 各槽位的中文标签。**顺序即报错优先级**（primary → lite → advanced → vision），
@@ -1176,7 +1153,7 @@ def _max_resource_size_issues(setting: SettingConfig) -> list[ConfigValidationIs
 
 
 def validate_setting(setting: SettingConfig | None = None) -> list[ConfigValidationIssue]:
-    """全量校验配置（step2 §5.1）：一次收集**全部**问题，不遇错即停。
+    """全量校验配置：一次收集全部问题，不遇错即停。
 
     校验项与顺序：
       1. 基础 schema（`SettingConfig.model_validate`：字段类型、数值范围、`extra_params` 保留字、
@@ -1210,13 +1187,13 @@ def validate_setting(setting: SettingConfig | None = None) -> list[ConfigValidat
 
 
 # ---------------------------------------------------------------------------
-# LLM 连通性测试（#664 T2：step2 §5.2）
+# LLM 连通性测试
 # ---------------------------------------------------------------------------
 
 #: `config test` 响应预览的最大字符数（超出截断并追加省略号）。
 LLM_TEST_PREVIEW_MAX_LEN = 200
 
-#: `config test` 目标格式非法时的提示（两种合法写法，step2 §5.2）。
+#: `config test` 目标格式非法时的提示。
 INVALID_TEST_TARGET_HINT = (
     "支持两种写法：<模型名>@<供应商名>（如 glm-5.4@default）"
     "或 llm_providers.<供应商名>（如 llm_providers.default）"
@@ -1361,7 +1338,7 @@ def _llm_response_preview(text: str, setting: SettingConfig) -> str:
 
 
 async def test_llm_target(setting: SettingConfig | None, target: str) -> dict:
-    """`config test <target>` 的业务层实现（step2 §5.2）。
+    """`config test <target>` 的业务层实现。
 
     目标形态见 `_resolve_test_target`；目标解析错误抛 `ConfigServiceError`
     （`invalid_test_target` / `provider_not_found` / `model_not_found` / `no_enabled_model`）。

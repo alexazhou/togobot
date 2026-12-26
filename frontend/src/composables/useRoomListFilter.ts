@@ -55,18 +55,18 @@ export function filterTeamRooms(
     if (!includeAgentChats && !isHumanParticipatingRoom(room)) {
       return false;
     }
-    // #634：用户主动「不显示该聊天」的房间平时不进列表（隐藏前先过滤，排序段自然也就带不出来）；
-    // 但**搜索态（needle 非空）放开**，否则隐藏后就没法靠搜索找回了。hidden 缺省 / 非 true 按显示算。
+    // 用户主动「不显示该聊天」的房间平时不进列表（隐藏前先过滤，排序段自然也就带不出来）；
+    // 但搜索态（needle 非空）放开，否则隐藏后就没法靠搜索找回了。hidden 缺省 / 非 true 按显示算。
     if (room.hidden === true && needle === '') {
       return false;
     }
-    // #623：搜索与展示同口径 —— 控制房按所属 agent 的 display_name 匹配。
+    // 搜索与展示同口径 —— 控制房按所属 agent 的 display_name 匹配。
     return matchesRoomQuery(room, needle, options.agents);
   });
 }
 
 /**
- * #568：侧栏列表 = 「真实房间 + 成员占位条目」→ 过滤 → 三段排序。
+ * 侧栏列表 = 「真实房间 + 成员占位条目」→ 过滤 → 三段排序。
  *
  * 占位条目（没有控制房的在职成员）在**过滤前**合成：拿过滤后的列表去补，会把
  * 「被搜索词筛掉的真控制房」误判成「没有控制房」而多出重复条目。
@@ -89,7 +89,7 @@ export function useRoomHideActions(
   rooms: MaybeRefOrGetter<RoomState[]>,
 ) {
   /**
-   * #634：设置 / 解除「不显示该聊天」。返回是否成功 —— 调用方据此决定「点选隐藏房后要不要继续进房」。
+   * 设置 / 解除「不显示该聊天」。返回是否成功 —— 调用方据此决定「点选隐藏房后要不要继续进房」。
    * 失败时 `requestJson` 已弹全局错误提示，这里只回 false，不静默假装成功。
    */
   async function handleSetHidden(roomId: number, hidden: boolean): Promise<boolean> {

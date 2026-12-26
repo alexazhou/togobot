@@ -29,12 +29,10 @@ BACKEND_LOG_CONFIG: Dict[str, Dict[str, object]] = {
     "service.llmService": {"path": "service/llmService.log", "global": False},
     "util.llmApiUtil": {"path": "util/llm_api.log", "global": False},
     "util.assertUtil": {"path": "util/assert.log", "global": False},
-    # 前端日志桥（#197）：浏览器/桌面前端 console 转发进来的日志单独落一个文件。
-    # global=False —— 前端日志量大且多为噪声，混进 backend.log 会把真正的后端错误淹掉。
-    # lazy=True —— **不在这里建文件**：`init_backend_logger` 会对每个带 path 的条目
-    # 当场构造 handler，而 RotatingFileHandler 一构造就建文件（delay=False）。那样即使
-    # 调试开关关着，启动后盘上也会凭空多出一个空的 frontend.log，违反「开关关闭时无该
-    # 文件」。lazy 条目的 handler 由 `util.frontendLog` 在首条日志真正要落盘时自己挂。
+    # 前端日志桥：浏览器/桌面前端 console 转发进来的日志单独落盘。
+    # global=False：避免大量前端日志淹没后端错误。
+    # lazy=True：不在这里提前建文件（RotatingFileHandler 默认 delay=False），
+    # 由 `util.frontendLog` 在首条日志落盘时挂载 handler，开关关闭时不产生空文件。
     "util.frontendLog": {"path": "frontend/frontend.log", "global": False, "lazy": True},
     "dal": {"path": "dal/dal.log", "global": False},
     "LiteLLM": {"path": "litellm/litellm.log", "global": False},

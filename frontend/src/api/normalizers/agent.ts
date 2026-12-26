@@ -86,7 +86,7 @@ export function normalizeAgent(entry: RawAgentEntry): AgentInfo {
     special: normalizedSpecial,
     allow_tools: Array.isArray(agent.allow_tools) ? agent.allow_tools : null,
     allow_skills: Array.isArray(agent.allow_skills) ? agent.allow_skills : null,
-    // 头像引用（#517 引入、#518 改为 `<kind>:<payload>` 字符串）：非法/未实现的形态
+    // 头像引用（`<kind>:<payload>` 字符串）：非法/未实现的形态
     // 一律收敛成 null（= 未设置 ⇒ 沿用名字哈希），避免手改库或历史脏值把 404 图带进界面。
     // 解析/规范化与展示侧共用 `src/avatarRef.ts`，两处不会漂移。
     avatar: normalizeAvatarRef(agent.avatar),

@@ -163,13 +163,10 @@ class OpenAIToolCall(BaseModel):
         return self.id
 
 
-#: 只对**校验侧**有意义、不该出现在下发给模型的 schema 里的扩展关键字（#596）。
+#: 只对校验侧有意义、不该出现在下发给模型的 schema 里的扩展关键字。
 #:
-#: `x-gtsp-strict-integer` 是 gtsp 给整数字段打的标：gtsp 侧（TSP 仓
-#: `src/api/schema_validation.go` 的 `StrictIntegerKeyword` + jsonschema ExtCompiler
-#: 插件）按它要求「十进制整数字面量」（`2.0` / `2e0` 一律 `protocol/invalid_params`）。
-#: 模型侧（OpenAI / Anthropic 的工具 schema）不认识 `x-` 扩展键，这个关键字只是噪声
-#: ⇒ 下发给模型前剥掉。**严格整数校验本身在 gtsp 侧，剥这个键不影响它。**
+#: `x-gtsp-strict-integer` 是 gtsp 给整数字段打的标，用于要求「十进制整数字面量」；
+#: 模型侧不认识 `x-` 扩展键，下发前剥掉，不影响 gtsp 侧的严格整数校验。
 MODEL_UNFACED_SCHEMA_KEYWORDS: tuple[str, ...] = ("x-gtsp-strict-integer",)
 
 
@@ -195,26 +192,15 @@ class OpenAIFunctionParameter(BaseModel):
     type: str
     properties: dict
     required: List[str]
-    #: 未知键策略（#334 / C-03②）：无 `**kwargs` 的工具在**生成点**
-    #: （`funcToolType.get_function_metadata`）就封口，校验用的 schema 与下发给模型的
-    #: schema 必须逐键相等 —— 所以这里要如实透传，不能只在校验侧偷加。
-    #: 默认 `True`（JSON Schema 的本义）：本类也被 TSP 远端工具复用，而 `None` 会让
-    #: `jsonschema.check_schema` 直接判非法（"None is not of type 'object', 'boolean'"）。
+    #: 未知键策略：无 `**kwargs` 的工具在生成点封口，校验用 schema 与下发给模型的 schema 必须一致，
+    #: 因此这里如实透传。默认 `True`（JSON Schema 默认语义）：本类也被 TSP 远端工具复用，
+    #: 而 `None` 会让 `jsonschema.check_schema` 判非法。
     additionalProperties: bool = True
 
     @field_validator("properties")
     @classmethod
     def _strip_model_unfaced_keywords(cls, value: dict) -> dict:
-        """#596：在 schema 的**生成点**统一剥掉只给校验用的扩展关键字。
-
-        剥在这里而不是下发侧：本类是「下发给模型的 schema」（`client.py` 直接
-        `model_dump(mode="json", exclude_none=True)`）与「校验用的 schema」
-        （`toolArgsValidation.get_remote_tool_parameters_schema` 取同一对象的
-        `model_dump()`）的唯一来源 ⇒ #334 / C-03② 的「两侧逐键相等」自动成立；
-        只在下发侧过滤会让两侧漂移。本地工具的 schema 由
-        `funcToolType.get_function_metadata` 现造（pydantic TypeAdapter 不产出 `x-`
-        扩展键），从源头就不带这个关键字。
-        """
+        """在 schema 的生成点统一剥掉只给校验用的扩展关键字，保证下发与校验两份 schema 一致。"""
         return strip_model_unfaced_schema_keywords(value)
 
 

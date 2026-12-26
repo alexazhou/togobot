@@ -2,9 +2,9 @@ import type { MessageAttachment } from '../../types';
 import type { RawMessageAttachment } from '../types/raw';
 
 /**
- * 消息附件归一化（#527）。
+ * 消息附件归一化。
  *
- * 服务端契约见设计 §2.1：`attachments` 是 `[{ resource_id, filename, mime_type }]`。
+ * 服务端契约：`attachments` 是 `[{ resource_id, filename, mime_type }]`。
  * 这里做**防御性**收敛：只保留 `resource_id` 为正整数的项，字符串字段缺省成空串。
  * 理由：`resource_id` 是渲染与请求的唯一依据，缺了它这条附件无法定位；
  * 而 `filename` / `mime_type` 只影响展示与提示，缺了不该让整条消息变成脏数据。

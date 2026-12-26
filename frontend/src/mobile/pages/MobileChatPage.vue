@@ -107,16 +107,14 @@ const roomMembers = computed(() => {
       id: agent.id,
       /** 展示名：给界面显示（成员抽屉、标题）。 */
       name: displayName(agent),
-      /** #535：内部名 `agent.name` —— 头像哈希只认它，才与 PC 端同一张图。 */
+      /** 内部名 `agent.name` —— 头像哈希只认它，才与 PC 端同一张图。 */
       stableName: agent.name,
       avatarUrl: getAgentAvatarUrl(agent.name),
     }));
 });
 
 /**
- * #535：给消息流用的 `sender_id → 内部名` 表。
- * 头像按名字哈希取图，PC 传 `agent.name`；手机端消息原先只带 `sender_display_name`（展示名），
- * 于是内部名 ≠ 展示名的成员（18 个里 14 个）两端头像不同。这里把内部名传下去。
+ * 给消息流用的 `sender_id → 内部名` 表，确保头像哈希与 PC 端一致。
  */
 const memberNames = computed(() => roomMembers.value.map((member) => ({
   id: member.id,
@@ -180,7 +178,7 @@ async function handleResumeControlAgent(): Promise<void> {
 }
 
 /**
- * #536：「处理中」标记 —— 判定口径**照抄 PC**（`ChatPanel.workingAgent`）：
+ * 「处理中」标记 —— 判定口径与 PC（`ChatPanel.workingAgent`）一致：
  * 房间在调度中（`state === 'scheduling'`）+ 当前轮到某 Agent（`current_turn_agent_id`）
  * + 该 Agent 状态为 `active`，三者同时成立才显示。
  *
@@ -239,16 +237,14 @@ const loadingInitial = ref(false);
 const loadError = ref('');
 
 /**
- * #582：待读浮层的数据（与 PC `MessageStream.pendingItems` 同一条口径）。
+ * 待读浮层的数据（与 PC `MessageStream.pendingItems` 同一条口径）。
  *
  * 判定只用 `realtime/readCursor.ts` 的共用纯函数，手机端不另写一套：
  * - `isUnreadByReadCursor`：私聊 + 存在接收方 AI 读游标 + `seq >= 读游标` ⇒ 该消息还在「待读」；
  *   群聊 / 部门房（`isPrivate` 为假）恒不成立 ⇒ 这些房间不会出现浮层，也就没有「立即引导」；
- * - `resolvePendingStatus`：加急过的 → `pending-immediate`（⚡ 将尽快注入），其余 → `queued`（⏳ 排队中）。
+ * - `resolvePendingStatus`：加急过的 → `pending-immediate`（将尽快注入），其余 → `queued`（排队中）。
  *
- * #587：待读消息**不再出现在消息流里**（与 PC `MessageStream.streamMessages` 对齐），只在浮层显示 ——
- * 见下面 `streamMessages`。`pendingItems` 仍从**全量** `messages` 里挑，所以「摘掉的」与「浮层里的」
- * 是同一批消息（同一份 `readCursorCtx`、同一个纯函数），不会出现「两边都不显示」的漏网。
+ * 待读消息不出现在消息流里（与 PC `MessageStream.streamMessages` 对齐），只在浮层显示。
  */
 const readCursorCtx = computed<ReadCursorContext>(() => ({
   isPrivate: room.value?.room_type === 'private',
@@ -257,7 +253,7 @@ const readCursorCtx = computed<ReadCursorContext>(() => ({
 }));
 
 /**
- * #587：消息流（气泡列表）的入参 —— 待读消息被摘掉，只在待读浮层里出现。
+ * 消息流（气泡列表）的入参 —— 待读消息被摘掉，只在待读浮层里出现。
  *
  * 照 PC `MessageStream.streamMessages` 的同一条判据（`!isUnreadPrivateMessage(message, ctx)`），
  * 判定本身仍只在 `realtime/readCursor.ts` 实现一次，两端共用：
@@ -306,7 +302,7 @@ function handlePendingSenderClick(senderId: number): void {
 }
 
 /**
- * #716：输入框聚焦 + 空草稿按 ↑ → 撤回「最新一条可撤回的待读消息」。
+ * 输入框聚焦 + 空草稿按 ↑ → 撤回「最新一条可撤回的待读消息」。
  * 判据与卡片「撤回」按钮同源（`pickLatestRecallablePendingId`）；没有可撤回者则什么都不做。
  */
 function handleRecallKey(): void {
@@ -362,7 +358,7 @@ async function handleLoadOlder(): Promise<void> {
 const goBack = useMobileBack({ name: 'mobile-rooms' }, { allowedBackPaths: ['/rooms', '/'] });
 
 /**
- * 点消息里的 Agent 头像/名字 → 开该 Agent 的活动卡片（#514）。
+ * 点消息里的 Agent 头像/名字 → 开该 Agent 的活动卡片。
  *
  * 用 `push` 而不是 `replace`：卡片是叠在聊天页之上的一层，返回时应当回到
  * **这个房间**（`router.back()` 回到本页，`props.roomId` 不变，不需要重载消息）。
@@ -382,9 +378,7 @@ useKeyboardViewport(pageRef, {
 });
 
 /**
- * #539：处理中标记出现/消失时，**原本贴底**的用户要跟着贴回底部。
- *
- * 补的是 #536 漏掉的那一步：标记（`.mx-working`）在消息流**之外**（列表与输入条之间），
+ * 处理中标记出现/消失时，原本贴底的用户要跟着贴回底部。
  * 它一出现列表可视高度就少掉这一行（真页面实测 −40px = 标记 36 + 间距 4），
  * 原本停在底部的人最后一条会被裁掉一截，直到再滚动或收到新消息。PC 侧对应实现是
  * `MessageStream.vue` 的 `watch(() => props.workingAgent)`：先取「是否贴底」→ `nextTick()` → `scrollToBottom()`。
@@ -483,7 +477,7 @@ watch(
       </button>
     </header>
 
-    <!-- #587：传入的是**摘掉待读消息后**的消息流（`streamMessages`），待读的只在下面浮层里出现；
+    <!-- 传入的是摘掉待读消息后的消息流（`streamMessages`），待读的只在下面浮层里出现；
          `:has-hidden-pending` 告诉列表「流被摘空 ≠ 房间空」，别弹「暂无消息」空态。 -->
     <MobileMessageList
       ref="listRef"
@@ -500,7 +494,7 @@ watch(
       @open-agent="openAgentCard"
     />
 
-    <!-- #536：处理中标记。放在列表与输入条之间（不入滚动内容）：
+    <!-- 处理中标记。放在列表与输入条之间（不入滚动内容）：
          列表高度变化时不会挤动用户正在看的历史，键盘展开态下也始终在输入条上方可见。 -->
     <ChatWorkingIndicator
       v-if="workingAgent"
@@ -512,8 +506,7 @@ watch(
       @click="openAgentCard"
     />
 
-    <!-- #582：私聊待读浮层（与 PC `MessageStream` 同一条路：`PendingMessageDock` + `@escalate` →
-         `useRoomChatController.handleEscalateMessage` → `escalateMessageToImmediate`）。
+    <!-- 私聊待读浮层（与 PC `MessageStream` 同一条路：`PendingMessageDock` + `@escalate`）。
          放在「处理中标记」与输入条之间：PC 上「处理中」在待读队列上方，两端顺序一致；
          群聊/部门房 `pendingItems` 恒为空 ⇒ 这层不渲染，也就没有「立即引导」入口。
          升级失败由控制器写 `sendError`（`chat.escalateFailed`），在输入条上方可读提示。 -->
@@ -599,10 +592,7 @@ watch(
 }
 
 /*
- * #582：待读浮层在消息页的观感（与活动面板 #573/#577 同一套定点覆盖，不改共用组件本身）。
- * 左右 10px 对齐输入条（`chrome="wechat"` 的 `.mx-composer--wechat` 侧内边距 10px）与
- * 「处理中」条（`.mx-working` 左右 margin 10px）；上下收到 4/2，与相邻两条各自留 8px。
- * 选择器写两遍是为了压过 `PendingMessageDock` 自己的 scoped 声明（同 #577 的做法）。
+ * 待读浮层在消息页的观感覆盖（选择器写两遍以压过 `PendingMessageDock` 自己的 scoped 声明）。
  */
 .mx-chat-pending.mx-chat-pending {
   padding: 4px 10px 2px;

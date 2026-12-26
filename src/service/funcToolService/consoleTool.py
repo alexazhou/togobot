@@ -2,7 +2,7 @@
 
 所以这里不能按工具名写死分支，也不能留一张手抄的命令表——新增一条命令就得改两处，help 与解析各走一套。命令由 `@tool(console=ConsoleCommand(...))` 声明、`consoleRegistry.get_table()` 派生，help 的用法与参数也全部派生，只补 `ToolSpec.help` / `ConsoleCommand.help`。
 
-要手写的只有派生不出来的三类：全局用法说明、`ConsoleError` 的 code/message/example、类型转换（正整数、CSV、JSON 字面量、布尔）。设计见 `docs/design/2026-11-20-console-tool-metadata/console_tool_metadata_design.md` §5.1 / §5.3。
+要手写的只有派生不出来的三类：全局用法说明、`ConsoleError` 的 code/message/example、类型转换（正整数、CSV、JSON 字面量、布尔）。
 """
 
 from __future__ import annotations
@@ -28,11 +28,10 @@ __all__ = ["console", "console_triggers_self_interrupt", "HELP_SUMMARY", "HELP_D
 
 
 # ---------------------------------------------------------------------------
-# help 文本（#154 CC6 要实测它的体积）
+# help 文本
 #
-# 刻意压到最短：只列 资源/操作 + 三类输入的一句话说明。详细参数放到
-# `help <资源> <操作>`，模型按需再查 —— 这比一次性把所有参数灌进 context 省得多，
-# 也是 draft §5 的设计意图。摘要与详情**都由命令表派生**（P0 ③），手抄副本已删。
+# 压到最短：只列 资源/操作 + 三类输入的一句话说明，详细参数放到 `help <资源> <操作>`，
+# 摘要与详情都由命令表派生。
 # ---------------------------------------------------------------------------
 
 
@@ -52,8 +51,7 @@ def _build_help_summary(specs: Optional[tuple[registry.ResolvedCommand, ...]] = 
     for resource, resource_commands in grouped.items():
         actions = "|".join(cmd.primary_action for cmd in resource_commands if cmd.primary_action)
         lines.append(f"{resource:<{width}}{actions}".rstrip())
-    # mcp / openapi / graphql 子树由各自的窄解析器提供（P3 才做 extension 化，
-    # 设计 §6 P0 不做边界：本期照旧由 `console()` 硬分派），摘要里给两行路标。
+    # mcp / openapi / graphql 子树由各自的窄解析器提供，摘要里给两行路标。
     lines.append(
         "mcp：MCP 服务用 mcp list / mcp call <server-name>.<tool-name> --args '{...}' / "
         "mcp session start|status|stop"
@@ -63,8 +61,7 @@ def _build_help_summary(specs: Optional[tuple[registry.ResolvedCommand, ...]] = 
         "graphql list|call <url-or-name> --tool <name>"
     )
     lines.append("用法：<资源> <操作> [位置参数] [--选项 ...]")
-    # need_fix_4 §三.5：定位规则原先散在各命令的 overlay 里，模型得先 help 到具体操作才
-    # 知道该传 id 还是名称，而传错定位形态是 invalid_argument_count 的第一大来源。
+    # 定位规则统一写进摘要，避免模型必须先 help 具体操作才知道传 id 还是名称。
     lines.append(
         "定位规则：get/update 用正整数 <id>；agent dm|wake 与 role 用 <名称>；"
         "dept|room rm 支持 <id> 或 --name 二选一"
@@ -82,7 +79,7 @@ def _build_help_summary(specs: Optional[tuple[registry.ResolvedCommand, ...]] = 
 #: 这张表只放「命令级事实」：参数清单与用法行里推不出来的那些。
 #:
 #: 算不算重复，以渲染出来的 help 文本为准，不看两句话意思是否接近：把已经渲染出来的内容再写一遍，help 里同一件事就出现两次；反过来删表里已有的条目，`test_console_meta` / `test_console_usability_pack` 会变红。全局规则（重复选项、CSV / JSON 等价）的正本在 `_build_help_summary`，这里不重复。
-#: 加条目只写四类：错误码、服务层拒绝条件、PATCH 之外的副作用、跨命令指引（「改已有 X 请用 Y」）。为什么不搬进 `@tool(help=...)` 见设计 §5.3。
+#: 加条目只写四类：错误码、服务层拒绝条件、PATCH 之外的副作用、跨命令指引（「改已有 X 请用 Y」）。
 _HELP_OVERLAY: dict[str, tuple[str, ...]] = {
     # 服务层拒绝条件 + 跨命令指引（后者见口径 3）。
     "dept create": (
@@ -152,8 +149,6 @@ _HELP_OVERLAY: dict[str, tuple[str, ...]] = {
         "时默认 team；要显式指定用 --view holding / upcoming / participated / team。",
     ),
     "task create": (
-        # #745：建单提示已收成一句（口径在 `create_task` 的 description 里），这里不再复述，
-        # 否则 help 里同一件事出现两次。
         "必填 --title / --stages；--stages 是节点链，首棒只能是调用者自己或下属，"
         "后续整数简写默认审核节点。复杂节点链（带 name / node_type）建议用 --from payload 传 JSON，"
         "避免引号被 shell 拆坏。",
@@ -174,8 +169,7 @@ _HELP_OVERLAY: dict[str, tuple[str, ...]] = {
         "修改任务目录的名称或父目录；需指定 folder_id，至少传 --name / --parent-id / --clear-parent 之一。",
         "已有目录 ID 可用 list_task_folders 查询。",
     ),
-    # #665 T3：`config` 只读命令组（Phase 1）。点号路径 / 两种 test 目标写法是推导不出来的
-    # 命令级事实，必须写进 help，否则模型只能靠试错（一次试探就是一轮工具调用）。
+    # `config` 只读命令组：点号路径 / 两种 test 目标写法是推导不出来的命令级事实，必须写进 help。
     "config ls": (
         "--section 取顶层分段名（如 llm_providers / default_models / auth）、general（顶层标量聚合）"
         "或具体顶层标量字段名（如 language）；非法分段名报 unknown_config_section 并附合法取值。",
@@ -225,7 +219,7 @@ def _tool_description(cmd: registry.ResolvedCommand) -> str:
 def _positional_tokens(cmd: registry.ResolvedCommand, arg: Any) -> tuple[str, str]:
     """位置槽在签名里的呈现 + 裸 token：`("<id>" | "[<id>]", "<id>")`。
 
-    **签名与「位置参数：」段共用的唯一来源**（#323 方案 B 要求两处逐字一致）。
+    **签名与「位置参数：」段共用的唯一来源**（保证两处逐字一致）。
     裸 token 不带可选括号、不带 `--`：可选性由参数行的「（必填）/（可选）」表达。
 
     占位规则（与历史签名逐字节一致）：
@@ -244,16 +238,13 @@ def _positional_tokens(cmd: registry.ResolvedCommand, arg: Any) -> tuple[str, st
 
 
 def _usage_line(cmd: registry.ResolvedCommand) -> str:
-    """由**命令声明**拼出用法行：位置槽按 `Arg` 的顺序与必填性渲染（§5.3）。"""
+    """由命令声明拼出用法行：位置槽按 `Arg` 的顺序与必填性渲染。"""
     parts = [cmd.key] if cmd.key else ["<资源> <操作>"]
     for arg in cmd.positional_args:
         parts.append(_positional_tokens(cmd, arg)[0])
     if cmd.payload:
         parts.append("['<json>' | --from payload]")
-    # `[--选项 ...]` 的出现与否**只看展示清单**（#334 / #323 验收追加）：`cmd.options` 里还有
-    # 位置槽的 kebab 形态与兼容期旧名，用它判会出现「详情没有『选项：』段、用法行却宣称有
-    # 选项」的同状态两种渲染（8 条：`dept|room|agent get`、`agent dm/wake`、`role get/rm`、
-    # `container note`）。展示段与用法行必须同源，故统一用 `display_options`。
+    # `[--选项 ...]` 的出现与否只看展示清单（`display_options`），与详情「选项：」段同源。
     if cmd.display_options:
         parts.append("[--选项 ...]")
     if cmd.payload and any(kind in ("array", "object") for kind in cmd.option_kinds.values()):
@@ -272,8 +263,7 @@ def _alias_reverse(cmd: registry.ResolvedCommand) -> dict[str, tuple[str, ...]]:
 def _param_sections(cmd: registry.ResolvedCommand) -> tuple[list[str], list[str]]:
     """参数清单拆成 `(位置行, 选项行)`：**先按声明的 `Arg`，再用未声明的 schema 参数补齐**。
 
-    这是 C-08 / C-09 的正解（#323 口径第 3 版）：形态（位置 or 选项）、必填性、顺序
-    全部由**声明**决定，schema 只提供 `kind` 与描述两样东西。
+    形态（位置 or 选项）、必填性、顺序全部由声明决定，schema 只提供 `kind` 与描述两样东西。
 
     - 位置行名字与用法行**同源**（`_positional_tokens`），不带 `--`，顺序 = 声明顺序；
     - 位置行的必填取 `arg.required`。**不能取 schema `required`**：工具签名里的参数
@@ -351,8 +341,7 @@ def _help_detail_table() -> dict[str, str]:
 def __getattr__(name: str) -> Any:
     """把 `HELP_SUMMARY` / `HELP_DETAIL` 做成「访问时才生成」的模块属性（PEP 562）。
 
-    C-a / C-c（设计 §4.1）：模块顶层的立即求值会逼 `consoleTool` 在 import 期拉起
-    `tools`（49 个声明），而它被 `core` 在 `tools` 之前 import —— 那正是循环的入口。
+    模块顶层的立即求值会逼 `consoleTool` 在 import 期拉起 `tools`，而它被 `core` 在 `tools` 之前 import，会造成循环依赖。
     """
     if name == "HELP_SUMMARY":
         return _build_help_summary()
@@ -431,7 +420,7 @@ def _help_text(tokens: list[str]) -> dict[str, Any]:
 def _require_positive_int(raw: Any, *, what: str, command: str) -> int:
     """把位置参数 / 选项值收敛成正整数，否则报 `invalid_target`。
 
-    只做「是不是正整数」这一件事，**不查库**（#187 裁定⑨：不建 `_resolve_task_id`）。
+    只做「是不是正整数」这一件事，不查库。
     为什么不能直接 `int(raw)`：`int()` 会接受 `" 187 "`、`"+187"`，也会为 `"0x1"` 抛
     `ValueError`、让 `int(True)` 得 1 —— 都不该被当成合法 id。
     """
@@ -705,7 +694,7 @@ def _convert_option(
         if items:
             return items
         # 显式 `'[]'` ⇒ []（能真清空依赖、能表达「不授权任何技能」）；纯空白 ⇒ None
-        # （`--status ''` 仍 ≡ 未提供，#228 的契约不能在这条路上破掉）。
+        # （`--status ''` 仍等价于未提供）。
         return [] if _explicit_empty_json_array(raw) else None
     if kind == "object":
         text = str(raw).strip()
@@ -733,8 +722,7 @@ def _convert_option(
         return parsed
     if kind == "string":
         if cs._extract_enum(prop or {}) and not str(raw).strip():
-            # #228 契约（`--status ''` ≡ 未提供）在枚举参数上的落地：'' 不是合法枚举值，
-            # 直接透传会被 schema 的 Literal 拒成 invalid_tool_args，而用户本意是"没提供"。
+            # `--status ''` 等价于未提供：'' 不是合法枚举值，直接透传会被 schema 的 Literal 拒成 invalid_tool_args。
             # 非枚举字符串**不**这么做：`--note ''` 是「把备注清空」的合法写法。
             return None
         return raw
@@ -759,7 +747,7 @@ def _option_args(cmd: registry.ResolvedCommand, options: dict[str, Any]) -> dict
 
 
 # ---------------------------------------------------------------------------
-# 四步流水线（设计 §5.1）
+# 四步流水线
 # ---------------------------------------------------------------------------
 
 
@@ -775,7 +763,7 @@ def _label_for(cmd: registry.ResolvedCommand, arg: registry.Arg) -> str:
 
 
 def _positional_rewrite_hint(cmd: registry.ResolvedCommand, arg: registry.Arg) -> str:
-    """位置参数写错时的改写提示（按「能不能按名定位」分流，§5.2 / 变化 e）。"""
+    """位置参数写错时的改写提示（按「能不能按名定位」分流）。"""
     kind = cmd.param_kinds.get(arg.target.name, "string")
     effective = arg.target.type or (int if kind == "integer" else str)
     if effective is not int:
@@ -837,7 +825,7 @@ def _resolve_positionals(
 
 
 def _locator_rewrite_hint(cmd: registry.ResolvedCommand, options: dict[str, Any]) -> str:
-    """位置槽参数被写成 `--选项` 时的**等价改写示例**（#220 需求 1，不扩错误码面）。
+    """位置槽参数被写成 `--选项` 时的等价改写示例。
 
     为什么在报错里给改写而不是放行：清单 §A7 实测 `dept get --dept-id 7` 是第一次
     使用必踩的坑——help 把位置参数标成「不接受选项写法」，照着敲却被
@@ -876,7 +864,7 @@ def _payload_key_whitelist(cmd: registry.ResolvedCommand) -> frozenset[str]:
 
 
 def _validate_payload_keys(cmd: registry.ResolvedCommand, payload_args: dict[str, Any]) -> dict[str, Any]:
-    """按**命令参数白名单**校验配置输入的键名（C-03① / #334），返回归一成真名的字典。
+    """按命令参数白名单校验配置输入的键名，返回归一成真名的字典。
 
     改前这里只校验了 payload 根节点是 object，未知键会一路漏到 `func(**args)` 的
     Python `TypeError`（错误体 `error_code: null`）——入口不做校验，问题推到第 2 跳才炸。
@@ -951,9 +939,8 @@ def _check_conflicts(
 ) -> None:
     """冲突校验（禁止静默覆盖）：位置槽 / `--选项` / `payload` 三者互斥。
 
-    除了原来的「**同名**重叠」，还判「**同一定位语义的多来源**」（`cmd.locators`，C-16 /
-    #334）：`dept rm 2 --name 研发部` 是位置 `<id>` 与 `--name` 两个**不同参数名**，同名
-    重叠判不出来，而底层 `if dept_id is not None` 会静默丢掉 `--name` —— 只能给一个。
+    除了同名重叠，还判同一定位语义的多来源（`cmd.locators`）：
+    如 `dept rm 2 --name 研发部` 是位置 `<id>` 与 `--name` 两个不同参数名，只能给一个。
     """
     duplicated = sorted(set(opt_args) & set(payload_args))
     if duplicated:
@@ -1003,9 +990,7 @@ def _build_call_args(
 
     为什么单独抽出来：`_dispatch`（真执行）与 `console_triggers_self_interrupt`
     （自中断谓词）都必须跑完这四步才能回答「这条命令会不会走到转发」。两处各抄一份的话，
-    一旦漂移就会出现「谓词说会中断、真执行却在选项层失败」的**假中断标记**——正是 #165 A
-    那类缺陷。所以这里只允许有一份实现，谓词与执行都调用它，判据钉「`cp._parse_options`
-    在本模块只出现一次」。
+    一旦漂移就会出现「谓词说会中断、真执行却在选项层失败」的假中断标记。
     """
     # `ResolvedCommand` 结构化满足解析层声明的 `CommandSpecLike`（见 `consoleParsing`），
     # 所以这里直接传，静态检查无需 cast；真正的约束由 `consoleRegistry.build()` 的
@@ -1031,7 +1016,7 @@ def _dispatch(cmd: registry.ResolvedCommand, rest: list[str], payload: dict[str,
 
 
 # ---------------------------------------------------------------------------
-# 动态自中断判定（#154 D6）
+# 动态自中断判定
 # ---------------------------------------------------------------------------
 
 def console_triggers_self_interrupt(tool_call: Any) -> bool:
@@ -1132,9 +1117,9 @@ async def console(command: str, payload: Optional[dict] = None, _context: ToolCa
     except ConsoleError as exc:
         return cp._error_payload(exc)
     except ForwardToolCall:
-        # 转发信号必须原样上抛（#160）：它是控制流，不是业务失败。
+        # 转发信号必须原样上抛：它是控制流，不是业务失败。
         # 这个 `except` 必须排在下面的 `except Exception` **之前**。
         raise
-    except Exception as exc:  # 业务异常透传（draft §6）
+    except Exception as exc:  # 业务异常透传
         return error_result(exc)
 

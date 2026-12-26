@@ -23,7 +23,7 @@ const props = defineProps<{
   currentRoom: RoomState | null;
   memberProfiles: RoomMemberProfile[];
   /**
-   * #623：当前团队成员表，用来把**控制房**的标题解析成所属 agent 的 display_name
+   * 当前团队成员表，用来把控制房的标题解析成所属 agent 的 display_name
    * （控制房忽略 room 自己的名字）。拿不到时回退到房间自己的名字。
    */
   agents?: readonly RoomOwnerAgent[] | null;
@@ -40,17 +40,17 @@ const props = defineProps<{
   draft: string;
   composerNotice: string;
   escalatingMessageIds?: number[];
-  /** #716：本房间是否允许撤回（仅控制房）。 */
+  /** 本房间是否允许撤回（仅控制房）。 */
   canRecall?: boolean;
-  /** #716：正在撤回中的消息 db_id 列表（与「立即引导」双向互斥）。 */
+  /** 正在撤回中的消息 db_id 列表（与「立即引导」双向互斥）。 */
   recallingMessageIds?: number[];
-  /** #527：当前团队 ID（消息流图片按 (team, resource) 拉内容）。 */
+  /** 当前团队 ID（消息流图片按 (team, resource) 拉内容）。 */
   teamId?: number | null;
-  /** #527：待发送图片（透传给输入区）。 */
+  /** 待发送图片（透传给输入区）。 */
   imageAttachments?: PendingImageItem[];
-  /** #527：是否可发送（有文字或有图片、且不在上传中）。 */
+  /** 是否可发送（有文字或有图片、且不在上传中）。 */
   canSend?: boolean;
-  /** #527：图片相关即时提示（被拒原因 / 桌面端拖拽不支持）。 */
+  /** 图片相关即时提示（被拒原因 / 桌面端拖拽不支持）。 */
   imageNotice?: string;
   /** 控制房 Agent 正在触发重试。 */
   resumingControlAgent?: boolean;
@@ -64,10 +64,10 @@ const emit = defineEmits<{
   resumeAgent: [agentId: number];
   loadOlderMessages: [];
   escalateMessage: [messageId: number];
-  /** #716：撤回某条 Operator 待读消息（走控制房撤回接口）。 */
+  /** 撤回某条 Operator 待读消息（走控制房撤回接口）。 */
   recallMessage: [messageId: number];
   openRoomSettings: [];
-  /** #527：粘贴 / 选图 / 拖拽得到的图片文件。 */
+  /** 粘贴 / 选图 / 拖拽得到的图片文件。 */
   addImages: [files: File[]];
   removeImage: [localId: string];
   retryImage: [localId: string];
@@ -202,7 +202,7 @@ function handleResizeStart(event: PointerEvent): void {
   startResize(event);
 }
 
-/** #716：输入框聚焦 + 空草稿按 ↑ → 撤回「最新一条可撤回的待读消息」；没有可撤回者则不拦默认行为。 */
+/** 输入框聚焦 + 空草稿按 ↑ → 撤回最新一条可撤回的待读消息；没有可撤回者则不拦默认行为。 */
 function handleRecallKey(): void {
   const messageId = messageStreamRef.value?.recallLatestPendingId?.() ?? null;
   if (messageId !== null) {

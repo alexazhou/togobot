@@ -113,7 +113,7 @@ const STAGE_STATUSES: readonly AgentTaskStageStatus[] = ['WAITING', 'READY', 'AC
 
 function normalizeStageStatus(value: unknown): AgentTaskStageStatus {
   const normalized = String(value ?? '').trim().toUpperCase();
-  // #696：`READY`（轮到、未认领）是后端四态之一，必须原样保留——归成 `WAITING` 会让
+  // `READY`（轮到、未认领）是后端四态之一，必须原样保留——归成 `WAITING` 会让
   // 「已轮到未认领」在流程图上落成「待流转」。未知取值仍回退 `WAITING`。
   if ((STAGE_STATUSES as readonly string[]).includes(normalized)) {
     return normalized as AgentTaskStageStatus;
@@ -157,7 +157,7 @@ export function normalizeAgentTask(task: RawAgentTask): AgentTask {
     status: normalizeAgentTaskStatus(task.status),
     priority: normalizeAgentTaskPriority(task.priority),
     parent_id: typeof task.parent_id === 'number' ? task.parent_id : null,
-    // #558：目录归属随任务一起透传；缺省/null 都落成 null（=「未归类」）。
+    // 目录归属随任务一起透传；缺省/null 都落成 null（=「未归类」）。
     folder_id: typeof task.folder_id === 'number' && Number.isFinite(task.folder_id)
       ? task.folder_id
       : null,
@@ -204,8 +204,7 @@ export function normalizeAgentTask(task: RawAgentTask): AgentTask {
   if (Array.isArray(task.stages)) {
     normalized.stages = normalizeTaskStages(task.stages);
   }
-  // #581：列表接口的只读派生字段（节点总数 / 已完成数，`stage_done` = APPROVED 节点条数 + 1）。
-  // #643：两个数都含「创建」节点（口径在后端一处给，前端不再自己 +1）。
+  // 列表接口的只读派生字段（节点总数 / 已完成数，均含「创建」节点）。
   // 非数字/缺省时保持 undefined —— 调用方据此回退到旧样式（不把「不知道」当成 0 段）。
   if (typeof task.stage_total === 'number' && Number.isFinite(task.stage_total)) {
     normalized.stage_total = task.stage_total;

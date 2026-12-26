@@ -2,7 +2,7 @@
 
 换算规则和来源白名单各抄一份到解析层、注册表，改一处另一处会悄悄不一致。`to_kebab` 是命令行选项形态唯一的换算入口（`consoleParsing` / `consoleTool` / `consoleRegistry` 三处都从这里取），`SUPPORTED_FROM_SOURCES` 决定 `--from` 认哪些来源；两者都不 import 任何 service 模块，所以本模块的单元测试不用先起数据库。
 
-新增命令不要动本文件：给工具挂 `@tool(console=ConsoleCommand(...))`、别名写成 `Arg.alias`。要放开来源前缀改 `SUPPORTED_FROM_SOURCES`。旧手抄表是被设计 §6 P1 删掉的，别恢复。
+新增命令不要动本文件：给工具挂 `@tool(console=ConsoleCommand(...))`、别名写成 `Arg.alias`。要放开来源前缀改 `SUPPORTED_FROM_SOURCES`。
 """
 
 from __future__ import annotations
@@ -24,5 +24,5 @@ def to_kebab(name: str) -> str:
     return kebab
 
 
-#: `--from` 支持的来源前缀。v1 只放开 `payload`（#154 D1），其余**显式拒绝**。
+#: `--from` 支持的来源前缀。目前仅支持 `payload`，其余显式拒绝。
 SUPPORTED_FROM_SOURCES: tuple[str, ...] = ("payload",)

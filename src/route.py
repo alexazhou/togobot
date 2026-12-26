@@ -20,21 +20,14 @@ _FRONTEND_DIST = os.path.join(appPaths.ASSETS_DIR, "frontend")
 
 
 class _SPAHandler(tornado.web.StaticFileHandler):
-    """Vue SPA 壳文件服务 + PC/手机同 URL 分流（#543）。
+    """Vue SPA 壳文件服务与 PC/手机同 URL 分流。
 
-    规格见 `docs/tech/11_refactor/frontend_single_entry_device_routing.md`：
-    `/` 与 404 兜底都走同一套判定（§3.2），返回哪个壳文件由 `resolve_device_target`
-    决定；`?view=` 只当一次性切换触发器，写完 Cookie 立刻 302 洗掉参数（§3.3）。
-    地址栏始终保持用户请求的路径，不做客户端跳转，因此没有首屏闪烁。
+    `/` 与 404 兜底共用同一套设备判定，由 `resolve_device_target` 决定返回哪个壳文件；
+    `?view=` 仅作为一次性切换触发器，写入 Cookie 后立即 302 去掉参数以保持地址栏干净。
     """
 
-    # 「入口壳」文件：文件名固定、内容每次构建都变，必须强 no-store —— 否则浏览器会继续
-    # 用缓存里的旧入口，去引用已经换名的 chunk（表现为白屏 / 旧样式）。
-    # #493：mobile.html 之前漏在这份名单外，走的是 StaticFileHandler 默认缓存
-    # （Etag + Last-Modified、没有 Cache-Control），重建后普通刷新会吃到旧入口。
-    # #494：manifest.webmanifest 同理 —— 它同样是「文件名固定、内容会变」的壳文件，
-    # 灰度更新 start_url / 图标 / theme_color 时不能被缓存挡住（PWA 启动时才读它）。
-    # 只列没有内容哈希的壳文件；`/assets/<hash>.js`、`/pwa/icon-*.png` 这类固定资源仍按默认缓存。
+    # 入口壳文件：文件名固定、内容每次构建都变，必须强 no-store，否则浏览器会用旧入口引用新 chunk 导致白屏。
+    # 仅列无内容哈希的壳文件，带哈希的 `/assets/<hash>.js` 等静态资源仍走默认缓存。
     _SHELL_FILES = frozenset({"index.html", "mobile.html", "manifest.webmanifest"})
 
     _PC_SHELL = "index.html"
@@ -68,11 +61,7 @@ class _SPAHandler(tornado.web.StaticFileHandler):
         return self._MOBILE_SHELL if self._device_target() == "mobile" else self._PC_SHELL
 
     def _header_target(self, path: str) -> DeviceTarget:
-        """`X-Device-Target` 写**实际发出的那一端**，而不是「判定结果」。
-
-        显式入口 `/index.html`、`/mobile.html` 按文档 §3.2 绕过判定直达：这时若仍写判定
-        结果，排障会看到「响应头说 mobile、返回的却是 PC 壳」的自相矛盾。
-        """
+        """`X-Device-Target` 写实际发出的那一端；显式入口 `/index.html`、`/mobile.html` 直达，不按判定覆盖。"""
         return self._SHELL_OWNER.get(path, self._device_target())
 
     def _view_override(self) -> ViewOverride | None:
@@ -83,10 +72,8 @@ class _SPAHandler(tornado.web.StaticFileHandler):
 
     def _apply_view_override(self, override: ViewOverride) -> None:
         if override == "auto":
-            # 删除覆盖：值清空 + 过期时间在过去 + `Max-Age=0`。
-            # 这里不走 `set_cookie(..., max_age=0)`：Tornado 6.5 的实现是 `if max_age:`，
-            # 0 是 falsy ⇒ `Max-Age=0` 会被**静默丢掉**，只剩下 expires（文档 §3.3 要求
-            # 两者都有）。所以直接写响应头，语义与文档一致且不依赖框架的 falsy 判断。
+            # 删除覆盖：这里不走 `set_cookie(..., max_age=0)`，因为 Tornado 6.5 对 0 做 falsy 判断
+            # 会静默丢掉 `Max-Age=0`，只剩下 expires；直接写响应头以同时保证两者。
             self.add_header(
                 "Set-Cookie",
                 f'{COOKIE_NAME}=""; expires=Thu, 01 Jan 1970 00:00:00 GMT; '
@@ -170,7 +157,7 @@ application = tornado.web.Application([
     (r"/config/third_party_services/deepseek/test.json", thirdPartyController.DeepSeekSearchTestHandler),
     (r"/config/third_party_services/xiaomi_mimo/test.json", thirdPartyController.XiaomiMiMoSearchTestHandler),
 
-    # MCP 服务管理（#277）：GET 列表 / save 新增覆盖 / delete 删除 / enable 启停。
+    # MCP 服务管理：GET 列表 / save 新增覆盖 / delete 删除 / enable 启停。
     # 业务校验全在 mcpRegistryService（Controller 不复制规则）。
     (r"/mcp/servers.json",                           mcpController.McpServerListHandler),
     (r"/mcp/servers/save.json",                      mcpController.McpServerSaveHandler),
@@ -206,7 +193,7 @@ application = tornado.web.Application([
     (r"/tasks/(\d+)/comment.json",                  taskController.TaskCommentHandler),
     (r"/tasks/(\d+)/action.json",                   taskController.TaskActionHandler),
     (r"/tasks/(\d+)/folder.json",                   taskController.TaskFolderMoveHandler),
-    # Task Folders（任务目录树，#557）
+    # Task Folders（任务目录树）
     (r"/teams/(\d+)/task_folders.json",             taskFolderController.TaskFolderListHandler),
     (r"/teams/(\d+)/task_folders/counts.json",      taskFolderController.TaskFolderCountsHandler),
     (r"/teams/(\d+)/task_folders/create.json",      taskFolderController.TaskFolderCreateHandler),
@@ -259,7 +246,7 @@ application = tornado.web.Application([
     (r"/teams/(\d+)/rooms/(\d+)/agents/list.json",  roomController.TeamRoomAgentsHandler),
     (r"/teams/(\d+)/rooms/(\d+)/agents/modify.json",roomController.TeamRoomAgentsModifyHandler),
 
-    # Team Resources（资源管理，#434）
+    # Team Resources（资源管理）
     (r"/teams/(\d+)/resources/list.json",           resourceController.TeamResourceListHandler),
     (r"/teams/(\d+)/resources/upload.json",         resourceController.TeamResourceUploadHandler),
     (r"/teams/(\d+)/resources/(\d+).json",          resourceController.TeamResourceDetailHandler),
@@ -270,7 +257,7 @@ application = tornado.web.Application([
     (r"/teams/(\d+)/dept_tree.json",                deptController.DeptTreeDetailHandler),
     (r"/teams/(\d+)/dept_tree/update.json",         deptController.DeptTreeUpdateHandler),
 
-    # Stats（只读统计，#480）
+    # Stats（只读统计）
     (r"/stats/token-usage.json",                     statsController.TokenUsageStatsHandler),
 
     # Activities

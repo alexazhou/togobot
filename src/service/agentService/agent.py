@@ -143,7 +143,7 @@ class Agent:
         return await self.driver.enter_container(container_id)
 
     async def exit_to_host(self, keep_alive: bool = False) -> bool:
-        """把 Agent 的执行环境切回宿主（§5.2）；具体切换由 Driver 负责。"""
+        """把 Agent 的执行环境切回宿主；具体切换由 Driver 负责。"""
         return await self.driver.exit_to_host(keep_alive=keep_alive)
 
     # ─── 单 Job 执行与中断收尾 ──────────────────────────────────

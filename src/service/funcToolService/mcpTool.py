@@ -122,19 +122,14 @@ def build_argv(
     sse / streamable_http ⇒ `--mcp` + 显式 `--transport`；None（注册表未命中的
     直连旧用法）⇒ `--mcp` + 引擎 auto（先试 streamable、失败回落 SSE）。
 
-    `config`（#224→#277）：注册表条目的凭证**值**（#277 起原样存值，明文，
-    由 `tools.mcp_call` 从注册表组装，不占模型可见 schema）。headers 层 →
-    `--auth-header "名:值"`、env 层（stdio 子进程环境）→ `--env "VAR=值"`，
-    同样必须落在工具名之前。**明文由此直接进 argv ⇒ 脱敏改为出口打码**：
-    日志、返回体、异常文案在输出前把凭证值替换为 `***`（`_mask_deep`）——
-    旧的「先放引用、日志之后再解析」保护已随 #277 删除。
+    `config`：注册表条目的凭证**值**（原样存值，明文，由 `tools.mcp_call` 从注册表组装，
+    不占模型可见 schema）。headers 层 → `--auth-header "名:值"`、env 层（stdio 子进程环境）
+    → `--env "VAR=值"`，同样必须落在工具名之前。**脱敏统一在出口打码**：
+    日志、返回体、异常文案在输出前把凭证值替换为 `***`（`_mask_deep`）。
     """
     flag = _SOURCE_FLAGS.get(kind)
     if flag is None:
-        # #441：`kind=mcp` 有多来源（SDK），在 `tools._call_spec` 就按 kind 分派走了，
-        # 不会到这里。本层的 kind 只可能是 openapi / graphql —— 文案要如实说这一点，
-        # 别再写"（MCP 服务请走 console `mcp` 命令）"：那是 #291 之后、本单之前的口径，
-        # 现在 MCP 注册项也能直接列工具，那句话会指错路。
+        # `kind=mcp` 走原生 SDK 路径，在 `tools._call_spec` 按 kind 分派，不会到这里。
         raise McpCallError(
             "mcp_invalid_kind",
             f"kind 只支持 {' / '.join(_SOURCE_FLAGS)}，收到 {kind!r}"
@@ -169,8 +164,7 @@ def build_argv(
         else:
             argv.extend([name, json.dumps(value, ensure_ascii=False)])
 
-    # 凭证段：同为全局开关，排在工具名之前、extra 之后（顺序语义见 docstring）。
-    # #277 起值是**明文**（注册表原样存值），注入直接用字面值，无解析链。
+    # 凭证段：同为全局开关，排在工具名之前、extra 之后（值直接用字面值）。
     argv.extend(_config_segments(config))
 
     if normalized == "list":
@@ -186,10 +180,9 @@ def build_argv(
 
 
 # ---------------------------------------------------------------------------
-# 凭证值的出口打码（#277 硬性判据）
+# 凭证值的出口打码
 #
-# #277 起凭证值明文直进 argv ⇒ 旧「先放引用、日志之后再解析」的保护失效。
-# 新的等价保护：**所有出口（日志、返回体、异常文案）在输出前把凭证值替换为 `***`**。
+# 所有出口（日志、返回体、异常文案）在输出前把凭证值替换为 `***`。
 # 打码用「精确子串替换」而不是段定位：stderr / 上游响应体里出现该值的任何位置
 # 都要打掉，不能只盯我们自己写入的段。
 # ---------------------------------------------------------------------------
@@ -403,9 +396,8 @@ class _ThreadIsolatedStream(io.TextIOBase):
 def _run_argv_sync(argv: list[str], secrets: list[str] | None = None) -> dict[str, Any]:
     """同步跑一次 mcp2cli 分派（在线程里执行）。返回结构化结果，不抛异常。
 
-    `secrets`（#277 打回修复 F2）：异常路径的 `logger.warning` 会把 `%r(exc)`
-    整段写进日志，异常文案常含上游回显的完整 argv（即明文凭证），所以打码
-    必须做在**这条日志出口本身**——不能指望外层 `_mask_deep`（它只管返回体）。
+    `secrets`：异常路径的 `logger.warning` 会把 `%r(exc)` 整段写进日志，异常文案常含
+    上游回显的完整 argv（即明文凭证），所以打码必须做在日志出口本身。
 
     **整段持 `_STDOUT_LOCK`**：`redirect_stdout` 换的是进程级 `sys.stdout`，两个线程
     同时进来就会互相截获输出。锁加在这里（而不是 `call_mcp` 里 `async with`）是因为
@@ -436,13 +428,8 @@ def _run_argv_sync(argv: list[str], secrets: list[str] | None = None) -> dict[st
             dispatcher(list(argv))
     except SystemExit as exc:  # mcp2cli 的错误路径：sys.exit(1) 绝不能杀后端进程
         code = exc.code if isinstance(exc.code, int) else 1
-        # 已知边界（#284 / B52-N3）：**无参 `sys.exit()` 仍判失败** —— 此时 `exc.code`
-        # 为 `None`，`isinstance(None, int)` 为 False ⇒ 落到 `code = 1`。当前**不可达**：
-        # 38 核过 mcp2cli 30 处 `exit` / `sys.exit` **全部带参**（0 或 1）。若上游将来
-        # 改成无参退出（语义上 = 0），这里会把成功误报为失败，届时才需要 `code is None` 分支。
-        # #282：`sys.exit(0)` 与「正常返回」同义（退出码 0 = 成功），不该报失败。
-        # 显式 0 退出继续往下走输出解析（JSON 或纯文本两条路都一样）；
-        # 非 0 才是失败，保持原返回形态。
+        # 无参 `sys.exit()` 仍判失败（此时 `exc.code` 为 `None`）；`sys.exit(0)` 与正常返回同义，
+        # 继续往下走输出解析；非 0 才是失败。
         if code != 0:
             return {
                 "success": False,
@@ -452,13 +439,7 @@ def _run_argv_sync(argv: list[str], secrets: list[str] | None = None) -> dict[st
                 "stderr": _truncate(stderr.getvalue())[0],
             }
     except Exception as exc:  # noqa: BLE001 —— 任何异常都转结构化失败，不往上冒
-        # 出口打码（#277 F2/F6）：打码必须作用在**日志最终输出的形态**上。
-        # 不用 `%r`+先 repr：repr 先转义（' → \'、\ → \\、换行/制表同理），明文串
-        # 不再字面出现 ⇒ `_mask_deep` 的精确子串匹配落空，日志留下**可还原明文**
-        # （38 二轮 F6 实测：`sk-ab'cd-…` ⇒ `sk-ab\'cd-…`，去反斜杠即还原）。
-        # `%s` 直接插值、输出前无再变换 ⇒ `_mask_deep(str)` 的结果就是最终形态；
-        # 靶子含 repr 形态（_secret_mask_forms），连异常文案里 repr 渲染过的
-        # argv（上游回显）也一并打掉。
+        # 出口打码：打码必须作用在日志最终输出的形态上（靶子含 repr 形态，避免转义绕过）。
         logger.warning(
             "mcp2cli 调用异常: %s",
             _mask_deep(f"{type(exc).__name__}: {exc}", secrets or []),
@@ -482,22 +463,12 @@ def _run_argv_sync(argv: list[str], secrets: list[str] | None = None) -> dict[st
     try:
         payload = json.loads(out)
     except json.JSONDecodeError:
-        # 非 JSON 输出不等于失败（#282 方案 A，Operator 2026-11-16 02:19 选型）：能走到这里说明 `_main_impl` 正常返回，等价于退出码 0。
-        #
-        # mcp2cli 的 CLI 自己 print 的控制台文本（`Session 'ctx7' started`、`No active sessions.`）不经过 output_result 包装，按 JSON 判失败会把「操作成功」报成 `mcp2cli_bad_json`，使用者会去重试。库调用路径拿不到 returncode，「正常返回」就是退出码 0 的唯一可用证据。
-        # 不按开关名做白名单，任何文本型输出都走这条统一分支：原文进 `result`、`result_type="string"`、超限时只下发 `raw_excerpt`。已知边界（#284 / B52-N1）：stdout 里混入的非 JSON 文本不再可区分，它与「上游确实返回纯文本」在返回体上完全同形。
+        # 非 JSON 输出不等于失败：能走到这里说明 `_main_impl` 正常返回，等价于退出码 0。
+        # 任何文本型输出走统一分支：原文进 `result`、`result_type="string"`、超限时只下发 `raw_excerpt`。
         payload = out
 
-    # 真截断：超限时**不下发 result**。只截 `raw_excerpt` 而照样把完整 payload 塞进
-    # `result`，等于把「保护上下文」写成了一句注释 —— 实测 60029 字符的 `result` 就是
-    # 这样整份进了模型上下文，`truncated=True` 反而误导成「已经安全」。
-    # #282：纯文本 payload 直接量原文（不 `json.dumps`）——否则截断后的 `raw_excerpt`
-    # 会带一对引号、换行被转成 `\n`，人看到的就不是 CLI 原本输出的那一行了。
-    # 例外（#284 订正：原注释写「JSON payload 仍走 `json.dumps`」不够准确）：**当整个输出
-    # 是一个裸 JSON 字符串**（CLI 打印 `"hello"` 这种）时，`json.loads` 得到的是 `str`
-    # ⇒ `payload` 也是 `str` ⇒ 与纯文本走同一条原文路径，量的是**原文长度**（不含
-    # `json.dumps` 会补的那对引号、也不做转义）。即「文本 vs JSON」在这里由
-    # `isinstance(payload, str)` 决定，**不由「原始输出是否合法 JSON」决定**。
+    # 超限时不下发 result，只下发 raw_excerpt。
+    # 纯文本 payload（`isinstance(payload, str)`，含裸 JSON 字符串）直接量原文长度，不走 `json.dumps`。
     full = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     result_type = _result_type(payload)
     if len(full) > MAX_OUTPUT_CHARS:
@@ -538,13 +509,9 @@ async def call_mcp(
 ) -> dict[str, Any]:
     """跑一次 mcp2cli 调用并把结果收成工具返回体（不抛异常）。
 
-    `config`（#224→#277）是注册表条目的凭证**值**（明文，由 `tools.mcp_call`
-    从注册表条目组装）。#277 起值直接进 argv，**脱敏改为出口打码**：日志行、
-    返回体（含 argv / stderr / raw_excerpt / result 嵌套）里的明文值一律替换为
-    `***`（`_mask_deep`）——旧「先放引用、日志之后再解析」的时序保护已删。
+    `config` 是注册表条目的凭证**值**（明文，由 `tools.mcp_call` 从注册表条目组装）。
+    出口（日志、返回体）里的明文值一律替换为 `***`（`_mask_deep`）。
     """
-    # 出口打码（#277 F2/F6）：靶子=原始值+repr 转义形态（值经 repr 渲染进文本的
-    # 出口靠原始值匹配不到，见 _secret_mask_forms）。
     secrets = _secret_mask_forms(_secret_values(config))
     try:
         argv = build_argv(
@@ -554,7 +521,7 @@ async def call_mcp(
     except McpCallError as exc:
         return _mask_deep({"success": False, "error_code": exc.error_code, "message": exc.message}, secrets)
 
-    # 出口打码（#277）：日志里的 argv 只能是掩码形态。
+    # 出口打码：日志里的 argv 只能是掩码形态。
     logger.info("mcp_call: argv=%r", _mask_deep(argv, secrets))
 
     try:
@@ -577,5 +544,5 @@ async def call_mcp(
             secrets,
         )
     result.setdefault("argv", argv)
-    # 出口打码（#277）：返回体（含嵌套 result / stderr / raw_excerpt）全量过一遍。
+    # 出口打码：返回体全量过一遍。
     return _mask_deep(result, secrets)

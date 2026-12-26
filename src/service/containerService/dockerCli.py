@@ -1,13 +1,11 @@
 """Docker CLI 适配层：路径探测、argv 执行、超时控制与错误分类。
 
-设计依据：docs/design/2026-10-31-docker-agent-sandbox/step2_technical.md §3.3 / §3.6。
-
 **只做「怎么调用 docker」，不做容器语义**：容器命名、配额、DB 编排都在 `core.py`。
 这一层的存在意义是让上层能在单测里替换成一个假的 CLI，从而不需要真 Docker。
 
-三条硬约束（每条都有对应的失败教训）：
-1. **一律 argv 执行，禁止 `shell=True`**：容器名与镜像名里有 Agent 名（可能含中文、
-   空格、各种 Unicode），拼 shell 字符串会被当成命令解释。§9 明确要求。
+三条硬约束：
+1. 一律 argv 执行，禁止 `shell=True`：容器名与镜像名里有 Agent 名（可能含中文、
+   空格、各种 Unicode），拼 shell 字符串会被当成命令解释。
 2. **每个调用都必须有超时**：`docker inspect` 在 daemon 卡死时会永久挂起，而状态
    查询在工具调用路径上，必须短超时（`CONTAINER_INSPECT_TIMEOUT_SEC = 3`）。
 3. **子进程必须回收**：超时后只 `cancel()` 会留下僵尸进程，必须 kill + wait。
@@ -26,7 +24,7 @@ from util import containerUtil
 
 logger = logging.getLogger(__name__)
 
-# 错误码（§3.6 Docker 环境类）。`docker_cli_not_found` 定义在 constants 里，
+# 错误码：`docker_cli_not_found` 定义在 constants 里，
 # 因为 util 层的 argv 构造也要用；daemon 错误码只有本层使用，留在这里。
 ERROR_DOCKER_DAEMON_UNAVAILABLE = "docker_daemon_unavailable"
 

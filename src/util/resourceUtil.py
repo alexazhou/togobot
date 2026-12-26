@@ -1,8 +1,6 @@
-"""资源路径与文件名的规范化 / 校验 / MIME 推断（#433）。
+"""资源路径与文件名的规范化 / 校验 / MIME 推断。
 
-设计依据：`docs/design/2026-12-02-resource-storage/step2_technical.md` §2.1 / §3-1。
-
-本模块是**纯函数层**：不读库、不碰磁盘（除 `is_path_within` 读 `realpath`）、不抛异常。
+本模块是纯函数层：不读库、不碰磁盘（除 `is_path_within` 读 `realpath`）、不抛异常。
 每个校验函数返回 `(值, 错误码)`，`错误码 is None` 表示通过——调用方（`resourceService`）
 据此决定是报 `invalid_resource_path` 还是继续。
 
@@ -27,13 +25,13 @@ MAX_PATH_DEPTH = 16
 #: 控制字符（C0 段 + DEL）。路径里出现它们会污染日志、终端输出与 HTTP 头。
 _CONTROL_CHARS = set(chr(code) for code in range(0x20)) | {chr(0x7F)}
 
-#: 系统功能资源保留前缀（#526）：该前缀下的资源默认不进「设置 → 资源管理」列表与总数。
+#: 系统功能资源保留前缀：该前缀下的资源默认不进「设置 → 资源管理」列表与总数。
 #: 放在 util 层是因为 service / dal 两层都要用它（dal 拼 `NOT LIKE` 条件），
-#: 而 dal 不能反向 import service（会成环）。
+#: 而 dal 不能反向 import service。
 SYSTEM_RESERVED_PREFIX = "/.system/"
 
-#: 聊天图片目录（#526）：保留前缀下**唯一**允许普通上传写入的子前缀。
-#: 形如 `/.system/chat/<yyyyMMdd>/<短随机前缀>_<filename>`（设计 step2 §2.2）。
+#: 聊天图片目录：保留前缀下唯一允许普通上传写入的子前缀，
+#: 形如 `/.system/chat/<yyyyMMdd>/<短随机前缀>_<filename>`。
 CHAT_ATTACHMENT_PREFIX = "/.system/chat/"
 
 #: 少量常见类型的扩展名修正表：`mimetypes` 在不同平台/版本上对下列扩展名的结论不一致
@@ -101,7 +99,7 @@ def normalize_resource_path(
 ) -> tuple[Optional[str], Optional[str]]:
     """把用户给的逻辑路径规范化为「恒以 `/` 开头、以文件名结尾」的形态。
 
-    规则（技术文档 §3-1）：
+    规则：
     - 省略 / 空串 / 只有 `/` ⇒ 用净化后的源文件名，落成 `/<filename>`；
     - 以 `/` 结尾（如 `/reports/`）⇒ 视为目录前缀，自动拼上源文件名；
     - 其余形态原样保留（但统一补前导 `/`）。

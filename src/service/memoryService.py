@@ -1,14 +1,14 @@
 """Agent 长期记忆服务：校验、CRUD、多关键词检索与片段提取。
 
-**校验为什么放在这一层**：DB 的文本列统一 `TEXT`、不施加长度约束（step2 §2.1），
+**校验为什么放在这一层**：DB 的文本列统一 `TEXT`、不施加长度约束，
 标题 80 / 概要 100（存储侧宽限 +20）/ 正文 1000（存储侧宽限 +100）/ 标签 5×24 / 同名防重 / 星标配额（12 总、其中 6 概要）
 全部在本模块集中拦截，后续调整配额只需改 `constants.py`，不动表结构。
 
 **对外错误码**：一律 `raise TogoException(message, error_code)`，由
 `funcToolService.run_tool_call` 转成 `{"success": False, "message": ..., "error_code": ...}`。
-错误文案里**不透露跨 Agent 的存在性**——查不到一律 `memory_not_found`（step2 §7.1）。
+错误文案里不透露跨 Agent 的存在性——查不到一律 `memory_not_found`。
 
-**星标配额的两个易错点**（step2 §2.3）：
+**星标配额的两个易错点**：
 1. 统计口径是「**除本条记录外**」的活跃星标，`exclude_id` 必须传自身 id；
    否则 `title -> summary` 升级、以及同级别重复保存都会把自己算进去造成误报。
 2. 归档记忆天然不占额度：`status == ACTIVE` 是硬条件，且归档时强制剥离星标。
@@ -120,8 +120,7 @@ def validate_content(content: str) -> str:
     `MEMORY_CONTENT_GRACE_CHARS`：AI 对长度感知不强，轻微超长（≤ 100 字符）仍允许落库，
     报错文案仍以面向 AI 的上限为准，避免把模型的写作目标抬到更高水位。
 
-    正文为空按 step2 §7.1 归 `content_too_long`（文档把「为空或超长」合并到同一码，
-    这里照文档原样，不自行拆成两个码）。
+    正文为空与超长统一归为 `content_too_long`。
     """
     cleaned = (content or "").strip()
     hard_limit = MEMORY_CONTENT_MAX_CHARS + MEMORY_CONTENT_GRACE_CHARS
@@ -161,8 +160,7 @@ def validate_tags(tags: list[str] | None) -> list[str]:
 def parse_star_level(value: str | MemoryStarLevel | None, *, default: MemoryStarLevel) -> MemoryStarLevel:
     """解析星标级别参数（大小写不敏感，接受 name 或 value）。
 
-    **不新增 error_code**：step2 §7.1 只有九条，PM 裁定 F 只批了 `invalid_memory_query`
-    一条（10 条）。非法星标/状态属于参数格式问题，message 已列全部有效值足够自纠，
+    非法星标/状态属于参数格式问题，message 已列全部有效值足够自纠，
     故抛不带 code 的 `TogoException`（工具层返回 `{"success": False, "message": ...}`）。
     """
     if value is None or value == "":
@@ -201,7 +199,7 @@ async def _assert_star_quota(
     star_level: MemoryStarLevel,
     exclude_id: int | None,
 ) -> None:
-    """星标配额双重校验（step2 §2.3）。`star_level == NONE` 时直接放行。"""
+    """星标配额双重校验。`star_level == NONE` 时直接放行。"""
     if star_level == MemoryStarLevel.NONE:
         return
 
@@ -347,8 +345,7 @@ async def update_memory(
 
     clean_tags = list(memory.tags or []) if tags is None else validate_tags(tags)
 
-    # 归档强制剥离星标：无论是本次显式传 status，还是显式传了 status + star_level，
-    # 都以「归档后不占配额」为准（step2 §2.3 第 1 条）。
+    # 归档强制剥离星标，归档后不占配额。
     if target_status == MemoryStatus.ARCHIVED:
         target_level = MemoryStarLevel.NONE
 
@@ -411,9 +408,8 @@ async def list_memories(
 ) -> list[MemoryListItem]:
     """L1 目录：默认只返回 `ACTIVE`；`include_archived=True` 时一并返回归档。
 
-    Agent 侧要拿到归档记忆的 ID 只能靠这个开关——`memory_search` 只查活跃，
-    否则「归档后想反悔恢复」就没有入口（step2 §4.2 允许 `memory_read` 读归档，
-    但没定义 ID 从哪来）。
+    Agent 侧要拿到归档记忆的 ID 只能靠这个开关（`memory_search` 只查活跃），
+    用于支持归档后通过 `memory_read` 恢复或查看。
     """
     memories = await gtAgentMemoryManager.list_memories(
         team_id, agent_id, include_archived=include_archived,

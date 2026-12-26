@@ -123,7 +123,7 @@ function buildHeaders(path: string, extra: HeaderInit, jsonContentType: boolean)
 /**
  * 非 2xx 统一处理：解析错误体 → 401 触发 token 弹窗 → 代理不可用 → 全局错误提示。
  *
- * `suppressGlobalError`（#448）：调用方自己会给出**场景化**提示时置 true，本层不再弹
+ * `suppressGlobalError`：调用方自己会给出**场景化**提示时置 true，本层不再弹
  * 全局错误提示，避免同一次失败弹两条（一条"请求失败"、一条"资源预览失败"）。
  * 只影响提示，不影响错误解析、401 触发 token 弹窗与抛出的错误对象。
  */
@@ -355,7 +355,7 @@ export function parseContentDispositionFileName(header: string | null): string {
 export interface BinaryRequestOptions {
   /**
    * 调用方自己会给**场景化**失败提示时置 true：本层不再弹全局错误提示。
-   * 只影响提示，不影响请求、错误解析与抛出的错误对象（#448）。
+   * 只影响提示，不影响请求、错误解析与抛出的错误对象。
    */
   suppressGlobalError?: boolean;
 }

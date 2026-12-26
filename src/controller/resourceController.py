@@ -7,10 +7,10 @@
 **为什么不采信 multipart 的 part content-type**：`resourceUtil.detect_mime_type`
 的优先级是「具体声明值 > 扩展名」，而声明值完全由调用方控制 —— 传
 `evil.html` + `Content-Type: image/png` 就能让入库 mime 与真实内容脱钩。
-所以上传时一律 `mime_type=None`，由扩展名判定（设计 §2.1「结合扩展名准确识别」）。
+所以上传时一律 `mime_type=None`，由扩展名判定。
 `content` 接口另有按扩展名的二次降级，两层互不依赖。
 
-**`content` 的三条安全约定**（设计 §4.2）：
+**`content` 的三条安全约定**：
 1. HTML / XHTML / SVG / 脚本类一律降级为 `text/plain`，任何声明值都不采信；
 2. 恒发 `X-Content-Type-Options: nosniff`：即使 mime 判断失误，浏览器也不做嗅探升级；
 3. `Content-Disposition` 用 RFC 5987（`filename*=UTF-8''…`）+ ASCII 兜底文件名，
@@ -161,8 +161,7 @@ class TeamResourceListHandler(_TeamResourceBase):
             limit=limit,
             offset=offset,
         )
-        # 前端契约（#434 群里定死）：`resources` + `total`。`total` 是**筛选后**的
-        # 总数，不是本页条数 —— 分页控件靠它，少给会让前端只能「加载更多」。
+        # 前端契约：`resources` + `total`。`total` 是筛选后的总数，不是本页条数，供分页控件使用。
         self.return_json({"resources": page["items"], "total": page["total"]})
 
 

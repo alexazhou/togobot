@@ -271,10 +271,8 @@ export interface AgentTask {
   current_owner_name?: string | null;
   stages?: AgentTaskStage[];
   /**
-   * #581：**列表接口**返回的只读派生字段 —— 阶段节点总数 / 其中已完成（APPROVED）的条数。
-   * #643：两个数都**含「创建」节点**（`stage_total` = 节点链条数 + 1，`stage_done` = APPROVED 条数 + 1）。
-   * 任务列表行的指示器圆环用它画「未开始分段数 = 节点总数」「进行中百分比 = 已完成占比」。
-   * 缺省（老后端 / 详情接口不带）时调用方回退旧样式，不能当成 0 段。
+   * 列表接口返回的只读派生字段 —— 阶段节点总数 / 其中已完成（APPROVED）的条数（均含「创建」节点）。
+   * 任务列表行的指示器圆环用它画分段数与已完成占比；缺省时调用方回退旧样式，不按 0 段处理。
    */
   stage_total?: number;
   stage_done?: number;
@@ -326,23 +324,22 @@ export interface RoomInfo {
   tags?: string[];
   biz_id?: string | null;
   /**
-   * #472：置顶序号，**唯一**的置顶真相源。
+   * 置顶序号，唯一的置顶真相源。
    * null / undefined = 未置顶；非 null = 置顶段内的位置（0-based，升序即显示顺序）。
    * 后端每次置顶 / 取消 / 移动后都把整段重编号成 0..n-1 的密集整数，不留空洞。
-   * 原 `pinned_at`（置顶时间）已随 #472 删除：段内顺序可手工调整后，置顶时间不再决定顺序。
    */
   pin_order?: number | null;
   /**
-   * #634：房间是否「不显示」（类似微信 hide）。**纯 Operator 视角的列表展示属性**：
-   * `true` = 不进会话列表（但照常收消息、未读照旧、置顶不丢）；房间收到新消息时后端把它清回 false。
-   * 缺省 = false（老数据 / 占位条目）。
+   * 房间是否「不显示」（纯 Operator 视角的列表展示属性）：
+   * `true` = 不进会话列表（照常收消息、未读照旧、置顶不丢）；房间收到新消息时后端清回 false。
+   * 缺省 = false。
    */
   hidden?: boolean;
   current_turn_agent_id: number | null;
   /** 各 Agent 的读游标：key 为 agent_id 字符串，value 为「下一条待读的 seq」。 */
   agent_read_index?: Record<string, number>;
   /**
-   * #516：Operator 的未读数（服务端按持久化的读游标算出）。
+   * Operator 的未读数（服务端按持久化的读游标算出）。
    * 0 / 缺省 = 无未读；仅在房间列表刷新时作为 `RoomState.unread` 的初值，
    * 之后的实时增减仍由 WS 事件在内存里推进。
    */
@@ -362,7 +359,7 @@ export interface MessageInfo {
   sender_display_name: string;
   content: string;
   /**
-   * #527：图片附件。**归一化后恒为数组**（`normalizeMessage` 负责兜底），
+   * 图片附件。归一化后恒为数组（`normalizeMessage` 负责兜底），
    * 声明成可选只为兼容存量测试夹具与「非聊天消息」构造点。
    */
   attachments?: MessageAttachment[];
@@ -427,7 +424,7 @@ export interface RoomState extends RoomInfo {
   unread: number;
   last_message_time?: string;
   /**
-   * #568：**占位条目**标记（「没有控制房的在职成员」的合成条目）——值是那名成员的 agent id，
+   * 占位条目标记（「没有控制房的在职成员」的合成条目）——值是那名成员的 agent id，
    * 真实房间没有这个字段。占位条目只活在侧栏列表的派生结果里（`filterAndSortRooms`），
    * 不是服务端房间、不写 store；`room_id` 是哨兵 `-agentId`（见 `realtime/roomOrdering.ts`）。
    * 该成员一旦有了真控制房，占位条目就不再合成。

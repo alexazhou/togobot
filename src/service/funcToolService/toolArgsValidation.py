@@ -2,7 +2,7 @@
 
 不校验的话，模型给错参数只能等 `func(**args)` 抛 `TypeError`，返回给它的是英文解释器文案，既没有字段级信息也不是固定结构，模型没法自己改。校验规则不在这里手写：schema 只有一处来源——本地工具取 `get_function_metadata()` 的 `parameters`，TSP 远端取 `OpenAITool.function.parameters`，同一份下发给模型。
 
-schema 提取失败或 `check_schema` 判定非法时只记一条 warning 并跳过校验、不要拦死调用——这条兜底是小马哥 1015 / 1020 裁定的：远端 schema 由对端决定，后端保证不了它的合法性，「因为 schema 坏了所以工具永远调不通」比「这次没校验」严重得多。兜底只作用于出问题的那个工具，warning 文案与 `tool=` / `reason=` 保持固定（用例按它断言）。"""
+schema 提取失败或 `check_schema` 判定非法时只记一条 warning 并跳过校验、不要拦死调用：远端 schema 由对端决定，后端保证不了它的合法性，「因为 schema 坏了所以工具永远调不通」比「这次没校验」严重得多。兜底只作用于出问题的那个工具，warning 文案与 `tool=` / `reason=` 保持固定（用例按它断言）。"""
 
 from __future__ import annotations
 
@@ -31,11 +31,9 @@ _SCHEMA_UNAVAILABLE_TMPL = "工具参数 schema 不可用，已跳过校验: too
 #: 不许在测试里再抄一份字符串。
 #:
 #: 为什么这件事必须单点：`error_code == "invalid_tool_args"` 有**两个**产出层 ——
-#: schema 层（本模块）与运行时层（`tools.py` 里的 locator / 新建必填缺失，同码是
-#: 小马哥 12:02 的硬条件 1，让调用方一个码就能判「补参数重试」）。判据要问的是
-#: 「**schema 层**放不放行 null」，只看码会把运行时的拒绝误认成 schema 的拒绝
-#: （实测出现过 27 处假红）。所以必须按层文案区分，而「层文案」这个字符串只能有一处
-#: 定义 —— 抄两份的话，文案改了、两份常量一起改，判据照样绿，等于没测。
+#: schema 层（本模块）与运行时层（`tools.py` 里的 locator / 新建必填缺失，让调用方
+#: 一个码就能判「补参数重试」）。判据要问的是「schema 层放不放行 null」，只看码会
+#: 把运行时的拒绝误认成 schema 的拒绝，所以必须按层文案区分，单点定义此前缀。
 SCHEMA_LAYER_MARK = "参数校验失败（tool="
 
 #: 从 jsonschema 的 required 错误文案里取缺失参数名（`"'x' is a required property"`）。
@@ -282,7 +280,7 @@ def _describe(error: ValidationError) -> str:
     所以这里只能从 `message`（`"'x' is a required property"`）取具体缺的那个名字
     —— 若照通用模板拼 `validator_value`，两个缺失参数会拼出重复的整串列表（实测踩过）。
 
-    `anyOf` 的 **Optional 形态**单独处理（#195 返工，38 的 S1）：见 `_unwrap_nullable_any_of`。
+    `anyOf` 的 Optional 形态单独处理：见 `_unwrap_nullable_any_of`。
     """
 
     if error.validator == "required":
@@ -353,14 +351,6 @@ def validate_tool_args(
 
     **两条入口同一口径：一律按 schema 严格判**——`null` 合法与否只由 schema 说了算，
     不管这份 schema 来自 `func=`（本仓库生成）还是 `schema=`（对端传入）。
-
-    这里曾经有一条 `_is_ignorable_null` 豁免（`schema=` 路径下放过「非必填字段整体为 null」），
-    理由是「对端的 schema 生成器表达不出 nullability，严格会误杀 `read_file{encoding: null}`
-    这类对端合法的写法」（38 报的阻断项 B1）。**#461 评估后删除**：gtsp 升到能表达 null 之后，
-    真实 schema 的 43 个 property 里「非必填但不可空」已经是 **0 个**，那条豁免在 56 条 null
-    注入输入上一次都不生效（计数器实测返回 True 0/26 次）；留着它只会静默放过将来出现的
-    「非可空 · 非必填」字段的 null，属漏报。评估依据与三色读数见
-    `docs/tech/12_common/tool_args_validation.md` §5。
 
     判据：`tests/unit/service/funcToolService/test_tool_schema_nullable_tsp.py`。
     """

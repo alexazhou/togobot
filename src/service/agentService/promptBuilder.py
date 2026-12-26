@@ -142,7 +142,7 @@ def _status_text(status: TaskStatus | TaskEventAction | str | None) -> str | Non
 
 
 def _format_attachment_line(attachment: dict) -> str:
-    """单条附件提示行（契约 step2 §2.3-2，格式逐字固定，前端/文档/test 都按它断言）。"""
+    """单条附件提示行（格式固定）。"""
     return (
         f'[附件: resource_id={attachment.get("resource_id")}, '
         f'filename="{attachment.get("filename")}", '
@@ -151,7 +151,7 @@ def _format_attachment_line(attachment: dict) -> str:
 
 
 def render_message_content(content: str, attachments: list[dict] | None) -> str:
-    """把附件提示拼进**渲染输出**，不碰 `msg.content`（#526，契约硬要求）。
+    """把附件提示拼进渲染输出，不碰 `msg.content`。
 
     为什么在渲染层拼而不是在消息里存一份拼好的文本：`content` 是用户原始输入，
     一旦把附件提示写进去，前端展示、搜索结果、消息去重全都会被这行提示污染；
@@ -548,13 +548,10 @@ def build_finish_job_success(res: FinishJobResult) -> dict:
 
 # ─── 4. 协作任务 Prompt ────────────────────────────────────
 
-#: 注入行（`task_event_line.j2`）用的**中文动作词**（#695）：`- TIME #event_id 打回 REVIEWING→REVIEWING（李哥）：…`。
+#: 注入行（`task_event_line.j2`）用的中文动作词：`- TIME #event_id 打回 REVIEWING→REVIEWING（李哥）：…`。
 #:
-#: 为什么用中文短词、不复用 #690 摘要的机器可读名（`ADVANCE`）：这条行是一句中文话
-#: （既有「评论」「创建为 TODO」），状态枚举本身已经是英文，再塞一个英文动作名读起来
-#: 是「ADVANCE IN_PROGRESS→REVIEWING」两套词混排；中文词放同一槽位与既有措辞一致。
-#: 为什么 10 个流转/动作值全部列出、不给兜底词：兜底会让「新增了一个枚举值」静默退化成
-#: 「看不出发生了什么」——正是本单要修的病；漏一个就该被单测（枚举穷尽）打红。
+#: 用中文短词而非机器可读名（`ADVANCE`）：与同句的「评论」「创建为 TODO」措辞一致。
+#: 10 个流转/动作值全部列出、不给兜底词，确保新增枚举值时不会被静默吞掉。
 #: `CREATED` / `COMMENT` 不在此表：它们的行文案由既有措辞承担（`创建为 X` / `评论`），
 #: 再加动作词会拼出重复句。
 _TASK_EVENT_LINE_ACTION_WORDS: dict[TaskEventAction, str] = {
@@ -574,7 +571,7 @@ _TASK_EVENT_LINE_ACTION_WORDS: dict[TaskEventAction, str] = {
 def _task_event_action_word(action_type: TaskEventAction | str | None) -> str | None:
     """`TaskEventAction` → 注入行用的中文动作词（`None` / 未知值 / 无词项返回 `None`）。
 
-    与 `_task_event_action_label`（#690 收件箱行 `处理{label}：` 用的「任务交棒事件」）
+    与 `_task_event_action_label`（收件箱行 `处理{label}：` 用的「任务交棒事件」）
     分表：那个标签要读作「处理任务交棒事件」，这里要读作「交棒 IN_PROGRESS→REVIEWING」，
     措辞与消费路径都不同。
     """
@@ -600,13 +597,13 @@ def build_task_event_line(
 
     - 流转事件（无 `action_type`）：``- 2026-10-26 02:41:35 #12345 REVIEWING→IN_PROGRESS（李哥）：打回原因``
     - 流转事件（带 `action_type`）：``- 2026-10-26 02:41:35 #12345 打回 REVIEWING→REVIEWING（李哥）：打回原因``
-      —— 动作词在状态变迁之前（与 #690 摘要 `ACTION FROM→TO` 同序但用中文词）。
+      —— 动作词在状态变迁之前（与摘要 `ACTION FROM→TO` 同序但用中文词）。
       **同态流转**（`REVIEWING→REVIEWING` 既可能是打回前序审核节点、也可能是交棒下一审核节点）
-      四个状态字段完全相同，只有这个动作词能把「到底发生了什么」说清（#695）。
+      四个状态字段完全相同，只有这个动作词能把「到底发生了什么」说清。
     - 评论事件：``- 2026-10-26 02:41:12 #12345 评论（李哥）：备注内容``
     - 创建事件：``- 2026-10-26 02:44:03 #12345 创建为 TODO（系统）``
 
-    `event_id` 放在时间戳之后（#748）：该事件自己的 `gt_agent_task_event.id`，与
+    `event_id` 放在时间戳之后：该事件自己的 `gt_agent_task_event.id`，与
     `get_task_detail` / `list_task_events` 时间线里同一条事件的 id 一致，Agent 可直接拿它调
     `get_task_event` 取完整原文（不必先 `get_task_detail` 反查 id）。必填：通知里每条事件行
     都要有 id，不给「不传就没有」的静默退化。
@@ -661,7 +658,7 @@ def build_task_turn_prompt(
     `current_stage > 0`（首棒无前序节点可打回）。不再有 `has_reviewer` 分支——
     多段执行链的 `reviewer_id` 本来就是 `None`，按它分支会误导首棒直接结单。
 
-    #709：`status_value` 为 `DONE` / `CANCELLED` 时渲染**终态通知**专用文案
+    `status_value` 为 `DONE` / `CANCELLED` 时渲染终态通知专用文案
     （「你创建的协作任务已完成 / 已取消，特此通知」+ 最近事件 + 只读指引），
     不出现 `advance` / `reject` / `hold` / `cancel` 等流转指引——终态任务再调
     `update_task` 只会撞 `task_already_terminal`。
@@ -835,7 +832,7 @@ async def build_agent_system_prompt(
         base_prompt=custom_base_prompt,
         identity_prompt=custom_identity,
         language=configUtil.get_language(),
-        # #618：运行时实测的运行平台 / 时区（不是配置项）；取值永不抛异常。
+        # 运行时实测的运行平台 / 时区（不是配置项）；取值不抛异常。
         system_info=sysInfoUtil.get_system_info(),
         agent_id=agent_id,
         agent_name=agent_display_name,

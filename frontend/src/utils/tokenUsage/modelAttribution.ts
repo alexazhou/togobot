@@ -1,15 +1,15 @@
 import type { TokenUsageItem, TokenUsageModelStatus } from '../../api/stats';
 
 /**
- * 「按模型」维度的归属质量展示逻辑（#548 起， #549 扩）。
+ * 「按模型」维度的归属质量展示逻辑。
  *
  * 后端在 `group_by=model` 时给每格一个 `status`：`exact` / `inferred` / `mixed` /
  * `unresolved` / `unattributable`。这里只做**展示口径**的纯函数，PC 与手机两端共用同一份，
  * 避免两端各写一套判断后慢慢漂移。
  *
- * 硬规则（对应任务单目标 2/3/4）：
+ * 硬规则：
  * - 推算（`inferred` / `mixed`）必须与精确值**可区分**，且要能说出「其中多少次是推算」；
- * - 推算占**绝大部分**时必须说「以推算为主」，不能一句「含推算」让人以为精确占多数（#549）；
+ * - 推算占绝大部分时必须说「以推算为主」，不能一句「含推算」让人以为精确占多数；
  * - `unattributable` **不是模型**，不参与名次、单独展示，空壳格不渲染；
  * - `unresolved` 只能如实标「无法解析」，不得回填成模型名。
  */
@@ -18,9 +18,7 @@ import type { TokenUsageItem, TokenUsageModelStatus } from '../../api/stats';
 export type ModelStatusBadge = 'inferred' | 'mixedMostly' | 'mixed' | 'unresolved';
 
 /**
- * 「绝大部分是推算」的判据：推算行数占比 ≥ 50%。
- * 50% 这条线的依据是语义边界（一半以上就不再是「含一点推算」），不是拟合出来的数；
- * 实测样本 #549 的 `deepseek` 格是 80.2%，无论阈值取 0.5 还是 0.8 都落在「以推算为主」。
+ * 「绝大部分是推算」的判据：推算行数占比 ≥ 50%（一半以上即不再是「含一点推算」）。
  */
 export const MOSTLY_INFERRED_RATIO = 0.5;
 
@@ -37,7 +35,7 @@ export function rankedModelItems(items: TokenUsageItem[]): TokenUsageItem[] {
 /**
  * 单独的「不可归属（历史）」条目；没有就是 `null`。
  *
- * **空壳格按不存在处理**（#549 目标 3）：`count` 与 `total_tokens` 都是 0 的不可归属条目
+ * 空壳格按不存在处理：`count` 与 `total_tokens` 都是 0 的不可归属条目
  * 不渲染成一个「0 次 / 0 token」的块 —— 归并后该桶本来就应该消失，不该留个空壳框。
  */
 export function findUnattributable(items: TokenUsageItem[]): TokenUsageItem | null {

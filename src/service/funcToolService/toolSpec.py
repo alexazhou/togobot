@@ -1,20 +1,8 @@
 """工具声明层：一个工具的全部非 schema 元数据，与签名 / docstring 同处声明。
 
-设计依据：`docs/design/2026-11-20-console-tool-metadata/console_tool_metadata_design.md`
-§3。收拢的五类事实：
-
-| 事实 | 旧位置 | 现位置 |
-| --- | --- | --- |
-| 可见性 | `core._declared_visibility` + `_EXPLICIT_VISIBILITY` + `_CONTAINER_TOOL_VISIBILITY` | `ToolSpec.visibility` |
-| D2 收敛归属 | `consoleCommands.LEGACY_CONVERGED_TOOLS` | 同上（D2 关闭时所有 `BOTH` 统一降级） |
-| 分组（默认 / 容器） | `core.CONTAINER_TOOL_NAMES` | `ToolSpec.group` |
-| 自中断 | driver 里 `fn_name == "reload_team"` + `core._SELF_INTERRUPT_PREDICATES` | `ToolSpec.self_interrupt` / `self_interrupt_predicate` |
-| console 绑定与 help 补充 | `consoleCommands.COMMAND_SPECS` / `_OPTION_ALIASES` | `ToolSpec.console` / `ToolSpec.help`（`_HELP_OVERLAY` 残余条目的口径见该常量注释） |
-
-**模块顶层只依赖 `constants` 与标准库**（设计 §4.1 C-c）：`tools.py` 直接 import 本模块
-挂装饰器，因此这里绝不能反过来 import `tools` / `core` / `consoleRegistry`，否则会与
-「`core` → `tools` → `toolSpec`」形成循环。D2 开关与可见性解析是纯函数，`core` 反向
-import 本模块（设计 §4.1 C-b），不再由 `core` 自己持有那份表。
+**模块顶层只依赖 `constants` 与标准库**：`tools.py` 直接 import 本模块挂装饰器，
+因此这里绝不能反过来 import `tools` / `core` / `consoleRegistry`，避免循环依赖。
+D2 开关与可见性解析是纯函数，`core` 反向 import 本模块读取声明。
 """
 
 from __future__ import annotations
@@ -49,14 +37,10 @@ def keep_legacy_admin_tools() -> bool:
 
 
 def resolve_effective_visibility(declared: ToolVisibility) -> ToolVisibility:
-    """静态声明 → 当前环境下的实际可见性（**纯函数**，不查注册表）。
+    """静态声明 → 当前环境下的实际可见性（纯函数，不查注册表）。
 
-    设计 §4.3：D2 关闭时**所有** `BOTH` 工具统一降为 `CONSOLE_ONLY`，不再按工具名
-    特例豁免（废止 #187 裁定②：`task` 四工具与 MCP 注册表四工具同样收敛）。
-    把「哪些工具收敛」从一张名单改成一条规则，是为了让新增工具不可能被漏登记。
-
-    入参只有 `declared`（旧签名是 `(name, declared)`）：用户裁决「按名字特例」这件事
-    本身要废止，保留 `name` 只会诱导下一个人往回加名单。
+    D2 关闭时所有 `BOTH` 工具统一降为 `CONSOLE_ONLY`，不按工具名特例豁免，
+    确保新增工具不会漏登记。
     """
     if declared == ToolVisibility.BOTH and not keep_legacy_admin_tools():
         return ToolVisibility.CONSOLE_ONLY
@@ -64,13 +48,10 @@ def resolve_effective_visibility(declared: ToolVisibility) -> ToolVisibility:
 
 
 # ---------------------------------------------------------------------------
-# 数据模型（设计 §3.1）
+# 数据模型
 #
 # 组合优先于继承：`Target` 是 `Arg` 的属性，`Arg` 是 `ConsoleCommand` 的属性，
-# `ConsoleCommand` 是 `ToolSpec` 的属性。取消 `Verb` / `Locator` / `bind` /
-# `input_defaults` / `filter_options` / `fallback_options` / `mechanism_params` /
-# `min_args` / `max_args` / `needs_target` —— 这些要么由 `Arg` 的槽位属性表达，
-# 要么归回 Python 工具函数（设计 §2.2）。
+# `ConsoleCommand` 是 `ToolSpec` 的属性。
 # ---------------------------------------------------------------------------
 
 
@@ -185,7 +166,7 @@ class ToolSpec:
 
 
 # ---------------------------------------------------------------------------
-# 声明收集（设计 §4.1 C-b）
+# 声明收集
 #
 # `@tool(...)` 只做两件事：把 `ToolSpec` 挂到函数对象上（`__tool_spec__`），并登记到
 # 本模块的收集列表。**不包装函数**——`FuncTool` 靠签名反射生成 schema，包一层
@@ -200,8 +181,7 @@ class ToolSpec:
 class DeclaredTool:
     """一条声明：注册名 + 工具函数本体 + 声明。
 
-    收集列表同时留函数本体，是因为 `consoleRegistry.build()` 要按函数签名派生 schema，
-    而「按名字回 `tools` 模块 `getattr`」正是本设计要消灭的绕路（设计 §1.1 第 6 条）。
+    收集列表同时留函数本体，供 `consoleRegistry.build()` 按函数签名派生 schema。
     """
 
     name: str
@@ -251,7 +231,7 @@ def declared_tools() -> tuple[DeclaredTool, ...]:
     """已声明的工具快照（按声明顺序）。
 
     返回 `tuple` 而不是内部 dict：调用方只该读。`consoleRegistry.build()` 拿它构造
-    `FuncTool`，**不反向调用 `core`**（设计 §4.1 C-b）。
+    `FuncTool`，不反向调用 `core`。
     """
     return tuple(_REGISTERED.values())
 
@@ -272,7 +252,7 @@ def spec_of(func: Callable[..., Any]) -> ToolSpec:
     spec = getattr(func, "__tool_spec__", None)
     if not isinstance(spec, ToolSpec):
         raise RuntimeError(
-            f"工具函数 {getattr(func, '__name__', func)!r} 没有 @tool 声明；"
-            "49 个工具必须全部声明（设计 §6 P0-②），漏挂会让可见性与 console 绑定凭空消失。"
+            f"工具函数 {getattr(func, '__name__', func)!r} 没有 @tool 声明，"
+            "漏挂会导致可见性与 console 绑定失效。"
         )
     return spec

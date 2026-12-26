@@ -32,9 +32,8 @@ class ContainerTarget(BaseModel):
     container_name: str | None = None
     """容器名（自建取记录里的 `container_name`，外部取 `docker inspect` 的 `Name` 去前导 `/`）。
 
-    属于展示用途，**不参与连接决策**：连接只用 `container_id`。放这里的原因只有一个——
-    活动记录（§8）要显示容器名，而 `AgentTurnRunner` 同步读 Driver 时手上只有本结构体，
-    为了一个名字去追加一次异步 DB/inspect 查询不值得。
+    属于展示用途，不参与连接决策：连接只用 `container_id`。放这里是因为活动记录要显示容器名，
+    而 `AgentTurnRunner` 同步读 Driver 时手上只有本结构体，避免追加异步查询。
     """
 
     @property
@@ -73,7 +72,7 @@ class ContainerRuntimeInfo(BaseModel):
         return data
 
     def to_tool_dict(self) -> dict[str, Any]:
-        """工具返回值专用字典（§6.2 `list_containers.containers[]`）。
+        """工具返回值专用字典（`list_containers.containers[]`）。
 
         与 API 的 `model_dump()` 差别是**故意的**，两者不能合并：
         把 DB 主键映射为 `record_id`，并去掉内部字段 `agent_id`：模型只看自己的

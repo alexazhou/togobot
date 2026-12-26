@@ -255,10 +255,9 @@ ACTIVE_TASK_STATUSES: tuple[TaskStatus, ...] = (
 async def get_first_active_task(agent_id: int) -> GtAgentTask | None:
     """获取 Agent 当前持棒的最早任务（按 ID 升序）；没有则 None。
 
-    唯一真值（设计 §4.1）：`current_owner_id == agent_id AND status IN (TODO, IN_PROGRESS,
-    WAIT_REVIEW` / `REVIEWING)`。**不再**把 v2 的 `assignee_id` 并进来——多段执行链 `[EXEC(A), EXEC(B)]`
-    棒已交到 B 时，A 的 `assignee_id` 仍等于自己，旧 `OR` 写法会给 A 造出一个「幽灵待办」
-    并被调度唤醒（这正是多执行节点跳过回合 Bug 的一半成因）。
+    唯一真值：`current_owner_id == agent_id AND status IN (TODO, IN_PROGRESS,
+    WAIT_REVIEW, REVIEWING)`。不再把 `assignee_id` 并进来，避免多段执行链交棒后
+    原执行人仍被当成持棒人而误触发调度。
     """
     return await (
         GtAgentTask
@@ -293,7 +292,7 @@ async def delete_tasks_by_team(team_id: int) -> int:
 
 
 async def get_task_ids_by_folder_ids(team_id: int, folder_ids: list[int]) -> list[int]:
-    """返回某团队下这些目录里的全部任务 ID（#557，删除目录前收集待删任务用）。
+    """返回某团队下这些目录里的全部任务 ID（删除目录前收集待删任务用）。
 
     带 `team_id` 是防线：即便调用方传错目录（跨团队），也不会捞到别人的任务。
     """
@@ -313,7 +312,7 @@ async def get_task_ids_by_folder_ids(team_id: int, folder_ids: list[int]) -> lis
 
 
 async def count_tasks_by_folder(team_id: int) -> list[tuple[int | None, TaskStatus, int]]:
-    """按（目录, 状态）分组统计该团队的任务数（#557 目录计数用）。
+    """按（目录, 状态）分组统计该团队的任务数（目录计数用）。
 
     一次分组查询把「每个目录各状态多少条」全取回来，由 service 侧做子树聚合 —— 这样
     **不受 `list_tasks` 的 `limit` / `include_closed` 影响**，也不需要把任务主体拉进内存。
@@ -338,7 +337,7 @@ async def count_tasks_by_folder(team_id: int) -> list[tuple[int | None, TaskStat
 
 
 async def delete_tasks_by_ids(task_ids: list[int]) -> int:
-    """按 ID 批量删除任务（#557；级联编排在 service 层的事务里）。"""
+    """按 ID 批量删除任务（级联编排在 service 层的事务里）。"""
     if not task_ids:
         return 0
     return await (
@@ -350,7 +349,7 @@ async def delete_tasks_by_ids(task_ids: list[int]) -> int:
 
 
 async def detach_children_of_tasks(parent_task_ids: list[int]) -> int:
-    """把 `parent_id` 指向这些任务的**外部**子任务解挂（置 NULL，#557）。
+    """把 `parent_id` 指向这些任务的外部子任务解挂（置 NULL）。
 
     删除目录会连带删除该目录下的任务；若有子任务不在这批里（被归到别的目录或未归类），
     直接删主任务会让它们指向一个不存在的父任务（`get_task` 里父子关系会静默断链）。

@@ -51,7 +51,7 @@ class ThirdPartyServicesConfigHandler(BaseHandler):
             self.return_with_error(error_code="validation_error", error_desc=str(e))
             return
 
-        # 启用中的服务必须配 API Key（校验逻辑在 configService，#664 T2）
+        # 启用中的服务必须配 API Key（校验逻辑在 configService）
         error = configService.validate_third_party_services(services)
         if error:
             self.return_with_error(**error)

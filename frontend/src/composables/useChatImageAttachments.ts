@@ -3,7 +3,7 @@ import { uploadResource, type ResourceItem } from '../api/resources';
 import { MAX_RESOURCE_SIZE_MB } from '../components/settings/resourceUploadRules';
 
 /**
- * 聊天图片附件的共享层（#527，设计 §3.1.2）。
+ * 聊天图片附件的共享层。
  *
  * 两端（PC / 手机端）共用同一份「待发送图片」状态机，UI 只负责渲染：
  *
@@ -19,10 +19,10 @@ import { MAX_RESOURCE_SIZE_MB } from '../components/settings/resourceUploadRules
  * 4. **对象 URL 必释放**：`remove` / `clear` / `dispose` 都会 `revokeObjectURL`。
  */
 
-/** 设计 §3.1.2：只接受浏览器可直接渲染的格式，未转换的 HEIC/HEIF 不收。 */
+/** 只接受浏览器可直接渲染的格式，未转换的 HEIC/HEIF 不收。 */
 export const CHAT_IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
 
-/** 单条消息图片数量上限（设计 §2.3 / §3.1.2，与后端校验同值）。 */
+/** 单条消息图片数量上限（与后端校验同值）。 */
 export const MAX_CHAT_IMAGE_COUNT = 4;
 
 /** 单张大小上限默认值：与资源上传弹窗同源（后端 `max_resource_size_mb` 的权威判定仍在服务端）。 */
@@ -213,7 +213,7 @@ export function useChatImageAttachments(
     try {
       const resource = await upload(teamId, {
         file: item.file,
-        // 设计 §2.2：聊天图片统一落在系统保留前缀下，避免剪贴板同名（image.png）冲突。
+        // 聊天图片统一落在系统保留前缀下，避免剪贴板同名（image.png）冲突。
         resourcePath: `/.system/chat/${new Date().toISOString().slice(0, 10).replace(/-/g, '')}/`,
       });
       item.uploadedResource = resource;
@@ -243,7 +243,7 @@ export function useChatImageAttachments(
     const failed: string[] = [];
     try {
       const targets = items.value.filter((item) => !item.uploadedResource);
-      // 并发上传（设计 §1：点击发送时统一上传）；单项失败不影响其它项继续。
+      // 并发上传（点击发送时统一上传）；单项失败不影响其它项继续。
       await Promise.all(targets.map(async (item) => {
         try {
           await uploadOne(teamId, item);
@@ -294,7 +294,7 @@ export function useChatImageAttachments(
 
 export type ChatImageTranslateFn = (key: string, params?: Record<string, unknown>) => string;
 
-/** 把「图片被拒原因」翻成一句可读提示（产品 §3.2.2，PC 与手机端共用）。 */
+/** 把「图片被拒原因」翻成一句可读提示（PC 与手机端共用）。 */
 export function describeRejectedImages(
   rejected: RejectedImage[],
   t: ChatImageTranslateFn,

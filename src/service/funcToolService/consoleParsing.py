@@ -1,10 +1,11 @@
 """`console` 的解析层：切词、认子命令、校验输入来源；路由与鉴权都不在这里。
 
-设计依据是 `draft_v_console.md`（设计稿，**未入库**，只有 `tests/unit/service/funcToolService/test_console_meta.py` 与 `tests/integration/test_funcToolService/test_console_tool.py` 按它断言），落地见 #154 的 D1–D6。
+选项白名单与开关集合均从 `ResolvedCommand`（由被转发工具的 JSON Schema 派生）自动派生，
+不在此手写。权限也不在这里判，而是把调用转发给等价的原工具，由 `AgentToolRegistry.execute_tool_call`
+统一鉴权，保证两条入口权限一致。
 
-选项白名单与「哪些选项是不带值的开关」不在这里手写：两者都从 `ResolvedCommand` 派生，而它又从被转发工具的 JSON Schema 派生，手写一份就会和签名各说一套。`--dry-run` 这类新增布尔参数因此自动成为开关，不会被当成「需要值的选项」把下一个 token 吃掉。权限也不在这里判（#160 起）：`console` 自己不再重算一遍权限，而是把调用转发给等价的原工具，由唯一执行入口 `AgentToolRegistry.execute_tool_call` 鉴权，这样「原工具调不了、console 却能调」的错位在结构上不可能出现。
-
-切词只用 `shlex`，不 `eval`、不调 shell（D5）；内联 JSON 与 `--from payload` 二选一且互斥（D1、CC3）。选项名支持双轨（kebab 形态 + `Arg.alias`），白名单同时认两者，但 `options` 里存用户写下的原名（`--kw` 存成 `kw`、`--title-keyword` 存成 `title-keyword`），归一留给路由层。
+切词只用 `shlex`，不 `eval`、不调 shell；内联 JSON 与 `--from payload` 二选一且互斥。
+选项名同时支持 kebab 形态与 `Arg.alias`，归一留给路由层。
 """
 
 from __future__ import annotations
@@ -83,9 +84,7 @@ def _tokenize(command: str) -> list[str]:
         ) from exc
 
 
-#: 全局「请求帮助」开关（#196 P2 D12）：`--help` / `-h` 可以出现在**任何位置**，
-#: 命中即短路返回该命令的 help，且不占用选项白名单（否则每条命令都要在 schema 里
-#: 造一个并不存在的 `help` 参数）。
+#: 全局「请求帮助」开关：`--help` / `-h` 可以出现在任何位置，命中即短路返回帮助且不占用选项白名单。
 #:
 #: 为什么保留裸 `help` 命令：`help task update` 这种「先看命令再问细节」的写法既有
 #: 用例与提示词都在用；`--help` 是给「已经把命令敲到一半」的场景。
@@ -115,15 +114,9 @@ def parse_boolean_value(raw: str, *, name: str, command: str) -> bool:
 
 
 def positional_option_hint(spec: CommandSpecLike, name: str, value: str) -> str:
-    """位置槽参数被写成 `--选项` 时的**等价写法提示**（唯一文案来源，#334 / C-01）。
+    """位置槽参数被写成 `--选项` 时的等价写法提示（唯一文案来源）。
 
-    值取用户写下的那一段（分 token 与 `--x=v` 两种形态都由调用方提前取出），拼成一条
-    可以直接复制去执行的命令。`--选项` 的其余部分不动 —— 提示只说「定位参数换个位置写」。
-
-    为什么文案要放在解析层：`--dept-id` 现在**不在** `command_options_map` 里（位置槽的
-    kebab 形态已移出），所以它会先在 `_parse_options` 撞 `unknown_option`；改写提示必须
-    从这条路上给出，否则 `dept rm --dept-id 2` 会退化成没有等价写法的裸 `unknown_option`
-    （ISSUES v2.1 §4 RC-4 的 PM 注记）。
+    位置槽参数不在选项白名单中，会先命中 `unknown_option`，因此在此给出等价位置写法提示。
     """
     text = str(value).strip()
     quoted = f"'{text}'" if (not text or " " in text) else text
@@ -135,23 +128,12 @@ def positional_option_hint(spec: CommandSpecLike, name: str, value: str) -> str:
 
 
 def _unknown_option_error(spec: CommandSpecLike, name: str, *, value: str | None = None) -> ConsoleError:
-    """未知选项 / 「位置参数被写成选项」的**唯一**构造点（#281 P1 + P2，C-01 复用）。
+    """未知选项 / 「位置参数被写成选项」的唯一构造点。
 
-    message 是「一行可以直接复制去执行的正确调用」，而不是「可用选项」清单：
-
-        未知选项：--library-name。MCP 工具的参数请放进 --args。正确调用：
-          mcp call <名称> --tool <工具名> --args '{"键":"值"}'
-
-    示例与领域说明都来自命令自己（`ResolvedCommand.example` / `option_tip`）——**没有
-    example 的命令只报「未知选项：--x。」**，绝不借用别的命令的文案：`unknown_option`
-    是 dept/agent/room/task 共用的通用码，MCP 专属那句话若全局套上，`task ls --bogus`
-    会弹出「MCP 工具的参数请放进 --args」（#281 单的污染判据）。
-
-    P2 复用同一段：`mcp call --target x` 里的 `--target` 对 `mcp call` 就是「不被接受的
-    选项」，与 P1 性质相同 ⇒ 同一个函数产出，不新增第二份文案、不新增错误码。
-
-    `value` 非空且命中的是**该命令的位置槽参数**时，追加 `positional_option_hint` 的等价
-    写法（C-01）：错误码仍是 `unknown_option`，不扩错误码面。
+    示例与领域说明都来自命令自己（`ResolvedCommand.example` / `option_tip`）——没有
+    example 的命令只报「未知选项：--x。」，不借用其他命令的文案。
+    `value` 非空且命中的是该命令的位置槽参数时，追加 `positional_option_hint` 的等价写法，
+    错误码仍保持 `unknown_option`。
     """
     hint = ""
     if value is not None and spec.normalize_option(name) in spec.positional_param_names:
@@ -159,8 +141,7 @@ def _unknown_option_error(spec: CommandSpecLike, name: str, *, value: str | None
     # hint 自带句读（「。注意：…」），拼装时不能再补一个句号，否则出现「：--dept-id。。注意」。
     unknown_text = f"未知选项：--{name}" + (hint if hint else "。")
     if not spec.example:
-        # 无示例可给的命令：不再列「可用选项」清单（#281 P1），只报名字；
-        # `example=spec.key` 保留（返回体里仍能看到这条命令怎么写）。
+        # 无示例可给的命令：只报名字（`example=spec.key` 保留）。
         return ConsoleError("unknown_option", unknown_text, example=spec.key)
     return ConsoleError(
         "unknown_option",
@@ -204,17 +185,11 @@ def _parse_options(
         if kind == "boolean":
             options[existing] = value
             return
-        # #219（D2，小马哥 11:48 拍板「建议必须与 kind 匹配」）：这里 kind 一定是
-        # 标量（string/integer/object —— 数组型上面已聚合、布尔型上面已幂等），
-        # 任何「逗号写进一个 --x」的建议对 integer/object 都**不可执行**
-        # （实测：integer ⇒ invalid_target，object ⇒ invalid_option_value），
-        # 不可执行的建议比不给更坏。所以标量重复**只提示原因与改法**、不给
-        # `suggestion` 字段；「逗号 / 重复写法」的引导只放在数组型参数的
-        # help 标注里（consoleSchema.describe_param），那里才匹配 kind。
+        # 这里 kind 一定是标量（数组型已聚合、布尔型已幂等），
+        # 只提示原因与改法、不给 `suggestion` 字段（标量不适用逗号/重复写法）。
         raise ConsoleError(
             "duplicate_option",
-            # 展示 kebab 归一名（#221）：用户写 `--open_only a --open_only b`（旧名）
-            # 也按主形态 --open-only 提示 —— 兼容期两者都通，报错只认主形态。
+            # 展示 kebab 归一名：兼容旧下划线写法但报错统一提示主形态。
             f"--{cc.to_kebab(target)} 重复出现：它是 {kind} 型**标量**参数，只能给一次；"
             f"后一次会覆盖前一次、静默丢掉数据，因此直接拒绝。"
             f"请检查是否多写（只有数组型参数支持逗号分隔或重复出现并按顺序聚合）。",
@@ -243,13 +218,8 @@ def _parse_options(
                 continue
             if name not in allowed:
                 raise _unknown_option_error(spec, name)
-            # C-01（#334）：位置槽参数被写成 `--选项` —— **无论 `min_pos` 是 0 还是 1 一律拒**。
-            # 旧实现只在 `min_pos=1` 时由「位置参数个数不足」间接拦住；`dept/room rm` 的位置槽
-            # `required=False`（`min_pos=0`），`--dept-id 2` 于是被当成普通合法选项放行、真删。
-            # 值先取出来，好给出**可直接复制执行**的等价位置写法（ISSUES v2.1 §4 RC-4 PM 注记：
-            # 改写提示必须从这条路上给，否则退化成没有提示的裸 `unknown_option`）。
-            # 位置参数**已给出**时（`dept rm 2 --dept-id 2`）不在此拦，交给 `_check_conflicts`
-            # 按「同一参数重复提供」报 `ambiguous_input_source` —— 既有契约零改动。
+            # 位置槽参数被写成 `--选项` 一律拒绝，并取出值以给出等价位置写法提示；
+            # 若位置参数已给出则交由后续冲突检查报 `ambiguous_input_source`。
             if not positional and spec.normalize_option(name) in spec.positional_param_names:
                 raw_value = inline_value if sep else (tokens[idx + 1] if idx + 1 < len(tokens) else "")
                 raise _unknown_option_error(spec, name, value=raw_value)
@@ -282,7 +252,7 @@ def _parse_options(
 
 
 # ---------------------------------------------------------------------------
-# 配置输入（#154 D1：v1 只有内联 JSON + --from payload）
+# 配置输入（内联 JSON + --from payload）
 # ---------------------------------------------------------------------------
 
 def _resolve_input_payload(
@@ -348,7 +318,7 @@ def _resolve_input_payload(
         )
 
     if not config_tokens:
-        # 没有配置输入在解析层是合法的（#198）：create/update 都可以只用 `--选项`。
+        # 没有配置输入在解析层是合法的：create/update 都可以只用 `--选项`。
         # 「create 连选项也没有」= `missing_input_source`、「update 没有动作」=
         # `no_update_action`，都属于**命令的业务语义**，由路由层判定 —— 解析层只回答
         # 「输入来源是否合法」，不认识某条命令需要哪些字段。
