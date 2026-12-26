@@ -27,7 +27,7 @@ mcp==1.27.1
 mcp2cli==3.9.0
 types-peewee==3.19.0.20260109
 mypy==1.8.0
-pytspclient~=0.2.10b2
+pytspclient~=0.2.10b3
 pyyaml~=6.0.3
 types-PyYAML~=6.0.12
 typing_extensions~=4.15.0
