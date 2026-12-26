@@ -629,7 +629,7 @@
         }
       },
       "job_id": {
-        "description": "要结束的 job id（可选）。不传时默认结束你当前正在处理（RUNNING）的 job。",
+        "description": "要结束的 job id（可选）。不传时使用框架注入的当前 job（即本轮正在处理的那条）。",
         "schema": {
           "type": [
             "integer",

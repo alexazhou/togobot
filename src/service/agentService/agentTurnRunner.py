@@ -81,6 +81,10 @@ class AgentTurnRunner:
         self.driver = build_agent_driver(self, driver_config or AgentDriverConfig(driver_type=DriverType.TSP))
         # 活动记录 metadata 的 `task_room_id`：当前 RUNNING job 的房间（无则 None）。
         self._current_task_room_id: int | None = None
+        # 当前回合正在处理的 job id：由 `process_job(job)` 注入，供工具上下文
+        # （`ToolCallContext.current_job_id`）使用——框架本来就知道当前是哪条 job，
+        # 不让工具再按 `agent_id` 查 DB 猜。
+        self._current_job_id: int | None = None
 
     @property
     def _history(self) -> AgentHistoryStore:
@@ -183,6 +187,7 @@ class AgentTurnRunner:
                 self.gt_agent.id, error_message="cancelled by user",
             )
         self._current_task_room_id = None
+        self._current_job_id = None
 
     async def process_job(self, job: GtScheduleJob) -> None:
         """执行单次已认领的 Job 回合（新单与失败续跑统一传入对应的 RUNNING GtScheduleJob）。
@@ -193,6 +198,8 @@ class AgentTurnRunner:
         """
         await self.wait_compact_idle()
         try:
+            # 本回合正在处理的 job：工具上下文据此拿到 `current_job_id`（回合结束即清）。
+            self._current_job_id = job.id
             if self._history.has_active_turn():
                 self._current_task_room_id = job_room_id(job)
                 turn_prompt = ""
@@ -212,6 +219,7 @@ class AgentTurnRunner:
                 await self.driver.run_queue_turn(turn_prompt)
         finally:
             self._current_task_room_id = None
+            self._current_job_id = None
 
     async def _load_claimed_job(self, job: GtScheduleJob) -> ClaimedJob | None:
         """按已认领的 Job 装载业务载荷（房间未读消息或协作任务详情）。"""
@@ -644,6 +652,7 @@ class AgentTurnRunner:
         context = ToolCallContext(
             agent_id=self.gt_agent.id,
             team_id=self.gt_agent.team_id,
+            current_job_id=self._current_job_id,
         )
         exec_result:ToolExecutionResult = await self.tool_registry.execute_tool_call(tool_call, context)
 

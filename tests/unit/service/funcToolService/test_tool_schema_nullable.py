@@ -1148,7 +1148,11 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # ⇒ digest `7eb3af23…` → `5899582f…`。实测（与上面的同口径）：改前整树得 `7eb3af23…`、
 # 改后 `5899582f…`，flatten 后逐键差异**恰好 3 项**，工具数 62 / 参数数 187 / 全部 `required` 不变；
 # 结构化快照同步（diff 亦仅这 3 行）。
-BASELINE_TEXT_DIGEST = "5899582f8e2fb5189bb4dbe8bb8ef5ec4e5283ecd14c9447cd5994da8099d606"
+# `finish_job.job_id` 参数说明改为「不传时使用框架注入的当前 job（即本轮正在处理的那条）」
+# （缺省分支不再按 agent_id 查 RUNNING 第一条；模型看到的接口说明确实该变）
+# ⇒ digest `5899582f…` → `bc06217e…`，flatten 后逐键差异**恰好 1 项**；
+# 工具数 62 / 参数数 187 / 全部 `required` 不变；结构化快照同步（diff 仅这一行）。
+BASELINE_TEXT_DIGEST = "bc06217e71cfd673f6ae8dacca546f90829e3a19708ff0842dbd6e9e593a916a"
 
 
 def _text_digest() -> tuple[str, int, int]:
