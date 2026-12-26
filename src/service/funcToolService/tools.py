@@ -3343,14 +3343,13 @@ async def create_task(
     folder_id: Optional[int] = None,
     _context: Optional[ToolCallContext] = None,
 ) -> dict:
-    """创建协作任务（建单成功自动派 TODO_TASK job 给当前持棒人并拉起消费，不必另发 send_chat_msg；返回体 `hint` 一句话说明）。
+    """创建协作任务（建单后系统会自动通知当前处理人，不必另发 send_chat_msg；返回体 `hint` 一句话说明）。
 
-    `CREATED` 事件落库后调度器自动为当前持棒人入 `TODO_TASK` job，调度闸门 RUNNING 时
-    还会立刻拉起其消费协程——**不必**再另发 `send_chat_msg` 通知执行人。
+    建单后系统会自动通知当前处理人，**不必**再另发 `send_chat_msg` 通知执行人。
 
-    只有 `TODO` 才当场派发：`PENDING`（`depends_on` 依赖未满足）/ `ON_HOLD`
-    （`hold_on_create`）建单时不派 job，依赖满足 / 恢复后才通知。返回体 `hint` 按初始状态
-    给一句短话（`message` 里是同一句），照抄即可，不用自己再复述派发规则。
+    `TODO` 建单即通知；`PENDING`（`depends_on` 依赖未满足）/ `ON_HOLD`（`hold_on_create`）
+    建单时暂不通知，依赖满足 / 恢复后通知；持棒人为特殊 Agent 或已离职不通知。
+    返回体 `hint` 按初始状态给一句短话（`message` 里是同一句），照抄即可，不用自己再复述通知规则。
 
     Args:
         title: 任务标题

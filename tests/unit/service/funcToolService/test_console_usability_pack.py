@@ -257,13 +257,17 @@ class TestTaskCreateForwarding:
 
         这里钉「用户能读到的那句话仍在 help 里」——help 由 `create_task` 的 docstring
         派生，docstring 掉了这句话，模型就以为建完要另发 `send_chat_msg` 催执行人。
-        口径以调度实现为准：建单后系统自动给持棒人派 `TODO_TASK` job 并拉起消费，
-        旧说法「不会自动唤醒执行人」不得回潮。
+        口径以调度实现为准：建单后系统自动**通知当前处理人**，旧说法「不会自动唤醒执行人」
+        不得回潮。
+
+        #750（Operator 10:11 定稿）：对模型只说面向使用者的「自动通知当前处理人」，
+        内部术语 `TODO_TASK` job 不再出现在 description / help 里。
         """
         help_text = _run("help task create")["text"]
 
-        assert "TODO_TASK" in help_text, help_text
+        assert "自动通知当前处理人" in help_text, help_text
         assert "send_chat_msg" in help_text, help_text
+        assert "TODO_TASK" not in help_text, help_text
         assert "不会自动唤醒" not in help_text, help_text
         assert "不会唤醒" not in help_text, help_text
         # #417：`hint` 字段随返回体简化一起删除，help 里不再承诺它；改为承诺
@@ -282,7 +286,7 @@ class TestTaskCreateForwarding:
         # P1 删表后命令表不再有 `success_hint` 字段（那句提醒归 `create_task` 自己的
         # 返回体），对照组改成查：同一句提示不会从别的 create 命令漏出来。
         dept_help = _run("help dept create")["text"]
-        assert "TODO_TASK" not in dept_help, dept_help
+        assert "自动通知当前处理人" not in dept_help, dept_help
 
 
 # --------------------------------------------------------------------------- #

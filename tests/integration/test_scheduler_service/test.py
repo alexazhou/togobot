@@ -1230,6 +1230,57 @@ class TestTaskEventScheduling(ServiceTestCase):
         assert await self._all_jobs() == []
         agents[bob].start_consumer_task.assert_not_called()
 
+    async def test_cross_create_on_hold_does_not_produce_job(self, monkeypatch):
+        """跨人 ON_HOLD 建单（creator ≠ 持棒人）⇒ 不派 TODO_TASK job、不拉起持棒人 worker（#750）。
+
+        #745 验收探针 E/F 实测：这类建单会先入 1 个 `TODO_TASK` job 并把持棒人 bob 的 worker
+        拉起来，随后消费侧领取校验判 `task no longer needs attention (status=ON_HOLD)` 取消——
+        一次无谓唤醒 + 一条 CANCELLED job。根因：`resolve_schedule_decision` 的
+        `needs_task_attention` 门禁只在 `event.actor_id == owner_id`（自建自派）分支生效，
+        跨人分支照样返回 `schedule_agent_id`。判据对改前代码必红。
+        """
+        agents = await self._enable_scheduler(monkeypatch)
+        team_id, alice, bob = await self._agents_ids()
+        result = await taskService.create_task(
+            team_id=team_id, creator_id=alice, title="事件-跨人建单即搁置",
+            stages=[bob], hold_on_create=True, note="等 Operator 授权",
+        )
+        assert result["success"] is True, result
+        task_id = result["task_id"]
+        await self._drain_bus()
+
+        task = await gtAgentTaskManager.get_task(task_id)
+        assert task.status == TaskStatus.ON_HOLD
+        assert task.current_owner_id == bob
+        assert await self._all_jobs() == [], "跨人 ON_HOLD 建单不该入 job"
+        agents[bob].start_consumer_task.assert_not_called()
+
+    async def test_cross_create_on_hold_with_unfinished_dependency_does_not_produce_job(self, monkeypatch):
+        """跨人 ON_HOLD + 依赖未满足（探针 F 形态）⇒ 同样不派 job、不拉起 worker（#750）。"""
+        agents = await self._enable_scheduler(monkeypatch)
+        team_id, alice, bob = await self._agents_ids()
+        upstream = await taskService.create_task(
+            team_id=team_id, creator_id=alice, title="前置-750", stages=[alice],
+        )
+        assert upstream["success"] is True, upstream
+        # 前置任务本身（TODO，自建自派）会派 job ⇒ 清干净再观察「这一步」
+        await self._clear_jobs()
+        self._reset_agents(agents)
+
+        result = await taskService.create_task(
+            team_id=team_id, creator_id=alice, title="事件-跨人搁置+依赖",
+            stages=[bob], hold_on_create=True, depends_on=[upstream["task_id"]],
+        )
+        assert result["success"] is True, result
+        await self._drain_bus()
+
+        task = await gtAgentTaskManager.get_task(result["task_id"])
+        assert task.status == TaskStatus.ON_HOLD
+        assert task.current_owner_id == bob
+        assert await self._unfinished_jobs(bob) == [], "跨人 ON_HOLD（含依赖）不该给持棒人入 job"
+        assert await self._all_jobs() == []
+        agents[bob].start_consumer_task.assert_not_called()
+
     async def test_on_hold_self_stage_add_does_not_produce_job(self, monkeypatch):
         """ON_HOLD 任务被持棒人自己做节点编排（STAGE_ADD，actor == owner）⇒ 不入队 job。
 
