@@ -165,6 +165,11 @@ function onScroll(): void {
 
 let previousFirstKey: string | null = null;
 let previousCount = 0;
+/**
+ * 上一次观察到的 `scrollHeight`（内容观察器的「长高」基线，见文件末尾 #641 的观察器）。
+ * 除了观察器自己每次更新，**prepend 保位之后也必须同步**（见下面 watch 的 prepend 分支、#759）。
+ */
+let lastScrollHeight: number | null = null;
 
 /**
  * 数据变化时决定「要不要跟着滚」：
@@ -191,6 +196,10 @@ watch(
     if (prepended) {
       await nextTick();
       element.scrollTop = element.scrollHeight - beforeHeight + beforeTop;
+      // #759：同步内容观察器的基线 —— 这次长高是「头部插入历史」，不是「底部内容长高」。
+      // 不同步的话，观察器会拿 grew=整页高度去减「保位之后的距底」（读者已在历史里，距底很大），
+      // 相减为负 ⇒ 被误判成「贴底的人遇到长高」而 scrollToBottom，直接把读者甩到底部。
+      lastScrollHeight = element.scrollHeight;
       return;
     }
     await scrollToBottom();
@@ -218,10 +227,12 @@ onMounted(() => {
  * 「长高之前距底」= 现在距底 − 新增长度（长高那一刻 scrollTop 没动，新增的高度全在距底里）。
  * 正在往上翻历史的人一律不滚（与 #539 同一条取舍：不抢阅读位置）。
  *
+ * #759：这条等式只对「新增内容接在末尾」成立；**头部插入更早历史（prepend）**的长高
+ * 不走这里 —— `watch` 在那条路径上已经把 `scrollTop` 补过、并同步 `lastScrollHeight`
+ * 作基线（与 PC `MessageStream.pendingPrependAnchor` 的豁免同义），因此不会把读者甩到底部。
+ *
  * 观察器启动后的第一次通知只记基线（浏览器报的是当前尺寸，不是长高），免得挂载时白滚一次。
  */
-let lastScrollHeight: number | null = null;
-
 useResizeObserver(contentRef, () => {
   const element = viewport();
   if (!element) {
