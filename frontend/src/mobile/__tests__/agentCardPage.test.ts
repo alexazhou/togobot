@@ -315,6 +315,49 @@ describe('Agent 活动卡片页', () => {
     expect(rows[0].attributes('data-archived')).toBe('false');
   });
 
+  /**
+   * #758：Operator 截图 483 —— 星标原先夹在内容与 › 箭头之间（行右侧），和 PC 不一致。
+   * PC 端 `agent-memory-card__star` 在标题左侧同一行，手机端也照此摆放。
+   * 守的是「星标在标题前」这个位置关系本身：挪回右侧 or 换到别的容器都会红。
+   */
+  it('记忆行的星标在标题前（对齐 PC），不在行右侧', async () => {
+    getAgentMemoriesMock.mockResolvedValue([
+      memory(),
+      memory({ id: 6, title: '只标标题档', star_level: 'title' }),
+      memory({ id: 7, title: '旧结论', status: 'archived', star_level: 'none', tags: [] }),
+    ]);
+    const wrapper = mountPage();
+    await flushPromises();
+    await wrapper.findAll('.mx-agent-tabs__tab')[2].trigger('click');
+    await flushPromises();
+
+    const rows = wrapper.findAll('.mx-memory');
+    expect(rows).toHaveLength(3);
+
+    // 星标与标题同在 main 列的第一行，且星标在前、标题在后（同一行 = 同一个 flex 容器）
+    const head = rows[0].find('.mx-menu-row__main .mx-memory__head');
+    expect(head.exists()).toBe(true);
+    const headChildren = Array.from(head.element.children);
+    expect(headChildren).toHaveLength(2);
+    expect(headChildren[0].className).toContain('mx-memory__star');
+    expect(headChildren[0].textContent).toBe('★★');
+    expect(headChildren[1].className).toContain('mx-menu-row__label');
+    expect(headChildren[1].textContent).toContain('变异的等价性');
+
+    // 档位区分照旧：title 档是单星
+    const titleHead = rows[1].find('.mx-menu-row__main .mx-memory__head');
+    expect(titleHead.find('.mx-memory__star').text()).toBe('★');
+
+    // 行右侧只剩归档标记与 › 箭头，不再出现星标；摘要/标题/归档标记都不丢
+    for (const row of rows) {
+      expect(row.find('.mx-menu-row__right .mx-memory__star').exists()).toBe(false);
+      expect(row.find('.mx-menu-row__right .mx-menu-row__chevron').exists()).toBe(true);
+      expect(row.find('.mx-menu-row__main .mx-menu-row__sub').exists()).toBe(true);
+    }
+    expect(rows[2].find('.mx-menu-row__right .mx-memory__archived').text()).toBe('已归档');
+    expect(rows[2].find('.mx-memory__star').exists()).toBe(false);
+  });
+
   it('详情失败只显示一行错误，不渲染任何面板', async () => {
     getAgentDetailMock.mockRejectedValue(new Error('boom'));
     const wrapper = mountPage();

@@ -120,13 +120,16 @@ function updatedLabel(memory: AgentMemory): string {
         >
           <button type="button" class="mx-menu-row mx-mem-row" @click="selectedMemory = memory">
             <span class="mx-menu-row__main">
-              <span class="mx-menu-row__label">{{ memory.title }}</span>
+              <!-- #758：星标挪到标题前，对齐 PC（PC 的 agent-memory-card__star 在标题左侧同一行） -->
+              <span class="mx-memory__head">
+                <span v-if="memoryStarMark(memory.star_level)" class="mx-memory__star">{{ memoryStarMark(memory.star_level) }}</span>
+                <span class="mx-menu-row__label mx-memory__head-label">{{ memory.title }}</span>
+              </span>
               <span class="mx-menu-row__sub mx-memory__sub">
                 {{ memory.summary || updatedLabel(memory) }}
               </span>
             </span>
             <span class="mx-menu-row__right">
-              <span v-if="memoryStarMark(memory.star_level)" class="mx-memory__star">{{ memoryStarMark(memory.star_level) }}</span>
               <span v-if="memory.status === 'archived'" class="mx-memory__archived">{{ t('agent.memoryArchived') }}</span>
               <span class="mx-menu-row__chevron" aria-hidden="true">›</span>
             </span>
@@ -207,6 +210,13 @@ function updatedLabel(memory: AgentMemory): string {
   display: flex;
   align-items: baseline;
   gap: 6px;
+  /* #758：星标 + 标题同一行（.mx-memory__head 原本是旧内联卡片的死规则，这里复用） */
+  min-width: 0;
+}
+
+.mx-memory__head-label {
+  /* #758：标题是 flex 子项，默认 min-width:auto 会拒绝收缩；放开后照旧按可用宽度折行 */
+  min-width: 0;
 }
 
 .mx-memory__star {
