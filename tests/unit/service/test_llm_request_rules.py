@@ -617,6 +617,7 @@ def test_build_request_passes_model_config_thinking_default(monkeypatch):
     from types import SimpleNamespace
 
     from service.llmService import core
+    from util.configUtil.configTypes import LlmContextConfig
 
     captured: dict = {}
 
@@ -632,7 +633,7 @@ def test_build_request_passes_model_config_thinking_default(monkeypatch):
         "get_app_config",
         lambda: SimpleNamespace(
             setting=SimpleNamespace(
-                context_config=SimpleNamespace(reserve_output_tokens=1024),
+                context_config=LlmContextConfig(reserve_output_tokens=1024),
             )
         ),
     )
@@ -644,7 +645,7 @@ def test_build_request_passes_model_config_thinking_default(monkeypatch):
     model_config = SimpleNamespace(
         name=_FLASH, input=[], temperature=None, extra_params={},
         thinking_default=True,
-        context_config=SimpleNamespace(reserve_output_tokens=1024),
+        context_config=LlmContextConfig(reserve_output_tokens=1024),
     )
 
     core._build_request(ctx=ctx, model_config=model_config)
