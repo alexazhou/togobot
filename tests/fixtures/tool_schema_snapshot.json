@@ -1451,7 +1451,7 @@
     "required": []
   },
   "send_chat_msg": {
-    "description": "向房间发送消息，消息对房间内所有成员可见。",
+    "description": "向房间发送消息，消息对房间内所有成员可见；可携带图片。",
     "parameters": {
       "insert_immediately": {
         "description": "是否作为加急消息立即插入对方当前工作上下文，默认 false。仅在与另一名 Agent 的单聊房间（PRIVATE）、且遇到紧急叫停、重大纠偏等必须让对方在当前行动中立刻看到的场景下设为 true；群聊、与 Operator 私聊或日常沟通请保持 false。",
@@ -1460,9 +1460,21 @@
         }
       },
       "msg": {
-        "description": "要发送的消息正文",
+        "description": "要发送的消息正文；只发图片时可传空串 \"\"",
         "schema": {
           "type": "string"
+        }
+      },
+      "resource_ids": {
+        "description": "要随消息发送的图片资源 id 列表（先用 `upload_resource` 上传取得 `resource.id`），最多 4 个，仅支持 png/jpeg/webp/gif，须属于当前团队；不带图片时留空。",
+        "schema": {
+          "items": {
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "room_name": {

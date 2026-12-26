@@ -77,7 +77,9 @@ EXPECTED_CODES = {
     #        ⇒ 6 → 8
     # #652：+2（`modify_task_folder` 的「parent_id 与 clear_parent 不能同时指定」与
     #        「至少提供 name、parent_id 或 clear_parent 之一」）⇒ 8 → 10
-    "INVALID_TOOL_ARGS": 10,  # 角色模板 type 非法 + driver 非法 + 优先级非法 + match / member_ids / tag 非法 + 目录互斥 2
+    # 带图发送：+1（`send_chat_msg` 的「content 与 resource_ids 不能同时为空」——与 Operator
+    #   发消息同口径，工具层参数不合法归 `invalid_tool_args`）⇒ 10 → 11
+    "INVALID_TOOL_ARGS": 11,  # 角色模板 type 非法 + driver 非法 + 优先级非法 + match / member_ids / tag 非法 + 目录互斥 2 + send_chat_msg 空内容
     # #658：1 → 10（+9）—— jobInbox 7 处（claim：已有一条 RUNNING / CAS 失败 / 不可认领状态；
     #   confirm：非 RUNNING / CAS 失败 / 任务仍持棒 / 房间未发言）+ tools 2 处
     #   （`wake_up_agent` 队列为空、`finish_action` 兼容壳无 RUNNING job）。
@@ -155,7 +157,7 @@ def _bare_failure_dicts() -> list[tuple[str, str]]:
 
 
 def test_converged_code_distribution() -> None:
-    """九类已收敛的 96 处（#467 前为 66、#652 后为 69、#668 后为 70、#658 后为 98、#661 后为 95、`finish_job` 可选 job_id 后为 96），按最终码分组后的处数必须与裁定一致。
+    """九类已收敛的 97 处（#467 前为 66、#652 后为 69、#668 后为 70、#658 后为 98、#661 后为 95、`finish_job` 可选 job_id 后为 96、带图发送后为 97），按最终码分组后的处数必须与裁定一致。
 
     `AGENT_NOT_FAILED` **不计入九类分布**：它是 B5 专项（wake 对非 FAILED 成员），
     不属于 §二 B4 点名的那九类场景；混进来会让"九类 70 处"这个口径说不清。

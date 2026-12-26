@@ -3090,20 +3090,33 @@ async def send_chat_msg(
     room_name: str,
     msg: str,
     insert_immediately: bool = False,
+    resource_ids: Optional[list[int]] = None,
     _context: ToolCallContext = None,
 ) -> dict:
-    """向房间发送消息，消息对房间内所有成员可见。
+    """向房间发送消息，消息对房间内所有成员可见；可携带图片。
+
+    带图流程：先用 `upload_resource` 上传图片，拿返回的 `resource.id` 填进 `resource_ids`。
+    单条消息最多 4 张图片，仅支持 image/png、image/jpeg、image/webp、image/gif，
+    且必须是本团队资源。只发图片不发文字时把 `msg` 传空串 `""`；
+    `msg` 与 `resource_ids` 不能同时为空。
 
     Args:
         room_name: 目标房间名，必须是本团队已存在的房间名
-        msg: 要发送的消息正文
+        msg: 要发送的消息正文；只发图片时可传空串 ""
         insert_immediately: 是否作为加急消息立即插入对方当前工作上下文，默认 false。仅在与另一名 Agent 的单聊房间（PRIVATE）、且遇到紧急叫停、重大纠偏等必须让对方在当前行动中立刻看到的场景下设为 true；群聊、与 Operator 私聊或日常沟通请保持 false。
+        resource_ids: 要随消息发送的图片资源 id 列表（先用 `upload_resource` 上传取得 `resource.id`），最多 4 个，仅支持 png/jpeg/webp/gif，须属于当前团队；不带图片时留空。
     """
     if _context is None:
         logger.warning("发送消息失败，聊天室上下文未设置")
         return toolResult.failure("当前没有可用的房间上下文。", toolResult.MISSING_CONTEXT)
 
-    logger.info(f"发送消息: sender_id={_context.agent_id}, room={room_name}, msg={msg}")
+    msg = str(msg or "")
+    resource_ids = list(resource_ids or [])
+    if not msg.strip() and not resource_ids:
+        logger.warning("send_chat_msg: msg 与 resource_ids 同时为空 room=%s", room_name)
+        return toolResult.failure("content 与 resource_ids 不能同时为空", toolResult.INVALID_TOOL_ARGS)
+
+    logger.info(f"发送消息: sender_id={_context.agent_id}, room={room_name}, msg={msg}, resource_ids={resource_ids}")
 
     try:
         room_config = await gtRoomManager.get_room_by_team_and_name(_context.team_id, room_name)
@@ -3130,6 +3143,16 @@ async def send_chat_msg(
         )
         return {"success": False, "message": f"你不在房间 {target_room.name} 中，发送失败。"}
 
+    # 附件校验必须在落库之前：消息一旦写入就带上了附件，回滚成本远高于先校验。
+    # 与 Operator 发消息（roomController）共用同一套服务端校验：数量 / 本团队归属 / 图片 MIME。
+    from service import resourceService
+
+    try:
+        attachments = await resourceService.build_chat_attachments(_context.team_id, resource_ids)
+    except TogoException as exc:
+        logger.warning("send_chat_msg: 附件校验失败 room=%s resource_ids=%s: %s", room_name, resource_ids, exc)
+        return _tool_error_result(exc)
+
     effective_immediate, downgrade_note = await _resolve_effective_immediate(
         target_room, _context.agent_id, insert_immediately
     )
@@ -3138,6 +3161,7 @@ async def send_chat_msg(
         _context.agent_id,
         msg,
         insert_immediately=effective_immediate,
+        attachments=attachments,
     )
 
     return {"success": True, "message": f"消息已送达 {target_room.name}{downgrade_note}。如果你还有其他工具需要调用，请继续；如果本轮操作已全部完成，请调用 finish_job 结束当前 job。"}
