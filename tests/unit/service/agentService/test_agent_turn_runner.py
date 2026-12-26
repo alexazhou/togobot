@@ -286,6 +286,8 @@ async def test_advance_step_continues_to_infer_when_tool_failed(turn_runner):
     turn_runner._infer_to_item = AsyncMock(return_value=assistant_message)
     turn_runner._history.find_tool_call_by_id = MagicMock()
     turn_runner._history.get_first_pending_tool_call = MagicMock(return_value=None)
+    # #760：无 active turn（mock history 需显式声明，否则收尾判定会读到 MagicMock 切片）
+    turn_runner._history.get_current_turn_start_index = MagicMock(return_value=None)
 
     result = await turn_runner._advance_step([])
 
@@ -1905,3 +1907,244 @@ def test_serialize_received_messages_includes_attachments_only_when_present():
         {"sender": "alice", "content": "hi"},
         {"sender": "bob", "content": "", "attachments": [att1, att2]},
     ]
+
+
+# ---------------------------------------------------------------------------
+# #760：一回合内 finish_job 与其他工具同批调用 → 最后一条工具跑完必须收尾
+#
+# 现场（Agent seq=1350）：一条 ASSISTANT 同时带 finish_job + memory_create。
+# finish_job 成功但本批还有 pending tool_call ⇒ `_run_tool_to_item` 返回
+# TOOL_EXECUTE_SUCCESS；剩余工具跑完后 `_advance_step` 不查「本轮 finish_job 已成功」
+# ⇒ 追加 ASSISTANT 再次推理 → job 已 COMPLETED，模型只能反复调 finish_job
+#（「当前没有正在处理（RUNNING）的 job」）→ 重试上限 → Agent FAILED。
+#
+# 这里跑**真 `AgentHistoryStore`**（只把三个持久化函数换成内存实现）+ **真
+# `_run_turn_loop` / `_advance_step` / `_run_tool_to_item` / `AgentToolRegistry`**：
+# 分支选择完全由条目真实的 role/status/tag 决定，不假造 `last()` 返回值。
+# ---------------------------------------------------------------------------
+
+
+def _batch_tool_def(name: str) -> llmApiUtil.OpenAITool:
+    return llmApiUtil.OpenAITool(
+        visibility=ToolVisibility.TOOL_ONLY,
+        function=llmApiUtil.OpenAIFunction(
+            name=name,
+            description="",
+            parameters=llmApiUtil.OpenAIFunctionParameter(type="object", properties={}, required=[]),
+        ),
+    )
+
+
+def _batch_registry(success: dict[str, bool]) -> AgentToolRegistry:
+    """注册 finish_job + send_chat_msg，按 success 映射返回成功/失败结果。"""
+    registry = AgentToolRegistry()
+
+    def _handler(name: str):
+        async def _run(args_str: str, context) -> dict:
+            if success.get(name, True):
+                return {"success": True, "message": f"{name} ok"}
+            return {"success": False, "message": f"{name} failed"}
+        return _run
+
+    registry.register(_batch_tool_def("finish_job"), _handler("finish_job"))
+    registry.register(_batch_tool_def("send_chat_msg"), _handler("send_chat_msg"))
+    return registry
+
+
+def _batch_runner(success: dict[str, bool]):
+    """真 runner（NATIVE driver）+ 真空 store（不连 DB）。"""
+    from service.agentService.agentHistoryStore import AgentHistoryStore
+
+    gt_agent = GtAgent(id=1, team_id=1, name="TestAgent", role_template_id=1, model="mock")
+    runner = AgentTurnRunner(
+        gt_agent=gt_agent,
+        system_prompt="You are a test agent.",
+        driver_config=AgentDriverConfig(driver_type=DriverType.NATIVE),
+    )
+    runner.tool_registry = _batch_registry(success)
+    runner.tool_registry.export_openai_tools = MagicMock(return_value=[])
+    return runner, AgentHistoryStore(agent_id=1)
+
+
+def _seed_batch_turn(store, tool_calls) -> None:
+    """真实形状的 active turn：USER(ROOM_TURN_BEGIN) → ASSISTANT(多个 tool_calls)。"""
+    user_item = GtAgentHistory.build(
+        AgentMessage(role=OpenaiApiRole.USER, content="处理任务并回报"),
+        tags=[AgentHistoryTag.ROOM_TURN_BEGIN],
+    )
+    user_item.id = 900
+    user_item.seq = 0
+    assistant_item = GtAgentHistory.build(
+        AgentMessage(role=OpenaiApiRole.ASSISTANT, content="", tool_calls=tool_calls),
+        status=AgentHistoryStatus.SUCCESS,
+    )
+    assistant_item.id = 901
+    assistant_item.seq = 1
+    store.replace([user_item, assistant_item])
+
+
+def _finish_job_call() -> llmApiUtil.OpenAIToolCall:
+    return llmApiUtil.OpenAIToolCall(
+        id="tc-finish", function={"name": "finish_job", "arguments": json.dumps({"job_id": 1})},
+    )
+
+
+def _chat_call() -> llmApiUtil.OpenAIToolCall:
+    return llmApiUtil.OpenAIToolCall(
+        id="tc-other", function={"name": "send_chat_msg", "arguments": json.dumps({"room_name": "r", "msg": "hi"})},
+    )
+
+
+def _tool_result_item(tool_call_id: str, msg_json: str, status: AgentHistoryStatus, item_id: int, seq: int) -> GtAgentHistory:
+    item = GtAgentHistory.build(
+        AgentMessage.from_openai(llmApiUtil.OpenAIMessage.tool_result(tool_call_id, msg_json)),
+        status=status,
+        error_message=None if status == AgentHistoryStatus.SUCCESS else "failed",
+    )
+    item.id = item_id
+    item.seq = seq
+    return item
+
+
+@pytest.mark.asyncio
+async def test_finish_job_same_batch_other_tool_ends_turn_without_extra_inference(mock_job_manager):
+    """⭐ #760 回归：finish_job 与另一 tool_call 同批且都成功 → 跑完即收尾，不再推理。
+
+    修复前：两个工具跑完后 `_advance_step` 追加 ASSISTANT 再推理 → 无 RUNNING job →
+    重试上限 → RuntimeError / Agent FAILED（本用例在修复前变红）。
+    """
+    runner, store = _batch_runner({"finish_job": True, "send_chat_msg": True})
+    infer = AsyncMock(return_value=llmApiUtil.OpenAIMessage.text(OpenaiApiRole.ASSISTANT, "不应再被调用"))
+    runner._infer_to_item = infer
+
+    with _in_memory_history_store(), _patched_activity(), patch.object(
+        roomService, "get_private_rooms_for_agent", MagicMock(return_value=[])
+    ):
+        _seed_batch_turn(store, [_finish_job_call(), _chat_call()])
+        runner._history = store
+        await runner._run_turn_loop()
+
+    # 1) 整批工具都真实执行完（不提前收尾、无悬空 tool_call_id）
+    tool_items = [i for i in store if i.role == OpenaiApiRole.TOOL]
+    assert [i.tool_call_id for i in tool_items] == ["tc-finish", "tc-other"]
+    assert all(i.status == AgentHistoryStatus.SUCCESS for i in tool_items)
+    # 2) 本轮已收尾：ROOM_TURN_FINISH 落在 finish_job 的 TOOL 记录上，不再处于 active turn
+    finish_items = [i for i in store if AgentHistoryTag.ROOM_TURN_FINISH in i.tags]
+    assert [i.tool_call_id for i in finish_items] == ["tc-finish"]
+    assert store.has_active_turn() is False
+    # 3) 关键：整轮只推理 0 次（修复前 ≥1 次 → 无 RUNNING job → 重试上限 → FAILED）
+    infer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_advance_step_ends_turn_when_finish_job_succeeded_in_batch(mock_job_manager):
+    """续跑边界：本批 tool 已全部收尾（finish_job 成功但尚未打 ROOM_TURN_FINISH）→ 直接收尾。"""
+    runner, store = _batch_runner({"finish_job": True, "send_chat_msg": True})
+    infer_and_classify = AsyncMock(return_value=TurnStepResult.LLM_OUTPUT_NO_ACTION)
+    runner._infer_and_classify = infer_and_classify
+
+    with _in_memory_history_store(), _patched_activity():
+        _seed_batch_turn(store, [_finish_job_call(), _chat_call()])
+        store.replace([*store, 
+            _tool_result_item("tc-finish", '{"success": true}', AgentHistoryStatus.SUCCESS, 902, 2),
+            _tool_result_item("tc-other", '{"success": true}', AgentHistoryStatus.SUCCESS, 903, 3),
+        ])
+        runner._history = store
+
+        result = await runner._advance_step([])
+
+    assert result == TurnStepResult.TURN_DONE
+    infer_and_classify.assert_not_awaited()
+    finish_items = [i for i in store if AgentHistoryTag.ROOM_TURN_FINISH in i.tags]
+    assert [i.tool_call_id for i in finish_items] == ["tc-finish"]
+    assert store.has_active_turn() is False
+
+
+@pytest.mark.asyncio
+async def test_finish_job_succeeded_then_remaining_tool_failed_still_ends_turn(mock_job_manager):
+    """同批 finish_job 成功、剩余工具失败：工具链照常闭合，且本轮仍在最后一条工具后收尾。"""
+    runner, store = _batch_runner({"finish_job": True, "send_chat_msg": False})
+    infer = AsyncMock(return_value=llmApiUtil.OpenAIMessage.text(OpenaiApiRole.ASSISTANT, "不应再被调用"))
+    runner._infer_to_item = infer
+
+    with _in_memory_history_store(), _patched_activity(), patch.object(
+        roomService, "get_private_rooms_for_agent", MagicMock(return_value=[])
+    ):
+        _seed_batch_turn(store, [_finish_job_call(), _chat_call()])
+        runner._history = store
+        await runner._run_turn_loop()
+
+    tool_items = [i for i in store if i.role == OpenaiApiRole.TOOL]
+    assert [(i.tool_call_id, i.status) for i in tool_items] == [
+        ("tc-finish", AgentHistoryStatus.SUCCESS),
+        ("tc-other", AgentHistoryStatus.FAILED),
+    ]
+    assert store.has_active_turn() is False
+    infer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_batch_without_finish_job_still_continues_to_inference(mock_job_manager):
+    """反向对照：同批没有 finish_job 时，工具跑完仍必须继续推理（不得被收尾判定误伤）。"""
+    runner, store = _batch_runner({"finish_job": True, "send_chat_msg": True})
+    infer_and_classify = AsyncMock(return_value=TurnStepResult.LLM_OUTPUT_NO_ACTION)
+    runner._infer_and_classify = infer_and_classify
+
+    second_call = llmApiUtil.OpenAIToolCall(
+        id="tc-other-2", function={"name": "send_chat_msg", "arguments": json.dumps({"room_name": "r", "msg": "hi2"})},
+    )
+    with _in_memory_history_store(), _patched_activity():
+        _seed_batch_turn(store, [_chat_call(), second_call])
+        store.replace([*store,
+            _tool_result_item("tc-other", '{"success": true}', AgentHistoryStatus.SUCCESS, 902, 2),
+            _tool_result_item("tc-other-2", '{"success": true}', AgentHistoryStatus.SUCCESS, 903, 3),
+        ])
+        runner._history = store
+
+        result = await runner._advance_step([])
+
+    assert result == TurnStepResult.LLM_OUTPUT_NO_ACTION
+    infer_and_classify.assert_awaited_once()
+    assert [i for i in store if AgentHistoryTag.ROOM_TURN_FINISH in i.tags] == []
+    assert store.has_active_turn() is True
+
+
+@pytest.mark.asyncio
+async def test_finish_job_same_batch_ends_turn_before_pending_job_notification(mock_job_manager):
+    """同批 finish_job 收尾时不得再触发「安全边界注入」：本轮在最后一条工具跑完即结束。
+
+    为什么单独钉这条：若收尾只靠 `_advance_step` 的兜底判定（而没有 `_run_tool_to_item`
+    的即时收尾），最后一条工具返回 TOOL_EXECUTE_SUCCESS 后循环会先回到顶部 →
+    `is_safe_for_immediate_insert()` 为 True → `_notify_pending_jobs()` 把 PENDING job 写成
+    USER 通知并迁 NOTIFIED → 本轮反而带着新通知继续推理。收尾即终止，不消费队列。
+    """
+    runner, store = _batch_runner({"finish_job": True, "send_chat_msg": True})
+    infer = AsyncMock(return_value=llmApiUtil.OpenAIMessage.text(OpenaiApiRole.ASSISTANT, "不应再被调用"))
+    runner._infer_to_item = infer
+
+    pending_job = _schedule_job(9, room_id=11, status=ScheduleJobStatus.PENDING)
+
+    async def _jobs(agent_id, statuses, **kwargs):
+        return [pending_job] if tuple(statuses) == (ScheduleJobStatus.PENDING,) else []
+
+    mock_job_manager.get_jobs_by_status = AsyncMock(side_effect=_jobs)
+
+    with _in_memory_history_store(), _patched_activity(), \
+         patch("service.agentService.agentTurnRunner.promptBuilder.build_job_row", new=AsyncMock(return_value=_job_row(9))), \
+         patch("service.agentService.agentTurnRunner.promptBuilder.build_job_notification_prompt",
+               return_value="NEW_JOB_PROMPT") as mock_build, \
+         patch.object(roomService, "get_private_rooms_for_agent", MagicMock(return_value=[])):
+        _seed_batch_turn(store, [_finish_job_call(), _chat_call()])
+        runner._history = store
+        await runner._run_turn_loop()
+
+    # 整轮只有「初始 USER(BEGIN) + ASSISTANT + 两条 TOOL」，没有中途 USER 通知
+    assert [i.role for i in store] == [
+        OpenaiApiRole.USER, OpenaiApiRole.ASSISTANT, OpenaiApiRole.TOOL, OpenaiApiRole.TOOL,
+    ]
+    assert all("NEW_JOB_PROMPT" not in (i.content or "") for i in store)
+    mock_build.assert_not_called()
+    mock_job_manager.get_jobs_by_status.assert_not_awaited()
+    mock_job_manager.transition_status_bulk.assert_not_awaited()
+    assert store.has_active_turn() is False
+    infer.assert_not_awaited()
