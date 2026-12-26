@@ -54,16 +54,18 @@ jobs:
       run: |
         bash scripts/run_mypy.sh
 
-    - name: Run tests (parallel)
-      run: |
-        PYTHONPATH=src python -m pytest tests/unit tests/lifecycle tests/api tests/integration -n auto --dist loadscope --timeout=60
-
+    # 必须排在「Run tests (parallel)」之前：#701 起 tests/api 也走 Go mock-server
+    # （tests/base.py → tests/go_mock.py），二进制没到位会让这批用例集体 error。
     - name: Fetch mock-server release
       # GITHUB_TOKEN 跨不了仓；Release 在 alexazhou/llm_mock_server，必须用 GH_PAT
       env:
         GH_TOKEN: ${{ secrets.GH_PAT }}
       run: |
         bash scripts/fetch_mock_server.sh
+
+    - name: Run tests (parallel)
+      run: |
+        PYTHONPATH=src python -m pytest tests/unit tests/lifecycle tests/api tests/integration -n auto --dist loadscope --timeout=60
 
     - name: Run real tests
       # -s：把 [go-mock] 的起停/端口归属/exe sha/capture 证据打进 CI 日志
