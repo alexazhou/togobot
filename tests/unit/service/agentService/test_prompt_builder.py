@@ -201,7 +201,11 @@ def test_task_turn_prompt_cancel_instruction_is_mutually_exclusive():
 # ─── 任务通知注入「最近事件」 ─────────────────────────────────
 
 
-_EVENT_LINE = "- 2026-10-26 02:41:35 REVIEWING→IN_PROGRESS（李哥）：加密逻辑未覆盖空口令用例"
+# 事件行里的 event id（断言用固定值，避免测试与真实自增 id 耦合）
+_EVENT_ID = 12345
+
+# `- 时间 #event_id 动作（actor）：内容` —— id 在时间戳之后（#748）
+_EVENT_LINE = f"- 2026-10-26 02:41:35 #{_EVENT_ID} REVIEWING→IN_PROGRESS（李哥）：加密逻辑未覆盖空口令用例"
 
 
 def _turn_variants() -> list[dict]:
@@ -249,7 +253,7 @@ def test_task_turn_prompt_blank_latest_event_hides_section():
 # ─── #709：终态（DONE / CANCELLED）给创建人的只读通知文案 ─────────────────────
 
 
-_TERMINAL_EVENT_LINE = "- 2026-12-25 01:00:00 交棒 REVIEWING→DONE（阿张）：做完了"
+_TERMINAL_EVENT_LINE = "- 2026-12-25 01:00:00 #4321 交棒 REVIEWING→DONE（阿张）：做完了"
 
 
 def test_task_turn_prompt_terminal_done_renders_creator_notice():
@@ -300,8 +304,9 @@ def test_task_turn_prompt_terminal_ignores_stage_context():
 
 
 def test_build_task_event_line_transition_format():
-    """流转事件：`- YYYY-MM-DD HH:MM:SS FROM→TO（actor）：content`。"""
+    """流转事件：`- YYYY-MM-DD HH:MM:SS #id FROM→TO（actor）：content`（id 紧跟时间戳）。"""
     line = promptBuilder.build_task_event_line(
+        event_id=_EVENT_ID,
         actor_name="李哥",
         from_status=TaskStatus.REVIEWING,
         to_status=TaskStatus.IN_PROGRESS,
@@ -312,40 +317,43 @@ def test_build_task_event_line_transition_format():
 
 
 def test_build_task_event_line_comment_format():
-    """评论事件（to_status 为空）：`- YYYY-MM-DD HH:MM:SS 评论（actor）：content`。"""
+    """评论事件（to_status 为空）：`- YYYY-MM-DD HH:MM:SS #id 评论（actor）：content`。"""
     line = promptBuilder.build_task_event_line(
+        event_id=9501,
         actor_name="小马哥",
         from_status=None,
         to_status=None,
         content="补充：注意兼容旧数据",
         created_at=datetime(2026, 10, 26, 3, 5, 27),
     )
-    assert line == "- 2026-10-26 03:05:27 评论（小马哥）：补充：注意兼容旧数据"
+    assert line == "- 2026-10-26 03:05:27 #9501 评论（小马哥）：补充：注意兼容旧数据"
 
 
 def test_build_task_event_line_creation_event_without_content():
-    """创建事件 content 为空时不出现裸冒号。"""
+    """创建事件 content 为空时不出现裸冒号；event id 仍在。"""
     line = promptBuilder.build_task_event_line(
+        event_id=9502,
         actor_name="系统",
         from_status=None,
         to_status=TaskStatus.TODO,
         content="",
         created_at=datetime(2026, 10, 26, 2, 44, 3),
     )
-    assert line == "- 2026-10-26 02:44:03 创建为 TODO（系统）"
+    assert line == "- 2026-10-26 02:44:03 #9502 创建为 TODO（系统）"
     assert "：" not in line
 
 
 def test_build_task_event_line_collapses_multiline_content():
     """多行 note 折叠成单行（保证注入文本真是一行）。"""
     line = promptBuilder.build_task_event_line(
+        event_id=9503,
         actor_name="李哥",
         from_status="IN_PROGRESS",
         to_status="REVIEWING",
         content="F4 完成，请验收。\n\n【改动清单】\n1.\tsrc/dal/db/gtAgentTaskManager.py  ",
         created_at=datetime(2026, 10, 26, 2, 35, 48),
     )
-    assert line == "- 2026-10-26 02:35:48 IN_PROGRESS→REVIEWING（李哥）：F4 完成，请验收。 【改动清单】 1. src/dal/db/gtAgentTaskManager.py"
+    assert line == "- 2026-10-26 02:35:48 #9503 IN_PROGRESS→REVIEWING（李哥）：F4 完成，请验收。 【改动清单】 1. src/dal/db/gtAgentTaskManager.py"
     assert "\n" not in line
 
 
@@ -353,13 +361,14 @@ def test_build_task_event_line_truncates_long_content():
     """单条 content 超过共享上限即截断并加省略标记。"""
     long_content = "长" * (EVENT_CONTENT_MAX_CHARS + 50)
     line = promptBuilder.build_task_event_line(
+        event_id=9504,
         actor_name="李哥",
         from_status="IN_PROGRESS",
         to_status="REVIEWING",
         content=long_content,
         created_at=datetime(2026, 10, 26, 4, 0, 11),
     )
-    assert line.startswith("- 2026-10-26 04:00:11 IN_PROGRESS→REVIEWING（李哥）：")
+    assert line.startswith("- 2026-10-26 04:00:11 #9504 IN_PROGRESS→REVIEWING（李哥）：")
     assert line.endswith(EVENT_TRUNCATED_SUFFIX)
     body = line.split("：", 1)[1]
     assert body == "长" * EVENT_CONTENT_MAX_CHARS + EVENT_TRUNCATED_SUFFIX
@@ -373,6 +382,7 @@ def test_build_task_event_line_time_uses_local_timezone():
     """带时区的时间按应用本地时区展示。"""
     aware = datetime(2026, 10, 26, 2, 41, 22, tzinfo=timezone.utc)
     line = promptBuilder.build_task_event_line(
+        event_id=9505,
         actor_name="李哥",
         from_status="TODO",
         to_status="IN_PROGRESS",
@@ -380,11 +390,12 @@ def test_build_task_event_line_time_uses_local_timezone():
         created_at=aware,
     )
     expected_time = aware.astimezone().strftime("%Y-%m-%d %H:%M:%S")
-    assert line == f"- {expected_time} TODO→IN_PROGRESS（李哥）：开工"
-    # 无时间时不留多余空格
+    assert line == f"- {expected_time} #9505 TODO→IN_PROGRESS（李哥）：开工"
+    # 无时间时不留多余空格；event id 仍在最前面
     assert promptBuilder.build_task_event_line(
+        event_id=9506,
         actor_name="李哥", from_status="TODO", to_status="IN_PROGRESS", content="开工", created_at=None
-    ) == "- TODO→IN_PROGRESS（李哥）：开工"
+    ) == "- #9506 TODO→IN_PROGRESS（李哥）：开工"
 
 
 # ─── 注入行动作词（action_type）：同态流转可辨（#695）─────────
@@ -400,9 +411,11 @@ def _event_line(
     *,
     content: str = "说明",
     actor_name: str = "李哥",
+    event_id: int = _EVENT_ID,
 ) -> str:
     """用固定时间渲染一条事件行，省得每条用例重复六个参数。"""
     return promptBuilder.build_task_event_line(
+        event_id=event_id,
         actor_name=actor_name,
         from_status=from_status,
         to_status=to_status,
@@ -426,7 +439,7 @@ def test_build_task_event_line_same_status_transition_carries_action_word(action
     旧实现不看 `action_type`，三种动作都渲染成 `REVIEWING→REVIEWING` ⇒ 本用例必红。
     """
     line = _event_line(TaskStatus.REVIEWING, TaskStatus.REVIEWING, action_type)
-    assert line == f"- 2026-10-26 02:41:35 {expected_action} REVIEWING→REVIEWING（李哥）：说明"
+    assert line == f"- 2026-10-26 02:41:35 #{_EVENT_ID} {expected_action} REVIEWING→REVIEWING（李哥）：说明"
 
 
 def test_build_task_event_line_same_status_transitions_are_distinguishable():
@@ -445,6 +458,7 @@ def test_build_task_event_line_without_action_type_keeps_status_derived_form():
     ) == _EVENT_LINE
     # 省略 action_type 也走同一条历史路径
     assert promptBuilder.build_task_event_line(
+        event_id=_EVENT_ID,
         actor_name="李哥",
         from_status=TaskStatus.REVIEWING,
         to_status=TaskStatus.IN_PROGRESS,
@@ -456,17 +470,17 @@ def test_build_task_event_line_without_action_type_keeps_status_derived_form():
 def test_build_task_event_line_comment_and_creation_keep_shape_with_action_type():
     """COMMENT / CREATED 的既有行文不被动作词改写（不加前缀、不拼重复句）。"""
     assert _event_line(None, None, TaskEventAction.COMMENT, content="先跑回归", actor_name="小马哥") == (
-        "- 2026-10-26 02:41:35 评论（小马哥）：先跑回归"
+        f"- 2026-10-26 02:41:35 #{_EVENT_ID} 评论（小马哥）：先跑回归"
     )
     assert _event_line(None, TaskStatus.TODO, TaskEventAction.CREATED, content="", actor_name="系统") == (
-        "- 2026-10-26 02:41:35 创建为 TODO（系统）"
+        f"- 2026-10-26 02:41:35 #{_EVENT_ID} 创建为 TODO（系统）"
     )
 
 
 def test_build_task_event_line_heterogeneous_transition_also_carries_action_word():
     """异态流转带 action_type 时同样带动作词——同一种事件只有一种行文。"""
     assert _event_line(TaskStatus.IN_PROGRESS, TaskStatus.REVIEWING, TaskEventAction.ADVANCE) == (
-        "- 2026-10-26 02:41:35 交棒 IN_PROGRESS→REVIEWING（李哥）：说明"
+        f"- 2026-10-26 02:41:35 #{_EVENT_ID} 交棒 IN_PROGRESS→REVIEWING（李哥）：说明"
     )
 
 
@@ -497,7 +511,7 @@ def test_build_task_event_line_renders_every_enum_action_deterministically():
     lines: dict[TaskEventAction, str] = {}
     for action_type, (from_status, to_status, expected_action) in _EVENT_LINE_ALL_ACTIONS.items():
         line = _event_line(from_status, to_status, action_type)
-        assert line == f"- 2026-10-26 02:41:35 {expected_action}（李哥）：说明", action_type
+        assert line == f"- 2026-10-26 02:41:35 #{_EVENT_ID} {expected_action}（李哥）：说明", action_type
         lines[action_type] = line
     assert len(set(lines.values())) == len(TaskEventAction)
 
@@ -506,12 +520,40 @@ def test_build_task_event_line_accepts_action_type_as_string():
     """`action_type` 可能是字符串（DB 列 / 旧载荷），大小写不敏感；未知值不造词。"""
     for raw in ("ADVANCE", "advance"):
         assert _event_line(TaskStatus.REVIEWING, TaskStatus.REVIEWING, raw) == (
-            "- 2026-10-26 02:41:35 交棒 REVIEWING→REVIEWING（李哥）：说明"
+            f"- 2026-10-26 02:41:35 #{_EVENT_ID} 交棒 REVIEWING→REVIEWING（李哥）：说明"
         )
     # 未知值回落到状态推导形态（不把英文原串塞进行文本）
     assert _event_line(TaskStatus.REVIEWING, TaskStatus.REVIEWING, "不是动作") == (
-        "- 2026-10-26 02:41:35 REVIEWING→REVIEWING（李哥）：说明"
+        f"- 2026-10-26 02:41:35 #{_EVENT_ID} REVIEWING→REVIEWING（李哥）：说明"
     )
+
+
+def test_build_claimed_job_payload_passes_event_id_through_to_event_line():
+    """端到端：`ClaimedJob.latest_event` 的 `event_id` 进到注入通知的事件行里（紧跟时间戳）。"""
+    claimed = ClaimedJob(
+        job_id=31,
+        job_type="TODO_TASK",
+        kind=ClaimedJobKind.TASK_DETAIL,
+        agent_task_id=_TASK_ID,
+        task_title="验收功能",
+        task_description="检查交付结果",
+        task_status_value="REVIEWING",
+        stage_context={},
+        can_cancel=False,
+        latest_event=TaskEventSnapshot(
+            actor_name="李哥",
+            from_status=TaskStatus.REVIEWING,
+            to_status=TaskStatus.REVIEWING,
+            content="打回原因",
+            event_id=4321,
+            created_at=_EVENT_TIME,
+            action_type=TaskEventAction.REJECT,
+        ),
+    )
+
+    body = promptBuilder.build_claimed_job_payload(claimed)["body"]
+
+    assert "- 2026-10-26 02:41:35 #4321 打回 REVIEWING→REVIEWING（李哥）：打回原因" in body
 
 
 def test_build_claimed_job_payload_passes_action_type_through_to_event_line():
@@ -531,6 +573,7 @@ def test_build_claimed_job_payload_passes_action_type_through_to_event_line():
             from_status=TaskStatus.REVIEWING,
             to_status=TaskStatus.REVIEWING,
             content="打回原因",
+            event_id=4322,
             created_at=_EVENT_TIME,
             action_type=TaskEventAction.REJECT,
         ),
@@ -538,7 +581,45 @@ def test_build_claimed_job_payload_passes_action_type_through_to_event_line():
 
     body = promptBuilder.build_claimed_job_payload(claimed)["body"]
 
-    assert "- 2026-10-26 02:41:35 打回 REVIEWING→REVIEWING（李哥）：打回原因" in body
+    assert "- 2026-10-26 02:41:35 #4322 打回 REVIEWING→REVIEWING（李哥）：打回原因" in body
+
+
+def test_build_task_event_line_requires_event_id():
+    """`event_id` 必填：不给就 TypeError，不静默降级成「没有 id 的事件行」。"""
+    with pytest.raises(TypeError):
+        promptBuilder.build_task_event_line(  # type: ignore[call-arg]
+            actor_name="李哥",
+            from_status="TODO",
+            to_status="IN_PROGRESS",
+            content="开工",
+        )
+
+
+def test_task_turn_prompt_event_line_carries_event_id_for_terminal_and_in_progress():
+    """#748：任务通知「最近事件」的事件行在时间戳之后带 event id —— 终态通知与在途通知两类分支都成立。
+
+    直接拿 `build_task_event_line` 渲染出的真实事件行喂 `build_task_turn_prompt`，
+    钉的是「通知正文里能看到 id」而不是仅 builder 自己返回得对。
+    """
+    event_line = promptBuilder.build_task_event_line(
+        event_id=4361,
+        actor_name="小马哥",
+        from_status=TaskStatus.REVIEWING,
+        to_status=TaskStatus.DONE,
+        content="验收通过",
+        created_at=_EVENT_TIME,
+        action_type=TaskEventAction.ADVANCE,
+    )
+    in_progress = promptBuilder.build_task_turn_prompt(
+        _TASK_ID, "写周报", "整理进展", "IN_PROGRESS", latest_event=event_line,
+    )
+    terminal = promptBuilder.build_task_turn_prompt(
+        _TASK_ID, "写周报", "整理进展", "DONE", latest_event=event_line, job_id=99,
+    )
+
+    for body in (in_progress, terminal):
+        assert "- 2026-10-26 02:41:35 #4361 交棒 REVIEWING→DONE（小马哥）：验收通过" in body
+        assert "最近事件：" in body
 
 
 def test_task_collaboration_guide_lists_get_task_event():

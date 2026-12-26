@@ -3058,8 +3058,9 @@ async def test_get_task_event_keeps_full_content_as_counterpart(
 
 @pytest.mark.asyncio
 async def test_latest_non_claim_task_event_carries_action_type(event_manager_mock):
-    """#695：注入通知的同态流转要靠 action_type 区分动作 ⇒ 快照必须带出该列。"""
+    """#695：注入通知的同态流转要靠 action_type 区分动作 ⇒ 快照必须带出该列；#748 还要带事件自己的 id。"""
     event_manager_mock.get_latest_event = AsyncMock(return_value=SimpleNamespace(
+        id=4410,
         actor_id=SpecialAgent.SYSTEM.value,
         from_status=TaskStatus.REVIEWING,
         to_status=TaskStatus.REVIEWING,
@@ -3075,6 +3076,7 @@ async def test_latest_non_claim_task_event_carries_action_type(event_manager_moc
     assert snapshot.from_status == TaskStatus.REVIEWING
     assert snapshot.to_status == TaskStatus.REVIEWING
     assert snapshot.action_type == TaskEventAction.REJECT
+    assert snapshot.event_id == 4410
     event_manager_mock.get_latest_event.assert_awaited_once_with(1, exclude_claim=True)
 
 
@@ -3082,6 +3084,7 @@ async def test_latest_non_claim_task_event_carries_action_type(event_manager_moc
 async def test_latest_non_claim_task_event_keeps_null_action_type(event_manager_mock):
     """历史事件 action_type 为 NULL ⇒ 快照为 None（由渲染层回退状态推导，不编造动作）。"""
     event_manager_mock.get_latest_event = AsyncMock(return_value=SimpleNamespace(
+        id=4411,
         actor_id=SpecialAgent.SYSTEM.value,
         from_status=TaskStatus.IN_PROGRESS,
         to_status=TaskStatus.REVIEWING,
@@ -3094,6 +3097,7 @@ async def test_latest_non_claim_task_event_keeps_null_action_type(event_manager_
 
     assert snapshot is not None
     assert snapshot.action_type is None
+    assert snapshot.event_id == 4411
 
 
 @pytest.mark.asyncio

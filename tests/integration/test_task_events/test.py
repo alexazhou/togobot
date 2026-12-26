@@ -289,6 +289,27 @@ class TestTaskEvents(ServiceTestCase):
         assert events[0].actor_id == 6
         assert events[0].content == "打回：空口令用例没覆盖"
 
+    async def test_latest_non_claim_snapshot_event_id_matches_timeline_and_get_task_event(self):
+        """#748：注入通知「最近事件」用的快照带该事件自己的 id —— 与时间线里同一条事件一致，
+        且可直接拿去调 `get_task_event` 取到那条事件（不必先 `get_task_detail` 反查 id）。
+        """
+        task = await self._make_task_with_claim_and_comment(title="ev-latest-snapshot-id")
+
+        snapshot = await taskService.get_latest_non_claim_task_event(task.id)
+        assert snapshot is not None
+        assert snapshot.content == "打回：空口令用例没覆盖"
+
+        timeline = await taskService.list_task_events(team_id=1, task_id=task.id, limit=50)
+        ids = [e["id"] for e in timeline["events"]]
+        assert snapshot.event_id == max(ids)  # 认领被排除，最后一条非认领事件就是「打回」
+        matching = next(e for e in timeline["events"] if e["id"] == snapshot.event_id)
+        assert matching["content"] == snapshot.content
+
+        full = await taskService.get_task_event(team_id=1, event_id=snapshot.event_id)
+        assert full["success"] is True
+        assert full["event"]["id"] == snapshot.event_id
+        assert full["event"]["content"] == snapshot.content
+
     async def test_exclude_claim_keeps_system_snapshot_with_null_from_status(self):
         """系统身份 + `from_status=NULL` + `to_status=IN_PROGRESS` 的迁移快照不能被误删。
 
