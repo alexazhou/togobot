@@ -152,9 +152,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    v-if="activeImage"
-    class="chat-image-lightbox mx-image-preview"
+  <Teleport to="body">
+    <div
+      v-if="activeImage"
+      class="chat-image-lightbox mx-image-preview"
     role="dialog"
     aria-modal="true"
     :aria-label="t('chat.imagePreview')"
@@ -222,7 +223,8 @@ onBeforeUnmount(() => {
         @click.stop="goTo(index)"
       />
     </div>
-  </div>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>

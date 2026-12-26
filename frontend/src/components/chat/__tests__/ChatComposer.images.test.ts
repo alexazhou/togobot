@@ -55,7 +55,7 @@ function mountComposer(extraProps: Record<string, unknown> = {}) {
       notice: '',
       ...extraProps,
     },
-    global: { plugins: [makeI18n()] },
+    global: { plugins: [makeI18n()], stubs: { Teleport: true } },
   });
 }
 

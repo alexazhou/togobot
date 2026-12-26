@@ -48,7 +48,7 @@ function createMessage(overrides: Partial<MessageInfo> = {}): MessageInfo {
 function mountStream(messages: MessageInfo[], teamId: number | null = 3) {
   return mount(MessageStream, {
     props: { messages, memberProfiles, teamId },
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n], stubs: { Teleport: true } },
   });
 }
 

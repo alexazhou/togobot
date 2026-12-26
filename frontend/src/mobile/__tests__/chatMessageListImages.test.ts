@@ -21,6 +21,7 @@ vi.mock('../../api/resources', async (importOriginal) => ({
 }));
 
 const stubs = {
+  Teleport: true,
   MarkdownContent: { props: ['content'], template: '<div class="md">{{ content }}</div>' },
 };
 

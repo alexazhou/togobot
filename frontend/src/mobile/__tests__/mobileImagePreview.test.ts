@@ -19,13 +19,14 @@ const images = [
 function mountPreview(startIndex = 0) {
   return mount(ImageLightbox, {
     props: { images, startIndex },
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n], stubs: { Teleport: true } },
   });
 }
 
 function swipe(wrapper: ReturnType<typeof mountPreview>, fromX: number, fromY: number, toX: number, toY: number) {
-  void wrapper.trigger('touchstart', { touches: [{ clientX: fromX, clientY: fromY }] });
-  return wrapper.trigger('touchend', { touches: [], changedTouches: [{ clientX: toX, clientY: toY }] });
+  const target = wrapper.find('.mx-image-preview');
+  void target.trigger('touchstart', { touches: [{ clientX: fromX, clientY: fromY }] });
+  return target.trigger('touchend', { touches: [], changedTouches: [{ clientX: toX, clientY: toY }] });
 }
 
 function styleBlockOf(file: string): string {
@@ -108,7 +109,7 @@ describe('mobile/components/chat/MobileImagePreview（#528）', () => {
   it('单图时不渲染圆点', () => {
     const wrapper = mount(ImageLightbox, {
       props: { images: [images[0]], startIndex: 0 },
-      global: { plugins: [i18n] },
+      global: { plugins: [i18n], stubs: { Teleport: true } },
     });
     expect(wrapper.find('.mx-image-preview__dots').exists()).toBe(false);
   });

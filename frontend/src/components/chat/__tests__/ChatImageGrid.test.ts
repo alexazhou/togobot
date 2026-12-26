@@ -76,7 +76,7 @@ afterEach(() => {
 function mountGrid(attachments: Array<{ resource_id: number; filename: string; mime_type: string }>, teamId: number | null = 1) {
   return mount(ChatImageGrid, {
     props: { attachments, teamId },
-    global: { plugins: [makeI18n()] },
+    global: { plugins: [makeI18n()], stubs: { Teleport: true } },
   });
 }
 
@@ -167,7 +167,7 @@ describe('ChatImageGrid', () => {
 function mountLightbox(images: Array<{ url: string; filename: string }>, startIndex = 0) {
   return mount(ImageLightbox, {
     props: { images, startIndex },
-    global: { plugins: [makeI18n()] },
+    global: { plugins: [makeI18n()], stubs: { Teleport: true } },
     attachTo: document.body,
   });
 }
