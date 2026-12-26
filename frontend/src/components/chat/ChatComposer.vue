@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, type StyleValue } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { currentViewportSize, isDropInsideRect } from '../../utils/dropHitTest';
+import { currentViewportSize, isDropInsideRect, resolveTauriDropScale } from '../../utils/dropHitTest';
 import { buildDropText, extractBrowserDroppedFilePaths, insertDroppedText } from '../../utils/dropText';
 import { dropHintKindFromItems, dropHintKindFromPaths, type DropHintKind } from '../../utils/dropHintKind';
 import { isTauri } from '../../utils/platform';
@@ -134,11 +134,11 @@ function isDropInsideComposer(position: { x: number; y: number } | null | undefi
   if (!editor || !position) {
     return false;
   }
-  const dpr = window.devicePixelRatio;
-  if (!isDropInsideRect(position, editor.getBoundingClientRect(), dpr, currentViewportSize())) {
+  const scale = resolveTauriDropScale(window.devicePixelRatio);
+  if (!scale || !isDropInsideRect(position, editor.getBoundingClientRect(), scale, currentViewportSize())) {
     return false;
   }
-  if (isBlockedByDialogOverlay(position.x / dpr, position.y / dpr)) {
+  if (isBlockedByDialogOverlay(position.x / scale, position.y / scale)) {
     return false;
   }
   return true;
@@ -278,7 +278,9 @@ function handleDragOver(event: DragEvent): void {
   // 不让浏览器接管拖放，否则 drop 不会触发、松手还会跳去打开文件。
   if (dragCarriesFiles(event)) {
     event.preventDefault();
-    dropHintKind.value = dropHintKindFromItems(event.dataTransfer?.items);
+    // 部分浏览器（如 Safari 或拖入目录时）dragover 阶段可能不填充 dataTransfer.items，
+    // 只要 types 含 'Files' 就兜底显示文件提示，避免无任何悬停反馈。
+    dropHintKind.value = dropHintKindFromItems(event.dataTransfer?.items) ?? 'file';
   }
 }
 

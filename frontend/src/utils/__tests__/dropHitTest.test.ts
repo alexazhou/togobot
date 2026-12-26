@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentViewportSize, isDropInsideRect } from '../dropHitTest';
+import { currentViewportSize, isDropInsideRect, resolveTauriDropScale } from '../dropHitTest';
 
 /** 一个 200×100 的输入框矩形（CSS 像素）。 */
 const RECT = { left: 100, top: 50, width: 200, height: 100 };
@@ -120,6 +120,29 @@ describe('#734 currentViewportSize', () => {
       expect(currentViewportSize()).toBeNull();
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true });
+    }
+  });
+});
+
+describe('resolveTauriDropScale', () => {
+  it('DPR 非法或 <= 0 ⇒ null（fail-closed）', () => {
+    expect(resolveTauriDropScale(0)).toBeNull();
+    expect(resolveTauriDropScale(-1)).toBeNull();
+    expect(resolveTauriDropScale(Number.NaN)).toBeNull();
+    expect(resolveTauriDropScale(undefined)).toBeNull();
+  });
+
+  it('非 Windows（macOS / Linux）即使 DPR = 2 也返回 1（wry 返回逻辑像素）', () => {
+    expect(resolveTauriDropScale(2)).toBe(1);
+  });
+
+  it('Windows（tgconfig.windowsCustomTitlebar 为真）返回 devicePixelRatio', () => {
+    const prev = window.tgconfig;
+    window.tgconfig = { ...prev, windowsCustomTitlebar: true };
+    try {
+      expect(resolveTauriDropScale(2)).toBe(2);
+    } finally {
+      window.tgconfig = prev;
     }
   });
 });

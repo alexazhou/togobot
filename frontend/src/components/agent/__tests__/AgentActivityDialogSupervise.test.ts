@@ -304,6 +304,12 @@ describe('#734 督导输入框拖入文件（浏览器形态）', () => {
     expect(document.body.querySelector('.agent-supervise-section__drop-hint')?.textContent?.trim())
       .toBe('松手添加图片');
 
+    // 部分浏览器在 dragover 阶段不填充 dataTransfer.items（仅 types 含 'Files'），仍应显示文件提示
+    section.dispatchEvent(makeDragEvent('dragover', [{ name: 'dir' }], []));
+    await flushPromises();
+    expect(document.body.querySelector('.agent-supervise-section__drop-hint')?.textContent?.trim())
+      .toBe('松手插入文件路径');
+
     section.dispatchEvent(makeDragEvent('dragleave'));
     await flushPromises();
     expect(section.classList.contains('is-image-drag')).toBe(false);

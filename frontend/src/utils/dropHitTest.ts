@@ -1,14 +1,15 @@
 /**
  * 桌面端拖放落点命中判定。
  *
- * 背景：Tauri 的 `onDragDropEvent` 是 **webview 级**事件，不带「命中哪个 DOM」的信息，
- * `payload.position` 是**物理像素**（相对 webview 左上角）；而 `getBoundingClientRect()`
- * 是 **CSS 像素**（相对视口）。两者原点一致，只差一个 `devicePixelRatio`。
+ * 背景：Tauri 的 `onDragDropEvent` 是 **webview 级**事件，不带「命中哪个 DOM」的信息。
+ * 虽然 Tauri JS 类型把 `payload.position` 标为 `PhysicalPosition`，但底层 `wry` 在各平台的单位并不一致：
+ * - Windows（WebView2 `IDropTarget`）：物理像素 ⇒ 需除以 `window.devicePixelRatio`；
+ * - macOS（WKWebView `draggingLocation` 为 Cocoa points）与 Linux（GTK）：已经是逻辑/CSS 像素 ⇒ 缩放因子为 `1`。
  *
  * 兜底原则是 **fail-closed**：拿不到 position、rect 尺寸为 0、DPR 非法 ⇒ 一律判「未命中」。
  * 宁可漏插（用户再拖一次），也不能乱插（把路径塞进用户没打算插入的草稿里）。
  *
- * 可选传入视口逻辑尺寸做量纲一致性校验（物理坐标不可能超过 `窗口逻辑尺寸 × DPR`）。
+ * 可选传入视口逻辑尺寸做量纲一致性校验（物理坐标不可能超过 `窗口逻辑尺寸 × scale`）。
  * 有意**不**做成「按逻辑/物理两种解释都试一遍」：那会把命中区放大一个 DPR 倍，同样是乱插。
  */
 
@@ -29,6 +30,23 @@ export type ViewportSize = {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
+}
+
+/**
+ * 解析 Tauri `onDragDropEvent` 中 `payload.position` 换算到 CSS 像素的缩放因子。
+ * - Windows（WebView2）：`wry` 返回物理像素 ⇒ 返回 `devicePixelRatio`；
+ * - macOS（WKWebView）/ Linux（GTK）：`wry` 返回逻辑像素 ⇒ 返回 `1`。
+ * 若 `devicePixelRatio` 非法或 <= 0，返回 `null`（fail-closed）。
+ */
+export function resolveTauriDropScale(devicePixelRatio: number | null | undefined): number | null {
+  if (!isFiniteNumber(devicePixelRatio) || devicePixelRatio <= 0) {
+    return null;
+  }
+  const isWindows = typeof window !== 'undefined' && (
+    window.tgconfig?.windowsCustomTitlebar === true
+    || /windows/i.test(window.navigator?.userAgent ?? '')
+  );
+  return isWindows ? devicePixelRatio : 1;
 }
 
 /** 当前视口逻辑尺寸；拿不到/非法返回 `null`（调用方按「无校验信息」处理）。 */

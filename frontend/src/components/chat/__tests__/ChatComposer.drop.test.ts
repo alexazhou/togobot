@@ -232,6 +232,11 @@ describe('ChatComposer 拖入文件（浏览器形态）', () => {
     await flushPromises();
     expect(wrapper.find('.composer-drop-hint').text()).toBe('松手插入文件路径');
 
+    // 部分浏览器在 dragover 阶段不填充 dataTransfer.items（仅 types 含 'Files'），仍应显示文件提示
+    editor.dispatchEvent(makeDragEvent('dragover', [{ name: 'dir' }], []));
+    await flushPromises();
+    expect(wrapper.find('.composer-drop-hint').text()).toBe('松手插入文件路径');
+
     editor.dispatchEvent(makeDragEvent('dragleave'));
     await flushPromises();
     expect(wrapper.find('.composer-drop-hint').exists()).toBe(false);
@@ -459,8 +464,31 @@ describe('ChatComposer 拖入文件（Tauri 形态）', () => {
     expect(wrapper.emitted('updateDraft')).toBeUndefined();
   });
 
-  it('DPR = 2 时按物理像素换算：命中插入、按 CSS 直比会误判的点不插入', async () => {
+  it('macOS/Linux DPR = 2 时 wry 返回逻辑像素：直接按 CSS 像素命中', async () => {
     setDevicePixelRatio(2);
+    try {
+      const wrapper = mountComposer();
+      await flushPromises();
+      stubTextareaRect(wrapper);
+
+      // macOS/Linux 下 payload.position 已是逻辑像素，(100,100) 直接命中 rect(10,20,300,120)
+      dragDropHandlers[0](dropEvent(['/tmp/hit-mac.txt'], { x: 100, y: 100 }));
+      await flushPromises();
+      expect(lastDraft(wrapper)).toBe('/tmp/hit-mac.txt');
+
+      // (900,600) 仍在 rect 之外 ⇒ 不插入
+      dragDropHandlers[0](dropEvent(['/tmp/miss-mac.txt'], { x: 900, y: 600 }));
+      await flushPromises();
+      expect(lastDraft(wrapper)).toBe('/tmp/hit-mac.txt');
+    } finally {
+      setDevicePixelRatio(1);
+    }
+  });
+
+  it('Windows DPR = 2 时按物理像素换算：命中插入、按 CSS 直比会误判的点不插入', async () => {
+    setDevicePixelRatio(2);
+    const prevConfig = window.tgconfig;
+    window.tgconfig = { ...prevConfig, windowsCustomTitlebar: true };
     try {
       const wrapper = mountComposer();
       await flushPromises();
@@ -476,6 +504,7 @@ describe('ChatComposer 拖入文件（Tauri 形态）', () => {
       await flushPromises();
       expect(lastDraft(wrapper)).toBe('/tmp/hit.txt');
     } finally {
+      window.tgconfig = prevConfig;
       setDevicePixelRatio(1);
     }
   });

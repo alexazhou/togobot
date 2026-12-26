@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { getAgentDetail, resumeAgent, stopAgent, superviseAgent } from '../../api';
 import { connectionState, showGlobalSuccessToast } from '../../appUiState';
 import { displayName, formatConnectionState } from '../../utils';
-import { currentViewportSize, isDropInsideRect } from '../../utils/dropHitTest';
+import { currentViewportSize, isDropInsideRect, resolveTauriDropScale } from '../../utils/dropHitTest';
 import { dropHintKindFromItems, dropHintKindFromPaths, type DropHintKind } from '../../utils/dropHintKind';
 import { buildDropText, extractBrowserDroppedFilePaths, insertDroppedText } from '../../utils/dropText';
 import { isTauri } from '../../utils/platform';
@@ -267,7 +267,7 @@ function handleSupervisePaste(event: ClipboardEvent): void {
 function handleSuperviseDragOver(event: DragEvent): void {
   if (Array.from(event.dataTransfer?.types ?? []).includes('Files')) {
     event.preventDefault();
-    superviseDropHintKind.value = dropHintKindFromItems(event.dataTransfer?.items);
+    superviseDropHintKind.value = dropHintKindFromItems(event.dataTransfer?.items) ?? 'file';
   }
 }
 
@@ -339,7 +339,8 @@ function isDropInsideSuperviseSection(position: { x: number; y: number } | null 
   if (!section || !position) {
     return false;
   }
-  return isDropInsideRect(position, section.getBoundingClientRect(), window.devicePixelRatio, currentViewportSize());
+  const scale = resolveTauriDropScale(window.devicePixelRatio);
+  return scale !== null && isDropInsideRect(position, section.getBoundingClientRect(), scale, currentViewportSize());
 }
 
 /** 桌面端当前拖入项的类型（`enter` 从 `payload.paths` 记录；`over` 只带坐标，沿用这份）。 */
