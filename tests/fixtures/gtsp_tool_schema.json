@@ -1,15 +1,15 @@
 {
  "__provenance__": {
-  "binary_md5": "51eae35084febeb21cd06ca32f99df98",
-  "dumped_at": "2026-12-21",
-  "gtsp_version": "v0.8.0-beta.2",
+  "binary_md5": "9633d2bc6270c0d0bdcbfef6b00804a3",
+  "dumped_at": "2026-12-26",
+  "gtsp_version": "v0.8.0-beta.3",
   "note": "真实远端 schema 快照；不由本仓库生成器产出",
   "source": "assets/execute/gtsp/gtsp-darwin-arm64 schema -o"
  },
  "tools": [
   {
    "name": "list_dir",
-   "description": "- Efficiently explores file system structure\n- Supports recursive listing with depth control\n- Default ignores common build/cache directories: .git, .venv, node_modules, __pycache__, .mypy_cache, dist, build, etc.\n- Pass ignore_patterns to add extra exclusions, or leave empty to use defaults only\n- Returns metadata like size, modification time, and type\n- Results are limited to 50 items by default; set limit to get more. If truncated=true, narrow your query\n- Use this tool when you need to understand the directory structure or find files in a specific path",
+   "description": "- Efficiently explores file system structure\n- Supports recursive listing with depth control\n- Default ignores common build/cache directories: .git, .venv, node_modules, __pycache__, .mypy_cache, dist, build, etc.\n- Respects the top-level `.gitignore` in `dir_path`: ignored entries are omitted and ignored directories are not traversed\n- Pass ignore_patterns to add extra exclusions, or leave empty to use defaults only\n- Returns metadata like size, modification time, and type\n- Results are limited to 50 items by default; set limit to get more. If truncated=true, narrow your query\n- Use this tool when you need to understand the directory structure or find files in a specific path",
    "input_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -198,7 +198,7 @@
   },
   {
    "name": "grep_search",
-   "description": "- High-performance code searching tool\n- Supports both literal strings and regular expressions\n- Provides context lines around matches to help understand code logic\n- Includes built-in safety limits for total matches and matches per file\n- Returns match file paths relative to the `path` argument (relative to the working directory when `path` is omitted)\n- Use this tool when you need to find specific strings, patterns, or definitions across multiple files without reading them one by one\n- NOTE: Common build, dependency, and version control directories (e.g., .git, node_modules, dist, build, .venv) and binary/media file types are automatically excluded to improve performance and reduce noise.",
+   "description": "- High-performance code searching tool\n- Supports both literal strings and regular expressions\n- Provides context lines around matches to help understand code logic\n- Includes built-in safety limits for total matches and matches per file\n- Returns match file paths relative to the `path` argument (relative to the working directory when `path` is omitted)\n- Respects the top-level `.gitignore` in the search directory: ignored files are not searched and ignored directories are not traversed\n- Use this tool when you need to find specific strings, patterns, or definitions across multiple files without reading them one by one\n- NOTE: Common build, dependency, and version control directories (e.g., .git, node_modules, dist, build, .venv) and binary/media file types are automatically excluded to improve performance and reduce noise.",
    "input_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
@@ -275,7 +275,7 @@
   },
   {
    "name": "glob",
-   "description": "- Fast file pattern matching tool that works with any codebase size\n- Supports glob patterns like \"**/*.js\" or \"src/**/*.ts\"\n- Returns matching file paths sorted by modification time, relative to the `path` argument (relative to the working directory when `path` is omitted)\n- Use this tool when you need to find files by name patterns\n- When you are doing an open ended search that may require multiple rounds of globbing and grepping, use the Agent tool instead\n- You can call multiple tools in a single response. It is always better to speculatively perform multiple searches in parallel if they are potentially useful.",
+   "description": "- Fast file pattern matching tool that works with any codebase size\n- Supports glob patterns like \"**/*.js\" or \"src/**/*.ts\"\n- Returns matching file paths sorted by modification time, relative to the `path` argument (relative to the working directory when `path` is omitted)\n- Respects the top-level `.gitignore` in the search directory: paths it ignores are excluded and ignored directories are not traversed\n- `.git` directories are always skipped: files under `.git` are never returned\n- Output is capped: at most 200 matches and the whole result stays under 5KB; `truncated: true` means hits were cut off — narrow the pattern or `path`\n- Use this tool when you need to find files by name patterns\n- When you are doing an open ended search that may require multiple rounds of globbing and grepping, use the Agent tool instead\n- You can call multiple tools in a single response. It is always better to speculatively perform multiple searches in parallel if they are potentially useful.",
    "input_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
