@@ -68,6 +68,7 @@ function closeImageLightbox(): void {
 }
 
 const streamRef = useTemplateRef('streamRef');
+const contentRef = useTemplateRef('contentRef');
 const pendingDockRef = useTemplateRef('pendingDockRef');
 const hasScrollbar = ref(false);
 const historyLoadRequested = ref(false);
@@ -415,6 +416,26 @@ useResizeObserver(streamRef, () => {
   maybeLoadOlderMessagesForShortViewport();
 });
 
+// 内部消息内容异步长高（如图片 Blob 加载完成替换占位框）时，外层视口 `streamRef` 尺寸不变，
+// 需由内容容器的 ResizeObserver 在原本贴底时重新滚到底部。
+let lastContentScrollHeight: number | null = null;
+useResizeObserver(contentRef, () => {
+  const stream = streamRef.value;
+  if (!stream) {
+    return;
+  }
+  const height = stream.scrollHeight;
+  const previous = lastContentScrollHeight;
+  lastContentScrollHeight = height;
+  updateScrollbarState();
+  if (previous === null || height <= previous || pendingPrependAnchor) {
+    return;
+  }
+  if (stickToBottom.value) {
+    scrollToBottom();
+  }
+});
+
 onBeforeUnmount(() => {
   streamRef.value?.removeEventListener('scroll', handleStreamScroll);
   pendingPrependAnchor = null;
@@ -435,76 +456,78 @@ defineExpose({ recallLatestPendingId });
 
 <template>
   <div ref="streamRef" class="message-stream" :class="{ 'has-scrollbar': hasScrollbar }">
-    <div v-if="loadingOlderMessages" class="history-loader">
-      {{ t('chat.loadingOlderMessages') }}
-    </div>
+    <div ref="contentRef" class="message-stream__content">
+      <div v-if="loadingOlderMessages" class="history-loader">
+        {{ t('chat.loadingOlderMessages') }}
+      </div>
 
-    <div
-      v-for="(message, index) in streamMessages"
-      :key="messageKey(message, index)"
-      class="message-row"
-      :class="`side-${bubbleSide(message.sender_id)}`"
-    >
-      <template v-if="bubbleSide(message.sender_id) === 'center'">
-        <div class="system-note">
-          <MarkdownContent :content="message.content" />
-        </div>
-      </template>
-      <template v-else>
-        <div class="message-meta">
-          <template v-if="bubbleSide(message.sender_id) === 'left'">
-            <img
-              class="sender-avatar"
-              :class="{ 'avatar-lift': senderAvatarClickable(message.sender_id) }"
-              :src="getAgentAvatarUrl(resolveSenderStableName(message.sender_id))"
-              :alt="`${resolveSenderDisplayName(message.sender_id)} avatar`"
-              :title="senderAvatarHint(message.sender_id)"
-              @click="handleSenderAvatarClick(message.sender_id)"
+      <div
+        v-for="(message, index) in streamMessages"
+        :key="messageKey(message, index)"
+        class="message-row"
+        :class="`side-${bubbleSide(message.sender_id)}`"
+      >
+        <template v-if="bubbleSide(message.sender_id) === 'center'">
+          <div class="system-note">
+            <MarkdownContent :content="message.content" />
+          </div>
+        </template>
+        <template v-else>
+          <div class="message-meta">
+            <template v-if="bubbleSide(message.sender_id) === 'left'">
+              <img
+                class="sender-avatar"
+                :class="{ 'avatar-lift': senderAvatarClickable(message.sender_id) }"
+                :src="getAgentAvatarUrl(resolveSenderStableName(message.sender_id))"
+                :alt="`${resolveSenderDisplayName(message.sender_id)} avatar`"
+                :title="senderAvatarHint(message.sender_id)"
+                @click="handleSenderAvatarClick(message.sender_id)"
+              />
+              <span class="sender" :style="{ color: senderColor(resolveSenderStableName(message.sender_id)) }">
+                {{ resolveSenderDisplayName(message.sender_id) }}
+              </span>
+            </template>
+            <span class="time">{{ formatTime(message.time) }}</span>
+            <span
+              v-if="resolveMessageStatus(message) === 'queued'"
+              class="msg-status msg-status--queued"
+              title="消息排队中，等待 Agent 回复后注入"
+            >⏳ 排队中</span>
+            <span
+              v-else-if="resolveMessageStatus(message) === 'pending-immediate'"
+              class="msg-status msg-status--pending-immediate"
+              :title="pendingImmediateTooltip()"
+            >⚡ {{ t('chat.pendingImmediateLabel') }}</span>
+            <span
+              v-else-if="resolveMessageStatus(message) === 'immediate'"
+              class="msg-status msg-status--immediate"
+              title="已立即注入"
+            >⚡</span>
+            <template v-if="bubbleSide(message.sender_id) === 'right'">
+              <span class="sender" :style="{ color: senderColor(resolveSenderStableName(message.sender_id)) }">
+                {{ resolveSenderDisplayName(message.sender_id) }}
+              </span>
+              <img
+                class="sender-avatar"
+                :class="{ 'avatar-lift': senderAvatarClickable(message.sender_id) }"
+                :src="getAgentAvatarUrl(resolveSenderStableName(message.sender_id))"
+                :alt="`${resolveSenderDisplayName(message.sender_id)} avatar`"
+                :title="senderAvatarHint(message.sender_id)"
+                @click="handleSenderAvatarClick(message.sender_id)"
+              />
+            </template>
+          </div>
+          <div class="bubble">
+            <ChatImageGrid
+              v-if="(message.attachments?.length ?? 0) > 0"
+              :attachments="message.attachments ?? []"
+              :team-id="props.teamId ?? null"
+              @open="openImageLightbox"
             />
-            <span class="sender" :style="{ color: senderColor(resolveSenderStableName(message.sender_id)) }">
-              {{ resolveSenderDisplayName(message.sender_id) }}
-            </span>
-          </template>
-          <span class="time">{{ formatTime(message.time) }}</span>
-          <span
-            v-if="resolveMessageStatus(message) === 'queued'"
-            class="msg-status msg-status--queued"
-            title="消息排队中，等待 Agent 回复后注入"
-          >⏳ 排队中</span>
-          <span
-            v-else-if="resolveMessageStatus(message) === 'pending-immediate'"
-            class="msg-status msg-status--pending-immediate"
-            :title="pendingImmediateTooltip()"
-          >⚡ {{ t('chat.pendingImmediateLabel') }}</span>
-          <span
-            v-else-if="resolveMessageStatus(message) === 'immediate'"
-            class="msg-status msg-status--immediate"
-            title="已立即注入"
-          >⚡</span>
-          <template v-if="bubbleSide(message.sender_id) === 'right'">
-            <span class="sender" :style="{ color: senderColor(resolveSenderStableName(message.sender_id)) }">
-              {{ resolveSenderDisplayName(message.sender_id) }}
-            </span>
-            <img
-              class="sender-avatar"
-              :class="{ 'avatar-lift': senderAvatarClickable(message.sender_id) }"
-              :src="getAgentAvatarUrl(resolveSenderStableName(message.sender_id))"
-              :alt="`${resolveSenderDisplayName(message.sender_id)} avatar`"
-              :title="senderAvatarHint(message.sender_id)"
-              @click="handleSenderAvatarClick(message.sender_id)"
-            />
-          </template>
-        </div>
-        <div class="bubble">
-          <ChatImageGrid
-            v-if="(message.attachments?.length ?? 0) > 0"
-            :attachments="message.attachments ?? []"
-            :team-id="props.teamId ?? null"
-            @open="openImageLightbox"
-          />
-          <MarkdownContent :content="message.content" />
-        </div>
-      </template>
+            <MarkdownContent :content="message.content" />
+          </div>
+        </template>
+      </div>
     </div>
 
     <ChatWorkingIndicator
@@ -548,6 +571,13 @@ defineExpose({ recallLatestPendingId });
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.message-stream__content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex-shrink: 0;
 }
 
 .history-loader {
@@ -719,6 +749,10 @@ html.bp-layout-narrow .system-note {
 html.bp-compact .message-stream {
   gap: 12px;
   padding: 6px 0 10px;
+}
+
+html.bp-compact .message-stream__content {
+  gap: 12px;
 }
 
 html.bp-compact .message-meta {

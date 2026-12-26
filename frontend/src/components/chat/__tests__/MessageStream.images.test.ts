@@ -133,4 +133,64 @@ describe('MessageStream 图片渲染', () => {
     expect(wrapper.text()).toContain('图等一下');
     expect(wrapper.find('.chat-image-grid__placeholder').exists()).toBe(true);
   });
+
+  it('图片异步撑高内部内容容器时：原本贴底会重新滚到底部，已上翻则保持阅读位置', async () => {
+    const callbacks = new Map<Element, ResizeObserverCallback>();
+    const originalRO = globalThis.ResizeObserver;
+    class MockResizeObserver {
+      private cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        callbacks.set(target, this.cb);
+      }
+      unobserve(target: Element) {
+        callbacks.delete(target);
+      }
+      disconnect() {
+        for (const [el, fn] of callbacks.entries()) {
+          if (fn === this.cb) callbacks.delete(el);
+        }
+      }
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+    try {
+      const wrapper = mountStream([
+        createMessage({ attachments: [{ resource_id: 21, filename: 'a.png', mime_type: 'image/png' }] }),
+      ]);
+      await flushPromises();
+
+      const streamEl = wrapper.find('.message-stream').element as HTMLElement;
+      const contentEl = wrapper.find('.message-stream__content').element as HTMLElement;
+      const contentCb = callbacks.get(contentEl);
+      expect(contentCb).toBeDefined();
+
+      let scrollHeight = 500;
+      Object.defineProperty(streamEl, 'clientHeight', { configurable: true, get: () => 400 });
+      Object.defineProperty(streamEl, 'scrollHeight', { configurable: true, get: () => scrollHeight });
+      streamEl.scrollTop = 100;
+
+      // 首次 ResizeObserver 回调记录基线
+      contentCb!([], {} as ResizeObserver);
+
+      // 图片加载完成，内容长高 240px（从 500 → 740），原本贴底应跟随滚到底
+      scrollHeight = 740;
+      contentCb!([], {} as ResizeObserver);
+      expect(streamEl.scrollTop).toBe(740);
+
+      // 等待 programmaticScroll 释放（rAF）后，模拟用户手动上翻
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      streamEl.scrollTop = 120;
+      streamEl.dispatchEvent(new Event('scroll'));
+
+      // 再次有图片加载长高，不应把正在看历史的用户拽回底部
+      scrollHeight = 980;
+      contentCb!([], {} as ResizeObserver);
+      expect(streamEl.scrollTop).toBe(120);
+    } finally {
+      vi.stubGlobal('ResizeObserver', originalRO);
+    }
+  });
 });
