@@ -426,6 +426,7 @@ def build_claimed_job_payload(claimed: ClaimedJob) -> dict:
         }
     latest_event_line = (
         build_task_event_line(
+            event_id=claimed.latest_event.event_id,
             actor_name=claimed.latest_event.actor_name,
             from_status=claimed.latest_event.from_status,
             to_status=claimed.latest_event.to_status,
@@ -547,7 +548,7 @@ def build_finish_job_success(res: FinishJobResult) -> dict:
 
 # ─── 4. 协作任务 Prompt ────────────────────────────────────
 
-#: 注入行（`task_event_line.j2`）用的**中文动作词**（#695）：`- TIME 打回 REVIEWING→REVIEWING（李哥）：…`。
+#: 注入行（`task_event_line.j2`）用的**中文动作词**（#695）：`- TIME #event_id 打回 REVIEWING→REVIEWING（李哥）：…`。
 #:
 #: 为什么用中文短词、不复用 #690 摘要的机器可读名（`ADVANCE`）：这条行是一句中文话
 #: （既有「评论」「创建为 TODO」），状态枚举本身已经是英文，再塞一个英文动作名读起来
@@ -587,6 +588,7 @@ def _task_event_action_word(action_type: TaskEventAction | str | None) -> str | 
 
 def build_task_event_line(
     *,
+    event_id: int,
     actor_name: str,
     from_status: TaskStatus | str | None,
     to_status: TaskStatus | str | None,
@@ -596,16 +598,21 @@ def build_task_event_line(
 ) -> str:
     """把一条任务事件渲染成注入通知的单行文本。
 
-    - 流转事件（无 `action_type`）：``- 2026-10-26 02:41:35 REVIEWING→IN_PROGRESS（李哥）：打回原因``
-    - 流转事件（带 `action_type`）：``- 2026-10-26 02:41:35 打回 REVIEWING→REVIEWING（李哥）：打回原因``
+    - 流转事件（无 `action_type`）：``- 2026-10-26 02:41:35 #12345 REVIEWING→IN_PROGRESS（李哥）：打回原因``
+    - 流转事件（带 `action_type`）：``- 2026-10-26 02:41:35 #12345 打回 REVIEWING→REVIEWING（李哥）：打回原因``
       —— 动作词在状态变迁之前（与 #690 摘要 `ACTION FROM→TO` 同序但用中文词）。
       **同态流转**（`REVIEWING→REVIEWING` 既可能是打回前序审核节点、也可能是交棒下一审核节点）
       四个状态字段完全相同，只有这个动作词能把「到底发生了什么」说清（#695）。
-    - 评论事件：``- 2026-10-26 02:41:12 评论（李哥）：备注内容``
-    - 创建事件：``- 2026-10-26 02:44:03 创建为 TODO（系统）``
+    - 评论事件：``- 2026-10-26 02:41:12 #12345 评论（李哥）：备注内容``
+    - 创建事件：``- 2026-10-26 02:44:03 #12345 创建为 TODO（系统）``
 
-    `action_type` 省略（v3 之前的历史事件该列为 NULL）时**只按状态推导**、输出与改前
-    逐字一致；带 `action_type` 但状态本身已自明（异态流转）时也带上动作词——
+    `event_id` 放在时间戳之后（#748）：该事件自己的 `gt_agent_task_event.id`，与
+    `get_task_detail` / `list_task_events` 时间线里同一条事件的 id 一致，Agent 可直接拿它调
+    `get_task_event` 取完整原文（不必先 `get_task_detail` 反查 id）。必填：通知里每条事件行
+    都要有 id，不给「不传就没有」的静默退化。
+
+    `action_type` 省略（v3 之前的历史事件该列为 NULL）时**只按状态推导**；带
+    `action_type` 但状态本身已自明（异态流转）时也带上动作词——
     同一种事件只有一种行文，不按「这次是同态还是异态」切换格式。
     内容先压成单行（换行 / 连续空白折叠为一个空格），再按 ``EVENT_CONTENT_MAX_CHARS``
     截断；内容为空时不追加冒号与正文。
@@ -624,6 +631,7 @@ def build_task_event_line(
 
     return render_prompt(
         "task_event_line.j2",
+        event_id=event_id,
         time_text=format_time(created_at),
         action=action,
         actor_name=actor_name,

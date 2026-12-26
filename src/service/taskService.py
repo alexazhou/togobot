@@ -2831,6 +2831,7 @@ async def get_latest_non_claim_task_event(agent_task_id: int) -> TaskEventSnapsh
         from_status=event.from_status,
         to_status=event.to_status,
         content=event.content,
+        event_id=event.id,
         created_at=event.created_at,
         # #695：带上 action_type，否则注入通知的同态流转只剩 `A→A` 看不出动作。
         action_type=event.action_type,

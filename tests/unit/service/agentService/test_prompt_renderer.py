@@ -96,25 +96,27 @@ def test_role_template_souls_have_no_finish_action():
 
 
 def test_render_task_event_line():
-    """测试 task_event_line.j2 的渲染。"""
+    """测试 task_event_line.j2 的渲染（#748：event id 紧跟时间戳）。"""
     line1 = render_prompt(
         "task_event_line.j2",
+        event_id=4361,
         time_text="2026-11-04 10:00",
         action="REVIEWING→DONE",
         actor_name="李哥",
         body="验收通过",
     )
-    assert line1 == "- 2026-11-04 10:00 REVIEWING→DONE（李哥）：验收通过"
+    assert line1 == "- 2026-11-04 10:00 #4361 REVIEWING→DONE（李哥）：验收通过"
 
     # 无时间、无 body
     line2 = render_prompt(
         "task_event_line.j2",
+        event_id=4362,
         time_text="",
         action="创建为 TODO",
         actor_name="系统",
         body="",
     )
-    assert line2 == "- 创建为 TODO（系统）"
+    assert line2 == "- #4362 创建为 TODO（系统）"
 
 
 def test_system_prompt_documents_control_room_lookup():

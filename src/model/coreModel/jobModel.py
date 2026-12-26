@@ -24,6 +24,9 @@ class TaskEventSnapshot:
     from_status: Any
     to_status: Any
     content: str
+    # 该事件自己的 event id（`gt_agent_task_event.id`）：注入通知的事件行在时间戳之后带上
+    # `#<id>`，Agent 可直接拿它调 `get_task_event` 取完整原文，不必先 `get_task_detail` 反查。
+    event_id: int
     created_at: datetime | None = None
     # 动作类型（`TaskEventAction` 或字符串）。**同态流转**（如
     # `REVIEWING→REVIEWING` 的打回 vs 交棒）只有它能把四个状态字段区分开；
