@@ -273,6 +273,57 @@ describe('mobile 任务行 · 暂停图标（#744）', () => {
   });
 });
 
+describe('mobile 任务行 · 等待依赖沙漏图标（#747）', () => {
+  const pendingIcon = (wrapper: ReturnType<typeof mountRow>) => wrapper.find('[data-testid="row-pending-icon"]');
+
+  it('PENDING：行内出现沙漏图标，读屏/悬停文案取既有 taskStatus.PENDING', () => {
+    const wrapper = mountRow(task({ id: 1, status: 'PENDING', stage_total: 3, stage_done: 0 }));
+    const icon = pendingIcon(wrapper);
+    expect(icon.exists()).toBe(true);
+    expect(icon.attributes('role')).toBe('img');
+    expect(icon.attributes('title')).toBe('等待依赖');
+    expect(icon.attributes('aria-label')).toBe('等待依赖');
+    expect(icon.find('svg').exists()).toBe(true);
+    // 沙漏只是补充语义：状态环本身与它的状态文案原样保留
+    const ring = wrapper.find('.task-status-ring');
+    expect(ring.exists()).toBe(true);
+    expect(ring.classes()).toContain('task-status-ring--todo');
+    expect(ring.attributes('aria-label')).toBe('等待依赖');
+  });
+
+  it('其它 7 个状态都不出现沙漏图标（不是给所有行都挂一个）', () => {
+    const others: Array<AgentTask['status']> = [
+      'TODO', 'IN_PROGRESS', 'WAIT_REVIEW', 'REVIEWING', 'ON_HOLD', 'DONE', 'CANCELLED',
+    ];
+    for (const status of others) {
+      const wrapper = mountRow(task({ id: 1, status, stage_total: 3, stage_done: 1 }));
+      expect(pendingIcon(wrapper).exists(), status).toBe(false);
+    }
+  });
+
+  it('沙漏与暂停图标互斥：PENDING 只出沙漏、ON_HOLD 只出暂停', () => {
+    const pending = mountRow(task({ id: 1, status: 'PENDING', stage_total: 3, stage_done: 0 }));
+    expect(pendingIcon(pending).exists()).toBe(true);
+    expect(pending.find('[data-testid="row-paused-icon"]').exists()).toBe(false);
+
+    const paused = mountRow(task({ id: 2, status: 'ON_HOLD', stage_total: 3, stage_done: 1 }));
+    expect(paused.find('[data-testid="row-paused-icon"]').exists()).toBe(true);
+    expect(pendingIcon(paused).exists()).toBe(false);
+  });
+
+  it('沙漏落在行尾图标区，排在状态环之前', () => {
+    const wrapper = mountRow(task({ id: 1, status: 'PENDING', stage_total: 3, stage_done: 0 }));
+    const icons = wrapper.find('.mx-task-row__icons');
+    expect(icons.find('[data-testid="row-pending-icon"]').exists()).toBe(true);
+    expect(icons.find('.task-status-ring').exists()).toBe(true);
+    const children = Array.from(icons.element.children);
+    const iconIndex = children.findIndex((el) => el.getAttribute('data-testid') === 'row-pending-icon');
+    const ringIndex = children.findIndex((el) => el.classList.contains('task-status-ring'));
+    expect(iconIndex).toBeGreaterThan(-1);
+    expect(ringIndex).toBeGreaterThan(iconIndex);
+  });
+});
+
 describe('mobile 任务行 · 只读入口', () => {
   it('整行是进入详情的按钮，点击只发出 open（没有任何写操作按钮）', async () => {
     const wrapper = mountRow(task({ id: 11, status: 'IN_PROGRESS' }));
