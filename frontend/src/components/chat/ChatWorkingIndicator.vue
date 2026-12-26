@@ -138,8 +138,8 @@ onBeforeUnmount(() => {
       class="mx-working__avatar"
       :src="avatarUrl"
       :alt="name"
-      width="22"
-      height="22"
+      width="30"
+      height="30"
     />
     <span ref="groupRef" class="working-shimmer-group">
       <span
@@ -355,11 +355,20 @@ html.bp-compact .working-indicator {
   opacity: 0.72;
 }
 
+/* #746（Operator 2026-12-26 09:32 + 截图 476「这里头像显示太小，放大一点」）：22px → 30px。
+ * 取 30px 的依据：
+ *  • 相对文字：条内文案 0.78rem（12.48px），30px = 2.4×；旧 22px 只有 1.76×，比同页消息头像
+ *    （44px / 气泡 0.9rem = 3.06×）矮一档太多，在 393pt 视口上像颗「小图标」；
+ *  • 不与消息头像抢：30 / 44 = 68%，仍是次一级的「状态条」体量，不是第二颗消息头像；
+ *  • 整条是可点按钮（打开 Agent 卡片），行高由 6+22+6=34px 提到 6+30+6=42px，更接近 44pt 触摸目标；
+ *  • 偶数尺寸在 DPR 2 / 3 下正好落在物理整像素（60 / 90），图不糊；
+ *  • 圆角按同比例放大：7 / 22 ≈ 0.318 → 30 × 0.318 ≈ 9.5，取 10px，保持同一「圆角方形」轮廓。
+ * PC 的 stream 变体 `.working-indicator-avatar`（24px）不在此列，别跟着改。 */
 .mx-working__avatar {
   flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
   object-fit: cover;
 }
 

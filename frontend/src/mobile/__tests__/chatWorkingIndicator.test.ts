@@ -295,3 +295,36 @@ describe('手机端 .mx-working 与 PC 端对齐：无边框透明底 + 箭头�
     expect(chevronBody).not.toContain('margin-left: auto');
   });
 });
+
+/**
+ * #746：手机端「处理中」条（`variant="bar"`）头像太小（22px，Operator 2026-12-26 09:32 + 截图 476
+ * 「发送中的时候这里头像显示太小，放大一点」）→ 放大到 30px。
+ *
+ * 三条判据：
+ * ① CSS 尺寸真的落到 30px（旧实现 22px 会红）；
+ * ② 模板 `<img>` 的 width/height 属性与 CSS 同值——只改 CSS 会让首帧按旧属性预留、图跳动；
+ * ③ 不越界：PC stream 变体 `.working-indicator-avatar` 仍 24px。
+ */
+describe('#746 手机端「处理中」条头像放大到 30px', () => {
+  it('CSS：.mx-working__avatar 为 30px 方图（不再是 22px）', () => {
+    const body = ruleBody(workingStyle, '.mx-working__avatar');
+    expect(body).toContain('width: 30px');
+    expect(body).toContain('height: 30px');
+    expect(body).not.toContain('22px');
+  });
+
+  it('模板：<img> 的 width / height 属性跟 CSS 同值（30）', () => {
+    const raw = readFileSync('src/components/chat/ChatWorkingIndicator.vue', 'utf8');
+    const img = /<img\s+class="mx-working__avatar"[\s\S]*?\/>/.exec(raw)?.[0] ?? '';
+    expect(img, '找不到 bar 变体的头像 <img>').not.toBe('');
+    expect(img).toContain('width="30"');
+    expect(img).toContain('height="30"');
+    expect(img).not.toContain('width="22"');
+  });
+
+  it('不越界：PC stream 变体 .working-indicator-avatar 仍 24px', () => {
+    const pcBody = ruleBody(workingStyle, '.working-indicator-avatar');
+    expect(pcBody).toContain('width: 24px');
+    expect(pcBody).toContain('height: 24px');
+  });
+});
