@@ -600,7 +600,7 @@ function selectFilter(filter: TaskScopeFilter): void {
   background: var(--mx-row-divider);
 }
 
-/* 筛选 chips（#508）：胶囊 + 真实条数；选中态用既有 info 色实心，不用装饰色。
+/* 筛选 chips（#508）：胶囊 + 真实条数；选中态仍是既有 info 强调色（不引入新色相）。
    #515 两处修正：
    1) `flex: 0 0 auto` —— 缺这一行时它是可压缩的 flex item，列表一长（实测 484 条）就被
       压到 8px 内容高，chip 只剩 14px、底边被 `overflow` 裁掉，看起来像「chips 被切了一半」；
@@ -636,10 +636,32 @@ function selectFilter(filter: TaskScopeFilter): void {
   background: var(--surface-panel-muted);
 }
 
+/*
+ * 选中态配色（#754）。
+ *
+ * 原来写的是 `background: var(--state-info)` **实心** + `color: var(--text-on-accent)`
+ * （#508），本意是「选中态用既有 info 色，不用装饰色」。问题出在深色主题：`--state-info`
+ * 是浅蓝 #78b8ee、`--text-on-accent` 是近白 #eef6ff，浅底压近白字 → 对比度只有 **1.95:1**
+ * （WCAG 要求 4.5:1），文字发虚；而且一屏里其它元素都是深底细边，突然一整块高亮蓝非常突兀
+ * （Operator 2026-12-26 反馈「暗色模式下的蓝底实心很奇怪」）。
+ *
+ * 改法：保留 info 作为强调色，但把「实心填充」换成**淡染底**——
+ *   底色 = `--state-info` 26% 叠在 `--surface-pill` 74%（深色 #2b4965，与全站选中态
+ *   `--interactive-selected` #2a5278 同一族；手机端这条 token 本来就是淡蓝底，见 mobile.css）；
+ *   文字 = `--text-primary`（跟随主题自动取亮/暗，不用 `--text-on-accent` 这类只在浅底上
+ *   才成立的近白色）；边框 = `--state-info` 58% 混 `--mx-row-divider`，给淡底一条明确的边。
+ * 字重仍 600：选中态在「有底 + 有色边 + 更亮的字 + 加粗」四个维度上都是 chip 行里最醒目的
+ * 一个；未选中仍是透明底 + 细边 + 灰字（`--text-secondary`），两者一眼分得清。
+ *
+ * 实测（Chrome 159，393px，computed style 算 WCAG 比值，脚本见 754 证据目录）：
+ * 选中态文字对比度 深色 6.96 / 浅色 8.25 / 浅色 light-blue 8.27 / 深色 dark-black 7.58
+ * （原来深色是 1.95）。底色相对页面亮度 深色 2.07 / 浅色 1.59（未选中透明，无填充），
+ * 三套主题都不需要额外写覆盖。
+ */
 .mx-filters__chip--active {
-  border-color: transparent;
-  background: var(--state-info);
-  color: var(--text-on-accent, #fff);
+  border-color: color-mix(in srgb, var(--state-info) 58%, var(--mx-row-divider) 42%);
+  background: color-mix(in srgb, var(--state-info) 26%, var(--surface-pill) 74%);
+  color: var(--text-primary);
   font-weight: 600;
 }
 
