@@ -5,7 +5,7 @@ import { formatMemoryUpdatedTime, useAgentMemories } from '../../../composables/
 import type { AgentMemory } from '../../../types';
 import MarkdownContent from '../../../components/ui/MarkdownContent.vue';
 import SettingsSection from '../settings/SettingsSection.vue';
-import { memoryStarMark } from './agentCardView';
+import { memoryStarHintKey, memoryStarMark } from './agentCardView';
 
 /**
  * 手机端「记忆」面板（#514）。
@@ -13,8 +13,8 @@ import { memoryStarMark } from './agentCardView';
  * 数据走 PC 同一接口 `GET /agents/<id>/memories.json`（`getAgentMemories(agentId, true)`，
  * 与 PC `AgentMemoryPanel` 一样把已归档的也取回来——否则「归档过什么」在手机上永远看不到）。
  *
- * 只读：不提供加星/归档/删除。星标用 ★/★★ 符号表达，正文默认收起
- * （记忆正文可能上千字，手机上直接铺开会把整屏吃掉）。
+ * 只读：不提供加星/归档/删除。星标与 PC 同款（#763）：单颗 ★，档位靠金/银配色区分，
+ * 档位文案走 `aria-label`/`title`；正文默认收起（记忆正文可能上千字，手机上直接铺开会把整屏吃掉）。
  */
 const props = defineProps<{ agentId: number }>();
 
@@ -79,7 +79,13 @@ function updatedLabel(memory: AgentMemory): string {
         </div>
         <div v-if="memoryStarMark(selectedMemory.star_level)" class="mx-kv-row">
           <span class="mx-kv-row__label">{{ t('agent.memoryStarLabel') }}</span>
-          <span class="mx-kv-row__value mx-memory__star">{{ memoryStarMark(selectedMemory.star_level) }}</span>
+          <span
+            class="mx-kv-row__value mx-memory__star"
+            :data-star-level="selectedMemory.star_level"
+            role="img"
+            :aria-label="t(memoryStarHintKey(selectedMemory.star_level))"
+            :title="t(memoryStarHintKey(selectedMemory.star_level))"
+          >{{ memoryStarMark(selectedMemory.star_level) }}</span>
         </div>
         <div class="mx-kv-row">
           <span class="mx-kv-row__label">{{ t('agent.memoryStatusLabel') }}</span>
@@ -121,8 +127,16 @@ function updatedLabel(memory: AgentMemory): string {
           <button type="button" class="mx-menu-row mx-mem-row" @click="selectedMemory = memory">
             <span class="mx-menu-row__main">
               <!-- #758：星标挪到标题前，对齐 PC（PC 的 agent-memory-card__star 在标题左侧同一行） -->
+              <!-- #763：单颗星 + 金/银分档（口径同 PC：符号恒为 ★，档位由 data-star-level 上色区分） -->
               <span class="mx-memory__head">
-                <span v-if="memoryStarMark(memory.star_level)" class="mx-memory__star">{{ memoryStarMark(memory.star_level) }}</span>
+                <span
+                  v-if="memoryStarMark(memory.star_level)"
+                  class="mx-memory__star"
+                  :data-star-level="memory.star_level"
+                  role="img"
+                  :aria-label="t(memoryStarHintKey(memory.star_level))"
+                  :title="t(memoryStarHintKey(memory.star_level))"
+                >{{ memoryStarMark(memory.star_level) }}</span>
                 <span class="mx-menu-row__label mx-memory__head-label">{{ memory.title }}</span>
               </span>
               <span class="mx-menu-row__sub mx-memory__sub">
@@ -219,10 +233,28 @@ function updatedLabel(memory: AgentMemory): string {
   min-width: 0;
 }
 
+/*
+ * 星标配色（#763）：与 PC `AgentMemoryPanel` 的 `.agent-memory-card__star[data-star-level]` 同一口径
+ * —— 单颗星，`summary` 金星、`title` 银星。
+ *
+ * 金色 = `--state-warning`（PC 同款 token，不再用原来那串 `--warn / #d19a00` 的写死兜底：
+ * tokens.css 的深/浅与各预设都定义了 `--state-warning`，兜底是死代码且违反「颜色走 token」）。
+ * 银色 = PC 的 `color-mix(in srgb, var(--text-secondary) 55%, #ffffff 45%)`，这里把 PC 写死的
+ * `#ffffff` 换成近白 token `--text-on-accent`：四套预设里都≈白（#eef6ff / #fbfbfb / #f4f6f8 / #f8fbff），
+ * 与 PC 取色只差几个色阶，但手机端不新增硬编码色值。
+ */
 .mx-memory__star {
   flex: 0 0 auto;
-  color: var(--state-warning, var(--warn, #d19a00));
+  color: var(--state-warning);
   font-size: 0.78rem;
+}
+
+.mx-memory__star[data-star-level='summary'] {
+  color: var(--state-warning);
+}
+
+.mx-memory__star[data-star-level='title'] {
+  color: color-mix(in srgb, var(--text-secondary) 55%, var(--text-on-accent) 45%);
 }
 
 .mx-memory__title {

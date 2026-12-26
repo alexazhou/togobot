@@ -309,7 +309,9 @@ describe('Agent 活动卡片页', () => {
 
     const rows = wrapper.findAll('.mx-memory');
     expect(rows).toHaveLength(2);
-    expect(rows[0].find('.mx-memory__star').text()).toBe('★★');
+    // #763：星标改单颗 ★（档位不再用星的数量表达，改由 data-star-level 上金/银配色区分）
+    expect(rows[0].find('.mx-memory__star').text()).toBe('★');
+    expect(rows[0].find('.mx-memory__star').attributes('data-star-level')).toBe('summary');
     expect(rows[1].find('.mx-memory__star').exists()).toBe(false);
     expect(rows[1].find('.mx-memory__archived').text()).toBe('已归档');
     expect(rows[0].attributes('data-archived')).toBe('false');
@@ -340,13 +342,14 @@ describe('Agent 活动卡片页', () => {
     const headChildren = Array.from(head.element.children);
     expect(headChildren).toHaveLength(2);
     expect(headChildren[0].className).toContain('mx-memory__star');
-    expect(headChildren[0].textContent).toBe('★★');
+    expect(headChildren[0].textContent).toBe('★');
     expect(headChildren[1].className).toContain('mx-menu-row__label');
     expect(headChildren[1].textContent).toContain('变异的等价性');
 
-    // 档位区分照旧：title 档是单星
+    // 档位改由 data-star-level 表达（#763：金黄/银灰的配色挂在它上面），两档都是同一颗 ★
     const titleHead = rows[1].find('.mx-menu-row__main .mx-memory__head');
     expect(titleHead.find('.mx-memory__star').text()).toBe('★');
+    expect(titleHead.find('.mx-memory__star').attributes('data-star-level')).toBe('title');
 
     // 行右侧只剩归档标记与 › 箭头，不再出现星标；摘要/标题/归档标记都不丢
     for (const row of rows) {
@@ -356,6 +359,48 @@ describe('Agent 活动卡片页', () => {
     }
     expect(rows[2].find('.mx-menu-row__right .mx-memory__archived').text()).toBe('已归档');
     expect(rows[2].find('.mx-memory__star').exists()).toBe(false);
+  });
+
+  /**
+   * #763：Operator「应该是金星和银星，不是两颗星」—— 列表行与详情页星标 kv 都改**单颗 ★**，
+   * 档位靠 `data-star-level` 上的金/银配色区分（配色本身由源码级守卫
+   * `mobileMemoryStarGoldSilver.test.ts` 守，这里守渲染出来的 DOM 口径）。
+   * 守两件事：① 两处都是单颗星、页面上不再出现 `★★`；② 颜色之外还有一条文本通道
+   * （`aria-label`/`title` 走 PC 同一批文案键），否则读屏/色弱读者拿不到档位。
+   */
+  it('记忆星标：列表行与详情 kv 都是单颗 ★，档位挂 data-star-level 并带档位文案', async () => {
+    getAgentMemoriesMock.mockResolvedValue([
+      memory(),
+      memory({ id: 6, title: '只标标题档', star_level: 'title' }),
+    ]);
+    const wrapper = mountPage();
+    await flushPromises();
+    await wrapper.findAll('.mx-agent-tabs__tab')[2].trigger('click');
+    await flushPromises();
+
+    const rows = wrapper.findAll('.mx-memory');
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.find('.mx-memory__star').text())).toEqual(['★', '★']);
+    expect(wrapper.text()).not.toContain('★★');
+
+    const summaryStar = rows[0].find('.mx-memory__star');
+    const titleStar = rows[1].find('.mx-memory__star');
+    expect(summaryStar.attributes('data-star-level')).toBe('summary');
+    expect(titleStar.attributes('data-star-level')).toBe('title');
+    expect(summaryStar.attributes('role')).toBe('img');
+    expect(summaryStar.attributes('aria-label')).toBe('Agent 已加星：标题和概要会注入提示词');
+    expect(summaryStar.attributes('title')).toBe('Agent 已加星：标题和概要会注入提示词');
+    expect(titleStar.attributes('aria-label')).toBe('Agent 已加星：标题会注入提示词');
+
+    // 详情子页的星标 kv 同口径（同样是单颗星 + data-star-level + 档位文案）
+    await rows[0].find('.mx-mem-row').trigger('click');
+    await flushPromises();
+    const kvStar = wrapper.find('.mx-kv-row .mx-memory__star');
+    expect(kvStar.exists()).toBe(true);
+    expect(kvStar.text()).toBe('★');
+    expect(kvStar.attributes('data-star-level')).toBe('summary');
+    expect(kvStar.attributes('role')).toBe('img');
+    expect(kvStar.attributes('aria-label')).toBe('Agent 已加星：标题和概要会注入提示词');
   });
 
   it('详情失败只显示一行错误，不渲染任何面板', async () => {
