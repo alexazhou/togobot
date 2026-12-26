@@ -152,8 +152,8 @@ _HELP_OVERLAY: dict[str, tuple[str, ...]] = {
         "时默认 team；要显式指定用 --view holding / upcoming / participated / team。",
     ),
     "task create": (
-        "建单后系统会自动给当前持棒人派 TODO_TASK job 并拉起消费，无需另发 send_chat_msg 通知"
-        "（依赖未满足为 PENDING / 自建自派 / 持棒人为特殊 Agent 或已离职时不派）。",
+        # #745：建单提示已收成一句（口径在 `create_task` 的 description 里），这里不再复述，
+        # 否则 help 里同一件事出现两次。
         "必填 --title / --stages；--stages 是节点链，首棒只能是调用者自己或下属，"
         "后续整数简写默认审核节点。复杂节点链（带 name / node_type）建议用 --from payload 传 JSON，"
         "避免引号被 shell 拆坏。",

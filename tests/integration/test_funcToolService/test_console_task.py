@@ -696,12 +696,13 @@ class TestConsoleTaskCommand(_ConsoleTaskEntryBase):
         assert row.current_owner_id == self.ids["owner"], row.current_owner_id
 
     async def test_task_create_returns_awake_hint(self):
-        """返回体必须带「建单后系统自动派 TODO_TASK job 并拉起持棒人」的提示（#222 A6 判据 1 / #705）。
+        """成功返回必须带一句短提示，且**与实际有没有派发一致**（#222 A6 判据 1 / #705 / #745）。
 
-        为什么单独立一条：原工具 `create_task` 的返回体**只有**「任务已创建，
-        task_id=…」，提示只写在它的 docstring 里；命令层若不补，模型建完单
-        就以为还得自己去找人。这条同时钉住「补在成功体上」与「#705 新口径：
-        建单会自动派发，不再说『不会自动唤醒 / 请另发 send_chat_msg 通知』」。
+        #745：Operator 嫌旧的长文案啰嗦（`；建单后系统会自动…（依赖未满足为 PENDING /
+        自建自派 / … 时不派）`），定稿收成一句括号 `（已自动通知当前处理人<名字>）`。
+        判据一条不删、照样钉死：`hint` 必须在 `message` 里能看到、不得回潮「不会自动唤醒」
+        那套旧口径；再补两条新的——**不复述 4 类「不派」例外**（旧长句拼回来必红）、
+        **名字取自当前持棒人**。
         """
         result = await self._call(
             f"task create --title 带提示的单 --stages {self.ids['owner']}",
@@ -711,12 +712,33 @@ class TestConsoleTaskCommand(_ConsoleTaskEntryBase):
 
         message = result["message"]
         hint = result.get("hint", "")
-        assert "TODO_TASK" in hint, f"缺 hint 字段或文案过期：{result}"
-        assert "自动" in hint and "拉起" in hint, hint
-        assert "无需另发 send_chat_msg" in hint, hint
+        holder = await gtAgentManager.get_agent_by_id(self.ids["owner"])
+        assert hint == f"（已自动通知当前处理人{holder.display_name}）", result
         assert hint in message, f"message 没把 hint 拼进去：{message}"
+        assert message == f"任务已创建，task_id={result['task_id']}，状态=TODO{hint}", message
+        # 旧长文案不得回潮：例外清单由工具 description 承担，返回提示里不复述
+        assert "TODO_TASK" not in message and "send_chat_msg" not in message, message
+        assert "不派" not in message and "自建自派" not in message, message
         # 旧口径不得回潮（调度实现就是建单即派 job + 拉起持棒人）
         assert "不会自动唤醒" not in message and "不会唤醒" not in message, message
+
+    async def test_task_create_pending_hint_does_not_claim_notified(self):
+        """#745：`PENDING`（依赖未满足）建单时**不派** job ⇒ 提示只能说「满足后通知」。"""
+        dep = await self._make_task(title="未完成依赖-745", stages=[self.ids["worker"]])
+        result = await self._call(
+            f"task create --title 依赖未满足的单 --stages {self.ids['owner']} "
+            f"--depends-on {dep.id}",
+            who="owner",
+        )
+        assert result["success"] is True, result
+
+        holder = await gtAgentManager.get_agent_by_id(self.ids["owner"])
+        hint = result.get("hint", "")
+        assert hint == f"（依赖未满足，满足后自动通知当前处理人{holder.display_name}）", result
+        assert "已自动通知" not in hint, hint
+        assert hint in result["message"], result
+        row = await self._reload(result["task_id"])
+        assert row.status == TaskStatus.PENDING, row.status
 
     async def test_task_create_payload_input(self):
         """`task create --from payload` 走配置输入（复杂参数推荐路径）也必须能建。"""
