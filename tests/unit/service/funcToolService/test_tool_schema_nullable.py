@@ -1131,7 +1131,18 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # 交付树得 `3ccf6160…`；两侧 flatten 后逐键比对 = 内容变更 1 项 `['create_task.description']` /
 # 新增 `[]` / 删除 `[]`。结构化快照 diff 同样只有这一条 `description`
 # （`tests/fixtures/tool_schema_snapshot.json` 已用 `scripts/tool_schema_snapshot.py --update` 更新）。
-BASELINE_TEXT_DIGEST = "3ccf6160741f6655cfd6b8ef35bb005bea2961b7f8a090222f7dafb4534d58e0"
+# #750：digest 变更（`3ccf6160…` → `7eb3af23…`）—— **只改 `create_task.description` 首段一处**，
+# 零新增工具/参数（工具数 62 / 参数数 187 / 全部 `required` 逐项不变）：Operator 10:11 定稿要求
+# 对模型只说面向使用者的「自动通知当前处理人」，不再出现内部术语 `TODO_TASK` job。首段由
+# 「建单成功自动派 TODO_TASK job 给当前持棒人并拉起消费…」改为「建单后系统会自动通知当前处理人，
+# 不必另发 send_chat_msg；返回体 `hint` 一句话说明」，正文同步改写为「`TODO` 建单即通知；`PENDING` /
+# `ON_HOLD` 建单时暂不通知，依赖满足 / 恢复后通知；持棒人为特殊 Agent 或已离职不通知」。
+# **增量已实测为恰好 1 项**：把基点 `d7bd1e64`（= 本单分支起点，整树 `git archive` 到 /tmp）跑同一套
+# `_text_digest` 口径得 `3ccf6160…`（与改前常量**逐字相同** ⇒ 基点可复现、未夹带历史漂移），
+# 交付树得 `7eb3af23…`；两侧 flatten 后逐键比对 = 内容变更 1 项 `['create_task.description']` /
+# 新增 `[]` / 删除 `[]`。结构化快照 diff 同样只有这一条 `description`
+# （`tests/fixtures/tool_schema_snapshot.json` 已用 `scripts/tool_schema_snapshot.py --update` 更新）。
+BASELINE_TEXT_DIGEST = "7eb3af2335c552d8c04d58a0ecfb1971d06b5e6e70db68e71e87a69dd1486524"
 
 
 def _text_digest() -> tuple[str, int, int]:

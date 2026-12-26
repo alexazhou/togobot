@@ -2854,6 +2854,7 @@ async def resolve_schedule_decision(
       进入终态时取消该任务名下未认领 job，且在实时事件触发（event is not None）时按条件
       通知创建人（排除特殊身份、创建人本人操作、创建人不存在或已离职）。
     - 非终态：过滤 PENDING、CLAIM、持棒人缺失/特殊身份/已离职，以及自评论/自搁置/非持棒态；
+      `CREATED`（建单）对**任何 actor** 都要求持棒态（#750：跨人 `ON_HOLD` 建单不派）；
       其余场景返回需要被调度的 current_owner_id。
     """
     if task.status in (TaskStatus.DONE, TaskStatus.CANCELLED):
@@ -2885,6 +2886,20 @@ async def resolve_schedule_decision(
 
     owner_id = task.current_owner_id
     if owner_id is None or SpecialAgent.value_of(owner_id) is not None:
+        return TaskScheduleDecision()
+
+    # #750：`CREATED`（建单）一律要求「接力棒此刻真在持棒态」——建单场景即 `TODO`。
+    # 原先这道 `needs_task_attention` 门禁只写在下面的「自建自派」分支里 ⇒ 跨人 ON_HOLD 建单
+    # （creator ≠ 持棒人）绕过它：先入 1 个 TODO_TASK job、把持棒人 worker 拉起来，再到消费侧
+    # 领取校验判 `task no longer needs attention (status=ON_HOLD)` 取消（一次无谓唤醒 + 一条
+    # CANCELLED job）。放在分支外 ⇒ 自建自派与跨人同一条口径。
+    # 只管 `CREATED`：`HOLD` 是「搁置也是触发源」的 #657 既有口径（`test_hold_produces_job_for_owner`），
+    # 本单不动。
+    if (
+        event is not None
+        and event.action_type == TaskEventAction.CREATED
+        and not needs_task_attention(task, owner_id)
+    ):
         return TaskScheduleDecision()
 
     if event is not None and event.actor_id == owner_id:

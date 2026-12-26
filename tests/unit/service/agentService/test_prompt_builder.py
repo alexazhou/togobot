@@ -631,32 +631,33 @@ def test_task_collaboration_guide_lists_get_task_event():
 
 
 def test_system_prompt_create_task_guidance_matches_auto_dispatch():
-    """建单指引必须说「系统自动派 `TODO_TASK` job 并拉起持棒人」，不得再留旧说法（#705）。
+    """建单指引的口径必须与调度实现一致（#705 / #750）。
 
-    调度实现是建单（`CREATED` 事件）即给当前持棒人派 `TODO_TASK` job、闸门 RUNNING
-    时拉起持棒人；旧提示「建单不会自动唤醒对方，仅在前置条件已就绪时发消息通知」
-    与实现相反，照着做会白等或白发通知。
+    实现：建单（`CREATED` 事件）后系统自动**通知当前处理人**，模型不必另发 `send_chat_msg`；
+    但只有持棒态才通知——`PENDING`（依赖未满足）与 `ON_HOLD`（`hold_on_create=True`）建单时
+    暂不通知，依赖满足 / `resume` 恢复后那次事件才通知（#750 补的过滤）。旧说法「建单不会
+    自动唤醒对方，仅在前置条件已就绪时发消息通知」与实现相反，照着做会白等或白发通知。
 
-    #705 返工：`hold_on_create=True`（`ON_HOLD`）按现状**仍会**按建单事件派 job
-    （`_schedule_for_task_change` 没有 ON_HOLD 过滤，验收方实测持棒人拿到 PENDING job
-    并被拉起），所以指引不得把 `hold_on_create=True` 与「不会提前派发 / 不派」写在一起
-    —— 能说「不派」的只有 `PENDING`（`depends_on` 未满足）。
+    #750（Operator 10:11 定稿）：提示词里只说面向使用者的「自动通知当前处理人」，不再出现
+    内部术语 `TODO_TASK` job；旧文那句与实现相反的「`actor==持棒人`（自建自派）不派」也一并删掉。
     """
     from service.agentService.promptBuilder import render_prompt
 
     out = render_prompt("system_prompt.j2")
 
-    assert "建单后系统会自动给当前持棒人派 `TODO_TASK` job 并拉起消费" in out
+    assert "建单后系统会自动通知当前处理人" in out
+    assert "send_chat_msg" in out
     assert "不会自动唤醒" not in out
     assert "不会唤醒" not in out
     assert "仅在前置条件已就绪时" not in out
-    # 返工点：ON_HOLD 现状并不拦截派发 ⇒ 不得声称「系统不会提前派发」
     assert "系统不会提前派发" not in out
-    hold_lines = [line for line in out.splitlines() if "hold_on_create=True" in line and "需建单" in line]
-    assert hold_lines, "「需建单」一条丢失了对 hold_on_create 的提及"
-    for line in hold_lines:
-        tail = line.split("hold_on_create")[-1]
-        assert "不派" not in tail and "不会派" not in tail, line
+    assert "TODO_TASK" not in out
+    assert "自建自派" not in out
+    guide_lines = [line for line in out.splitlines() if "需建单" in line]
+    assert guide_lines, "「需建单」一条丢失"
+    for line in guide_lines:
+        assert "PENDING" in line and "ON_HOLD" in line, line
+        assert "暂不通知" in line and "恢复后通知" in line, line
 
 
 def test_task_collaboration_guide_does_not_promise_unsupported_status_forms():
