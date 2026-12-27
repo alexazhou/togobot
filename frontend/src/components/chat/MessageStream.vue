@@ -725,7 +725,7 @@ defineExpose({ recallLatestPendingId });
 .bubble {
   background: var(--bubble-left);
   color: var(--bubble-left-text, inherit);
-  border: 1px solid color-mix(in srgb, var(--border-default) 18%, transparent);
+  border: 1px solid var(--chat-bubble-left-border, color-mix(in srgb, var(--border-default) 18%, transparent));
   box-shadow: var(--bubble-shadow, none);
   transition: opacity 0.25s ease;
 }

@@ -104,6 +104,7 @@
   --chat-bubble-left-bg: #3d454d;
   --chat-bubble-left-text: color-mix(in srgb, var(--text-primary) 30%, white 70%);
   --chat-bubble-left-code-bg: #262c31;
+  --chat-bubble-left-border: rgba(255, 255, 255, 0.08);
   --chat-floating-message-bg: #102031;
   --markdown-code-bg-default: #2f353b;
   --markdown-inline-code-bg-default: #3b4147;
@@ -271,6 +272,7 @@
   --chat-bubble-left-bg: #f2f2f2;
   --chat-bubble-left-text: var(--text-primary);
   --chat-bubble-left-code-bg: #fefefe;
+  --chat-bubble-left-border: color-mix(in srgb, var(--border-default) 18%, transparent);
   --chat-floating-message-bg: #f9f9f9;
   --markdown-code-bg-default: #f6f6f6;
   --markdown-inline-code-bg-default: #f1f1f1;
