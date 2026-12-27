@@ -30,14 +30,17 @@ def resolve_room_max_rounds(max_rounds: int | None) -> int:
 
 @dataclass
 class ToolCallContext:
-    """工具调用时注入的上下文：当前 Agent 与所在团队。
+    """工具调用时注入的上下文：当前 Agent、所在团队，以及本轮正在处理的 job。
 
-    只放「调用方身份」这类稳定信息。房间 / job 由工具自己按 `agent_id` 现查 DB 与
-    `roomService`（见 `jobInbox`），不放进上下文——上下文里的快照会和 DB 漂移。
+    身份（`agent_id` / `team_id`）与 `current_job_id` 都是框架在回合边界注入的**本轮事实**
+    （由 `agentTurnRunner.process_job` 传入，不查 DB）。房间与 job 的**可变状态**仍由工具
+    按 id / `agent_id` 现查 DB 与 `roomService`（见 `jobInbox`）——上下文只带 id，不缓存
+    状态，避免与 DB 漂移。
     """
     agent_id: int
     team_id: int
     tool_name: str = ""
+    current_job_id: int | None = None
 
 _rooms: Dict[str, ChatRoom] = {}  # room_key -> ChatRoom
 _rooms_by_id: Dict[int, ChatRoom] = {}

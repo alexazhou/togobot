@@ -1159,7 +1159,13 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # 实测（同口径）：基点 `dc9a9401` 整树复算得 `5899582f…`（与改前常量逐字相同），交付树
 # `3560306b…`；两侧结构化快照 flatten 后逐键比对 = 内容变更 2 项 / 新增 3 键 / 删除 0 项，
 # 全部落在 `send_chat_msg` 内，`required` 不变（`room_name` / `msg`）。
-BASELINE_TEXT_DIGEST = "3560306b8dea5629209a06114d465bc800847e27faa12b25a5b2598805ebfce9"
+# 合并 #761（`fix/finish-job-current-job-id`）：`finish_job.job_id` 参数说明改为「不传时使用框架
+# 注入的当前 job（即本轮正在处理的那条）」（缺省分支不再按 agent_id 查 RUNNING 第一条；模型看到的
+# 接口说明确实该变）⇒ 在 #767 的 `3560306b…` 之上叠加这一项，得 `3709c9b3…`；工具数 62 /
+# 参数数 188 / 全部 `required` 逐项不变。实测（同口径）：合并树整树复算 `3709c9b3…`；相对合入前
+# base `6e0976cf` 结构化快照 flatten 逐键比对 = 内容变更恰好 1 项
+# `finish_job.parameters.job_id.description` / 新增 0 / 删除 0。
+BASELINE_TEXT_DIGEST = "3709c9b31b137cec5d9bc35fda7132a643d61205995cafd212441845ecaa7aeb"
 
 
 def _text_digest() -> tuple[str, int, int]:

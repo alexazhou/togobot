@@ -124,8 +124,8 @@ def inbox(monkeypatch):
     return m
 
 
-def _ctx(agent_id: int = AGENT_ID) -> ToolCallContext:
-    return ToolCallContext(agent_id=agent_id, team_id=2)
+def _ctx(agent_id: int = AGENT_ID, *, current_job_id: int | None = None) -> ToolCallContext:
+    return ToolCallContext(agent_id=agent_id, team_id=2, current_job_id=current_job_id)
 
 
 def _job(
@@ -854,32 +854,64 @@ async def test_finish_job_room_message_without_room_id_completes(inbox):
     assert result["success"] is True and result["status"] == "COMPLETED"
 
 
-async def test_finish_job_defaults_to_current_running_job_when_job_id_omitted(inbox):
-    running = _job(161, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
-    inbox.jobs.get_running_jobs = AsyncMock(return_value=[running])
+async def test_finish_job_uses_context_current_job_id_when_job_id_omitted(inbox):
+    """`job_id` 缺省时用框架注入的当前 job id（不再按 agent_id 查库取第一条 RUNNING）。"""
+    inbox.jobs.get_job = AsyncMock(
+        return_value=_job(161, status=ScheduleJobStatus.RUNNING, job_data={"room_id": 11})
+    )
     inbox.jobs.transition_job_status = AsyncMock(
         return_value=_job(161, status=ScheduleJobStatus.COMPLETED, job_data={"room_id": 11})
     )
     room = _room(11, name="总部", spoken=True)
     inbox.room_map[11] = room
 
-    result = await finish_job(_context=_ctx())
+    result = await finish_job(_context=_ctx(current_job_id=161))
 
     assert result["success"] is True and result["job_id"] == 161
-    inbox.jobs.get_running_jobs.assert_awaited_once_with(AGENT_ID)
+    inbox.jobs.get_job.assert_awaited_once_with(161)
+    # 关键判据：缺省分支不再按 agent_id 查 RUNNING 列表
+    inbox.jobs.get_running_jobs.assert_not_awaited()
     inbox.jobs.transition_job_status.assert_awaited_once_with(
         161, ScheduleJobStatus.RUNNING, ScheduleJobStatus.COMPLETED,
     )
     room.handle_finish_request.assert_awaited_once_with(AGENT_ID)
 
 
-async def test_finish_job_without_job_id_fails_when_no_running_job(inbox):
-    inbox.jobs.get_running_jobs = AsyncMock(return_value=[])
+async def test_finish_job_context_current_job_not_running_reports_status(inbox):
+    """注入的当前 job 已非 RUNNING（如同一批里先前已 finish）→ 明确报状态，不转去结束别的 job。"""
+    inbox.jobs.get_job = AsyncMock(
+        return_value=_job(162, status=ScheduleJobStatus.COMPLETED, job_data={"room_id": 11})
+    )
 
+    result = await finish_job(_context=_ctx(current_job_id=162))
+
+    assert result["success"] is False and result["error_code"] == toolResult.INVALID_STATE
+    assert "无需重复结束" in result["message"]
+    inbox.jobs.get_running_jobs.assert_not_awaited()
+    inbox.jobs.transition_job_status.assert_not_awaited()
+
+
+async def test_finish_job_context_current_job_owner_still_checked(inbox):
+    """注入的当前 job 同样过归属校验：它不属于本 Agent 时拒绝，不会误结束别人的 job。"""
+    inbox.jobs.get_job = AsyncMock(
+        return_value=_job(163, agent_id=OTHER_AGENT_ID, status=ScheduleJobStatus.RUNNING)
+    )
+
+    result = await finish_job(_context=_ctx(current_job_id=163))
+
+    assert result["success"] is False and result["error_code"] == toolResult.PERMISSION_DENIED
+    inbox.jobs.transition_job_status.assert_not_awaited()
+
+
+async def test_finish_job_without_job_id_or_context_job_fails(inbox):
+    """上下文没注入当前 job id 且未显式传 `job_id` → 明确失败，不猜、不结束任何 job。"""
     result = await finish_job(_context=_ctx())
 
     assert result["success"] is False and result["error_code"] == toolResult.INVALID_STATE
-    assert "没有正在处理（RUNNING）的 job" in result["message"]
+    assert "没有正在处理的 job id" in result["message"]
+    inbox.jobs.get_running_jobs.assert_not_awaited()
+    inbox.jobs.get_job.assert_not_awaited()
+    inbox.jobs.transition_job_status.assert_not_awaited()
 
 
 async def test_finish_job_cas_lost_reports_current_status(inbox):

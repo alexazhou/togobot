@@ -390,6 +390,73 @@ async def test_run_turn_loop_retries_on_error_action_with_error_hint(turn_runner
 
 
 @pytest.mark.asyncio
+async def test_run_tool_to_item_injects_current_job_id_into_context(turn_runner):
+    """框架把「当前正在处理的 job id」注入工具上下文（`ToolCallContext.current_job_id`）。"""
+    room = MagicMock(spec=ChatRoom)
+    room.team_id = 1
+    room.state = RoomState.IDLE
+    output_item = MagicMock(spec=GtAgentHistory)
+    output_item.id = 99
+    tool_call = llmApiUtil.OpenAIToolCall(
+        id="tool-call-1",
+        function={"name": "read_file", "arguments": '{"file_path": "/tmp/demo.txt"}'},
+    )
+    turn_runner.tool_registry.execute_tool_call = AsyncMock(return_value=ToolExecutionResult(
+        tool_call_id="tool-call-1",
+        result={"success": True, "content": "demo"},
+        success=True,
+    ))
+    turn_runner.tool_registry.get_registered_tool = MagicMock(
+        return_value=RegisteredTool(tool=None, handler=None)
+    )
+    turn_runner._current_job_id = 4321
+
+    with patch("service.agentService.agentTurnRunner.agentActivityService.add_activity", new=AsyncMock(return_value=MagicMock(id=7))), patch(
+        "service.agentService.agentTurnRunner.agentActivityService.update_activity_progress",
+        new=AsyncMock(),
+    ):
+        await turn_runner._run_tool_to_item(tool_call, output_item)
+
+    ctx = turn_runner.tool_registry.execute_tool_call.await_args.args[1]
+    assert isinstance(ctx, roomService.ToolCallContext)
+    assert ctx.current_job_id == 4321
+    assert (ctx.agent_id, ctx.team_id) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_process_job_sets_and_clears_current_job_id(turn_runner):
+    """`process_job` 运行期间 `_current_job_id` 是本次 job 的 id，回合结束即复位。"""
+    turn_runner.driver = MagicMock()
+    turn_runner.driver.host_managed_turn_loop = False
+    seen: list[int | None] = []
+
+    async def _run_queue_turn(prompt):
+        seen.append(turn_runner._current_job_id)
+
+    turn_runner.driver.run_queue_turn = AsyncMock(side_effect=_run_queue_turn)
+    turn_runner._inject_claimed_job = AsyncMock(return_value="job prompt")
+
+    await turn_runner.process_job(_schedule_job(777, room_id=3))
+
+    assert seen == [777]
+    assert turn_runner._current_job_id is None
+
+
+@pytest.mark.asyncio
+async def test_process_job_clears_current_job_id_on_error(turn_runner):
+    """回合异常退出也必须复位 `_current_job_id`，不能把上一条 job 的 id 漏给下一轮。"""
+    turn_runner.driver = MagicMock()
+    turn_runner.driver.host_managed_turn_loop = False
+    turn_runner.driver.run_queue_turn = AsyncMock(side_effect=RuntimeError("boom"))
+    turn_runner._inject_claimed_job = AsyncMock(return_value="job prompt")
+
+    with pytest.raises(RuntimeError):
+        await turn_runner.process_job(_schedule_job(778, room_id=3))
+
+    assert turn_runner._current_job_id is None
+
+
+@pytest.mark.asyncio
 async def test_run_tool_to_item_persists_tool_result_into_activity_metadata(turn_runner):
     room = MagicMock(spec=ChatRoom)
     room.team_id = 1
