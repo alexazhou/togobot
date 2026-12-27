@@ -13,7 +13,6 @@ import { useMobileBack } from '../composables/useMobileBack';
 import { useMobileRuntime } from '../composables/useMobileRuntime';
 import { usePullToRefresh } from '../composables/usePullToRefresh';
 import MobilePullRefresh from '../components/MobilePullRefresh.vue';
-import MobileThemeButton from '../components/MobileThemeButton.vue';
 import MobileTaskCreatePage from '../components/tasks/MobileTaskCreatePage.vue';
 import MobileTaskDetailPanel from '../components/tasks/MobileTaskDetailPanel.vue';
 import MobileTaskRow from '../components/tasks/MobileTaskRow.vue';
@@ -392,7 +391,7 @@ function selectFilter(filter: TaskScopeFilter): void {
   />
 
   <section v-else ref="pageRef" class="mx-page">
-    <!-- 头部一条到底：标题 + 条数 + 主题切换 + 筛选 chips（不再叠「顶栏 / 标题条」两层）。
+    <!-- 头部一条到底：标题 + 条数 + 筛选 chips（不再叠「顶栏 / 标题条」两层；#775 起不再带主题切换按钮）。
          **不给团队切换**——任务列表跟随当前团队，在这一页切团队只会让人分不清看到的是哪队任务。
          搜索只在有任务时露出来（后端无搜索接口，空列表里放搜索是空壳）；「＋ 新建任务」**始终在**，
          空列表/失败态恰恰最需要它（#764）。 -->
@@ -462,7 +461,6 @@ function selectFilter(filter: TaskScopeFilter): void {
               <path d="M15.6 15.6 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             </svg>
           </button>
-          <MobileThemeButton />
         </div>
       </div>
 

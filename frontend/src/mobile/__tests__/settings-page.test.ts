@@ -410,53 +410,32 @@ describe('mobile/pages/MobileSettingsPage · 二级选择层（标准 2）', () 
   });
 });
 
-describe('mobile/pages/MobileSettingsPage · 主题快捷按钮（标准 5）', () => {
-  it('按「明 → 暗 → 跟随系统 → 明」循环，三态都能点到', async () => {
-    themeMode.value = 'light';
-    const { wrapper } = mountPage();
+describe('mobile/pages/MobileSettingsPage · 首页不再有主题快捷按钮（#775）', () => {
+  it('首页页头只剩标题：没有主题切换按钮', async () => {
+    const { wrapper, i18n } = mountPage();
     await flushPromises();
 
-    const shortcut = () => wrapper.find('.mx-theme-shortcut');
-    expect(shortcut().exists()).toBe(true);
-
-    // light → dark
-    await shortcut().trigger('click');
-    expect(setMode).toHaveBeenLastCalledWith('dark');
-
-    themeMode.value = 'dark';
-    await flushPromises();
-    // dark → system
-    await shortcut().trigger('click');
-    expect(setMode).toHaveBeenLastCalledWith('system');
-
-    themeMode.value = 'system';
-    await flushPromises();
-    // system → light
-    await shortcut().trigger('click');
-    expect(setMode).toHaveBeenLastCalledWith('light');
-
-    expect(setMode.mock.calls.map((call) => call[0])).toEqual(['dark', 'system', 'light']);
+    const header = wrapper.get('.mx-page__header');
+    expect(header.find('.mx-page__title').text()).toBe(i18n.global.t('settings.title'));
+    expect(header.find('.mx-theme-shortcut').exists()).toBe(false);
+    expect(header.find('.mx-theme-btn').exists()).toBe(false);
+    // 页头里除了标题再没有别的可点元素（快捷按钮拆掉后没有残留壳子）
+    expect(header.findAll('button')).toHaveLength(0);
   });
 
-  it('快捷按钮的无障碍标签随当前态变化（图标/文案不写死）', async () => {
-    const dark = mountPage();
-    await flushPromises();
-    expect(dark.wrapper.find('.mx-theme-shortcut').attributes('aria-label')).toContain('深色');
-
-    themeMode.value = 'system';
-    const system = mountPage();
-    await flushPromises();
-    expect(system.wrapper.find('.mx-theme-shortcut').attributes('aria-label')).toContain('跟随系统');
-  });
-
-  it('只在首页出现，二级层里不出现', async () => {
+  it('二级层同样没有主题快捷按钮，但「主题」选项照旧在（切主题的能力不丢）', async () => {
     const { wrapper } = mountPage();
     await flushPromises();
-    expect(wrapper.find('.mx-theme-shortcut').exists()).toBe(true);
 
     await wrapper.findAll('.mx-set-row').find((row) => row.text().includes('主题'))?.trigger('click');
     await flushPromises();
+
     expect(wrapper.find('.mx-theme-shortcut').exists()).toBe(false);
+    expect(wrapper.find('.mx-theme-btn').exists()).toBe(false);
+
+    const optionTexts = wrapper.findAll('.mx-set-option, button').map((node) => node.text());
+    expect(optionTexts.some((text) => text.includes('浅色'))).toBe(true);
+    expect(optionTexts.some((text) => text.includes('跟随系统'))).toBe(true);
   });
 });
 
