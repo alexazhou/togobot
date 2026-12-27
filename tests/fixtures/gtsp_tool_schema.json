@@ -1,8 +1,8 @@
 {
  "__provenance__": {
-  "binary_md5": "9633d2bc6270c0d0bdcbfef6b00804a3",
-  "dumped_at": "2026-12-26",
-  "gtsp_version": "v0.8.0-beta.3",
+  "binary_md5": "0cf698328eb326e50b9b71b052ad8707",
+  "dumped_at": "2026-12-27",
+  "gtsp_version": "v0.8.0",
   "note": "真实远端 schema 快照；不由本仓库生成器产出",
   "source": "assets/execute/gtsp/gtsp-darwin-arm64 schema -o"
  },
