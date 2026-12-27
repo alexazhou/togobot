@@ -3197,7 +3197,7 @@ async def finish_job(
     （确实无需发言则传 confirm_no_need_talk=true）。结束后若队列还有未完成 job，系统会自动推送下一条。
 
     Args:
-        job_id: 要结束的 job id（可选）。不传时默认结束你当前正在处理（RUNNING）的 job。
+        job_id: 要结束的 job id（可选）。不传时使用框架注入的当前 job（即本轮正在处理的那条）。
         confirm_no_need_talk: 本轮未在收到消息的房间发言、且确认无需发言时设 true；已在对应房间发言时不得设置（直接调用即可）。直接输出的文字不算房间发言（须用 send_chat_msg），用户看不到。
     """
     if _context is None:
@@ -3205,31 +3205,33 @@ async def finish_job(
 
     agent_id = _context.agent_id
     if job_id is None:
-        running_jobs = await gtScheduleJobManager.get_running_jobs(agent_id)
-        if not running_jobs:
+        # 当前 job 由框架在回合边界注入（`ToolCallContext.current_job_id`），
+        # 不再按 `agent_id` 现查 DB 取第一条 RUNNING——多条 RUNNING 或状态漂移时会拿错。
+        job_id = _context.current_job_id
+        if job_id is None:
             return toolResult.failure(
-                "finish_job 失败：当前没有正在处理（RUNNING）的 job。可调用 list_jobs 查看队列。",
+                "finish_job 失败：当前上下文没有正在处理的 job id（未由框架注入），无法确定要结束哪条 job。"
+                "请显式传入 job_id，或调用 list_jobs 查看队列。",
                 toolResult.INVALID_STATE,
             )
-        job = running_jobs[0]
-    else:
-        job = await scheduleJobService.get_job(job_id)
-        if job is None:
-            res = FinishJobResult(ok=False, reason=FinishJobReason.NOT_FOUND, job_id=job_id)
-            return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.NOT_FOUND)
-        if job.agent_id != agent_id:
-            res = FinishJobResult(ok=False, reason=FinishJobReason.NOT_OWNER, job_id=job_id, job_type=job.job_type)
-            return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.PERMISSION_DENIED)
-        if job.status != ScheduleJobStatus.RUNNING:
-            res = FinishJobResult(
-                ok=False,
-                reason=FinishJobReason.INVALID_STATUS,
-                job_id=job.id,
-                job_type=job.job_type,
-                job_status=job.status,
-                job_error_message=job.error_message,
-            )
-            return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.INVALID_STATE)
+
+    job = await scheduleJobService.get_job(job_id)
+    if job is None:
+        res = FinishJobResult(ok=False, reason=FinishJobReason.NOT_FOUND, job_id=job_id)
+        return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.NOT_FOUND)
+    if job.agent_id != agent_id:
+        res = FinishJobResult(ok=False, reason=FinishJobReason.NOT_OWNER, job_id=job_id, job_type=job.job_type)
+        return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.PERMISSION_DENIED)
+    if job.status != ScheduleJobStatus.RUNNING:
+        res = FinishJobResult(
+            ok=False,
+            reason=FinishJobReason.INVALID_STATUS,
+            job_id=job.id,
+            job_type=job.job_type,
+            job_status=job.status,
+            job_error_message=job.error_message,
+        )
+        return toolResult.failure(promptBuilder.build_finish_job_rejection(res), toolResult.INVALID_STATE)
 
     room = None
     task = None
