@@ -21,7 +21,7 @@ Web 实体（Team / Agent / Room / RoleTemplate 等）的多语言下放契约�
 | `src/util/i18nUtil.py` | 通用文案翻译 `t(key, **kwargs)` 与实体字段提取 `extract_i18n_str(i18n_dict, default, lang)` |
 | `assets/i18n/zh-CN.json` | 后端默认中文文案（系统通知、建房欢迎语、私聊初始主题、托盘/状态文案等） |
 | `assets/i18n/en.json` | 后端英文文案 |
-| `src/util/configUtil/configTypes.py` | `SettingConfig.language: str = "zh-CN"`（持久化于 `STORAGE_ROOT/setting.json`） |
+| `src/util/configUtil/configTypes.py` | `SettingConfig.language: str = "zh-CN"`（持久化于 `STORAGE_ROOT/setting.json`，开发模式为 `dev_storage_root/setting.json`，打包/桌面模式为 `~/.togospace/setting.json`） |
 | `src/controller/systemController.py` | `GET /system/status.json` 返回当前 `language` |
 | `src/controller/settingController.py` | `POST /config/language.json` 校验并更新 `setting.language` |
 
