@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import ChatMessageItem from './ChatMessageItem.vue';
 import ImageLightbox from '../../../components/chat/ImageLightbox.vue';
 import { buildMessageRows, messageKey } from './messageRows';
 import { resolveSenderAvatarName } from './senderAvatarName';
-import { useResizeObserver } from '../../../composables/useResizeObserver';
+import { createResizeObserver, useResizeObserver } from '../../../composables/useResizeObserver';
 import type { MessageInfo } from '../../../types';
 
 /**
@@ -13,7 +13,7 @@ import type { MessageInfo } from '../../../types';
  *
  * 三件事都在这里定，页面只管接线：
  * 1. **滚动**：首次进入 / 收到新消息时贴底；贴底之后内容异步长高（图片附件载入，见 #641）
- *    也要重新贴回底部；上翻到顶自动向页面要更早的一页，
+ *    或**列表自身可视高度变化**（输入条长高、键盘/地址栏/旋屏，见 #774）都要重新贴回底部；上翻到顶自动向页面要更早的一页，
  *    并且**在插入更早消息后把可视位置钉住**（否则列表会“跳”到历史中间）。
  * 2. **空态**：只有「加载完成 + 无错误 + 0 条消息 + 没有被摘走的待读消息」才显示空态，
  *    加载中/加载失败都不显示（有消息的房间绝不会出现空态）。
@@ -207,10 +207,51 @@ watch(
   { flush: 'pre' },
 );
 
+/**
+ * #774：列表**自身可视高度**变了（输入条多行自动长高、图片预览条出现、处理中/待读/失败条出现、
+ * 软键盘/地址栏/旋屏改可视区）时，**原本贴底**的读者要继续贴底。
+ *
+ * 为什么缺这一步：滚动容器变矮时 `scrollTop` 不动 —— 原本距底 0 的人，可视高度少 82px
+ * （真页面实测：393×852 输入 6 行文字，输入条 48 → 130、列表 739 → 653）就变成距底 82px，
+ * 最后一条被裁掉；容器再变高时也不会回落。PC 侧同一件事由 `useResizeObserver(streamRef)`
+ * 覆盖（`2777ffb1`），手机端此前只在软键盘回调里滚过一次，其余高度变化都没人管。
+ *
+ * 判据与 #641 同一条（「变化**之前**是否贴底」），只是把高度差换成**视口**高度差：
+ * 容器变高变矮那一刻 `scrollTop` 没动，所以「变化前距底」
+ * = 现在距底 −（上次可视高度 − 现在可视高度）= `scrollHeight − scrollTop − previous`。
+ * 正在翻历史的人（变化前距底 > `NEAR_BOTTOM_PX`）一律不动 —— 不抢阅读位置（与 #539/#641 同取舍）。
+ *
+ * 观察器启动后的第一次通知只记基线（浏览器报的是当前尺寸，不是变化量）。
+ */
+let lastClientHeight: number | null = null;
+// 命令式工厂 + `onMounted` 观察（与 PC `MessageStream.pendingDockObserver` 同一写法）：
+// 滚动容器是模板根节点、生命周期内不变，不需要 `useResizeObserver` 的 ref 跟随。
+const viewportResizeObserver = createResizeObserver(() => {
+  const element = viewport();
+  if (!element) {
+    return;
+  }
+  const clientHeight = element.clientHeight;
+  const previous = lastClientHeight;
+  lastClientHeight = clientHeight;
+  if (previous === null || clientHeight === previous) {
+    return;
+  }
+  if (element.scrollHeight - element.scrollTop - previous > NEAR_BOTTOM_PX) {
+    return;
+  }
+  void scrollToBottom();
+});
+
 onMounted(() => {
   previousFirstKey = props.messages.length > 0 ? messageKey(props.messages[0]) : null;
   previousCount = props.messages.length;
+  viewportResizeObserver.observe(viewportRef.value);
   void scrollToBottom();
+});
+
+onBeforeUnmount(() => {
+  viewportResizeObserver.disconnect();
 });
 
 /**
