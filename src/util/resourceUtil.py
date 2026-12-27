@@ -34,6 +34,14 @@ SYSTEM_RESERVED_PREFIX = "/.system/"
 #: 形如 `/.system/chat/<yyyyMMdd>/<短随机前缀>_<filename>`。
 CHAT_ATTACHMENT_PREFIX = "/.system/chat/"
 
+#: 自动映射保留前缀：`/.auto/` 下的路径**本身不落成资源**，只作上传时的「自动映射」别名；
+#: 除下面唯一放行的精确别名外，`/.auto/**` 一律禁止直接上传（`resourceService` 判）。
+AUTO_RESERVED_PREFIX = "/.auto/"
+
+#: 「自动落到聊天图片目录」别名（带不带结尾 `/` 均可）：上传时由服务端展开成
+#: `/.system/chat/<yyyyMMdd>/<filename>`（日期按 UTC，与 Operator 前端发图口径一致）。
+AUTO_CHAT_ALIAS = "/.auto/chat"
+
 #: 少量常见类型的扩展名修正表：`mimetypes` 在不同平台/版本上对下列扩展名的结论不一致
 #: （典型：`.md` 在部分系统上没有映射、`.csv` 会退化成 `text/plain`），而它们恰好是
 #: 「按 mime 前缀筛选（`text/`、`image/`）」最常被用到的几类。
@@ -144,6 +152,17 @@ def normalize_resource_path(
     if len(text) > MAX_PATH_LENGTH:
         return None, "invalid_resource_path"
     return text, None
+
+
+def is_auto_reserved_path(resource_path: Optional[str]) -> bool:
+    """路径是否落在自动映射保留前缀 `/.auto/` 下（`/.auto` 本身也算，防「差一层斜杠」绕过）。"""
+    path = (resource_path or "").strip()
+    return path == AUTO_RESERVED_PREFIX.rstrip("/") or path.startswith(AUTO_RESERVED_PREFIX)
+
+
+def is_auto_chat_alias(resource_path: Optional[str]) -> bool:
+    """是否为 `/.auto/chat` 别名（只认这一个精确形态，带不带结尾 `/` 均可）。"""
+    return (resource_path or "").strip() in (AUTO_CHAT_ALIAS, AUTO_CHAT_ALIAS + "/")
 
 
 def detect_mime_type(file_name: str, declared_mime: Optional[str] = None) -> str:

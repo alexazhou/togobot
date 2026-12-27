@@ -3095,7 +3095,8 @@ async def send_chat_msg(
 ) -> dict:
     """向房间发送消息，消息对房间内所有成员可见；可携带图片。
 
-    带图流程：先用 `upload_resource` 上传图片，拿返回的 `resource.id` 填进 `resource_ids`。
+    带图流程：先用 `upload_resource` 上传图片（`resource_path` 传 `/.auto/chat`，自动落到聊天图片目录），
+    拿返回的 `resource.id` 填进 `resource_ids`。
     单条消息最多 4 张图片，仅支持 image/png、image/jpeg、image/webp、image/gif，
     且必须是本团队资源。只发图片不发文字时把 `msg` 传空串 `""`；
     `msg` 与 `resource_ids` 不能同时为空。
@@ -4375,7 +4376,8 @@ async def upload_resource(
             （团队共享）或容器内的绝对路径（如 `/tmp/report.csv`），挂载路径须落在该挂载目录内。
             文件必须存在且是普通文件。
         resource_path: 资源的逻辑路径，省略或以 `/` 结尾时自动用源文件名补全，
-            例如 `/reports/q4/` 会变成 `/reports/q4/<文件名>`。
+            例如 `/reports/q4/` 会变成 `/reports/q4/<文件名>`。传 `/.auto/chat` = 自动落到聊天图片目录
+            （`/.system/chat/<yyyyMMdd>/<文件名>`）；`/.auto/` 下其它路径不允许上传。
         description: 可选说明，便于其他人理解这个资源的用途。
     """
     from service import resourceService

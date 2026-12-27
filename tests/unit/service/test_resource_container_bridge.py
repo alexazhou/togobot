@@ -475,3 +475,38 @@ async def test_upload_from_agent_falls_back_to_host_when_not_loaded(env):
             agent_workdir=str(env.agent_workdir),
         )
     assert err.value.error_code == resourceService.ERR_RESOURCE_SOURCE_INVALID
+
+
+async def test_upload_from_container_private_path_maps_auto_chat_alias(container_env, monkeypatch):
+    """容器私有路径（docker cp 支路）上传到 `/.auto/chat` 同样落到聊天图片目录（#771）。"""
+    env, _ = container_env
+    payload = resourceService.build_single_file_tar("shot.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 8)
+
+    async def _fake_read(_cli, container_id, container_path, *, limit_bytes):
+        return payload
+
+    monkeypatch.setattr(resourceService, "_read_container_tar", _fake_read)
+    monkeypatch.setattr(resourceService, "_chat_attachment_day", lambda: "20261227")
+
+    row = await resourceService.upload_from_agent(
+        team_id=TEAM_ID,
+        creator_id=AGENT_ID,
+        agent_id=AGENT_ID,
+        file_path="/tmp/shot.png",
+        agent_workdir=str(env.agent_workdir),
+        resource_path="/.auto/chat",
+    )
+
+    assert row.resource_path == "/.system/chat/20261227/shot.png"
+    assert row.mime_type == "image/png"
+
+    with pytest.raises(TogoException) as err:
+        await resourceService.upload_from_agent(
+            team_id=TEAM_ID,
+            creator_id=AGENT_ID,
+            agent_id=AGENT_ID,
+            file_path="/tmp/shot.png",
+            agent_workdir=str(env.agent_workdir),
+            resource_path="/.auto/other",
+        )
+    assert err.value.error_code == resourceService.ERR_RESOURCE_PATH_RESERVED

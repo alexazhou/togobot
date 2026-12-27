@@ -47,6 +47,7 @@ import shutil
 import tarfile
 import time
 import uuid
+from datetime import datetime, timezone
 from typing import Callable, Optional
 
 import appPaths
@@ -109,6 +110,11 @@ SYSTEM_RESERVED_PREFIX = resourceUtil.SYSTEM_RESERVED_PREFIX
 #: 它是对外上传接口**唯一**放行的 `/.system/` 子前缀：聊天图片由前端经公开上传接口
 #: 直接写入这里，因此不能整段禁掉 `/.system/`；而其余 `/.system/**` 一律拒绝。
 CHAT_ATTACHMENT_PREFIX = resourceUtil.CHAT_ATTACHMENT_PREFIX
+
+#: 自动映射保留前缀（`/.auto/`）与唯一放行的别名（`/.auto/chat`）：别名在上传时展开成
+#: 聊天图片目录；其余 `/.auto/**` 一律拒绝直接上传。
+AUTO_RESERVED_PREFIX = resourceUtil.AUTO_RESERVED_PREFIX
+AUTO_CHAT_ALIAS = resourceUtil.AUTO_CHAT_ALIAS
 
 #: 单条消息允许携带的图片数量上限（前端同口径做预校验）。
 MAX_CHAT_ATTACHMENT_COUNT = 4
@@ -283,6 +289,38 @@ def is_user_writable_path(resource_path: str) -> bool:
     return resource_path.startswith(CHAT_ATTACHMENT_PREFIX)
 
 
+def _chat_attachment_day() -> str:
+    """聊天图片目录的日期段：UTC `yyyyMMdd`。
+
+    口径与 Operator 前端发图一致（`new Date().toISOString().slice(0, 10).replace(/-/g, '')`，UTC 日期），
+    否则同一张图由 Agent 上传与由前端上传可能落进相邻两天的目录。
+    """
+    return datetime.now(timezone.utc).strftime("%Y%m%d")
+
+
+def resolve_auto_resource_path(resource_path: Optional[str]) -> Optional[str]:
+    """把 `/.auto/` 自动映射别名展开成真实存储路径；其余 `/.auto/**` 一律拒绝上传。
+
+    - `/.auto/chat`（带不带结尾 `/` 均可）⇒ `/.system/chat/<yyyyMMdd>/`，文件名仍由
+      `normalize_resource_path` 用源文件名补全（清洗与重名规则与普通上传完全一致）；
+    - `/.auto/` 下其余一切（`/.auto/`、`/.auto`、`/.auto/chat/xxx.png`、`/.auto/other` 等）
+      ⇒ `resource_path_reserved`（说明这是保留的自动映射前缀，只支持 `/.auto/chat`）；
+    - 不在 `/.auto/` 下的路径原样返回（后续规范化与保留前缀校验不变）。
+    """
+    if not resourceUtil.is_auto_reserved_path(resource_path):
+        return resource_path
+    text = (resource_path or "").strip()
+    if resourceUtil.is_auto_chat_alias(text):
+        return f"{CHAT_ATTACHMENT_PREFIX}{_chat_attachment_day()}/"
+    raise TogoException(
+        error_message=(
+            f"资源路径 '{text}' 落在自动映射保留前缀 '{AUTO_RESERVED_PREFIX}' 下，不允许直接上传"
+            f"（该前缀保留给系统自动映射，仅支持别名 '{AUTO_CHAT_ALIAS}'：自动落到聊天图片目录）"
+        ),
+        error_code=ERR_RESOURCE_PATH_RESERVED,
+    )
+
+
 async def _team_workdir(team_id: int) -> str:
     """团队工作目录（宿主视角），用于校验上传源 / 下载目标是否越界。"""
     gt_team = await gtTeamManager.get_team_by_id(team_id)
@@ -402,6 +440,10 @@ async def _ingest(
 
     `allow_system_path=False`（所有对外上传入口的默认值）时，`/.system/` 保留前缀
     只有聊天附件子目录 `/.system/chat/` 可写，其余一律拒绝（#526）。
+
+    `/.auto/` 是自动映射保留前缀：`/.auto/chat` 在规范化之前展开成当天的聊天图片目录
+    （`/.system/chat/<yyyyMMdd>/`），其余 `/.auto/**` 一律拒绝直接上传
+    （见 `resolve_auto_resource_path`）。所有上传入口都汇到本函数，口径天然一致。
     """
     safe_name, name_error = resourceUtil.sanitize_file_name(source_name)
     if name_error or not safe_name:
@@ -410,7 +452,9 @@ async def _ingest(
             error_code=ERR_RESOURCE_PATH_INVALID,
         )
 
-    normalized, path_error = resourceUtil.normalize_resource_path(resource_path, safe_name)
+    normalized, path_error = resourceUtil.normalize_resource_path(
+        resolve_auto_resource_path(resource_path), safe_name
+    )
     if path_error or not normalized:
         raise TogoException(
             error_message=f"资源路径不合法（{path_error or '为空'}）",

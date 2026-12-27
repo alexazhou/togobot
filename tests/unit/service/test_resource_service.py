@@ -20,6 +20,7 @@ import asyncio
 import logging
 import os
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -674,3 +675,128 @@ async def test_build_chat_attachments_rejects_non_image_mime(env):
 
 async def test_build_chat_attachments_empty_input_returns_empty(env):
     assert await resourceService.build_chat_attachments(TEAM_ID, []) == []
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# #771 `/.auto/chat` 自动映射到聊天图片目录（`/.auto/` 其余路径一律拒绝上传）
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+async def test_auto_chat_alias_uploads_into_chat_image_dir(env, monkeypatch):
+    """`/.auto/chat`（带不带结尾 `/`）⇒ `/.system/chat/<yyyyMMdd>/<清洗后文件名>`。"""
+    monkeypatch.setattr(resourceService, "_chat_attachment_day", lambda: "20261227")
+
+    for alias in ("/.auto/chat", "/.auto/chat/"):
+        row = await _upload(
+            env,
+            resource_path=alias,
+            source_name="  shot.png  ",
+            data=_PNG_BYTES,
+            description="",
+        )
+        assert row.resource_path == "/.system/chat/20261227/shot.png", alias
+        assert row.mime_type == "image/png"
+        assert row.team_id == TEAM_ID
+        assert row.creator_id == AGENT_ID
+
+    assert len(_team_files(env)) == 2, "两次上传都要真的落盘"
+
+
+async def test_auto_chat_alias_keeps_existing_dedup_behaviour(env, monkeypatch):
+    """同名重复上传沿用现有规则：各落一份 blob、各写一行记录（不覆盖、不额外改名）。"""
+    monkeypatch.setattr(resourceService, "_chat_attachment_day", lambda: "20261227")
+
+    first = await _upload(env, resource_path="/.auto/chat", source_name="shot.png", data=_PNG_BYTES, description="")
+    second = await _upload(env, resource_path="/.auto/chat", source_name="shot.png", data=_PNG_BYTES, description="")
+
+    assert first.id != second.id
+    assert first.resource_path == second.resource_path == "/.system/chat/20261227/shot.png"
+    assert len(_team_files(env)) == 2
+    assert await gtResourceManager.count_resources(TEAM_ID, include_system=True) == 2
+
+
+async def test_auto_chat_alias_day_segment_is_utc_today(env):
+    """日期段按 UTC（与 Operator 前端 `toISOString().slice(0, 10)` 同口径），不是本地日期。"""
+    before = datetime.now(timezone.utc).strftime("%Y%m%d")
+    row = await _upload(env, resource_path="/.auto/chat", source_name="shot.png", data=_PNG_BYTES, description="")
+    after = datetime.now(timezone.utc).strftime("%Y%m%d")
+
+    assert row.resource_path in {
+        f"/.system/chat/{before}/shot.png",
+        f"/.system/chat/{after}/shot.png",
+    }
+
+
+def test_chat_attachment_day_ignores_process_timezone(monkeypatch):
+    """口径必须是 UTC：进程时区取 UTC+14 / UTC−12（两者必有一个与 UTC 不同日）结果也不变。"""
+    expected = datetime.now(timezone.utc).strftime("%Y%m%d")
+    try:
+        for tz_name in ("Pacific/Kiritimati", "Etc/GMT+12"):
+            monkeypatch.setenv("TZ", tz_name)
+            time.tzset()
+            assert resourceService._chat_attachment_day() == expected, tz_name
+    finally:
+        monkeypatch.delenv("TZ", raising=False)
+        time.tzset()
+
+
+async def test_auto_reserved_prefix_rejects_direct_upload_without_residue(env):
+    """`/.auto/` 下除精确别名外一律 `resource_path_reserved`，且失败路径不留残留。"""
+    for bad in (
+        "/.auto",
+        "/.auto/",
+        "/.auto/other",
+        "/.auto/chat/x.png",
+        "/.auto/chat/20261227/",
+        "/.auto/chat/20261227/x.png",
+        "/.auto/chatx/x.png",
+        "/.auto/chat.png",
+    ):
+        with pytest.raises(TogoException) as err:
+            await _upload(env, resource_path=bad, source_name="shot.png", data=_PNG_BYTES)
+        assert err.value.error_code == resourceService.ERR_RESOURCE_PATH_RESERVED, bad
+        assert resourceService.AUTO_RESERVED_PREFIX in err.value.error_message, bad
+        assert "自动映射" in err.value.error_message, bad
+        assert resourceService.AUTO_CHAT_ALIAS in err.value.error_message, bad
+
+    assert _staging_entries(env) == [], "被拒路径不得在 .staging 留下临时文件"
+    assert _team_files(env) == [], "被拒路径不得落最终文件"
+    assert await gtResourceManager.count_resources(TEAM_ID, include_system=True) == 0
+
+
+async def test_auto_chat_alias_works_for_host_path_upload(env, monkeypatch):
+    """同一映射对宿主路径上传入口同样生效（映射在 `_ingest` 里，不是某一个入口的补丁）。"""
+    monkeypatch.setattr(resourceService, "_chat_attachment_day", lambda: "20261227")
+    source = env.workspace / "shot.png"
+    source.write_bytes(_PNG_BYTES)
+
+    row = await resourceService.upload_from_host_path(
+        team_id=TEAM_ID,
+        creator_id=AGENT_ID,
+        file_path=str(source),
+        resource_path="/.auto/chat",
+    )
+
+    assert row.resource_path == "/.system/chat/20261227/shot.png"
+    assert row.mime_type == "image/png"
+
+    with pytest.raises(TogoException) as err:
+        await resourceService.upload_from_host_path(
+            team_id=TEAM_ID,
+            creator_id=AGENT_ID,
+            file_path=str(source),
+            resource_path="/.auto/other",
+        )
+    assert err.value.error_code == resourceService.ERR_RESOURCE_PATH_RESERVED
+
+
+async def test_auto_chat_alias_resource_can_be_sent_as_chat_attachment(env, monkeypatch):
+    """别名上传得到的 resource_id 能直接进 `send_chat_msg` 的附件校验（端到端闭环）。"""
+    monkeypatch.setattr(resourceService, "_chat_attachment_day", lambda: "20261227")
+    row = await _upload(env, resource_path="/.auto/chat", source_name="shot.png", data=_PNG_BYTES, description="")
+
+    attachments = await resourceService.build_chat_attachments(TEAM_ID, [row.id])
+
+    assert attachments == [
+        {"resource_id": row.id, "filename": "shot.png", "mime_type": "image/png"}
+    ]
