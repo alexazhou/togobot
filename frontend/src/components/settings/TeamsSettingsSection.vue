@@ -53,6 +53,10 @@ const { loadTeamSummaries, teamSummaries } = useTeamSummaries(teams);
 const teamListLoadFailed = teamsLoadFailed;
 const enabledTeams = computed(() => teams.value.filter((team) => team.enabled));
 const disabledTeams = computed(() => teams.value.filter((team) => !team.enabled));
+const teamGroups = computed(() => [
+  { key: 'enabled', title: t('settings.teams.enabledGroup'), items: enabledTeams.value, disabled: false },
+  { key: 'disabled', title: t('settings.teams.disabledGroup'), items: disabledTeams.value, disabled: true },
+].filter((group) => group.items.length > 0));
 
 const {
   clearSelectedTeamDetail,
@@ -273,13 +277,18 @@ function formatDateTime(value: string): string {
       <div class="section-head section-head--compact teams-list-head">
         <button type="button" class="secondary-button" @click="openCreateTeam">{{ t('settings.teams.newTeam') }}</button>
       </div>
-      <section v-if="enabledTeams.length" class="team-group">
+      <section v-for="group in teamGroups" :key="group.key" class="team-group">
         <div class="team-group-head">
-          <span class="team-group-title">{{ t('settings.teams.enabledGroup') }}</span>
-          <span class="team-group-count">{{ t('settings.teams.count', { count: enabledTeams.length }) }}</span>
+          <span class="team-group-title">{{ group.title }}</span>
+          <span class="team-group-count">{{ t('settings.teams.count', { count: group.items.length }) }}</span>
         </div>
         <div class="team-group-grid">
-          <article v-for="team in enabledTeams" :key="team.id" class="team-card">
+          <article
+            v-for="team in group.items"
+            :key="team.id"
+            class="team-card"
+            :class="{ 'team-card--disabled': group.disabled }"
+          >
             <div class="team-card-head">
               <div class="team-card-title-group">
                 <strong>{{ displayName(team) }}</strong>
@@ -292,66 +301,19 @@ function formatDateTime(value: string): string {
                 @toggle="requestTeamEnabledToggle(team.id, $event)"
               />
             </div>
-            <div class="team-card-summary">
-              <div class="team-summary-row">
-                <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.memberCount', { count: teamSummaries[team.id]?.activeMemberCount ?? 0 }) }}</UiTag>
-                <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.deptCount', { count: teamSummaries[team.id]?.deptCount ?? 0 }) }}</UiTag>
-                <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.roomCount', { count: teamSummaries[team.id]?.roomCount ?? 0 }) }}</UiTag>
-                <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.hierarchyCount', { count: teamSummaries[team.id]?.hierarchyLevelCount ?? 0 }) }}</UiTag>
-                <UiTag
-                  v-if="(teamSummaries[team.id]?.offBoardMemberCount ?? 0) > 0"
-                  size="sm"
-                  :tone="team.enabled ? 'default' : 'muted'"
-                  class="team-summary-ui"
-                >
-                  {{ t('settings.teams.offboardCount', { count: teamSummaries[team.id]?.offBoardMemberCount ?? 0 }) }}
-                </UiTag>
-              </div>
-            </div>
-            <div class="team-card-footer">
-              <span class="team-last-active">{{ t('settings.teams.lastActive', { time: formatDateTime(team.updated_at) }) }}</span>
-              <div class="team-card-actions">
-                <button type="button" class="ghost-button" @click="emit('openTeamDetail', team.id)">{{ t('settings.teams.viewDetail') }}</button>
-              </div>
-            </div>
-          </article>
-        </div>
-      </section>
-
-      <section v-if="disabledTeams.length" class="team-group">
-        <div class="team-group-head">
-          <span class="team-group-title">{{ t('settings.teams.disabledGroup') }}</span>
-          <span class="team-group-count">{{ t('settings.teams.count', { count: disabledTeams.length }) }}</span>
-        </div>
-        <div class="team-group-grid">
-          <article v-for="team in disabledTeams" :key="team.id" class="team-card team-card--disabled">
-            <div class="team-card-head">
-              <div class="team-card-title-group">
-                <strong>{{ displayName(team) }}</strong>
-                <span class="team-card-id">#{{ team.id }}</span>
-              </div>
-              <ToggleSwitch
-                :checked="team.enabled"
-                :disabled="teamEnabledPending[team.id]"
-                :label="teamEnabledPending[team.id] ? t('settings.teams.switching') : (team.enabled ? t('settings.teams.enabled') : t('settings.teams.disabled'))"
-                @toggle="requestTeamEnabledToggle(team.id, $event)"
-              />
-            </div>
-            <div class="team-card-summary">
-              <div class="team-summary-row">
-                <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.memberCount', { count: teamSummaries[team.id]?.activeMemberCount ?? 0 }) }}</UiTag>
-                <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.deptCount', { count: teamSummaries[team.id]?.deptCount ?? 0 }) }}</UiTag>
-                <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.roomCount', { count: teamSummaries[team.id]?.roomCount ?? 0 }) }}</UiTag>
-                <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.hierarchyCount', { count: teamSummaries[team.id]?.hierarchyLevelCount ?? 0 }) }}</UiTag>
-                <UiTag
-                  v-if="(teamSummaries[team.id]?.offBoardMemberCount ?? 0) > 0"
-                  size="sm"
-                  :tone="team.enabled ? 'default' : 'muted'"
-                  class="team-summary-ui"
-                >
-                  {{ t('settings.teams.offboardCount', { count: teamSummaries[team.id]?.offBoardMemberCount ?? 0 }) }}
-                </UiTag>
-              </div>
+            <div class="team-summary-row">
+              <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.memberCount', { count: teamSummaries[team.id]?.activeMemberCount ?? 0 }) }}</UiTag>
+              <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.deptCount', { count: teamSummaries[team.id]?.deptCount ?? 0 }) }}</UiTag>
+              <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.roomCount', { count: teamSummaries[team.id]?.roomCount ?? 0 }) }}</UiTag>
+              <UiTag size="sm" :tone="team.enabled ? 'default' : 'muted'" class="team-summary-ui">{{ t('settings.teams.hierarchyCount', { count: teamSummaries[team.id]?.hierarchyLevelCount ?? 0 }) }}</UiTag>
+              <UiTag
+                v-if="(teamSummaries[team.id]?.offBoardMemberCount ?? 0) > 0"
+                size="sm"
+                :tone="team.enabled ? 'default' : 'muted'"
+                class="team-summary-ui"
+              >
+                {{ t('settings.teams.offboardCount', { count: teamSummaries[team.id]?.offBoardMemberCount ?? 0 }) }}
+              </UiTag>
             </div>
             <div class="team-card-footer">
               <span class="team-last-active">{{ t('settings.teams.lastActive', { time: formatDateTime(team.updated_at) }) }}</span>
@@ -411,8 +373,8 @@ function formatDateTime(value: string): string {
 .team-card,
 .empty-card {
   border: 1px solid var(--panel-border);
-  border-radius: 14px;
-  background: var(--surface-soft);
+  border-radius: 10px;
+  background: var(--panel-bg);
 }
 
 .config-section {
@@ -438,18 +400,16 @@ function formatDateTime(value: string): string {
 
 .teams-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: 1fr;
+  gap: 14px;
   margin-top: 8px;
 }
 
 .teams-list-head {
-  grid-column: 1 / -1;
   margin-bottom: 2px;
 }
 
 .team-group {
-  grid-column: 1 / -1;
   display: grid;
   gap: 8px;
 }
@@ -475,8 +435,8 @@ function formatDateTime(value: string): string {
 
 .team-group-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: 1fr;
+  gap: 10px;
 }
 
 .team-detail-head {
@@ -538,30 +498,29 @@ function formatDateTime(value: string): string {
   color: color-mix(in srgb, var(--text-strong) 72%, var(--danger) 28%);
 }
 
-.team-card,
+.team-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 18px;
+}
+
 .empty-card {
-  padding: 9px 10px;
-  border-color: color-mix(in srgb, var(--focus-border) 42%, var(--panel-border) 58%);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--focus-border) 18%, transparent),
-    0 6px 16px rgba(0, 0, 0, 0.08);
+  padding: 14px 18px;
 }
 
 .team-card--disabled {
-  border-color: color-mix(in srgb, var(--panel-border) 86%, transparent 14%);
-  background: color-mix(in srgb, var(--panel-bg) 90%, var(--surface-soft) 10%);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--panel-border) 56%, transparent 44%),
-    0 4px 10px rgba(0, 0, 0, 0.04);
+  border-color: color-mix(in srgb, var(--panel-border) 84%, transparent 16%);
+  background: color-mix(in srgb, var(--surface-soft) 72%, var(--panel-bg) 28%);
 }
 
 .team-card--disabled .team-card-head strong,
-.team-card--disabled .team-group-title {
-  color: color-mix(in srgb, var(--text-strong) 72%, var(--muted) 28%);
+.team-card--disabled .team-summary-row,
+.team-card--disabled .team-last-active {
+  opacity: 0.74;
 }
 
-.team-card--disabled .team-card-id,
-.team-card--disabled .team-last-active {
+.team-card--disabled .team-card-id {
   color: color-mix(in srgb, var(--hint-text) 78%, var(--muted) 22%);
 }
 
@@ -581,35 +540,41 @@ function formatDateTime(value: string): string {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+}
+
+.team-card-footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.team-card-actions {
+  justify-content: flex-end;
+  flex: 0 0 auto;
 }
 
 .team-card-title-group {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 8px;
   min-width: 0;
 }
 
-.team-card-head strong,
+.team-card-title-group strong,
 .empty-card strong {
   color: var(--text-strong);
-  font-size: 0.9rem;
-  line-height: 1.15;
+  font-size: 1rem;
+  line-height: 1.25;
   margin: 0;
 }
 
 .team-card-id {
   color: var(--settings-card-hint-text);
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   white-space: nowrap;
-}
-
-.team-card-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-top: 7px;
 }
 
 .team-summary-row {
@@ -626,45 +591,22 @@ function formatDateTime(value: string): string {
   text-overflow: ellipsis;
 }
 
-.team-card-footer {
-  margin-top: 7px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .team-last-active {
   min-width: 0;
-  color: var(--settings-card-hint-text);
-  font-size: 0.64rem;
-  line-height: 1.2;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  line-height: 1.25;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.team-card-actions {
-  margin-top: 0;
-  justify-content: flex-end;
 }
 
 .empty-card p {
   margin: 4px 0 0;
   color: var(--settings-card-muted-text);
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   line-height: 1.35;
 }
 
 @media (max-width: 780px) {
-  .teams-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .team-group-grid {
-    grid-template-columns: 1fr;
-  }
-
   .team-card-footer {
     align-items: flex-start;
     flex-direction: column;

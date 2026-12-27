@@ -34,8 +34,6 @@ const teamId = computed(() => Number(route.params.teamId));
  * 加载/草稿/保存/删除/清空等动作全部在 `TeamsSettingsSection` 内闭合，页面不持有这些逻辑。
  */
 const selectedTeamDetail = ref<TeamDetail | null>(null);
-const settingsMainRef = ref<HTMLElement | null>(null);
-const settingsScrollbarHovered = ref(false);
 
 /**
  * 头部「切换到手机版」入口只在浏览器（web 服务）里显示。
@@ -79,29 +77,6 @@ const {
   },
   t,
 });
-
-function updateSettingsScrollbarHover(event: PointerEvent): void {
-  const element = settingsMainRef.value;
-  if (!element) {
-    settingsScrollbarHovered.value = false;
-    return;
-  }
-
-  const rect = element.getBoundingClientRect();
-  const hoverInset = 18;
-  const hoverVertical = element.scrollHeight > element.clientHeight
-    && event.clientX >= rect.right - hoverInset
-    && event.clientX <= rect.right;
-  const hoverHorizontal = element.scrollWidth > element.clientWidth
-    && event.clientY >= rect.bottom - hoverInset
-    && event.clientY <= rect.bottom;
-
-  settingsScrollbarHovered.value = hoverVertical || hoverHorizontal;
-}
-
-function clearSettingsScrollbarHover(): void {
-  settingsScrollbarHovered.value = false;
-}
 </script>
 
 <template>
@@ -149,13 +124,7 @@ function clearSettingsScrollbarHover(): void {
         </template>
       </SettingsNavSidebar>
 
-      <main
-        ref="settingsMainRef"
-        class="settings-main"
-        :class="{ 'settings-main--scrollbar-hover': settingsScrollbarHovered }"
-        @pointermove="updateSettingsScrollbarHover"
-        @pointerleave="clearSettingsScrollbarHover"
-      >
+      <main class="settings-main">
         <TeamsSettingsSection
           v-if="currentSectionId === 'teams'"
           v-model:selected-team-detail="selectedTeamDetail"
