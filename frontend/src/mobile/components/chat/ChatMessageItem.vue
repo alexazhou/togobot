@@ -263,6 +263,14 @@ function handleOpenImages(index: number, images: Array<{ url: string; filename: 
   overflow-wrap: anywhere;
 }
 
+/* #772：左气泡（对方消息）的边框改走与桌面端同一个主题变量
+ * `--chat-bubble-left-border`（暗色 rgba(255, 255, 255, 0.08)；浅色取值就是上面
+ * 兜底表达式本身 ⇒ 浅色观感不变）。以后改这个 token，两端一起变。
+ * 只挂左气泡：右侧气泡与居中系统消息仍用上面的兜底写法，不受影响。 */
+.mx-msg--left .mx-msg__bubble {
+  border-color: var(--chat-bubble-left-border, color-mix(in srgb, var(--border-default) 18%, transparent));
+}
+
 .mx-msg--left .mx-msg__bubble :deep(.markdown-code-block) {
   background: var(--chat-bubble-left-code-bg);
 }
