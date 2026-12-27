@@ -24,11 +24,10 @@ import { isRealtimeConnected } from '../../realtime/wsClient';
 import { useKeyboardViewport } from '../composables/useKeyboardViewport';
 import { useMobileRuntime } from '../composables/useMobileRuntime';
 import { useMobileAuth } from '../composables/useMobileAuth';
-import { useMobileTheme, type MobileThemeMode, type ResolvedThemeMode } from '../composables/useMobileTheme';
+import { useMobileTheme, type MobileThemeMode } from '../composables/useMobileTheme';
 import SettingsSection from '../components/settings/SettingsSection.vue';
 import SettingsRow from '../components/settings/SettingsRow.vue';
 import SettingsTeamCard from '../components/settings/SettingsTeamCard.vue';
-import SettingsThemeShortcut from '../components/settings/SettingsThemeShortcut.vue';
 import MobileBackButton from '../components/MobileBackButton.vue';
 import SettingsCheckPicker, { type SettingsOption } from '../components/settings/SettingsCheckPicker.vue';
 import SettingsTeamList from '../components/settings/SettingsTeamList.vue';
@@ -66,7 +65,7 @@ import TokenUsagePanel from '../components/settings/panels/TokenUsagePanel.vue';
 const { t, locale } = useI18n();
 const { teamId, switchTeam } = useMobileRuntime();
 const { authRequired, signOut } = useMobileAuth();
-const { mode: themeMode, isDark, setMode: setThemeMode } = useMobileTheme();
+const { mode: themeMode, setMode: setThemeMode } = useMobileTheme();
 
 /**
  * #535：操作者头像用 `'OPERATOR'`（大写）—— 与 PC 端 `useAgentPendingMessages` 同一口径。
@@ -251,9 +250,6 @@ const themeOptions = computed<SettingsOption[]>(() => [
   { value: 'system', label: t('settings.theme.system') },
 ]);
 
-/** 当前实际生效的两态（`system` 模式下由 OS 决定）——快捷按钮用它标出「实际是哪一档」。 */
-const resolvedTheme = computed<ResolvedThemeMode>(() => (isDark.value ? 'dark' : 'light'));
-
 const themeValue = computed(() => (
   themeMode.value === 'light'
     ? t('settings.theme.light')
@@ -261,8 +257,6 @@ const themeValue = computed(() => (
       ? t('settings.theme.dark')
       : t('settings.theme.system')
 ));
-
-const themeShortcutLabel = computed(() => t('settings.theme.shortcut', { name: themeValue.value }));
 
 function themeLabelOf(mode: MobileThemeMode): string {
   return themeOptions.value.find((option) => option.value === mode)?.label ?? mode;
@@ -331,18 +325,6 @@ async function choosePreset(preset: ThemePresetMeta): Promise<void> {
   } finally {
     presetBusy.value = false;
   }
-}
-
-/**
- * 快捷按钮的循环顺序：明 → 暗 → 跟随系统 → 明。
- * 三态都走到，用户点两下就能看出「跟随系统」存在，不用进二级层才知道有这一档。
- */
-const THEME_CYCLE: MobileThemeMode[] = ['light', 'dark', 'system'];
-
-function toggleThemeShortcut(): void {
-  const index = THEME_CYCLE.indexOf(themeMode.value);
-  const next = THEME_CYCLE[(index + 1) % THEME_CYCLE.length] ?? 'light';
-  applyTheme(next);
 }
 
 // ── 团队 ──
@@ -498,18 +480,11 @@ onMounted(async () => {
       <h1 class="mx-page__title mx-page__title--detail">{{ effectivePanelTitle }}</h1>
     </header>
 
-    <!-- 首页：标题 + 主题快捷按钮 -->
+    <!-- 首页：标题（#775 起不带主题快捷按钮；切主题走下面的「主题」设置项） -->
     <header v-else class="mx-page__header">
       <div class="mx-page__title-block">
         <h1 class="mx-page__title">{{ t('settings.title') }}</h1>
       </div>
-      <SettingsThemeShortcut
-        class="mx-page__theme-shortcut"
-        :mode="themeMode"
-        :resolved="resolvedTheme"
-        :label="themeShortcutLabel"
-        @toggle="toggleThemeShortcut"
-      />
     </header>
 
     <div class="mx-page__body">
@@ -814,11 +789,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-/* 标题行右侧的快捷按钮：靠右推，不与标题块抢宽度 */
-.mx-page__theme-shortcut {
-  margin-left: auto;
-}
-
 /* 团队卡片不属于任何分组（参考图里它独立在分组之上），而 `SettingsSection` 的首个分组
    `margin-top` 是 0，所以间距由卡片自己补，避免卡片与「外观与通用」标头贴在一起。 */
 .mx-page__body > .mx-set-teamcard {

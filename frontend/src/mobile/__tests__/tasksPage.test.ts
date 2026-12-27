@@ -527,7 +527,7 @@ describe('mobile 任务页 · 分组只在顶上（列表平铺）', () => {
 });
 
 describe('mobile 任务页 · 合并头部（#510）', () => {
-  it('标题、条数、筛选 chips、主题按钮与新建任务入口收在同一个 header 里；没有团队切换', async () => {
+  it('标题、条数、筛选 chips、新建任务与搜索入口收在同一个 header 里；没有团队切换，也没有主题切换按钮', async () => {
     getTeamTasks.mockResolvedValue([makeTask({ id: 1, status: 'IN_PROGRESS', title: '在做的事' })]);
     const { wrapper, t } = await mountPage();
 
@@ -543,9 +543,12 @@ describe('mobile 任务页 · 合并头部（#510）', () => {
     expect(header.findAll('.mx-filters__chip')).toHaveLength(6);
 
     const labels = header.findAll('button').map((button) => button.attributes('aria-label'));
-    expect(labels).toContain(t('topbar.switchToDark'));
-    // #764：新建任务入口就在这一排（与搜索 / 主题并排）。
+    // #775：头部的主题切换按钮已去掉（主题切换只在消息页顶栏那颗与设置页「主题」项）。
+    expect(labels).not.toContain(t('topbar.switchToDark'));
+    expect(wrapper.find('.mx-theme-btn').exists()).toBe(false);
+    // #764：新建任务入口就在这一排（与搜索并排）。
     expect(labels).toContain(t('agent.taskCreateButton'));
+    expect(labels).toContain(t('taskBoard.searchPlaceholder'));
     // 团队切换整个不渲染（不只是置灰/收起）；聊天室搜索与新建聊天室也不渲染。
     expect(labels).not.toContain(t('topbar.selectTeam'));
     expect(labels).not.toContain(t('console.searchRoomsPlaceholder'));
