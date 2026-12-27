@@ -136,6 +136,18 @@ async def test_options_and_aliases_reach_the_tool():
     assert args["overwrite"] is True
 
 
+async def test_resource_upload_forwards_auto_chat_alias_verbatim():
+    """`--path /.auto/chat`（带不带结尾 `/`）**逐字**转发给 `upload_resource`（#771）。
+
+    自动映射发生在 service 层；console 层若先按普通路径归一/补文件名，就会把一个
+    合法别名改写成别的东西（或把 `/.auto/other` 洗白）。
+    """
+    for alias in ("/.auto/chat", "/.auto/chat/", "/.auto/other"):
+        target, args = await _forward_args(f"resource upload /tmp/a.csv --path {alias}")
+        assert target == "upload_resource"
+        assert args == {"file_path": "/tmp/a.csv", "resource_path": alias}, args
+
+
 async def test_missing_positional_is_rejected_by_arity():
     """缺 `<id>` 必须在解析层被拒，不能带着 `resource_id=None` 往下走。"""
     result = await console("resource get", _context=_ctx())

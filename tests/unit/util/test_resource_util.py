@@ -17,9 +17,13 @@ import os
 import pytest
 
 from util.resourceUtil import (
+    AUTO_CHAT_ALIAS,
+    AUTO_RESERVED_PREFIX,
     MAX_PATH_DEPTH,
     MAX_PATH_LENGTH,
     detect_mime_type,
+    is_auto_chat_alias,
+    is_auto_reserved_path,
     is_path_within,
     normalize_resource_path,
     sanitize_file_name,
@@ -157,3 +161,64 @@ class TestIsPathWithin:
         link = root / "link.csv"
         os.symlink(real, link)
         assert is_path_within(str(link), str(root)) is True
+
+
+class TestAutoReservedPath:
+    """`/.auto/` 是「自动映射」保留前缀：只有精确别名 `/.auto/chat` 放行（#771）。
+
+    判据分两半：前缀命中要**宽**（差一层斜杠、深层子路径都要算命中，否则绕过入口的
+    映射逻辑直接落成普通资源）；别名识别要**窄**（只认 `/.auto/chat` 与 `/.auto/chat/`，
+    否则 `/.auto/chat/x.png` 之类会被当成别名放行）。
+    """
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/.auto",
+            "/.auto/",
+            "/.auto/chat",
+            "/.auto/chat/",
+            "/.auto/chat/x.png",
+            "/.auto/chat/20261227/",
+            "/.auto/chat/20261227/x.png",
+            "/.auto/other",
+            "/.auto/chatx/x.png",
+            "/.auto/chat.png",
+            "  /.auto/other  ",
+        ],
+    )
+    def test_reserved_prefix_matches_everything_under_auto(self, path):
+        assert is_auto_reserved_path(path) is True
+
+    @pytest.mark.parametrize(
+        "path",
+        [None, "", "/", "/reports/q4/", "/.system/chat/20261227/x.png", "/.autosave/x", "/.autoX", "auto/chat"],
+    )
+    def test_reserved_prefix_leaves_other_paths_alone(self, path):
+        assert is_auto_reserved_path(path) is False
+
+    @pytest.mark.parametrize("path", ["/.auto/chat", "/.auto/chat/", "  /.auto/chat  "])
+    def test_chat_alias_accepts_exact_forms_only(self, path):
+        assert is_auto_chat_alias(path) is True
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            None,
+            "",
+            "/.auto",
+            "/.auto/",
+            "/.auto/chat/x.png",
+            "/.auto/chat/20261227/",
+            "/.auto/other",
+            "/.auto/CHAT",
+            "/.system/chat/20261227/x.png",
+        ],
+    )
+    def test_chat_alias_rejects_everything_else(self, path):
+        assert is_auto_chat_alias(path) is False
+
+    def test_constants_are_consistent(self):
+        assert AUTO_RESERVED_PREFIX == "/.auto/"
+        assert AUTO_CHAT_ALIAS == "/.auto/chat"
+        assert is_auto_reserved_path(AUTO_CHAT_ALIAS) is True

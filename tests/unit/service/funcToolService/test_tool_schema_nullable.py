@@ -1165,7 +1165,14 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # 参数数 188 / 全部 `required` 逐项不变。实测（同口径）：合并树整树复算 `3709c9b3…`；相对合入前
 # base `6e0976cf` 结构化快照 flatten 逐键比对 = 内容变更恰好 1 项
 # `finish_job.parameters.job_id.description` / 新增 0 / 删除 0。
-BASELINE_TEXT_DIGEST = "3709c9b31b137cec5d9bc35fda7132a643d61205995cafd212441845ecaa7aeb"
+# #771（资源路径 `/.auto/chat` 自动映射到聊天图片目录）：在 `3709c9b3…` 之上叠加恰好 1 项 ——
+# `upload_resource.parameters.resource_path.description` 追加「传 `/.auto/chat` = 自动落到聊天图片目录
+# （`/.system/chat/<yyyyMMdd>/<文件名>`）；`/.auto/` 下其它路径不允许上传。」⇒ `3134882a…`；
+# 工具数 62 / 参数数 188 / 全部 `required` 逐项不变。实测（同口径）：基点 `0c731587` 整树复算得
+# `3709c9b3…`（与改前常量逐字相同），交付树 `3134882a…`；两侧结构化快照 flatten 后逐键比对 =
+# 内容变更恰好 1 项（即该 description）/ 新增 0 键 / 删除 0 键。`send_chat_msg` 的「带图流程」段
+# 在 docstring 第二段，不进 schema description，故不改摘要。
+BASELINE_TEXT_DIGEST = "3134882aaa4ed92914eb86342123a421d7279cc657ea454d75cc6f859422eb6c"
 
 
 def _text_digest() -> tuple[str, int, int]:

@@ -24,6 +24,7 @@ import asyncio
 import json
 import time
 import uuid
+from datetime import datetime, timezone
 
 import aiohttp
 import async_timeout
@@ -265,6 +266,50 @@ class TestChatImageAttachmentsApi(ServiceTestCase):
         assert image["id"] not in [item["id"] for item in after["resources"]]
         assert status == 400, rejected
         assert rejected.get("error_code") == "resource_path_reserved"
+
+    # ------------------------------------------------------------------ #
+    # 3b. `/.auto/chat` 自动映射（#771）
+    # ------------------------------------------------------------------ #
+    async def test_auto_chat_alias_maps_into_chat_dir_and_other_auto_paths_rejected(self):
+        """HTTP 入口：`resource_path=/.auto/chat` 落到 `/.system/chat/<UTC 今日>/<文件名>`，
+        该 id 能直接发图；`/.auto/` 下其它路径 400 + `resource_path_reserved`。"""
+        day_before = datetime.now(timezone.utc).strftime("%Y%m%d")
+        async with aiohttp.ClientSession() as client:
+            team_id = await self._team_id(client)
+            room_id = await self._room_id(client, "general", team_id)
+
+            status, image = await self._upload(
+                client, team_id, filename="auto-chat.png", resource_path="/.auto/chat",
+            )
+            day_after = datetime.now(timezone.utc).strftime("%Y%m%d")
+            assert status == 200, image
+            assert image["resource_path"] in {
+                f"/.system/chat/{day_before}/auto-chat.png",
+                f"/.system/chat/{day_after}/auto-chat.png",
+            }, image
+
+            # 自动落进聊天图片目录 ⇒ 默认不进资源管理列表
+            async with client.get(
+                f"{self.backend_base_url}/teams/{team_id}/resources/list.json"
+            ) as resp:
+                assert resp.status == 200
+                listed = await resp.json()
+            assert image["id"] not in [item["id"] for item in listed["resources"]]
+
+            # 该 resource_id 可直接用于发图（与前端发图走同一条附件校验链）
+            async with client.post(
+                f"{self.backend_base_url}/rooms/{room_id}/messages/send.json",
+                json={"content": _uniq("自动映射发图"), "resource_ids": [image["id"]]},
+            ) as resp:
+                assert resp.status == 200, await resp.text()
+
+            for bad in ("/.auto/other", "/.auto/", "/.auto/chat/x.png"):
+                bad_status, rejected = await self._upload(
+                    client, team_id, filename="bad.png", resource_path=bad,
+                )
+                assert bad_status == 400, (bad, rejected)
+                assert rejected.get("error_code") == "resource_path_reserved", (bad, rejected)
+                assert "/.auto/" in rejected.get("error_desc", ""), (bad, rejected)
 
     # ------------------------------------------------------------------ #
     # 4. 督导接口
