@@ -502,7 +502,7 @@ function formatDateTime(value: string): string {
   display: flex;
   flex-direction: column;
   gap: 7px;
-  padding: 10px 18px;
+  padding: 10px;
 }
 
 .empty-card {
@@ -535,7 +535,13 @@ function formatDateTime(value: string): string {
   color: var(--state-info);
 }
 
-.team-card-head,
+.team-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .team-card-actions {
   display: flex;
   align-items: center;
