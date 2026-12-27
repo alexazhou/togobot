@@ -201,16 +201,34 @@ async function pasteFromClipboard(): Promise<void> {
   line-height: 1.45;
 }
 
+/*
+ * 主按钮配色（#757）。
+ *
+ * 原来字色**写死 `#fff`**、底色 `var(--state-info)`：深色系 `--state-info` 是亮蓝 #78b8ee，
+ * 白字压上去只有 2.12:1（WCAG AA 要 4.5:1）；写死 hex 也让它不跟主题走。
+ *
+ * 改成：字色一律走 token ——
+ *   浅色系 `var(--text-on-accent)`（#2f6fb2 底 + #fbfbfb 字 5.07:1 / light-blue 5.1:1）；
+ *   深色系换成墨字 `var(--surface-page)`（深色 #08121e / dark-black #121212）：
+ *   深色 2.12 → 8.83:1、dark-black 2.12 → 8.81:1。
+ * 底色不动（仍是整屏唯一一块 info 蓝实心 CTA，主次层级不受影响）；不改
+ * `--state-info` / `--text-on-accent` 的全局取值。
+ */
 .mx-login__submit {
   min-height: 46px;
   border: 0;
   border-radius: 12px;
   background: var(--state-info);
-  color: #fff;
+  color: var(--text-on-accent);
   font-family: inherit;
   font-size: 0.98rem;
   font-weight: 600;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* 深色系（与 tokens.css 的深色分支同一口径：`data-theme='light'` 以外都是深色） */
+:root:not([data-theme='light']) .mx-login__submit {
+  color: var(--surface-page);
 }
 
 .mx-login__submit:disabled,

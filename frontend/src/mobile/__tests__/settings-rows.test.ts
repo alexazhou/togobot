@@ -131,12 +131,24 @@ describe('mobile/components/settings/SettingsTeamCard', () => {
 });
 
 describe('mobile/components/settings/SettingsThemeShortcut', () => {
-  it('三种模式各有自己的字形（不是同一个图标换色）', () => {
-    const shapes = (['light', 'dark', 'system'] as const).map((mode) => {
-      const wrapper = mount(SettingsThemeShortcut, { props: { mode, resolved: 'light', label: 'x' } });
-      return wrapper.find('svg').html();
+  it('字形按「实际生效」的亮暗出（#766）：暗→太阳、亮→月亮，与其它手机端页面同口径', () => {
+    const dark = mount(SettingsThemeShortcut, { props: { mode: 'dark', resolved: 'dark', label: 'x' } });
+    const light = mount(SettingsThemeShortcut, { props: { mode: 'light', resolved: 'light', label: 'x' } });
+    expect(dark.find('svg').attributes('data-icon')).toBe('sun');
+    expect(light.find('svg').attributes('data-icon')).toBe('moon');
+    expect(dark.find('svg').html()).not.toBe(light.find('svg').html());
+  });
+
+  it('字形只看 resolved（system 模式下跟实际生效一致），不看 mode', () => {
+    const sysDark = mount(SettingsThemeShortcut, {
+      props: { mode: 'system', resolved: 'dark', label: 'x' },
     });
-    expect(new Set(shapes).size).toBe(3);
+    expect(sysDark.find('svg').attributes('data-icon')).toBe('sun');
+
+    const sysLight = mount(SettingsThemeShortcut, {
+      props: { mode: 'system', resolved: 'light', label: 'x' },
+    });
+    expect(sysLight.find('svg').attributes('data-icon')).toBe('moon');
   });
 
   it('系统模式下多一个「实际生效」标记与虚线边', () => {

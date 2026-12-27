@@ -2,21 +2,25 @@
 /**
  * 标题行右侧的主题快捷按钮（#507 对齐参考图右上角那个圆形按钮）。
  *
- * 三种模式各有自己的字形，不靠颜色区别（深色界面里颜色差异不可靠）：
- * - `light` → 太阳
- * - `dark` → 月亮
- * - `system` → 半明半暗的圆（「跟随系统」，与 SettingsIcon 里 appearance 同一语汇）
- * 当模式是 `system` 时，字形用**半圆**表示「由系统决定」，并额外给底色加一圈虚线边，
- * 让「现在实际是亮还是暗」与「由谁决定」两个信息都能看出。
+ * #766：字形与其它手机端页面（会话页顶栏 / 任务页头部 `MobileThemeButton`）**对齐**，
+ * 两处共用 `MobileThemeGlyph` 这一份字形，语义统一为「点一下会切到哪」：
+ * 按**实际生效**的外观出字形 —— 实际是暗 → 太阳（点一下切亮），实际是亮 → 月亮。
+ * 之前按 `mode` 三态各画一个字形，`dark` 给的是月亮，跟别处「暗色给太阳」正好相反。
+ *
+ * 「跟随系统」这个信息仍然看得出，用两处表达：
+ * - 圆形按钮的虚线边（「不是我自己定的」，沿用 #507 语汇）；
+ * - 右下角的小点（`__resolved`，`data-resolved` 带出实际生效的那一档）。
+ * 模式与实际生效仍由 `mode` / `resolved` 两个 prop 分开驱动。
  *
  * 组件只发 `toggle` 事件，切换语义（循环顺序、持久化、失败提示）由页面决定。
  */
 import { computed } from 'vue';
+import MobileThemeGlyph from '../MobileThemeGlyph.vue';
 
 const props = defineProps<{
   /** 用户选择的模式。 */
   mode: 'light' | 'dark' | 'system';
-  /** 当前实际生效的外观（system 模式下由 OS 决定）。 */
+  /** 当前实际生效的外观（system 模式下由 OS 决定）——字形看它，不看 `mode`。 */
   resolved: 'light' | 'dark';
   /** 无障碍标签（由页面按当前语言给出，含「当前：xx」信息）。 */
   label: string;
@@ -38,22 +42,7 @@ const isSystem = computed(() => props.mode === 'system');
     :title="label"
     @click="emit('toggle')"
   >
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <!-- 明：太阳 -->
-      <g v-if="mode === 'light'">
-        <circle cx="12" cy="12" r="4.2" />
-        <path d="M12 3v2.2M12 18.8V21M4.2 12H2M22 12h-2.2M6.3 6.3L4.8 4.8M19.2 19.2l-1.5-1.5M17.7 6.3l1.5-1.5M4.8 19.2l1.5-1.5" />
-      </g>
-      <!-- 暗：月亮 -->
-      <g v-else-if="mode === 'dark'">
-        <path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.4 8.4 0 1 0 10.2 10.2z" />
-      </g>
-      <!-- 跟随系统：半明半暗 -->
-      <g v-else>
-        <circle cx="12" cy="12" r="8" />
-        <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" opacity="0.7" />
-      </g>
-    </svg>
+    <MobileThemeGlyph :dark="resolved === 'dark'" />
     <!-- system 模式下用一个小点标出「实际生效」的那一侧，避免用户以为按钮失灵 -->
     <span v-if="isSystem" class="mx-theme-shortcut__resolved" :data-resolved="resolved" aria-hidden="true" />
   </button>

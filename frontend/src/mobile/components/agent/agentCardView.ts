@@ -90,13 +90,32 @@ export function taskPriorityLabelKey(priority: string): string {
   return `agent.taskPriority.${priority}`;
 }
 
-/** 记忆星标用符号表达（标题级 ★ / 概要级 ★★），不新增语言包键。 */
+/**
+ * 记忆星标的符号（#763 起与 PC 同款「单颗星」）。
+ *
+ * 档位不再用「★★ / ★」两个符号表达（Operator：应该是金星和银星，不是两颗星），而是
+ * 与 PC `AgentMemoryPanel` 同一口径：**符号恒为 ★，档位由 `data-star-level` 上的金/银配色区分**。
+ * 返回空串表示这条记忆没有星标（模板据此不渲染星标节点）。
+ */
 export function memoryStarMark(starLevel: string): string {
+  if (starLevel === 'summary' || starLevel === 'title') {
+    return '★';
+  }
+  return '';
+}
+
+/**
+ * 星标的可读文案键（与 PC `starBadgeHint()` 同一批键，不新增语言包条目）。
+ *
+ * 单颗星之后档位**只由颜色**表达，读屏用户与色觉障碍用户就丢了这个信息 —— 这条给
+ * `aria-label` / `title` 用，把档位用文字补回来。返回空串同 `memoryStarMark`：没有星标。
+ */
+export function memoryStarHintKey(starLevel: string): string {
   if (starLevel === 'summary') {
-    return '★★';
+    return 'agent.memoryStarSummaryHint';
   }
   if (starLevel === 'title') {
-    return '★';
+    return 'agent.memoryStarTitleHint';
   }
   return '';
 }

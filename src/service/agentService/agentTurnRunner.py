@@ -523,6 +523,11 @@ class AgentTurnRunner:
                         tool_call_id=pending_tc.id,
                     )
                     return TurnStepResult.TOOL_EXECUTE_SUCCESS
+                # 本批 tool_call 已全部收尾（pending 为 None）：若其中 finish_job 已成功
+                # （例如崩溃/重启后续跑，或同批 finish_job 之后还有别的 tool 且最后一条不是
+                # finish_job），本轮在 finish_job 成功时即已结束，不得再进入推理。
+                if await self._tag_turn_finish_if_finish_job_succeeded():
+                    return TurnStepResult.TURN_DONE
                 output_item = await self._history.append_history_init_item(role=OpenaiApiRole.ASSISTANT)
                 return await self._infer_and_classify(output_item, tools, tool_choice=tool_choice)
             else:
@@ -571,15 +576,45 @@ class AgentTurnRunner:
             exec_env=self.driver.get_exec_env(),
         )
 
+    def _find_succeeded_finish_job_item(self) -> GtAgentHistory | None:
+        """在当前 active turn 内查找已成功执行的 `finish_job` 的 TOOL 记录。"""
+        start_idx = self._history.get_current_turn_start_index()
+        if start_idx is None:
+            return None
+        for item in reversed(self._history[start_idx:]):
+            if item.role != OpenaiApiRole.TOOL or item.status != AgentHistoryStatus.SUCCESS:
+                continue
+            if not item.tool_call_id:
+                continue
+            tool_call = self._history.find_tool_call_by_id(item.tool_call_id)
+            if tool_call is not None and tool_call.function_name == "finish_job":
+                return item
+        return None
+
+    async def _tag_turn_finish_if_finish_job_succeeded(self) -> bool:
+        """本轮 `finish_job` 已成功时给其 TOOL 记录补 `ROOM_TURN_FINISH`，返回是否已收尾。
+
+        调用前提：本批 tool_call 已全部收尾（`get_first_pending_tool_call()` 为 None）。
+        一回合内 `finish_job` 与其他工具同批调用时，`finish_job` 成功后剩余工具仍须执行
+        （否则悬空 tool_call_id）；但最后一条工具跑完后本轮必须立即收尾——否则会再次进入
+        推理，而此时 job 已 COMPLETED，模型只能反复调用失败的 `finish_job`（无 RUNNING job）
+        → 触发重试上限 → Agent FAILED。
+        """
+        done_item = self._find_succeeded_finish_job_item()
+        if done_item is None:
+            return False
+        await self._history.add_history_tag(done_item.id, AgentHistoryTag.ROOM_TURN_FINISH)
+        return True
+
     async def _run_tool_to_item(self, tool_call: llmApiUtil.OpenAIToolCall, output_item: GtAgentHistory) -> TurnStepResult:
         """执行单个工具调用，结果写入 output_item。
 
         返回：
-            `TURN_DONE`：行动结束（成功 `confirm_job` 且整批 tool 执行完毕、队列已清空时，
+            `TURN_DONE`：行动结束（成功 `finish_job` 且整批 tool 执行完毕时，
                 给该条 TOOL 记录补 `ROOM_TURN_FINISH`）。
-            `TOOL_EXECUTE_FAILED_FINISH`：`confirm_job` 执行失败，触发 failed_action_count
+            `TOOL_EXECUTE_FAILED_FINISH`：`finish_job` 执行失败，触发 failed_action_count
                 计数（防止死循环）。
-            `TOOL_EXECUTE_SUCCESS`：其余情况（普通工具，或 `confirm_job` 成功但队列未清空 /
+            `TOOL_EXECUTE_SUCCESS`：其余情况（普通工具，或 `finish_job` 成功但
                 本批还有未执行的 tool_call），继续下一步。
         """
         tool_name = tool_call.function_name
@@ -684,6 +719,12 @@ class AgentTurnRunner:
             if self._history.get_first_pending_tool_call() is None:
                 await self._history.add_history_tag(output_item.id, AgentHistoryTag.ROOM_TURN_FINISH)
                 return TurnStepResult.TURN_DONE
+        # 同批的 finish_job 之前已成功、当前是最后一条剩余 tool_call：跑完即收尾，不再进入推理。
+        if (
+            self._history.get_first_pending_tool_call() is None
+            and await self._tag_turn_finish_if_finish_job_succeeded()
+        ):
+            return TurnStepResult.TURN_DONE
         return TurnStepResult.TOOL_EXECUTE_SUCCESS
 
     # ─── AgentDriverHost 协议方法 ──────────────────────────

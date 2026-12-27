@@ -14,6 +14,7 @@ import { useMobileRuntime } from '../composables/useMobileRuntime';
 import { usePullToRefresh } from '../composables/usePullToRefresh';
 import MobilePullRefresh from '../components/MobilePullRefresh.vue';
 import MobileThemeButton from '../components/MobileThemeButton.vue';
+import MobileTaskCreatePage from '../components/tasks/MobileTaskCreatePage.vue';
 import MobileTaskDetailPanel from '../components/tasks/MobileTaskDetailPanel.vue';
 import MobileTaskRow from '../components/tasks/MobileTaskRow.vue';
 import {
@@ -36,7 +37,12 @@ import {
  * 手机端「任务」tab（#492 第三个 tab，#502 补列表可用性与详情）。
  *
  * 数据全部复用 PC 同一套接口（`GET /teams/{id}/tasks.json`、`GET /tasks/{id}.json`），
- * 不新增接口、不做写操作；状态文案复用 `agent.taskStatus.*`，不新造中文。
+ * 不新增接口；状态文案复用 `agent.taskStatus.*`，不新造中文。
+ *
+ * #764 起这一页多一个写入口：头部「＋」打开「新建任务」独立页（`MobileTaskCreatePage`，字段与 PC
+ * `AgentTaskCreateModal` 对齐，提交走的也是 PC 同一个 `POST /teams/{id}/tasks/create.json`）。
+ * 创建成功后把返回的任务并进本地列表并跳到它的详情——与 PC 看板「建完就选中新任务」一致；
+ * 其余写操作（详情里的状态流转/评论）不在这里，见 #762。
  *
  * 列表与详情是**同一条路由链上的两级**：`/tasks` 与 `/tasks/:taskId`，两条路由共用本组件，
  * `taskId` 由路由 prop 传入。详情走路由而不是页内 query，是因为「详情隐藏底部 tab」只能通过
@@ -268,6 +274,29 @@ function openTask(task: AgentTask): void {
   void router.push({ name: 'mobile-task-detail', params: { taskId: String(task.id) } });
 }
 
+/**
+ * #764：新建任务独立页的开关。它与详情一样是「同一页里的下一级」，不再另开一条路由——
+ * 创建页没有可深链的状态，路由里也没有它该占的路径。
+ */
+const createOpen = ref(false);
+
+function openCreate(): void {
+  createOpen.value = true;
+}
+
+/**
+ * 创建成功（对齐 PC 看板 `handleTaskCreated`）：关掉创建页 → 把新任务并进本地列表 → 跳到它的详情。
+ *
+ * 列表侧不重拉接口：`createTask` 已经回了完整任务（PC 也是拿这一个快照 `setTeamTasks([task, ...])`）；
+ * 清单排序/分组是 computed 重算的，插进 `tasks` 即可落到正确分组，返回列表时也看得到它。
+ */
+function onTaskCreated(task: AgentTask): void {
+  createOpen.value = false;
+  tasks.value = [task, ...tasks.value.filter((item) => item.id !== task.id)];
+  resetPaging();
+  void router.push({ name: 'mobile-task-detail', params: { taskId: String(task.id) } });
+}
+
 function ownerLabel(task: AgentTask): string {
   return taskOwnerName(task, agentNameById.value);
 }
@@ -343,8 +372,17 @@ function selectFilter(filter: TaskScopeFilter): void {
 </script>
 
 <template>
+  <MobileTaskCreatePage
+    v-if="createOpen"
+    :team-id="teamId"
+    :agents="agents"
+    :tasks="tasks"
+    @close="createOpen = false"
+    @created="onTaskCreated"
+  />
+
   <MobileTaskDetailPanel
-    v-if="selectedTaskId !== null"
+    v-else-if="selectedTaskId !== null"
     :task="viewTask"
     :loading="detailLoading"
     :error-text="detailError"
@@ -355,8 +393,9 @@ function selectFilter(filter: TaskScopeFilter): void {
 
   <section v-else ref="pageRef" class="mx-page">
     <!-- 头部一条到底：标题 + 条数 + 主题切换 + 筛选 chips（不再叠「顶栏 / 标题条」两层）。
-         **不给团队切换**——任务列表跟随当前团队，在这一页切团队只会让人分不清看到的是哪队任务；
-         也**不给搜索与新建任务**（搜索后端无接口、手机端无新建任务能力，放上去是空壳）。 -->
+         **不给团队切换**——任务列表跟随当前团队，在这一页切团队只会让人分不清看到的是哪队任务。
+         搜索只在有任务时露出来（后端无搜索接口，空列表里放搜索是空壳）；「＋ 新建任务」**始终在**，
+         空列表/失败态恰恰最需要它（#764）。 -->
     <header class="mx-page__header mx-tasks__header">
       <div v-if="searchOpen" class="mx-tasks__search-wrap">
         <label class="mx-tasks__search-field">
@@ -399,6 +438,17 @@ function selectFilter(filter: TaskScopeFilter): void {
           </p>
         </div>
         <div class="mx-tasks__header-actions">
+          <button
+            type="button"
+            class="mx-tasks__icon-btn mx-tasks__icon-btn--create"
+            :aria-label="t('agent.taskCreateButton')"
+            data-testid="mobile-tasks-create-open"
+            @click="openCreate"
+          >
+            <svg viewBox="0 0 24 24" class="mx-tasks__btn-icon" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+            </svg>
+          </button>
           <button
             v-if="!loading && !failed && tasks.length > 0"
             type="button"
@@ -510,7 +560,9 @@ function selectFilter(filter: TaskScopeFilter): void {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 2px;
+  /* #764：新建任务按钮靠伪元素把命中区撑到 44×44（44-32=12，左右各外扩 6px），
+     gap 必须 ≥ 6px 才不让相邻按钮的命中区互相盖住（与手机顶栏 `.mx-topbar__actions` 同一修法）。 */
+  gap: 6px;
 }
 
 .mx-tasks__icon-btn {
@@ -530,6 +582,21 @@ function selectFilter(filter: TaskScopeFilter): void {
 .mx-tasks__icon-btn:active {
   background: var(--surface-panel-muted);
   color: var(--text-primary);
+}
+
+/* #764：新建任务入口的 44×44 命中区（视觉尺寸不变，仍是 32×32 图标按钮）。 */
+.mx-tasks__icon-btn--create {
+  position: relative;
+}
+
+.mx-tasks__icon-btn--create::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
 }
 
 .mx-tasks__btn-icon {
@@ -600,7 +667,7 @@ function selectFilter(filter: TaskScopeFilter): void {
   background: var(--mx-row-divider);
 }
 
-/* 筛选 chips（#508）：胶囊 + 真实条数；选中态用既有 info 色实心，不用装饰色。
+/* 筛选 chips（#508）：胶囊 + 真实条数；选中态仍是既有 info 强调色（不引入新色相）。
    #515 两处修正：
    1) `flex: 0 0 auto` —— 缺这一行时它是可压缩的 flex item，列表一长（实测 484 条）就被
       压到 8px 内容高，chip 只剩 14px、底边被 `overflow` 裁掉，看起来像「chips 被切了一半」；
@@ -636,10 +703,32 @@ function selectFilter(filter: TaskScopeFilter): void {
   background: var(--surface-panel-muted);
 }
 
+/*
+ * 选中态配色（#754）。
+ *
+ * 原来写的是 `background: var(--state-info)` **实心** + `color: var(--text-on-accent)`
+ * （#508），本意是「选中态用既有 info 色，不用装饰色」。问题出在深色主题：`--state-info`
+ * 是浅蓝 #78b8ee、`--text-on-accent` 是近白 #eef6ff，浅底压近白字 → 对比度只有 **1.95:1**
+ * （WCAG 要求 4.5:1），文字发虚；而且一屏里其它元素都是深底细边，突然一整块高亮蓝非常突兀
+ * （Operator 2026-12-26 反馈「暗色模式下的蓝底实心很奇怪」）。
+ *
+ * 改法：保留 info 作为强调色，但把「实心填充」换成**淡染底**——
+ *   底色 = `--state-info` 26% 叠在 `--surface-pill` 74%（深色 #2b4965，与全站选中态
+ *   `--interactive-selected` #2a5278 同一族；手机端这条 token 本来就是淡蓝底，见 mobile.css）；
+ *   文字 = `--text-primary`（跟随主题自动取亮/暗，不用 `--text-on-accent` 这类只在浅底上
+ *   才成立的近白色）；边框 = `--state-info` 58% 混 `--mx-row-divider`，给淡底一条明确的边。
+ * 字重仍 600：选中态在「有底 + 有色边 + 更亮的字 + 加粗」四个维度上都是 chip 行里最醒目的
+ * 一个；未选中仍是透明底 + 细边 + 灰字（`--text-secondary`），两者一眼分得清。
+ *
+ * 实测（Chrome 159，393px，computed style 算 WCAG 比值，脚本见 754 证据目录）：
+ * 选中态文字对比度 深色 6.96 / 浅色 8.25 / 浅色 light-blue 8.27 / 深色 dark-black 7.58
+ * （原来深色是 1.95）。底色相对页面亮度 深色 2.07 / 浅色 1.59（未选中透明，无填充），
+ * 三套主题都不需要额外写覆盖。
+ */
 .mx-filters__chip--active {
-  border-color: transparent;
-  background: var(--state-info);
-  color: var(--text-on-accent, #fff);
+  border-color: color-mix(in srgb, var(--state-info) 58%, var(--mx-row-divider) 42%);
+  background: color-mix(in srgb, var(--state-info) 26%, var(--surface-pill) 74%);
+  color: var(--text-primary);
   font-weight: 600;
 }
 

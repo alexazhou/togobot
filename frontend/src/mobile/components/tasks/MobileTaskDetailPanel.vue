@@ -6,8 +6,9 @@ import AgentTaskWorkflowGraph from '../../../components/agent/AgentTaskWorkflowG
 import SettingsSection from '../settings/SettingsSection.vue';
 import MobileBackButton from '../MobileBackButton.vue';
 import { getTeamTaskFolders as fetchTeamTaskFolders, moveTaskToFolder } from '../../../api/taskFolders';
-import { getTaskEventsPage } from '../../../api';
+import { commentTask, getTaskEventsPage, performTaskAction, type OperatorTaskAction } from '../../../api';
 import {
+  appendTaskEvent,
   getTaskEvents,
   getTaskEventsTotal,
   getTeamTaskFolders,
@@ -28,7 +29,8 @@ import { formatBackendDateTime } from '../../../utils';
 import { resolveAgentName, taskCurrentStage, taskReviewerName, withClaimActors } from './taskView';
 
 /**
- * 任务详情面板（#502；#570 加「所属目录」显示与编辑；#613 加「事件时间线」）。
+ * 任务详情面板（#502；#570 加「所属目录」显示与编辑；#613 加「事件时间线」；
+ * #762 加「人工评论」与「Operator 三动作（暂停 / 恢复推进 / 取消）」）。
  *
  * 数据来源优先详情接口（`getTaskDetail`），未到达前用列表快照垫着，绝不出现空白屏；
  * 详情失败时保留快照并给一行提示（与 PC `AgentTaskDetailModal` 同一句 `agent.taskDetailLoadFailed`）。
@@ -412,12 +414,164 @@ watch(
   { immediate: true },
 );
 
+// ─── 人工评论 + Operator 操作（#762） ──────────────────────────
+//
+// 与 PC `AgentTaskDetailModal` 同一套接口与文案口径（不新增后端接口）：
+// - 评论：`commentTask` 成功后 `appendTaskEvent` 落 store → 时间线（events computed）即时刷新；
+// - 三动作：`performTaskAction`（hold / resume / cancel），成功后把最新任务快照 emit 给页面
+//   （`task-updated`，页面同时更新详情与列表），并按 PC 同一条路刷新时间线
+//   （详情带回 events 就直接落缓存，否则补拉一页）；
+// - 终态（DONE / CANCELLED）不再给三动作入口（与 PC `!isTerminalTask` 同口径），评论入口保留，
+//   并给「任务已结束，评论仅作记录」提示（`agent.taskCommentTerminalHint`）。
+
+const commentDraft = ref('');
+const commentSubmitting = ref(false);
+const commentError = ref('');
+
+const isTerminalTask = computed(() => {
+  const status = props.task?.status;
+  return status === 'DONE' || status === 'CANCELLED';
+});
+
+const canSubmitComment = computed(() => (
+  taskId.value !== null && commentDraft.value.trim().length > 0 && !commentSubmitting.value
+));
+
+const pendingAction = ref<OperatorTaskAction | null>(null);
+const actionNote = ref('');
+const actionSubmitting = ref(false);
+const actionError = ref('');
+
+/** 操作确认弹窗标题：与 PC 同一批 key（`agent.taskAction*Title`），带任务 id。 */
+const actionDialogTitle = computed(() => {
+  const id = props.task?.id;
+  if (!pendingAction.value || id === undefined) {
+    return '';
+  }
+  if (pendingAction.value === 'resume') {
+    return t('agent.taskActionResumeTitle', { id });
+  }
+  if (pendingAction.value === 'hold') {
+    return t('agent.taskActionHoldTitle', { id });
+  }
+  return t('agent.taskActionCancelTitle', { id });
+});
+
+/** 失败提示：优先用后端可读文案，取不到才回落通用文案（与 PC 同口径）。 */
+function requestFailureText(error: unknown, fallbackKey: string): string {
+  return error instanceof Error && error.message.trim()
+    ? error.message.trim()
+    : t(fallbackKey);
+}
+
+/** 切任务时把输入与弹窗状态清干净（与 PC 监听 `props.taskId` 的重置同口径）。 */
+function resetTaskActionAndCommentState(): void {
+  commentDraft.value = '';
+  commentError.value = '';
+  commentSubmitting.value = false;
+  pendingAction.value = null;
+  actionNote.value = '';
+  actionError.value = '';
+  actionSubmitting.value = false;
+}
+
+function openActionDialog(action: OperatorTaskAction): void {
+  pendingAction.value = action;
+  actionNote.value = '';
+  actionError.value = '';
+}
+
+function closeActionDialog(): void {
+  if (actionSubmitting.value) {
+    return;
+  }
+  pendingAction.value = null;
+  actionNote.value = '';
+  actionError.value = '';
+}
+
+/**
+ * 动作成功后刷新时间线（PC 同一条路）：详情接口带回的事件直接落缓存，否则补拉一页。
+ * 单独兜错——动作已经成功，刷新失败只报时间线加载失败，不能反过来显示成「操作失败」。
+ */
+async function refreshEventsAfterAction(id: number, updated: AgentTask): Promise<void> {
+  try {
+    if (Array.isArray(updated.events) && updated.events.length > 0) {
+      setTaskEvents(id, updated.events, updated.events_total);
+      return;
+    }
+    const page = await getTaskEventsPage(id, { limit: Math.max(events.value.length, TIMELINE_PAGE_SIZE) });
+    setTaskEvents(id, page.events, page.total);
+  } catch (error) {
+    eventsError.value = t('agent.taskEventsLoadFailed');
+    console.error(error);
+  }
+}
+
+async function confirmTaskAction(): Promise<void> {
+  const id = taskId.value;
+  const action = pendingAction.value;
+  if (id === null || !action || actionSubmitting.value) {
+    return;
+  }
+  actionSubmitting.value = true;
+  actionError.value = '';
+  try {
+    const updated = await performTaskAction(id, action, actionNote.value.trim());
+    pendingAction.value = null;
+    actionNote.value = '';
+    // 页面据这份快照同时更新「详情」与「列表」（状态徽标、列表行一起刷新）。
+    emit('task-updated', updated);
+    await refreshEventsAfterAction(id, updated);
+  } catch (error) {
+    actionError.value = requestFailureText(error, 'agent.taskActionFailed');
+    console.error(error);
+  } finally {
+    actionSubmitting.value = false;
+  }
+}
+
+function handleActionNoteKeydown(event: KeyboardEvent): void {
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault();
+    void confirmTaskAction();
+  }
+}
+
+async function submitComment(): Promise<void> {
+  const id = taskId.value;
+  const content = commentDraft.value.trim();
+  if (id === null || !content || commentSubmitting.value) {
+    return;
+  }
+  commentSubmitting.value = true;
+  commentError.value = '';
+  try {
+    const event = await commentTask(id, content);
+    appendTaskEvent(id, event);
+    commentDraft.value = '';
+  } catch (error) {
+    commentError.value = requestFailureText(error, 'agent.taskCommentFailed');
+    console.error(error);
+  } finally {
+    commentSubmitting.value = false;
+  }
+}
+
+function handleCommentKeydown(event: KeyboardEvent): void {
+  if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+    event.preventDefault();
+    void submitComment();
+  }
+}
+
 watch(
   taskId,
   (id) => {
     selectedEvent.value = null;
     folderPickerOpen.value = false;
     pendingFolderMove.value = null;
+    resetTaskActionAndCommentState();
     if (id === null) {
       eventsRequestToken += 1;
       eventsError.value = '';
@@ -577,6 +731,36 @@ watch(
               <span class="mx-kv-row__chevron" aria-hidden="true">›</span>
             </span>
           </button>
+
+          <!-- #762：Operator 三动作（暂停 / 恢复推进 / 取消）——终态任务不给入口，与 PC 同口径 -->
+          <div v-if="!isTerminalTask" class="mx-panel-actions" data-testid="mx-task-actions">
+            <button
+              v-if="task.status === 'ON_HOLD'"
+              type="button"
+              class="mx-btn mx-btn--primary"
+              data-testid="mx-task-action-resume"
+              @click="openActionDialog('resume')"
+            >
+              {{ t('agent.taskActionResume') }}
+            </button>
+            <button
+              v-else
+              type="button"
+              class="mx-btn"
+              data-testid="mx-task-action-hold"
+              @click="openActionDialog('hold')"
+            >
+              {{ t('agent.taskActionHold') }}
+            </button>
+            <button
+              type="button"
+              class="mx-btn mx-btn--danger"
+              data-testid="mx-task-action-cancel"
+              @click="openActionDialog('cancel')"
+            >
+              {{ t('agent.taskActionCancel') }}
+            </button>
+          </div>
         </SettingsSection>
 
         <p v-if="folderError" class="mx-task-detail__notice" data-testid="mx-task-folder-error">{{ folderError }}</p>
@@ -682,6 +866,46 @@ watch(
               </ol>
             </template>
           </div>
+
+          <!-- #762：人工评论（提交后直接进同一条事件时间线；终态任务仍可评论但标明仅作记录） -->
+          <form
+            class="mx-task-detail__comment"
+            data-testid="mx-task-comment-form"
+            @submit.prevent="submitComment"
+          >
+            <textarea
+              v-model="commentDraft"
+              class="mx-textarea mx-task-detail__comment-input"
+              rows="3"
+              :placeholder="t('agent.taskCommentPlaceholder')"
+              :aria-label="t('agent.taskCommentPlaceholder')"
+              :disabled="commentSubmitting"
+              data-testid="mx-task-comment-input"
+              @keydown="handleCommentKeydown"
+            ></textarea>
+            <p
+              v-if="isTerminalTask"
+              class="mx-task-detail__comment-hint"
+              data-testid="mx-task-comment-terminal-hint"
+            >
+              {{ t('agent.taskCommentTerminalHint') }}
+            </p>
+            <p
+              v-if="commentError"
+              class="mx-task-detail__comment-error"
+              data-testid="mx-task-comment-error"
+            >
+              {{ commentError }}
+            </p>
+            <button
+              type="submit"
+              class="mx-btn mx-btn--primary"
+              :disabled="!canSubmitComment"
+              data-testid="mx-task-comment-submit"
+            >
+              {{ commentSubmitting ? t('agent.taskCommentSending') : t('agent.taskCommentSend') }}
+            </button>
+          </form>
         </SettingsSection>
       </template>
     </div>
@@ -717,6 +941,56 @@ watch(
           </button>
         </div>
       </div>
+    </div>
+
+    <!-- #762：Operator 操作确认弹窗（备注选填，可留空）——沿用现成的 .mx-alert-* 卡片语言 -->
+    <div
+      v-if="pendingAction"
+      class="mx-alert-backdrop"
+      role="alertdialog"
+      aria-modal="true"
+      :aria-label="actionDialogTitle"
+      data-testid="mx-task-action-dialog"
+      @click.self="closeActionDialog"
+    >
+      <form class="mx-alert-card mx-task-action-card" @submit.prevent="confirmTaskAction">
+        <h3 class="mx-alert-title">{{ actionDialogTitle }}</h3>
+        <label class="mx-task-action__field">
+          <span class="mx-task-action__label">{{ t('agent.taskActionNoteLabel') }}</span>
+          <textarea
+            v-model="actionNote"
+            class="mx-textarea mx-task-action__textarea"
+            rows="3"
+            :placeholder="t('agent.taskActionNotePlaceholder')"
+            :disabled="actionSubmitting"
+            data-testid="mx-task-action-note-input"
+            @keydown="handleActionNoteKeydown"
+          ></textarea>
+        </label>
+        <p v-if="actionError" class="mx-task-action__error" data-testid="mx-task-action-error">
+          {{ actionError }}
+        </p>
+        <div class="mx-alert-actions">
+          <button
+            type="button"
+            class="mx-alert-btn"
+            :disabled="actionSubmitting"
+            data-testid="mx-task-action-dismiss"
+            @click="closeActionDialog"
+          >
+            {{ t('common.cancel') }}
+          </button>
+          <button
+            type="submit"
+            class="mx-alert-btn mx-alert-btn--primary"
+            :class="{ 'mx-alert-btn--danger': pendingAction === 'cancel' }"
+            :disabled="actionSubmitting"
+            data-testid="mx-task-action-confirm"
+          >
+            {{ actionSubmitting ? t('agent.taskActionSubmitting') : t('agent.taskActionConfirm') }}
+          </button>
+        </div>
+      </form>
     </div>
   </section>
 </template>
@@ -1074,5 +1348,83 @@ watch(
 .mx-alert-btn--primary {
   color: var(--state-info);
   font-weight: 600;
+}
+
+/* #762：人工评论区 —— 挂在事件时间线卡片底部（与 PC 同一相对位置：时间线 → 评论）。
+   输入框字号走 `.mx-textarea` 的 1rem（≥16px，iOS 聚焦不放大），按钮 44px 触达区。 */
+.mx-task-detail__comment {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.mx-task-detail__comment-input {
+  min-height: 84px;
+}
+
+.mx-task-detail__comment-hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.mx-task-detail__comment-error {
+  margin: 0;
+  color: var(--state-danger);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* #762：Operator 操作确认弹窗（备注输入 + 取消 / 确认）。 */
+.mx-task-action-card {
+  width: min(340px, 100%);
+  text-align: left;
+}
+
+.mx-task-action__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 16px;
+}
+
+.mx-task-action__label {
+  color: var(--text-tertiary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.mx-task-action__textarea {
+  min-height: 84px;
+}
+
+.mx-task-action__error {
+  margin: 8px 16px 0;
+  color: var(--state-danger);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.mx-task-action-card .mx-alert-actions {
+  margin-top: 16px;
+}
+
+.mx-alert-btn--danger {
+  color: var(--state-danger);
+  font-weight: 600;
+}
+
+/* 浅色系下 `--state-danger`(#d94d46) 压在 16% 染底上只有 4.12:1（< WCAG AA 4.5），
+   浅色分支换成本仓既有的危险文字 token `--text-danger-strong`(#b02a37)；
+   深色系 `--state-danger` 已经是 5.77:1，不动。 */
+:root[data-theme='light'] .mx-btn--danger,
+:root[data-theme='light'] .mx-alert-btn--danger {
+  color: var(--text-danger-strong);
 }
 </style>

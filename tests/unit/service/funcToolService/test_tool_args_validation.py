@@ -721,7 +721,8 @@ async def test_element_null_rejected_for_all_array_params() -> None:
     #       ⇒ 20 → 19；`create_task.stages` 仍是数组（只是从可选变必填，计数不变）。
     # #453：19 → 21（`get_room_info.member_names` / `.member_ids` 两个新数组参数，
     #   元素级 null 同样必须被拦）。
-    assert len(array_params) == 21, array_params
+    # 带图发送：21 → 22（`send_chat_msg.resource_ids: Optional[list[int]] = None`）。
+    assert len(array_params) == 22, array_params
 
     blocked = 0
     for name, param_name in array_params:
@@ -740,7 +741,8 @@ async def test_element_null_rejected_for_all_array_params() -> None:
     # #315 P0：数组参数 16 → 20（`save_*` 拆分，见上条注释），元素级 null 逐项全拦。
     # #417：20 → 19（`clear_fields` 删除），读数为**逐项真被拦**的次数，不是扫描数。
     # #453：19 → 21（同上两条数组参数逐项真被拦）。
-    assert blocked == 21
+    # 带图发送：21 → 22（`send_chat_msg.resource_ids` 逐项真被拦）。
+    assert blocked == 22
 
 
 @pytest.mark.asyncio
@@ -1034,7 +1036,8 @@ async def test_null_injection_exhaustive_table() -> None:
     # #661（T6）：189 → 188（`finish_action.confirm_no_need_talk: bool = False` 随壳删除
     #   ⇒ 应拦 −1）。
     # 下线 `claim_job`：188 → 187（`claim_job.job_id` 随工具移除 ⇒ 应放行 −1）。
-    assert p1_required + p1_optional == 187, (p1_required, p1_optional)
+    # 带图发送：187 → 188（`send_chat_msg.resource_ids: Optional[list[int]] = None` 进应放行侧）。
+    assert p1_required + p1_optional == 188, (p1_required, p1_optional)
     # #315 P0：create_* 的必填项进签名（10 项）+ update_* 的 `*_id` 定位参数（4 项）
     #          − 删掉的 overwrite（各自有默认值，不计入 required）⇒ 55 → 64。
     # #417：64 → 63（−2 `list_tasks.mine` / `include_upcoming` 删除，+1
@@ -1066,10 +1069,12 @@ async def test_null_injection_exhaustive_table() -> None:
     # #658：108 → 109（`claim_job.job_id: Optional[int] = None`）。
     # 下线 `claim_job`：109 → 108。
     # `finish_job.job_id: Optional[int] = None` ⇒ 108 → 109。
-    assert p1_optional == 109, p1_optional
+    # 带图发送：109 → 110（`send_chat_msg.resource_ids: Optional[list[int]] = None`）。
+    assert p1_optional == 110, p1_optional
     # #417：数组参数 20 → 19（`update_task.clear_fields` 删除）
     # #453：19 → 21（room ls 的两个数组参数）。
-    assert p2 == 21, f"P2={p2}"
+    # 带图发送：21 → 22（`send_chat_msg.resource_ids` 也是数组参数 ⇒ P2 +1）。
+    assert p2 == 22, f"P2={p2}"
     # #315 P0：裸 object 字段 12 → 15（create_agent/update_agent/update_dept 等 i18n 类裸 object 随拆分增多）。
     assert p3_fields == 15, f"P3字段={p3_fields}"
     # P3 内部 key 为 0 ⇒ 本单表达力边界（裸 {"type":"object"} 无 properties），不是漏点
@@ -1107,7 +1112,9 @@ async def test_null_injection_exhaustive_table() -> None:
     #   p0 −1、p1_required −1）。
     # 下线 `claim_job`：62 + 79 + 108 + 21 + 0 = 270（p0 −1、p1_optional −1）。
     # `finish_job.job_id` 改可选：62 + 78 + 109 + 21 + 0 = 270（required −1、optional +1，总数不变）。
-    assert total == 270, total
+    # 带图发送：62 + 78 + 110 + 22 + 0 = **272**（p1_optional +1、P2 +1：同一个
+    #   `send_chat_msg.resource_ids` 既进可选侧、又是数组元素位）。
+    assert total == 272, total
     assert not mismatched, f"{len(mismatched)} 处不符预期：\n" + "\n".join(mismatched)
 
 

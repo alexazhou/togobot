@@ -162,7 +162,8 @@ _DECLARED_PARAMETER_ORDER: dict[str, list[str]] = {
     "update_role_template": ["name", "soul", "type", "i18n"],
     "create_room": ["name", "member_names", "initial_topic", "max_rounds"],
     "update_room": ["room_id", "name", "member_names", "initial_topic", "max_rounds", "clear_fields"],
-    "send_chat_msg": ["room_name", "msg", "insert_immediately"],
+    # 带图发送：`resource_ids` 追加在末尾（老参数位置与顺序不动，避免影响既有调用方的填充习惯）。
+    "send_chat_msg": ["room_name", "msg", "insert_immediately", "resource_ids"],
     "start_chat": ["agent_name"],
     # #158：`update_task` 增加验收人变更能力。顺序「先定位、后流转/评论、最后改验收人」：
     # `task_id` 必填在前；`reviewer_id`（改人）与 `clear_fields`（撤销）在末尾

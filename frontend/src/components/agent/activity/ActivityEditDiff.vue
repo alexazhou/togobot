@@ -81,6 +81,28 @@ function formatLineNo(value: number | null): string {
 .agent-activity-edit-diff__body {
   margin: 0;
   padding: 6px 0;
+  /*
+   * #756：横向滚动后行底色只铺到「容器视口宽」就断掉。
+   * 原因：`pre` 是滚动容器，`overflow-x: auto` 只让**内容**溢出，块级子元素（每条
+   * `code.…__line`）的盒子宽度仍然只等于容器**内容盒宽**（实测 323px），远小于滚动内容宽
+   * （实测 950px）。往右滚时行盒随内容一起左移，它的右边界走不到内容右侧 ⇒ add / del 行的
+   * `background` 到 323px 处就没了，剩下的文字落在卡片底色上（Operator 2026-12-27 截图 482）。
+   *
+   * 修法：把这个块改成**单列网格** `grid-template-columns: minmax(max-content, 100%)` ——
+   * 所有行都是唯一那一列的 grid item（默认 stretch），列宽 = 「最宽那行的内容宽」与「容器宽」
+   * 取大者，于是行盒宽度恒等于滚动内容宽：
+   *   - 内容溢出：列宽 = max-content（最宽行，实测 957.9 = scrollWidth）⇒ 每一行（含短行）
+   *     的底色都铺到滚动内容右端，滚动后不再断；
+   *   - 内容不溢出：列宽 = 100%（容器宽，实测 323 = clientWidth）⇒ 行底色仍铺满整行，
+   *     观感与改动前一致。
+   * 两个「不这么写」的坑：
+   *   - `minmax(100%, max-content)`（参数写反）看着等价，其实不行：base size 被 100% 钉在
+   *     323，剩余空间 = 0，track 不会再往 max-content 长 ⇒ 实测行宽还是 323，无效；
+   *   - 给行加 `width: max-content` 也不行：每行只按自己的文字宽撑开，短行的底色参差不齐。
+   * 也不给模板加包裹层：`pre` 里塞块级元素不合 HTML 内容模型，还会动到 DOM 结构断言。
+   */
+  display: grid;
+  grid-template-columns: minmax(max-content, 100%);
   overflow-x: auto;
   border-radius: 6px;
   /* #718：配色全部走主题 token（`theme/tokens.css` 里按主题各给一份取值）。

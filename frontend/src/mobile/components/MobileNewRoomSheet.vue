@@ -185,6 +185,20 @@ async function submit(): Promise<void> {
   font-size: 0.82rem;
 }
 
+/*
+ * 主按钮配色（#757）。
+ *
+ * 原写法 `background: var(--state-info)` **实心** + `color: var(--text-on-accent)`：
+ * 浅色系正常（#2f6fb2 底 + #fbfbfb 字 5.07:1），深色系 `--state-info` 是亮蓝 #78b8ee、
+ * `--text-on-accent` 是近白 #eef6ff → 亮底压近白字只有 **1.95:1**（WCAG AA 要 4.5:1），字发虚。
+ *
+ * 改法：**底色不动**（仍是整屏唯一一块 info 蓝实心，主次层级一点没丢），只把深色系的
+ * **字色**换成墨字 `var(--surface-page)`（深色 #08121e / dark-black #121212，也就是按钮
+ * 背后页面那一层的颜色）：实测 深色 1.95 → 8.83:1、dark-black 1.96 → 8.81:1；
+ * 浅色系仍用 `--text-on-accent`（浅色 5.07:1 / light-blue 5.1:1，本来就达标）。
+ * 这也是 Material 3 深色方案的同一思路：深色底上 primary 是亮色，on-primary 反过来取深色。
+ * 不改 `--state-info` / `--text-on-accent` 的全局取值（改动只落在这一条规则上）。
+ */
 .mx-sheet__submit {
   height: 46px;
   border: 0;
@@ -195,6 +209,11 @@ async function submit(): Promise<void> {
   font-size: 0.96rem;
   font-weight: 600;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* 深色系（与 tokens.css 的深色分支同一口径：`data-theme='light'` 以外都是深色） */
+:root:not([data-theme='light']) .mx-sheet__submit {
+  color: var(--surface-page);
 }
 
 .mx-sheet__submit:disabled {

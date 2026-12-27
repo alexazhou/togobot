@@ -2,12 +2,16 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useMobileTheme } from '../composables/useMobileTheme';
+import MobileThemeGlyph from './MobileThemeGlyph.vue';
 
 /**
  * 手机端日/夜主题切换按钮。
  *
  * 会话页顶栏与任务页的合并头部共用这一个组件：两处各写一遍图标与文案，
  * 迟早会漂成「一个能切、一个文案不对」两套实现。
+ *
+ * 字形（太阳 / 月亮）抽在 `MobileThemeGlyph` 里，系统设置页右上角的
+ * `SettingsThemeShortcut` 共用同一份（#766：两处口径必须一致）。
  */
 const { t } = useI18n();
 const { isDark, toggle } = useMobileTheme();
@@ -17,26 +21,8 @@ const label = computed(() => (isDark.value ? t('topbar.switchToLight') : t('topb
 
 <template>
   <button type="button" class="mx-theme-btn" :aria-label="label" :title="label" @click="toggle">
-    <!-- 当前是暗色 → 按钮给出「切换到亮色」的太阳；反之给月亮 -->
-    <svg v-if="isDark" viewBox="0 0 24 24" class="mx-theme-btn__icon" aria-hidden="true">
-      <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.8" />
-      <path
-        d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.7"
-        stroke-linecap="round"
-      />
-    </svg>
-    <svg v-else viewBox="0 0 24 24" class="mx-theme-btn__icon" aria-hidden="true">
-      <path
-        d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.6 8.6 0 1 0 10.2 10.2z"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.8"
-        stroke-linejoin="round"
-      />
-    </svg>
+    <!-- 当前是暗色 → 按钮给出「切换到亮色」的太阳；反之给月亮（与设置页同一份字形） -->
+    <MobileThemeGlyph :dark="isDark" class="mx-theme-btn__icon" />
   </button>
 </template>
 

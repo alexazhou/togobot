@@ -140,6 +140,9 @@ NON_OPTIONAL_BUT_DEFAULTED: list[tuple[str, str]] = [
 #: 不视为锚点腐化。
 OPTIONAL_WITH_DEFAULT: list[tuple[str, str]] = [
     ("console", "payload"),
+    # send_chat_msg 支持携带图片：`resource_ids: Optional[list[int]] = None`
+    # —— 省略 / null 都表示不带图（头像普通消息，行为与改动前一致）。
+    ("send_chat_msg", "resource_ids"),
     ("create_container", "image"),
     ("create_container", "note"),
     ("create_task", "depends_on"),
@@ -617,7 +620,8 @@ def test_field_lists_match_signatures() -> None:
     # #658：+1（`claim_job.job_id`）⇒ 108 → 109。
     # 下线 `claim_job`：−1（`claim_job.job_id`）⇒ 109 → 108。
     # `finish_job.job_id` 改为 Optional[int] = None：+1 ⇒ 108 → 109。
-    assert len(OPTIONAL_WITH_DEFAULT) == 109
+    # 带图发送：+1（`send_chat_msg.resource_ids: Optional[list[int]] = None`）⇒ 109 → 110。
+    assert len(OPTIONAL_WITH_DEFAULT) == 110
 
 
 def test_field_lists_cover_every_optional_param() -> None:
@@ -1148,7 +1152,14 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # ⇒ digest `7eb3af23…` → `5899582f…`。实测（与上面的同口径）：改前整树得 `7eb3af23…`、
 # 改后 `5899582f…`，flatten 后逐键差异**恰好 3 项**，工具数 62 / 参数数 187 / 全部 `required` 不变；
 # 结构化快照同步（diff 亦仅这 3 行）。
-BASELINE_TEXT_DIGEST = "5899582f8e2fb5189bb4dbe8bb8ef5ec4e5283ecd14c9447cd5994da8099d606"
+# 带图发送（send_chat_msg 支持携带图片）：digest `5899582f…` → `3560306b…`，参数数 187 → 188
+# （工具数仍 62）。改动三处：`send_chat_msg.description` 末尾补「；可携带图片」、
+# `send_chat_msg.parameters.msg.description` 补「；只发图片时可传空串 ""」、
+# 新增参数 `send_chat_msg.parameters.resource_ids`（`Optional[list[int]] = None`）。
+# 实测（同口径）：基点 `dc9a9401` 整树复算得 `5899582f…`（与改前常量逐字相同），交付树
+# `3560306b…`；两侧结构化快照 flatten 后逐键比对 = 内容变更 2 项 / 新增 3 键 / 删除 0 项，
+# 全部落在 `send_chat_msg` 内，`required` 不变（`room_name` / `msg`）。
+BASELINE_TEXT_DIGEST = "3560306b8dea5629209a06114d465bc800847e27faa12b25a5b2598805ebfce9"
 
 
 def _text_digest() -> tuple[str, int, int]:
@@ -1219,7 +1230,8 @@ def test_descriptions_and_required_do_not_drift() -> None:
     # #665：182 → 186（config 四工具的 4 个参数说明），工具数 57 → 61，digest 变（见上方常量）。
     # #658：186 → 189（`claim_job.job_id` + `confirm_job.job_id` + `confirm_job.confirm_no_need_talk`）。
     # #661（T6）：189 → 188（`finish_action.confirm_no_need_talk` 随壳删除）。
-    assert params == 187, params
+    # 带图发送：187 → 188（`send_chat_msg.resource_ids` 新增一个参数；工具数仍 62）。
+    assert params == 188, params
     assert digest == BASELINE_TEXT_DIGEST, (
         "description 或 required 与基线不一致（摘要变化）。\n"
         "若确为有意变更，请先确认「模型看到的接口说明确实该变」，再更新本文件的 "

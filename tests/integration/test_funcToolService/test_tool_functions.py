@@ -10,7 +10,7 @@ import service.ormService as ormService
 import service.persistenceService as persistenceService
 import service.roomService as roomService
 import service.agentService as agentService
-from dal.db import gtScheduleJobManager, gtTeamManager, gtAgentManager, gtRoleTemplateManager
+from dal.db import gtScheduleJobManager, gtTeamManager, gtAgentManager, gtRoleTemplateManager, gtResourceManager
 from model.dbModel.gtAgent import GtAgent
 from model.dbModel.gtDept import GtDept
 from model.dbModel.gtRoleTemplate import GtRoleTemplate
@@ -586,6 +586,32 @@ class TestToolFunctions(ServiceTestCase):
         assert not result["success"]
         assert "发送失败" in result["message"]
         assert len(dst.messages) == before_count
+
+    async def test_send_chat_msg_with_image_attachment(self):
+        """带图消息：`resource_ids` 经服务端校验后成为消息的 attachments（纯图时正文可为空）。"""
+        await self.create_room(TEAM, "imgroom", ["alice"])
+        room = roomService.get_room_by_key(f"imgroom@{TEAM}")
+        await room.activate_scheduling()
+        ctx = ToolCallContext(agent_id=self.agent_ids["alice"], team_id=room.team_id)
+        resource = await gtResourceManager.insert_resource(
+            team_id=room.team_id,
+            creator_id=self.agent_ids["alice"],
+            resource_path="/.system/chat/20261212/ab12_shot.png",
+            mime_type="image/png",
+            size_bytes=8,
+            sha256="0" * 64,
+            description="",
+            storage_rel_path="team_x/ab12_shot.png",
+        )
+
+        result = await send_chat_msg("imgroom", "", resource_ids=[resource.id], _context=ctx)
+
+        assert result["success"]
+        message = room.messages[-1]
+        assert message.content == ""
+        assert message.attachments == [
+            {"resource_id": resource.id, "filename": "ab12_shot.png", "mime_type": "image/png"}
+        ]
 
     async def _running_room_job(self, agent_id: int, room) -> "GtScheduleJob":
         """为该 agent + 房间造一条 RUNNING 的房间消息 job（confirm_job 的前置条件）。"""
