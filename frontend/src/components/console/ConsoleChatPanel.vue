@@ -1,14 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { resumeAgent } from '../../api';
 import { showGlobalSuccessToast } from '../../appUiState';
-import { useConsoleMessageScroll } from '../../composables/useConsoleMessageScroll';
 import { useRoomChatController } from '../../composables/useRoomChatController';
 import { displayName, findDepartmentPath, findDepartmentPathByDept, isDepartmentLeader, isTeamMainBot } from '../../utils';
 import { OPERATOR_MEMBER_ID, canOperatorComposeInRoom, resolveComposerNotice } from '../../utils/composerAccess';
 import ChatPanel from '../chat/ChatPanel.vue';
-import { resolveMessageTailKey } from '../chat/messageTail';
 import RoomSettingsDialog from './RoomSettingsDialog.vue';
 import type {
   AgentInfo,
@@ -42,14 +40,8 @@ const emit = defineEmits<{
   roomUpdated: [];
 }>();
 
-const messageViewport = useTemplateRef('messageViewport');
 const draft = defineModel<string>('draft', { default: '' });
 
-const {
-  bindMessageScrollListener,
-  scrollMessagesToBottom,
-  cleanupMessageScroll,
-} = useConsoleMessageScroll(messageViewport);
 const { t } = useI18n();
 const roomSettingsOpen = ref(false);
 const resumingAgentId = ref<number | null>(null);
@@ -257,45 +249,10 @@ function closeRoomSettings(): void {
 function handleRoomUpdated(): void {
   emit('roomUpdated');
 }
-
-watch(
-  () => props.currentRoom?.room_id ?? null,
-  async () => {
-    await nextTick();
-    bindMessageScrollListener();
-    await scrollMessagesToBottom();
-  },
-);
-
-/**
- * #610：末尾来了新消息（收到或自己发出）就滚到底，**不再看「用户是不是在底部」**。
- *
- * 触发源从 `messages.length` 换成「末尾消息标识」：长度变大还可能是向上 prepend 了更早历史，
- * 那种情况视口必须保持原位（由 `MessageStream` 的 prepend anchor 负责），绝不能跳到底部。
- * 末尾没换人 = 不是新消息 ⇒ 这里什么都不用做。
- */
-const messagesTailKey = computed(() => resolveMessageTailKey(props.messages));
-
-watch(messagesTailKey, async (tailKey) => {
-  await nextTick();
-  bindMessageScrollListener();
-  if (tailKey === null) {
-    return;
-  }
-  await scrollMessagesToBottom();
-});
-
-onMounted(() => {
-  bindMessageScrollListener();
-});
-
-onBeforeUnmount(() => {
-  cleanupMessageScroll();
-});
 </script>
 
 <template>
-  <div ref="messageViewport" class="console-chat-panel">
+  <div class="console-chat-panel">
     <ChatPanel
       :current-room="currentRoom"
       :member-profiles="memberProfiles"

@@ -239,7 +239,17 @@ function isAtBottom(): boolean {
   return stream.scrollTop + stream.clientHeight >= stream.scrollHeight - 2;
 }
 
-function scrollToBottom(): void {
+let settleFrameId: number | null = null;
+let programmaticResetFrameId: number | null = null;
+
+function cancelFrame(id: number | null): null {
+  if (id !== null) {
+    cancelAnimationFrame(id);
+  }
+  return null;
+}
+
+function scrollToBottom(attempt = 0): void {
   const stream = streamRef.value;
   if (!stream) return;
   programmaticScroll = true;
@@ -247,8 +257,21 @@ function scrollToBottom(): void {
   // 滚到底之后就是「在底部」：不把状态一起翻过来，后续的跟随判断会读到过期的 false
   // （例如强制滚底后「处理中」标记出现、待读浮层变高时不再贴底，最后一条会被裁掉）。
   stickToBottom.value = true;
-  requestAnimationFrame(() => {
+  programmaticResetFrameId = cancelFrame(programmaticResetFrameId);
+  programmaticResetFrameId = requestAnimationFrame(() => {
+    programmaticResetFrameId = null;
     programmaticScroll = false;
+  });
+  if (attempt > 0) {
+    return;
+  }
+  // WKWebView / 异步排版常在下一帧才定型最终高度；复核一次，防止滚到上一帧的底。
+  settleFrameId = cancelFrame(settleFrameId);
+  settleFrameId = requestAnimationFrame(() => {
+    settleFrameId = null;
+    if (stickToBottom.value && !pendingPrependAnchor && !isAtBottom()) {
+      scrollToBottom(attempt + 1);
+    }
   });
 }
 
@@ -330,10 +353,14 @@ watch(
     lastTailMessageKey = tailKey;
     await nextTick();
     updateScrollbarState();
-    if (pendingPrependAnchor) {
+    if (pendingPrependAnchor && !tailAppended) {
       restorePrependedHistoryAnchor();
       maybeLoadOlderMessagesForShortViewport();
       return;
+    }
+    if (tailAppended) {
+      pendingPrependAnchor = null;
+      historyLoadRequested.value = false;
     }
     // #610：末尾来了新消息就无条件滚到底——用户正在翻历史也一样（Operator 2026-12-17 口径）；
     // 存量消息的深变化仍只在原本贴底时才跟随。
@@ -410,34 +437,27 @@ onMounted(() => {
   observePendingDock();
 });
 
-// 滚动容器自身尺寸变化（窗口缩放、侧栏拖拽）要重算滚动条可见性与「视口太矮需补历史」。
+// 滚动容器自身尺寸变化（窗口缩放、侧栏拖拽、头部换行/banner 显隐）要重算滚动条与贴底。
 useResizeObserver(streamRef, () => {
   updateScrollbarState();
+  if (stickToBottom.value && !pendingPrependAnchor) {
+    scrollToBottom();
+  }
   maybeLoadOlderMessagesForShortViewport();
 });
 
-// 内部消息内容异步长高（如图片 Blob 加载完成替换占位框）时，外层视口 `streamRef` 尺寸不变，
-// 需由内容容器的 ResizeObserver 在原本贴底时重新滚到底部。
-let lastContentScrollHeight: number | null = null;
+// 内部消息内容变化（如图片 Blob 加载完成、异步排版）时，原本贴底则保持贴底。
 useResizeObserver(contentRef, () => {
-  const stream = streamRef.value;
-  if (!stream) {
-    return;
-  }
-  const height = stream.scrollHeight;
-  const previous = lastContentScrollHeight;
-  lastContentScrollHeight = height;
   updateScrollbarState();
-  if (previous === null || height <= previous || pendingPrependAnchor) {
-    return;
-  }
-  if (stickToBottom.value) {
+  if (stickToBottom.value && !pendingPrependAnchor) {
     scrollToBottom();
   }
 });
 
 onBeforeUnmount(() => {
   streamRef.value?.removeEventListener('scroll', handleStreamScroll);
+  settleFrameId = cancelFrame(settleFrameId);
+  programmaticResetFrameId = cancelFrame(programmaticResetFrameId);
   pendingPrependAnchor = null;
 });
 

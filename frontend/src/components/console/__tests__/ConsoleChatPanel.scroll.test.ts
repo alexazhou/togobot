@@ -148,4 +148,18 @@ describe('ConsoleChatPanel #610：来新消息时不在底部也要滚到底', (
     // 视口仍停在「原来最早」那条上（底部是 2400 - 400 = 2000）。
     expect(metrics.getScrollTop()).toBe(2400 - 1200);
   });
+
+  it('切换房间会重建 MessageStream 实例，不残留上一间房的滚动状态', async () => {
+    const wrapper = mountPanel([createMessage({ db_id: 1, seq: 1 })]);
+    const oldStreamEl = wrapper.find('.message-stream').element;
+
+    await wrapper.setProps({
+      currentRoom: createRoom({ room_id: 10, room_name: '新房间' }),
+      messages: [createMessage({ db_id: 10, seq: 1, content: '新房间消息' })],
+    });
+    await flushPromises();
+
+    const newStreamEl = wrapper.find('.message-stream').element;
+    expect(newStreamEl).not.toBe(oldStreamEl);
+  });
 });

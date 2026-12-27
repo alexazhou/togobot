@@ -292,6 +292,7 @@ function handleRecallKey(): void {
 
     <div ref="messageViewportRef" class="message-viewport">
       <MessageStream
+        :key="currentRoom?.room_id ?? 'empty'"
         ref="messageStreamRef"
         :messages="messages"
         :team-id="props.teamId ?? null"

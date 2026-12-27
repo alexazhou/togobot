@@ -433,4 +433,46 @@ describe('MessageStream #610：来新消息时不在底部也要滚到底', () =
 
     expect(metrics.getScrollTop()).toBe(1640);
   });
+
+  it('下一帧排版后 scrollHeight 继续变大时，scrollToBottom 会复核并补滚到真实底部', async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      rafQueue.push(callback);
+      return rafQueue.length;
+    });
+
+    const wrapper = mountStream([createMessage({ db_id: 1, seq: 1 })]);
+    const stream = wrapper.find('.message-stream').element as HTMLElement;
+    let extraHeight = 0;
+    let scrollTop = 0;
+    const getScrollHeight = () => 800 + 400 * wrapper.findAll('.message-row').length + extraHeight;
+    Object.defineProperty(stream, 'scrollHeight', {
+      configurable: true,
+      get: getScrollHeight,
+    });
+    Object.defineProperty(stream, 'clientHeight', { configurable: true, get: () => 400 });
+    Object.defineProperty(stream, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = Math.max(0, Math.min(value, getScrollHeight() - 400));
+      },
+    });
+
+    await wrapper.setProps({
+      messages: [
+        createMessage({ db_id: 1, seq: 1 }),
+        createMessage({ db_id: 2, seq: 2, content: '新消息' }),
+      ],
+    });
+    await flushPromises();
+    expect(scrollTop).toBe(1600 - 400);
+
+    // 模拟 WKWebView 在下一帧才完成最终折行/排版（scrollHeight 涨到 1680）
+    extraHeight = 80;
+    while (rafQueue.length > 0) {
+      rafQueue.shift()?.(0);
+    }
+    expect(scrollTop).toBe(1680 - 400);
+  });
 });
