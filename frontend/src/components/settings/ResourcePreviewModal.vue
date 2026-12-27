@@ -264,7 +264,7 @@ onBeforeUnmount(() => {
   padding: 12px;
   border: 1px solid var(--divider);
   border-radius: 12px;
-  background: var(--surface-code, rgba(0, 0, 0, 0.18));
+  background: var(--surface-panel);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 0.82rem;
   line-height: 1.5;

@@ -45,9 +45,9 @@ function row(overrides: Partial<ResourceItem> = {}): ResourceItem {
 
 const mountedWrappers: Array<{ unmount: () => void }> = [];
 
-function mountSection() {
+function mountSection(extraProps: { teamId?: number | null } = {}) {
   const wrapper = mount(ResourcesSettingsSection, {
-    props: { breadcrumbItems: [] },
+    props: { breadcrumbItems: [], ...extraProps },
     global: { plugins: [i18n] },
     // 挂到真实 body：弹窗走 Teleport，断言要能在同一棵树上取到组件与弹窗。
     attachTo: document.body,
@@ -213,5 +213,17 @@ describe('ResourcesSettingsSection', () => {
     await flushPromises();
     expect(document.body.textContent).toContain('boom');
     wrapper.unmount();
+  });
+
+  it('defaults to the topbar teamId when provided and syncs when teamId changes', async () => {
+    const wrapper = mountSection({ teamId: 2 });
+    await flushPromises();
+
+    expect(listResourcesMock).toHaveBeenCalledWith(2, expect.anything());
+
+    await wrapper.setProps({ teamId: 1 });
+    await flushPromises();
+
+    expect(listResourcesMock).toHaveBeenLastCalledWith(1, expect.anything());
   });
 });

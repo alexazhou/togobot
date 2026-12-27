@@ -174,6 +174,7 @@ const {
         <ResourcesSettingsSection
           v-else-if="currentSectionId === 'resources'"
           :breadcrumb-items="breadcrumbItems"
+          :team-id="Number.isFinite(teamId) ? teamId : null"
           @navigate-breadcrumb="handleBreadcrumbNavigate"
         />
 

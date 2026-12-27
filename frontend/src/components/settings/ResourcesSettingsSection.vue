@@ -19,8 +19,9 @@ import ResourceUploadDialog from './ResourceUploadDialog.vue';
 import { formatBytes } from './resourcePreview';
 import type { SettingsBreadcrumbItem } from './types';
 
-defineProps<{
+const props = defineProps<{
   breadcrumbItems: SettingsBreadcrumbItem[];
+  teamId?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -83,17 +84,41 @@ const creatorOptions = computed(() => [
     .map((agent) => ({ value: String(agent.id), label: agent.name })),
 ]);
 
+function resolveInitialTeamId(list: TeamSummary[]): number | null {
+  if (
+    typeof props.teamId === 'number'
+    && Number.isFinite(props.teamId)
+    && list.some((team) => team.id === props.teamId)
+  ) {
+    return props.teamId;
+  }
+  return list[0]?.id ?? null;
+}
+
 async function loadTeams(): Promise<void> {
   try {
     const list = await getTeams();
     teams.value = list;
     if (selectedTeamId.value === null && list.length) {
-      selectedTeamId.value = list[0].id;
+      selectedTeamId.value = resolveInitialTeamId(list);
     }
   } catch (error) {
     errorMessage.value = describeError(error);
   }
 }
+
+watch(
+  () => props.teamId,
+  (nextTeamId) => {
+    if (
+      typeof nextTeamId === 'number'
+      && Number.isFinite(nextTeamId)
+      && teams.value.some((team) => team.id === nextTeamId)
+    ) {
+      selectedTeamId.value = nextTeamId;
+    }
+  },
+);
 
 function openPreview(resource: ResourceItem): void {
   previewTarget.value = resource;
