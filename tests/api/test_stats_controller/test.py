@@ -8,6 +8,13 @@
 所以用裸 sqlite3 往同一个库文件写行，写完立刻 commit + close。
 
 **时间戳必须写死**：本接口按 `created_at` 过滤/分桶，靠「插入顺序 = 时间单调」蒙对等于没测。
+
+**日期锚点一律相对运行当天（`_days_ago(N)`），不写固定日历日期**：同一个测试类共享一个测试库、
+行会跨用例累积，而 `test_default_window_is_last_30_days` 的造数日期必然随日历漂移（`today-40`）。
+原先其它用例写死日历日期（如 `2026-11-18` 的查询窗口），2026-12-28 那天 `today-40` 正好落在
+那个窗口里 ⇒ `test_deleted_agent_row_keeps_its_precise_model` 多出一个桶、CI 红（#779）。
+现在按**偏移带**隔开：默认窗口用例占 `today-40` 及其默认窗口 `[today-29, today]`，其余用例一律
+≥ 100 天前（见各用例的 `_days_ago(N)`），两条带在任何一天都不相交。
 """
 
 from __future__ import annotations
@@ -15,6 +22,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
+from datetime import date, timedelta
 
 import aiohttp
 
@@ -22,6 +30,11 @@ from ...base import ServiceTestCase
 
 if os.name == "posix" and sys.platform == "darwin":
     os.environ.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
+
+
+def _days_ago(days: int) -> str:
+    """运行当天往前 `days` 天的 `YYYY-MM-DD`（本文件唯一的日期锚点，见模块 docstring）。"""
+    return (date.today() - timedelta(days=days)).isoformat()
 
 
 def _usage(prompt: int, completion: int, total: int, *, model: str | None = None) -> str:
@@ -75,17 +88,17 @@ class TestTokenUsageStatsController(ServiceTestCase):
         agent_a, team_a, name_a = self._agent_rows()[0]
         agent_b, team_b, name_b = self._agent_rows()[1]
 
-        self._seed_history(agent_a, 9001, "2026-12-01 10:00:00.000001",
+        self._seed_history(agent_a, 9001, f"{_days_ago(110)} 10:00:00.000001",
                            _usage(100, 10, 110, model="precise@svc"))
-        self._seed_history(agent_a, 9002, "2026-12-01 23:59:59.999999", _usage(200, 20, 220))
-        self._seed_history(agent_b, 9003, "2026-12-02 00:00:00.000000", _usage(300, 30, 330))
+        self._seed_history(agent_a, 9002, f"{_days_ago(110)} 23:59:59.999999", _usage(200, 20, 220))
+        self._seed_history(agent_b, 9003, f"{_days_ago(109)} 00:00:00.000000", _usage(300, 30, 330))
 
         expected_total_tokens = 110 + 220 + 330
         totals = []
         async with aiohttp.ClientSession() as session:
             for group_by, expected_items in (("day", 2), ("team", None), ("agent", 2), ("model", None)):
                 status, body = await self._get(
-                    session, f"group_by={group_by}&from=2026-12-01&to=2026-12-02"
+                    session, f"group_by={group_by}&from={_days_ago(110)}&to={_days_ago(109)}"
                 )
                 assert status == 200, (group_by, body)
                 assert body["success"] is True
@@ -99,7 +112,7 @@ class TestTokenUsageStatsController(ServiceTestCase):
                     assert len(body["items"]) == expected_items, group_by
                 totals.append(body["total"]["total_tokens"])
                 if group_by == "day":
-                    assert [item["key"] for item in body["items"]] == ["2026-12-01", "2026-12-02"]
+                    assert [item["key"] for item in body["items"]] == [_days_ago(110), _days_ago(109)]
                 if group_by == "agent":
                     labels = {item["key"]: item["label"] for item in body["items"]}
                     assert labels[agent_a] == name_a, labels
@@ -119,11 +132,13 @@ class TestTokenUsageStatsController(ServiceTestCase):
         with sqlite3.connect(self._get_test_db_path()) as conn:
             agent_model = conn.execute("SELECT model FROM agents WHERE id = ?", (agent_b,)).fetchone()[0]
 
-        self._seed_history(agent_a, 9101, "2026-11-20 09:00:00", _usage(1, 1, 2, model="precise@svc"))
-        self._seed_history(agent_b, 9102, "2026-11-20 10:00:00", _usage(3, 3, 6))  # 无 model ⇒ 回落
+        self._seed_history(agent_a, 9101, f"{_days_ago(120)} 09:00:00", _usage(1, 1, 2, model="precise@svc"))
+        self._seed_history(agent_b, 9102, f"{_days_ago(120)} 10:00:00", _usage(3, 3, 6))  # 无 model ⇒ 回落
 
         async with aiohttp.ClientSession() as session:
-            status, body = await self._get(session, "group_by=model&from=2026-11-20&to=2026-11-20")
+            status, body = await self._get(
+                session, f"group_by=model&from={_days_ago(120)}&to={_days_ago(120)}"
+            )
         assert status == 200, body
         by_key = {item["key"]: item for item in body["items"]}
         assert "precise@svc" in by_key, by_key
@@ -154,13 +169,15 @@ class TestTokenUsageStatsController(ServiceTestCase):
     async def test_dirty_rows_do_not_fail_and_are_counted_as_skipped(self):
         """NULL / 坏 JSON / 无 token 字段的历史行：200 + 明确跳过计数，不 500、不静默吞。"""
         agent_id = self._agent_rows()[0][0]
-        self._seed_history(agent_id, 9201, "2026-11-25 08:00:00", None)               # NULL
-        self._seed_history(agent_id, 9202, "2026-11-25 08:00:01", "broken{")          # 坏 JSON
-        self._seed_history(agent_id, 9203, "2026-11-25 08:00:02", '{"compact_stage": "none"}')  # 无 token
-        self._seed_history(agent_id, 9204, "2026-11-25 08:00:03", _usage(5, 5, 10))   # 正常行
+        self._seed_history(agent_id, 9201, f"{_days_ago(125)} 08:00:00", None)               # NULL
+        self._seed_history(agent_id, 9202, f"{_days_ago(125)} 08:00:01", "broken{")          # 坏 JSON
+        self._seed_history(agent_id, 9203, f"{_days_ago(125)} 08:00:02", '{"compact_stage": "none"}')  # 无 token
+        self._seed_history(agent_id, 9204, f"{_days_ago(125)} 08:00:03", _usage(5, 5, 10))   # 正常行
 
         async with aiohttp.ClientSession() as session:
-            status, body = await self._get(session, "group_by=day&from=2026-11-25&to=2026-11-25")
+            status, body = await self._get(
+                session, f"group_by=day&from={_days_ago(125)}&to={_days_ago(125)}"
+            )
         assert status == 200, body
         assert body["total"]["count"] == 1 and body["total"]["total_tokens"] == 10, body
         assert body["skipped"] == {
@@ -172,30 +189,35 @@ class TestTokenUsageStatsController(ServiceTestCase):
     async def test_date_range_includes_both_endpoints(self):
         """`from` / `to` 含端点：起点当天 00:00 与终点当天 23:59:59.999999 都要算进来。"""
         agent_id = self._agent_rows()[0][0]
-        self._seed_history(agent_id, 9301, "2026-11-10 00:00:00.000000", _usage(1, 0, 1))
-        self._seed_history(agent_id, 9302, "2026-11-12 23:59:59.999999", _usage(2, 0, 2))
+        self._seed_history(agent_id, 9301, f"{_days_ago(130)} 00:00:00.000000", _usage(1, 0, 1))
+        self._seed_history(agent_id, 9302, f"{_days_ago(128)} 23:59:59.999999", _usage(2, 0, 2))
         # 区间外各一侧：前一天 23:59:59 与后一天 00:00:00
-        self._seed_history(agent_id, 9303, "2026-11-09 23:59:59.999999", _usage(4, 0, 4))
-        self._seed_history(agent_id, 9304, "2026-11-13 00:00:00.000000", _usage(8, 0, 8))
+        self._seed_history(agent_id, 9303, f"{_days_ago(131)} 23:59:59.999999", _usage(4, 0, 4))
+        self._seed_history(agent_id, 9304, f"{_days_ago(127)} 00:00:00.000000", _usage(8, 0, 8))
 
         async with aiohttp.ClientSession() as session:
-            status, body = await self._get(session, "group_by=day&from=2026-11-10&to=2026-11-12")
+            status, body = await self._get(
+                session, f"group_by=day&from={_days_ago(130)}&to={_days_ago(128)}"
+            )
         assert status == 200, body
         assert body["total"]["total_tokens"] == 3, body
-        assert [item["key"] for item in body["items"]] == ["2026-11-10", "2026-11-12"]
+        assert [item["key"] for item in body["items"]] == [_days_ago(130), _days_ago(128)]
 
     async def test_filters_narrow_by_team_and_agent(self):
         """`team_id` / `agent_id` 下钻：过滤后总计只含该范围的行。"""
         agent_a, team_a, _ = self._agent_rows()[0]
         agent_b, team_b, _ = self._agent_rows()[1]
-        self._seed_history(agent_a, 9401, "2026-11-28 10:00:00", _usage(10, 0, 10))
-        self._seed_history(agent_b, 9402, "2026-11-28 11:00:00", _usage(20, 0, 20))
+        self._seed_history(agent_a, 9401, f"{_days_ago(135)} 10:00:00", _usage(10, 0, 10))
+        self._seed_history(agent_b, 9402, f"{_days_ago(135)} 11:00:00", _usage(20, 0, 20))
 
         async with aiohttp.ClientSession() as session:
-            status, all_body = await self._get(session, "group_by=agent&from=2026-11-28&to=2026-11-28")
+            status, all_body = await self._get(
+                session, f"group_by=agent&from={_days_ago(135)}&to={_days_ago(135)}"
+            )
             assert status == 200
             status, agent_body = await self._get(
-                session, f"group_by=agent&from=2026-11-28&to=2026-11-28&agent_id={agent_b}"
+                session,
+                f"group_by=agent&from={_days_ago(135)}&to={_days_ago(135)}&agent_id={agent_b}",
             )
             assert status == 200, agent_body
             assert agent_body["total"]["total_tokens"] == 20, agent_body
@@ -203,35 +225,37 @@ class TestTokenUsageStatsController(ServiceTestCase):
 
             if team_a != team_b:  # 预设团队里两个 agent 通常同队；同队时跳过团队过滤断言
                 status, team_body = await self._get(
-                    session, f"group_by=team&from=2026-11-28&to=2026-11-28&team_id={team_a}"
+                    session,
+                    f"group_by=team&from={_days_ago(135)}&to={_days_ago(135)}&team_id={team_a}",
                 )
                 assert status == 200, team_body
                 assert team_body["total"]["total_tokens"] == 10, team_body
         assert all_body["total"]["total_tokens"] == 30, all_body
 
     async def test_default_window_is_last_30_days(self):
-        """不给 `from`/`to` 时默认最近 30 天：40 天前的行不进来，今天的不落。"""
-        from datetime import date, timedelta
+        """不给 `from`/`to` 时默认最近 30 天：40 天前的行不进来，今天的不落。
 
+        本用例的 `today-40` 是全文件唯一随日历漂移的造数日期 ⇒ 其它用例的日期带一律 ≥ 100 天前，
+        两者永不相交（见模块 docstring；#779 前别处写死日历日期，今天撞上曾让 CI 红）。
+        """
         agent_id = self._agent_rows()[0][0]
-        today = date.today()
-        old_day = (today - timedelta(days=40)).isoformat()
+        old_day = _days_ago(40)
         self._seed_history(agent_id, 9501, f"{old_day} 10:00:00", _usage(1000, 0, 1000))
 
         async with aiohttp.ClientSession() as session:
             status, body = await self._get(session, "group_by=day")
         assert status == 200, body
-        assert body["from"] == (today - timedelta(days=29)).isoformat(), body
-        assert body["to"] == today.isoformat(), body
+        assert body["from"] == _days_ago(29), body
+        assert body["to"] == _days_ago(0), body
         assert old_day not in {item["key"] for item in body["items"]}, body
 
     async def test_special_agent_filter_is_allowed(self):
         """`agent_id` 允许负数：SYSTEM(-2) / OPERATOR(-1) 是真实 agent，也能下钻统计。"""
-        self._seed_history(-2, 9701, "2026-11-26 10:00:00", _usage(7, 0, 7))
+        self._seed_history(-2, 9701, f"{_days_ago(145)} 10:00:00", _usage(7, 0, 7))
 
         async with aiohttp.ClientSession() as session:
             status, body = await self._get(
-                session, "group_by=agent&from=2026-11-26&to=2026-11-26&agent_id=-2"
+                session, f"group_by=agent&from={_days_ago(145)}&to={_days_ago(145)}&agent_id=-2"
             )
         assert status == 200, body
         assert body["total"]["total_tokens"] == 7, body
@@ -259,13 +283,17 @@ class TestTokenUsageStatsController(ServiceTestCase):
         而 `legacy_count=0` 又声明它精确。两个信号打架，总量却照样守恒 —— 只有钉具体桶能抓到。
         """
         gone_agent = 99999  # 故意指向 agents 表里没有的成员（= 已删除）
-        self._seed_history(gone_agent, 9805, "2026-11-18 09:00:00", _usage(2, 1, 3, model="gone@svc"))
-        self._seed_history(gone_agent, 9806, "2026-11-18 10:00:00", _usage(5, 0, 5))  # 无 model
+        self._seed_history(gone_agent, 9805, f"{_days_ago(140)} 09:00:00", _usage(2, 1, 3, model="gone@svc"))
+        self._seed_history(gone_agent, 9806, f"{_days_ago(140)} 10:00:00", _usage(5, 0, 5))  # 无 model
 
         async with aiohttp.ClientSession() as session:
-            status, body = await self._get(session, "group_by=model&from=2026-11-18&to=2026-11-18")
+            status, body = await self._get(
+                session, f"group_by=model&from={_days_ago(140)}&to={_days_ago(140)}"
+            )
             assert status == 200, body
-            status, team_body = await self._get(session, "group_by=team&from=2026-11-18&to=2026-11-18")
+            status, team_body = await self._get(
+                session, f"group_by=team&from={_days_ago(140)}&to={_days_ago(140)}"
+            )
             assert status == 200, team_body
 
         by_key = {item["key"]: item for item in body["items"]}
@@ -293,13 +321,13 @@ class TestTokenUsageStatsController(ServiceTestCase):
         「窗口推导对了、但扫描用了别的区间」这种错。
         """
         agent_id = self._agent_rows()[0][0]
-        self._seed_history(agent_id, 9801, "2026-01-07 00:00:00.000000", _usage(1, 0, 1))   # 窗口首日 00:00
-        self._seed_history(agent_id, 9802, "2026-02-05 23:59:59.999999", _usage(2, 0, 2))   # 窗口末日亚秒
-        self._seed_history(agent_id, 9803, "2026-01-06 23:59:59.999999", _usage(4, 0, 4))   # 窗口外（前一天）
+        self._seed_history(agent_id, 9801, f"{_days_ago(300)} 00:00:00.000000", _usage(1, 0, 1))   # 窗口首日 00:00
+        self._seed_history(agent_id, 9802, f"{_days_ago(271)} 23:59:59.999999", _usage(2, 0, 2))   # 窗口末日亚秒
+        self._seed_history(agent_id, 9803, f"{_days_ago(301)} 23:59:59.999999", _usage(4, 0, 4))   # 窗口外（前一天）
 
         async with aiohttp.ClientSession() as session:
-            status, body = await self._get(session, "group_by=day&to=2026-02-05")
+            status, body = await self._get(session, f"group_by=day&to={_days_ago(271)}")
         assert status == 200, body
-        assert (body["from"], body["to"]) == ("2026-01-07", "2026-02-05"), body
+        assert (body["from"], body["to"]) == (_days_ago(300), _days_ago(271)), body
         assert body["total"]["total_tokens"] == 1 + 2, body
-        assert [item["key"] for item in body["items"]] == ["2026-01-07", "2026-02-05"]
+        assert [item["key"] for item in body["items"]] == [_days_ago(300), _days_ago(271)]
