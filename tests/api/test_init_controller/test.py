@@ -238,3 +238,80 @@ class TestQuickInit(_ApiServiceCase):
         assert len(defaults) == 1
         assert defaults[0]["urls"]["openai"] == "https://api.second.com/v1"
         assert defaults[0]["models"][0]["name"] == "second-model"
+
+    async def test_quick_init_accepts_input_types(self):
+        """#778：快速初始化接收模型支持的输入类型（input），落盘反映勾选。"""
+        async with aiohttp.ClientSession() as client:
+            await self._quick_init(client, {
+                "base_url": "https://api.example.com/v1",
+                "api_key": "sk-input-test",
+                "model": "vision-model",
+                "input": ["text", "image"],
+            })
+
+            list_data = await self._list_providers(client)
+
+        default_p = next(p for p in list_data["llm_providers"] if p["name"] == "default")
+        model = default_p["models"][0]
+        assert model["input"] == ["text", "image"]
+        # 只设主模型：其它槽位照旧留空（不因为声明了 image 就自动填 vision）
+        assert list_data["default_models"]["primary"] == "vision-model@default"
+        assert list_data["default_models"]["vision"] == ""
+
+    async def test_quick_init_normalizes_text_into_input(self):
+        """text 是基线能力：请求里只给 image 也要补上 text（与模型编辑器 buildModel 同口径）。"""
+        async with aiohttp.ClientSession() as client:
+            await self._quick_init(client, {
+                "base_url": "https://api.example.com/v1",
+                "api_key": "sk-input-normalize",
+                "model": "image-only-model",
+                "input": ["image"],
+            })
+
+            list_data = await self._list_providers(client)
+
+        default_p = next(p for p in list_data["llm_providers"] if p["name"] == "default")
+        assert default_p["models"][0]["input"] == ["text", "image"]
+
+    async def test_quick_init_text_only_input_is_not_persisted(self):
+        """只勾 text（含显式传 ["text"]）时落盘口径与纯文本模型一致：不写 input key。"""
+        async with aiohttp.ClientSession() as client:
+            await self._quick_init(client, {
+                "base_url": "https://api.example.com/v1",
+                "api_key": "sk-input-text",
+                "model": "text-only-model",
+                "input": ["text"],
+            })
+
+            list_data = await self._list_providers(client)
+
+        default_p = next(p for p in list_data["llm_providers"] if p["name"] == "default")
+        assert "input" not in default_p["models"][0]
+
+    async def test_quick_init_without_input_keeps_legacy_text_only(self):
+        """向后兼容：老调用不传 input，模型仍是纯文本（不写 input key）。"""
+        async with aiohttp.ClientSession() as client:
+            await self._quick_init(client, {
+                "base_url": "https://api.example.com/v1",
+                "api_key": "sk-legacy-call",
+                "model": "legacy-model",
+            })
+
+            list_data = await self._list_providers(client)
+
+        default_p = next(p for p in list_data["llm_providers"] if p["name"] == "default")
+        assert default_p["models"][0]["name"] == "legacy-model"
+        assert "input" not in default_p["models"][0]
+
+    async def test_quick_init_rejects_unknown_input_type(self):
+        """非法输入类型（不在 text/image/audio/video 内）→ 400 validation_error。"""
+        async with aiohttp.ClientSession() as client:
+            status_code, data = await self._quick_init(client, {
+                "base_url": "https://api.example.com/v1",
+                "api_key": "sk-bad-input",
+                "model": "bad-model",
+                "input": ["text", "hologram"],
+            }, expect_ok=False)
+
+        assert status_code == 400
+        assert data["error_code"] == "validation_error"
