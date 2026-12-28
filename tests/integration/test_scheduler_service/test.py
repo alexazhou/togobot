@@ -906,10 +906,40 @@ class TestTaskEventScheduling(ServiceTestCase):
         for agent in agents.values():
             agent.start_consumer_task.reset_mock()
 
-    async def _drain_bus(self, rounds: int = 5) -> None:
-        """让 messageBus 投递的回调 task 跑完（回调是 loop.call_soon + create_task 调度的）。"""
-        for _ in range(rounds):
-            await asyncio.sleep(0.02)
+    async def _drain_bus(self, max_rounds: int = 200) -> None:
+        """等 messageBus 投递出去的回调 task 真正跑完（条件式等待，不依赖固定时长）。
+
+        `messageBus.publish` 先用 `loop.call_soon(_invoke_callback, cb, msg)` 把订阅者回调排进
+        事件循环，回调返回的 coroutine 再被 `asyncio.create_task(..., name=f"mb-{event_id}-{cb_name}")`
+        起成独立 task（见 src/service/messageBus.py 的 publish / _invoke_callback）。这些 task 不在
+        当前协程的 await 链上，所以「睡固定一段时间」只是赌它们在预算内跑完：只要某个 handler 的落库
+        被拖慢（新建 sqlite 连接、fsync、线程切换……）就会漏，后面断言看到的是「job 还没出现」或
+        「job 还没清掉」。
+
+        这里改为等到它们真的结束：反复「让出事件循环 ⇒ 收集存活中的 mb-* task ⇒ 全部 await 到完成」，
+        连续两轮既没有活着的 mb-* task、也没有新的总线回调被放出来才算排空。等的是 task 完成这一事实
+        （与 handler 内部耗时无关），慢机器上也不会假红。
+        """
+        idle_rounds = 0
+        for _ in range(max_rounds):
+            # 让出事件循环：loop.call_soon 排队的订阅者回调在这里执行（它们在此创建 mb-* task）
+            await asyncio.sleep(0)
+            current = asyncio.current_task()
+            pending = [
+                task for task in asyncio.all_tasks()
+                if task is not current and not task.done() and task.get_name().startswith("mb-")
+            ]
+            if pending:
+                idle_rounds = 0
+                results = await asyncio.gather(*pending, return_exceptions=True)
+                for result in results:
+                    if isinstance(result, BaseException):
+                        logging.getLogger(__name__).warning("messageBus 回调 task 异常: %r", result)
+            else:
+                idle_rounds += 1
+                if idle_rounds >= 2:
+                    return
+        raise AssertionError(f"messageBus 回调链在 {max_rounds} 轮内未排空（疑似事件风暴）")
 
     async def _all_jobs(self) -> list[GtScheduleJob]:
         rows = await (
