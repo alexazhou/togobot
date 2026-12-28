@@ -45,6 +45,20 @@ function buildProvidersFromPresets(presets: Record<string, { label: string; [key
 
 const PROVIDER_PARAMS_PLACEHOLDER = '{\n  "reasoning_effort": "high"\n}';
 
+/**
+ * 模型支持的输入类型（与模型编辑器 `ModelEditorDialog` 同一套取值与顺序，文案复用
+ * `settings.models.inputTypes.*`）。`text` 是基线能力：常开、不可取消。
+ */
+const INPUT_OPTIONS = [
+  { value: 'text', label: 'Text (T)' },
+  { value: 'image', label: 'Image (I)' },
+  { value: 'audio', label: 'Audio (A)' },
+  { value: 'video', label: 'Video (V)' },
+] as const;
+
+/** 打开页面时的默认勾选：`text`（基线）+ `image`（Operator 2026-12-28 口径：默认勾选 image）。 */
+const DEFAULT_INPUT_TYPES = ['text', 'image'];
+
 const emit = defineEmits<{
   skip: [];
   done: [];
@@ -59,6 +73,7 @@ const apiKey = ref('');
 const model = ref('');
 const extraParamsText = ref('');
 const serviceType = ref<LlmServiceType>('openai');
+const inputTypes = ref<string[]>([...DEFAULT_INPUT_TYPES]);
 const advancedOpen = ref(false);
 const isTesting = ref(false);
 const isSaving = ref(false);
@@ -120,6 +135,27 @@ function onProviderChange() {
   testResult.value = null;
   // 自动选中第一个可用协议
   serviceType.value = availableProtocols.value[0];
+}
+
+/**
+ * 勾选/取消一个输入类型 —— 口径与模型编辑器 `useModelFormState.toggleInput` 一致：
+ * `text` 是基线能力、点了也不动（且控件置灰）；其余类型按点击切换。
+ */
+function toggleInput(type: string): void {
+  if (type === 'text') {
+    return;
+  }
+  const index = inputTypes.value.indexOf(type);
+  if (index >= 0) {
+    inputTypes.value.splice(index, 1);
+    return;
+  }
+  inputTypes.value.push(type);
+}
+
+/** 提交给后端的 `input`：去重并强制补 `text`（只留 `text` 时后端落盘口径同为「纯文本不写 input」）。 */
+function normalizedInputTypes(): string[] {
+  return Array.from(new Set([...inputTypes.value, 'text']));
 }
 
 function parseExtraParams(text: string): Record<string, unknown> {
@@ -197,6 +233,7 @@ async function handleSave(): Promise<void> {
       type: providerType,
       protocol: resolvedType.value,
       extra_params: parsedExtraParams,
+      input: normalizedInputTypes(),
     });
     if (data.status !== 'ok') {
       saveError.value = data.message || t('quickInit.saveFailed');
@@ -291,6 +328,30 @@ async function handleSave(): Promise<void> {
             :disabled="isSaving"
           />
         </label>
+
+        <!-- 模型支持的输入类型：口径与模型编辑器同一套（`text` 为基线、不可取消）。 -->
+        <div class="form-label">
+          <span class="label-text">{{ t('settings.models.inputLabel') }}</span>
+          <div class="input-types">
+            <label
+              v-for="opt in INPUT_OPTIONS"
+              :key="opt.value"
+              class="input-type-chip"
+              :class="{ checked: inputTypes.includes(opt.value), disabled: opt.value === 'text' }"
+              :data-input-type="opt.value"
+            >
+              <input
+                type="checkbox"
+                :checked="inputTypes.includes(opt.value)"
+                :disabled="isSaving || opt.value === 'text'"
+                :data-input-checkbox="opt.value"
+                @change="toggleInput(opt.value)"
+              />
+              <span>{{ t(`settings.models.inputTypes.${opt.value}`, opt.label) }}</span>
+            </label>
+          </div>
+          <span class="form-hint">{{ t('settings.models.inputHint') }}</span>
+        </div>
       </div>
 
       <CollapsibleCard v-model:open="advancedOpen" :title="t('settings.models.advanced')">
@@ -456,6 +517,49 @@ async function handleSave(): Promise<void> {
 .form-hint {
   font-size: 0.72rem;
   color: var(--text-tertiary);
+}
+
+.input-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.input-type-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.2s;
+}
+
+.input-type-chip:hover:not(.disabled) {
+  color: var(--text-primary);
+}
+
+.input-type-chip.checked {
+  color: var(--text-primary);
+}
+
+.input-type-chip.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.input-type-chip input {
+  accent-color: var(--interactive-focus-border);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+  margin: 0;
+}
+
+.input-type-chip.disabled input {
+  cursor: not-allowed;
 }
 
 .quick-init-test {

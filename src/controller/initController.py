@@ -3,7 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError, field_validator
 
-from constants import LlmProtocol, LlmProviderType
+from constants import LlmProtocol, LlmProviderType, ModelInput
 from controller.baseController import BaseHandler
 from service import schedulerService
 from util import configUtil
@@ -20,6 +20,9 @@ class QuickInitRequest(BaseModel):
     type: LlmProviderType = LlmProviderType.OPENAI
     protocol: LlmProtocol = LlmProtocol.OPENAI
     extra_params: dict[str, Any] | None = None
+    # 模型支持的输入类型（text/image/audio/video）。不传 = 旧调用，沿用 LlmModelConfig 缺省
+    # （纯文本 [text]，且落盘时不写 input key —— 由 LlmModelConfig 的 serializer 负责）。
+    input: list[ModelInput] | None = None
 
     @field_validator("base_url")
     @classmethod
@@ -61,12 +64,16 @@ class QuickInitHandler(BaseHandler):
             )
             return
 
-        model_kwargs = {
+        model_kwargs: dict[str, Any] = {
             "name": req.model,
             "protocol": req.protocol,
         }
         if req.extra_params is not None:
             model_kwargs["extra_params"] = req.extra_params
+        if req.input is not None:
+            # text 是基线能力、不允许取消（与模型编辑器 `buildModel` 同口径）：
+            # 去重并强制补 text；结果只有 text 时 serializer 不会落盘 input key。
+            model_kwargs["input"] = list(dict.fromkeys([ModelInput.TEXT, *req.input]))
 
         new_provider = LlmProviderConfig(
             name="default",

@@ -59,6 +59,8 @@ export async function quickInit(payload: {
   type?: string;
   protocol?: string;
   extra_params?: Record<string, unknown>;
+  /** 模型支持的输入类型（`text` / `image` / `audio` / `video`）；不传 = 后端缺省纯文本。 */
+  input?: string[];
 }): Promise<{ status: string; message: string; detail?: { name: string; model: string } }> {
   return requestJson('/config/quick_init.json', {
     method: 'POST',
