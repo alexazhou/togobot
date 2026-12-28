@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import ToggleSwitch from '../ui/ToggleSwitch.vue';
 import CustomSelect from '../ui/CustomSelect.vue';
+import InfoTooltip from '../ui/InfoTooltip.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 import {
   extraParamsConfigTemplates,
@@ -235,7 +236,9 @@ function handleSave(): void {
       <div class="extra-params-editor">
             <section class="editor-block">
               <div class="config-row">
-                <span class="row-label">{{ t('settings.extraParamsConfig.modelTemplate') }}</span>
+                <span class="row-label">
+                  {{ t('settings.extraParamsConfig.modelTemplate') }}<InfoTooltip position="right" :text="t('settings.extraParamsConfig.modelTemplateHint')" />
+                </span>
                 <div class="input-wrap">
                   <!-- Model template names are API/product identifiers; keep them raw and do not localize. -->
                   <CustomSelect

@@ -6,15 +6,17 @@ const open = defineModel<boolean>('open', { default: false });
 withDefaults(defineProps<{
   title: string;
   eyebrow?: string;
+  compact?: boolean;
 }>(), {
   eyebrow: '',
+  compact: false,
 });
 
 const { t } = useI18n();
 </script>
 
 <template>
-  <section class="advanced-card">
+  <section class="advanced-card" :class="{ 'advanced-card--compact': compact }">
     <button
       type="button"
       class="advanced-toggle"
@@ -78,5 +80,22 @@ const { t } = useI18n();
 
 .advanced-body {
   padding: 0 14px 14px;
+}
+
+.advanced-card--compact {
+  border-radius: 10px;
+}
+
+.advanced-card--compact .advanced-toggle {
+  min-height: 34px;
+  padding: 6px 12px;
+}
+
+.advanced-card--compact .advanced-toggle strong {
+  font-size: 0.86rem;
+}
+
+.advanced-card--compact .advanced-body {
+  padding: 0 12px 12px;
 }
 </style>

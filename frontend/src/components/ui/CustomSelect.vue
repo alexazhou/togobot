@@ -23,6 +23,8 @@ const props = defineProps<{
   placeholder?: string;
   disabled?: boolean;
   compact?: boolean;
+  /** 对齐 `.gu-input` 的标准表单控件外观（40px 高 / 12px 圆角）。 */
+  field?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -119,7 +121,7 @@ onBeforeUnmount(() => {
   <div
     ref="rootRef"
     class="custom-select"
-    :class="{ 'is-open': open, 'is-disabled': disabled, 'is-compact': compact }"
+    :class="{ 'is-open': open, 'is-disabled': disabled, 'is-compact': compact, 'is-field': field }"
   >
     <button
       ref="buttonRef"
@@ -256,9 +258,18 @@ onBeforeUnmount(() => {
   stroke: var(--form-input-readonly-text);
 }
 
+.is-field .custom-select__button {
+  min-height: 40px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 0.88rem;
+}
+
 .is-compact .custom-select__button {
   padding: 2px 8px;
   min-height: 28px;
+  height: 28px;
   border-radius: 6px;
   font-size: 13px;
 }

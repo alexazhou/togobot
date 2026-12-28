@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n';
 import { getProviderPresets, testLlmProvider, quickInit } from '../../api';
 import CustomSelect from '../ui/CustomSelect.vue';
 import CollapsibleCard from '../ui/CollapsibleCard.vue';
+import FormField from '../ui/FormField.vue';
+import InfoTooltip from '../ui/InfoTooltip.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 import PasswordInput from '../ui/PasswordInput.vue';
 import ExtraParamsConfigSection from '../settings/ExtraParamsConfigSection.vue';
@@ -270,8 +272,7 @@ async function handleSave(): Promise<void> {
       </div>
 
       <div class="quick-init-form">
-        <label class="form-label">
-          <span class="label-text">{{ t('quickInit.provider', '厂商') }}</span>
+        <FormField :label="t('quickInit.provider', '厂商')">
           <CustomSelect
             v-model="selectedProviderId"
             :options="providerOptions"
@@ -279,59 +280,56 @@ async function handleSave(): Promise<void> {
             compact
             @update:model-value="onProviderChange"
           />
-        </label>
+        </FormField>
 
-        <label class="form-label">
-          <span class="label-text">{{ t('quickInit.apiKey') }}</span>
+        <FormField :label="t('quickInit.apiKey')">
           <PasswordInput
             v-model="apiKey"
-            input-class="form-input"
+            input-class="gu-input gu-input--compact"
             placeholder="sk-..."
             :disabled="isSaving"
             :show-title="t('quickInit.apiKeyShow')"
             :hide-title="t('quickInit.apiKeyHide')"
           />
-        </label>
+        </FormField>
 
-        <label class="form-label">
-          <span class="label-text">{{ t('quickInit.serviceType') }}</span>
+        <FormField :label="t('quickInit.serviceType')">
           <CustomSelect
             v-model="serviceType"
             :options="serviceTypeOptions"
             :disabled="isSaving"
             compact
           />
-        </label>
+        </FormField>
 
-        <label class="form-label">
-          <span class="label-text">{{ t('quickInit.apiUrl') }}</span>
+        <FormField :label="t('quickInit.apiUrl')" :hint="t('quickInit.apiUrlHint')">
           <input
             :value="resolvedUrl"
             type="text"
-            class="form-input"
-            :class="{ 'form-input--readonly': isBuiltin }"
+            class="gu-input gu-input--compact"
+            :class="{ 'gu-input--readonly': isBuiltin }"
             :placeholder="isBuiltin ? '' : 'https://api.openai.com/v1'"
             :readonly="isBuiltin"
             :disabled="isSaving"
             @input="baseUrl = ($event.target as HTMLInputElement).value"
           />
-          <span class="form-hint">{{ t('quickInit.apiUrlHint') }}</span>
-        </label>
+        </FormField>
 
-        <label class="form-label">
-          <span class="label-text">{{ t('quickInit.modelName') }}</span>
+        <FormField :label="t('quickInit.modelName')">
           <input
             v-model="model"
             type="text"
-            class="form-input"
+            class="gu-input gu-input--compact"
             :placeholder="t('quickInit.modelPlaceholder')"
             :disabled="isSaving"
           />
-        </label>
+        </FormField>
 
         <!-- 模型支持的输入类型：口径与模型编辑器同一套（`text` 为基线、不可取消）。 -->
-        <div class="form-label">
-          <span class="label-text">{{ t('settings.models.inputLabel') }}</span>
+        <FormField>
+          <template #label>
+            {{ t('settings.models.inputLabel') }}<InfoTooltip :text="t('settings.models.inputHint')" />
+          </template>
           <div class="input-types">
             <label
               v-for="opt in INPUT_OPTIONS"
@@ -350,11 +348,10 @@ async function handleSave(): Promise<void> {
               <span>{{ t(`settings.models.inputTypes.${opt.value}`, opt.label) }}</span>
             </label>
           </div>
-          <span class="form-hint">{{ t('settings.models.inputHint') }}</span>
-        </div>
+        </FormField>
       </div>
 
-      <CollapsibleCard v-model:open="advancedOpen" :title="t('settings.models.advanced')">
+      <CollapsibleCard v-model:open="advancedOpen" :title="t('settings.models.advanced')" compact>
         <ExtraParamsConfigSection
           :model-name="model"
           :protocol="resolvedType"
@@ -456,67 +453,6 @@ async function handleSave(): Promise<void> {
 .quick-init-form {
   display: grid;
   gap: 14px;
-}
-
-.form-label {
-  display: grid;
-  gap: 4px;
-}
-
-.label-text {
-  font-size: 0.78rem;
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
-.form-input {
-  width: 100%;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
-  background: var(--surface-panel-muted);
-  color: var(--text-primary);
-  font-size: 0.88rem;
-  outline: none;
-  transition: border-color 0.18s ease;
-  box-sizing: border-box;
-}
-
-.form-input:focus {
-  border-color: var(--interactive-focus-border);
-  box-shadow: 0 0 0 2px var(--interactive-focus-ring);
-}
-
-.form-input:disabled {
-  opacity: 0.56;
-}
-
-.form-input--readonly {
-  border-style: dashed;
-  border-color: var(--muted, #7f91a4);
-  border-width: 1.5px;
-  background: var(--surface-page, #0b0f19);
-  color: var(--muted, #7f91a4);
-  cursor: not-allowed;
-  opacity: 0.7;
-}
-
-.form-textarea {
-  min-height: 120px;
-  height: auto;
-  padding: 10px 12px;
-  resize: vertical;
-}
-
-.form-textarea--code {
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  line-height: 1.5;
-}
-
-.form-hint {
-  font-size: 0.72rem;
-  color: var(--text-tertiary);
 }
 
 .input-types {

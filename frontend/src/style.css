@@ -295,9 +295,29 @@ textarea {
   box-sizing: border-box;
 }
 
+.gu-input:disabled,
+.gu-select:disabled {
+  opacity: 0.56;
+}
+
+.gu-input--readonly {
+  border: 1px dashed var(--form-input-readonly-border);
+  background: var(--form-input-readonly-bg);
+  color: var(--form-input-readonly-text);
+  -webkit-text-fill-color: var(--form-input-readonly-text);
+  cursor: not-allowed;
+}
+
 .gu-input--flex {
   flex: 1;
   min-width: 0;
+}
+
+.gu-input--compact {
+  height: 28px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 13px;
 }
 
 .gu-textarea {
