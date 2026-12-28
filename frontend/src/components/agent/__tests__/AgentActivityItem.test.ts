@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { nextTick } from 'vue';
 import { readFileSync } from 'node:fs';
 import { mount } from '@vue/test-utils';
 import AgentActivityItem from '../AgentActivityItem.vue';
@@ -601,5 +602,50 @@ describe('AgentActivityItem token 展示', () => {
 
     const tags = wrapper.findAll('[data-testid="received-message-image-tag"]');
     expect(tags.map((t) => t.text())).toEqual(['[图片]', '[图片] ×2']);
+  });
+
+  it('message_received 短消息不显示展开按钮，长消息支持展开与收起', async () => {
+    const shortWrapper = mountItem(activity({
+      activity_type: 'message_received',
+      status: 'succeeded',
+      metadata: {
+        messages: [{ sender: 'alice', content: '一行短消息' }],
+      },
+    }));
+    await nextTick();
+    expect(shortWrapper.find('.agent-activity-item__chat-reply-toggle').exists()).toBe(false);
+
+    const longWrapper = mountItem(activity({
+      activity_type: 'message_received',
+      status: 'succeeded',
+      metadata: {
+        messages: [
+          {
+            sender: '操作者',
+            content: '第一行\n第二行\n第三行\n第四行',
+          },
+        ],
+      },
+    }));
+
+    await nextTick();
+    const toggle = longWrapper.find('.agent-activity-item__chat-reply-toggle');
+    expect(toggle.exists()).toBe(true);
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    expect(longWrapper.find('.agent-activity-item__received-message').classes()).not.toContain(
+      'agent-activity-item__received-message--expanded',
+    );
+
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    expect(longWrapper.find('.agent-activity-item__received-message').classes()).toContain(
+      'agent-activity-item__received-message--expanded',
+    );
+
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    expect(longWrapper.find('.agent-activity-item__received-message').classes()).not.toContain(
+      'agent-activity-item__received-message--expanded',
+    );
   });
 });
