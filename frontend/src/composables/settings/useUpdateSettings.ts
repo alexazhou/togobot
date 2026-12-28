@@ -28,7 +28,8 @@ export function useUpdateSettings() {
   }
 
   async function manualCheckUpdate(): Promise<
-    { ok: true; result: UpdateCheckResult } | { ok: false; error: unknown }
+    | { ok: true; result: UpdateCheckResult }
+    | { ok: false; error: unknown; result?: UpdateCheckResult }
   > {
     if (checking.value) {
       return { ok: false, error: new Error('Check already in progress') };
@@ -37,6 +38,12 @@ export function useUpdateSettings() {
     try {
       const result = await checkUpdate(true);
       lastCheckResult.value = result;
+      if (result.ok === false) {
+        // 后端说这次没查成：不是「已是最新」，也不拿它去覆盖上一次成功拿到的版本信息（#780）
+        const reason = result.error || result.error_code || 'update check failed';
+        console.warn('[useUpdateSettings] update check failed', reason);
+        return { ok: false, error: new Error(reason), result };
+      }
       hasUpdate.value = result.has_update;
       latestVersion.value = result.latest_version;
       releaseUrl.value = result.release_url;

@@ -271,6 +271,8 @@ onMounted(async () => {
   if (autoCheckUpdate.value) {
     checkUpdate()
       .then((result) => {
+        // #780：启动时的静默检查——没查成（ok:false）就什么都不做，既不弹错也不冲掉已有状态
+        if (result.ok === false) return;
         hasUpdate.value = result.has_update;
         latestVersion.value = result.latest_version;
         releaseUrl.value = result.release_url;

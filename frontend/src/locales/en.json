@@ -1485,6 +1485,7 @@
       "checking": "Checking...",
       "updateAvailable": "New version available: v{version}",
       "upToDate": "Up to date",
+      "checkFailed": "Check for updates failed, please try again later",
       "goToDownload": "Go to download",
       "hint": "The auto-check setting is stored on the backend, so it takes effect on desktop after a refresh.",
       "auth": {
