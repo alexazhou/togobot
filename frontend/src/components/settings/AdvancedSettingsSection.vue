@@ -49,6 +49,9 @@ async function handleManualCheck(): Promise<void> {
   await manualCheckUpdate();
 }
 
+/** #780：本次检查明确失败（`ok === false`）——不能显示成「已是最新版本」。 */
+const updateCheckFailed = computed(() => lastCheckResult.value?.ok === false);
+
 /*
  * 访问认证（#636，Operator 2026-12-19）：开关 + 口令 + 生成随机口令 + 保存。
  * 逻辑全在 `useAuthSettings`（与手机 `AdvancedPanel` 同一份）：保存成功后它会写
@@ -331,15 +334,23 @@ async function handleSaveListen(): Promise<void> {
                   @click.prevent="openExternal(releaseUrl)"
                 >{{ t('settings.advanced.goToDownload') }}</a>
               </template>
-              <template v-else-if="lastCheckResult">
-                · {{ t('settings.advanced.upToDate') }}
+              <!-- #780：本次检查失败要看得见（即使之前那次查到过新版本，也照样把失败摆出来） -->
+              <template v-if="updateCheckFailed">
+                · <span
+                  class="update-check-failed"
+                  data-test="update-check-failed"
+                  :title="lastCheckResult?.error || lastCheckResult?.error_code || ''"
+                >{{ t('settings.advanced.checkFailed') }}</span>
               </template>
-            </span>
+              <template v-else-if="!hasUpdate && lastCheckResult">
+                · {{ t('settings.advanced.upToDate') }}
+              </template>            </span>
           </div>
           <div class="advanced-row-actions">
             <button
               type="button"
               class="secondary-button btn-sm"
+              data-test="update-check-now"
               :disabled="checking"
               @click="handleManualCheck"
             >
@@ -467,6 +478,13 @@ async function handleSaveListen(): Promise<void> {
 
 .update-link:hover {
   text-decoration: underline;
+}
+
+/* #780：检查更新失败提示（用告警色，和「已是最新版本」区分开） */
+.update-check-failed {
+  color: var(--danger);
+  font-weight: 600;
+  cursor: help;
 }
 
 /* ---- #636 访问认证 ---- */

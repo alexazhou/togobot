@@ -76,6 +76,10 @@ const checkResultText = computed(() => {
   if (hasUpdate.value) {
     return t('settings.advanced.updateAvailable', { version: latestVersion.value });
   }
+  // #780：本次检查明确失败 → 不能显示成「已是最新版本」
+  if (lastCheck.value?.ok === false) {
+    return t('settings.advanced.checkFailed');
+  }
   return lastCheck.value ? t('settings.advanced.upToDate') : '';
 });
 
@@ -95,6 +99,9 @@ async function checkNow(): Promise<void> {
     emit('notify', outcome.result.has_update
       ? t('settings.advanced.updateAvailable', { version: outcome.result.latest_version })
       : t('settings.advanced.upToDate'));
+  } else if (outcome.result) {
+    // 后端明确回了「没查成」（ok:false）→ 给失败提示，不冒充「已是最新」
+    emit('notify', t('settings.advanced.checkFailed'), 'error');
   } else {
     const reason = outcome.error instanceof Error && outcome.error.message ? outcome.error.message : String(outcome.error);
     emit('notify', t('settings.feedback.refreshFailed', { reason }), 'error');

@@ -144,6 +144,17 @@ class TestSystemStatus(_ApiServiceCase):
         assert "release_url" in data
         assert "release_notes" in data
         assert isinstance(data["has_update"], bool)
+        # #780：必须显式给出「这次查成没查成」，前端据此决定是显示版本信息还是失败提示
+        assert isinstance(data["ok"], bool)
+        assert isinstance(data["error_code"], str)
+        if data["ok"] is False:
+            # 失败时不许把 current_version 冒充成 latest_version（否则界面显示「已是最新」）
+            assert data["latest_version"] == ""
+            assert data["error_code"] != ""
+            assert data["error"] != ""
+        else:
+            assert data["error_code"] == ""
+            assert data["error"] == ""
 
     async def test_check_update_current_version_matches(self):
         """check_update 返回的 current_version 应与 version.py 一致。"""

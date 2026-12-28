@@ -48,11 +48,21 @@ export async function backupDatabase(): Promise<{
 }
 
 export interface UpdateCheckResult {
+  /**
+   * 后端判定「这次检查是否真的查成了」。`false` = 没查成（网络 / 证书 / 限流 / 解析失败），
+   * 此时 `has_update` 不是「已是最新」的意思，界面必须给失败提示（#780）。
+   * 缺省（旧后端 / 测试替身）按成功处理。
+   */
+  ok?: boolean;
   has_update: boolean;
   current_version: string;
   latest_version: string;
   release_url: string;
   release_notes: string;
+  /** `ok === false` 时的机器可读原因：network_error / rate_limited / http_error / parse_error。 */
+  error_code?: string;
+  /** `ok === false` 时的原始错误文本（给日志/排查用，不直接展示给用户）。 */
+  error?: string;
 }
 
 export async function checkUpdate(force = false): Promise<UpdateCheckResult> {
