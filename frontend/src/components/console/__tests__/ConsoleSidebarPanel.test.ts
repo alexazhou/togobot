@@ -50,12 +50,13 @@ function createDeptTree(): DeptTreeNode {
   };
 }
 
-function mountPanel(currentRoomId: number | null = 101) {
+function mountPanel(currentRoomId: number | null = 101, hideAvatars = false) {
   return mount(ConsoleSidebarPanel, {
     props: {
       teamId: TEAM_ID,
       loading: false,
       currentRoomId,
+      hideAvatars,
     },
     global: { plugins: [i18n] },
   });
@@ -268,5 +269,12 @@ describe('ConsoleSidebarPanel', () => {
     expect(title).not.toContain('成员运行中');
     expect(title).not.toContain('成员状态异常');
     expect(wrapper.find('.contacts-status-dot').exists()).toBe(false);
+  });
+
+  it('hides room avatars when hideAvatars is true while keeping titles and unread badges', () => {
+    const wrapper = mountPanel(101, true);
+    expect(wrapper.find('.room-avatar-slot').exists()).toBe(false);
+    const groupCard = roomCardByName(wrapper, 'ToGo开发部');
+    expect(groupCard.find('.room-unread-badge').text()).toBe('5');
   });
 });

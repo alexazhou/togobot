@@ -9,6 +9,7 @@ const props = defineProps<{
   teamId: number | null;
   loading: boolean;
   currentRoomId: number | null;
+  hideAvatars?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -121,6 +122,7 @@ const agentChatToggleTitle = computed(() => (
         :current-room-id="currentRoomId"
         :search-query="roomSearch"
         :show-agent-chats="showAgentChats"
+        :hide-avatars="hideAvatars"
         embedded
         @select-room="emit('selectRoom', $event)"
         @create-room="emit('createRoom')"

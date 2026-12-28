@@ -20,6 +20,7 @@ const props = defineProps<{
   embedded?: boolean;
   searchQuery?: string;
   showAgentChats?: boolean;
+  hideAvatars?: boolean;
 }>();
 
 const { t } = useI18n();
@@ -93,6 +94,7 @@ const emptyText = computed(() => (
       :embedded="embedded"
       :empty-text="emptyText"
       :pending-agent-id="pendingAgentId"
+      :hide-avatars="hideAvatars"
       @select-room="handleSelectRoom"
       @select-placeholder="handleSelectPlaceholder"
       @create-room="emit('createRoom')"

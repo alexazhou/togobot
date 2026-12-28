@@ -13,6 +13,7 @@ import CreateRoomDialog from '../components/console/CreateRoomDialog.vue';
 import { useAgentActivityDialogState } from '../composables/useAgentActivityDialogState';
 import { useConsoleRuntimeState } from '../composables/useConsoleRuntimeState';
 import { useWsReconnectRefresh } from '../composables/useRoomChatController';
+import { COMPACT_SIDEBAR_WIDTH, EXPANDED_SIDEBAR_WIDTH, useSidebarWidth } from '../composables/useSidebarWidth';
 import { loadDeptTree, loadRoleTemplates } from '../realtime/runtimeActions';
 import { getAgentControlRoom } from '../api';
 import { useDeptTree, useRoleTemplates } from '../realtime/selectors';
@@ -62,6 +63,20 @@ const isTasksView = computed(() => currentConsoleView.value === 'tasks');
  * （否则用户明明停在历史中间，回来一有新消息就被拽到底部）。
  */
 const chatPaneRef = ref<HTMLElement | null>(null);
+const {
+  sidebarWidth,
+  isResizing: isResizingSidebar,
+  hideAvatars: hideSidebarAvatars,
+  startResize: startSidebarResize,
+  toggleCompact: toggleSidebarCompact,
+  handleSplitterKeydown,
+} = useSidebarWidth();
+
+const workspaceGridStyle = computed(() => (
+  isMobileLayout.value || isTasksView.value
+    ? undefined
+    : { '--console-sidebar-width': `${sidebarWidth.value}px` }
+));
 let chatStreamScrollTop = 0;
 
 function messageStreamEl(): HTMLElement | null {
@@ -293,17 +308,40 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="workspace-grid"
-    :class="{ 'workspace-grid-mobile': isMobileLayout, 'workspace-grid-tasks': isTasksView }"
+    :class="{
+      'workspace-grid-mobile': isMobileLayout,
+      'workspace-grid-tasks': isTasksView,
+      'workspace-grid-resizing': isResizingSidebar,
+    }"
+    :style="workspaceGridStyle"
   >
     <div v-if="!isMobileLayout && !isTasksView" class="left-stack">
       <ConsoleSidebarPanel
         :team-id="teamId"
         :loading="loading"
         :current-room-id="selectedRoomId"
+        :hide-avatars="hideSidebarAvatars"
         @select-room="handleSelectRoom"
         @create-room="openCreateRoomDialog"
         @select-agent="openAgent"
       />
+    </div>
+
+    <div
+      v-if="!isMobileLayout && !isTasksView"
+      class="workspace-splitter"
+      role="separator"
+      aria-orientation="vertical"
+      :aria-valuenow="sidebarWidth"
+      :aria-valuemin="COMPACT_SIDEBAR_WIDTH"
+      :aria-valuemax="EXPANDED_SIDEBAR_WIDTH"
+      tabindex="0"
+      data-testid="workspace-splitter"
+      @pointerdown="startSidebarResize"
+      @dblclick="toggleSidebarCompact"
+      @keydown="handleSplitterKeydown"
+    >
+      <span class="workspace-splitter__handle" aria-hidden="true"></span>
     </div>
 
     <div ref="chatPaneRef" class="chat-pane" :class="{ 'chat-pane-mobile': isMobileLayout }">
@@ -458,11 +496,44 @@ onBeforeUnmount(() => {
 <style scoped>
 .workspace-grid {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: var(--console-sidebar-width, 280px) 8px minmax(0, 1fr);
+  gap: 0;
   min-height: 0;
   height: 100%;
   overflow: hidden;
+}
+
+.workspace-grid-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.workspace-splitter {
+  width: 8px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.workspace-splitter__handle {
+  width: 2px;
+  height: 36px;
+  border-radius: 999px;
+  background: transparent;
+  transition:
+    background 140ms ease,
+    height 140ms ease;
+}
+
+.workspace-splitter:hover .workspace-splitter__handle,
+.workspace-splitter:focus-visible .workspace-splitter__handle,
+.workspace-grid-resizing .workspace-splitter__handle {
+  height: 56px;
+  background: color-mix(in srgb, var(--text-secondary) 42%, transparent);
 }
 
 /* 任务视图：隐藏左侧对话列表，主区全宽展示。 */
@@ -519,6 +590,11 @@ onBeforeUnmount(() => {
 html.bp-layout-narrow .workspace-grid {
   grid-template-columns: 1fr;
   grid-template-rows: minmax(280px, 38vh) minmax(0, 1fr);
+  gap: 8px;
+}
+
+html.bp-layout-narrow .workspace-splitter {
+  display: none;
 }
 
 html.bp-layout-narrow .left-stack {

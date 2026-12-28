@@ -27,6 +27,8 @@ const props = defineProps<{
    * 该行进入加载态并拦住连点；`null` = 当前没有创建中的成员。
    */
   pendingAgentId?: number | null;
+  /** 侧栏拖拽变窄时隐藏头像，为标题和摘要腾出空间。 */
+  hideAvatars?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -493,7 +495,7 @@ function closeDeleteConfirm(): void {
             v-for="room in rooms"
             :key="room.room_id"
             class="room-card"
-            :class="{ selected: room.room_id === currentRoomId, 'is-pending': isPendingPlaceholder(room) }"
+            :class="{ selected: room.room_id === currentRoomId, 'is-pending': isPendingPlaceholder(room), 'is-no-avatar': hideAvatars }"
             type="button"
             :aria-busy="isPendingPlaceholder(room) ? 'true' : undefined"
             :data-testid="isPlaceholder(room) ? 'member-placeholder-row' : undefined"
@@ -501,7 +503,7 @@ function closeDeleteConfirm(): void {
             @contextmenu.prevent="handleRoomContextMenu($event, room)"
           >
             <div class="room-row">
-              <div class="room-avatar-slot">
+              <div v-if="!hideAvatars" class="room-avatar-slot">
                 <span
                   v-if="privateRoomAgent(room)"
                   class="room-avatar-wrap avatar-lift"
@@ -1155,6 +1157,10 @@ function closeDeleteConfirm(): void {
   height: 1px;
   background: var(--border-subtle);
   pointer-events: none;
+}
+
+.room-card.is-no-avatar + .room-card.is-no-avatar::before {
+  left: 8px;
 }
 
 .room-card:hover::before,
