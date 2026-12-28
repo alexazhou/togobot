@@ -115,7 +115,7 @@ _GTSPS_NULL_CASES: list[tuple[str, str]] = [
     ("glob", "path"),
     ("execute_bash", "description"),
     ("execute_bash", "run_in_background"),
-    ("execute_bash", "task_timeout"),
+    ("execute_bash", "timeout"),
     ("execute_bash", "timeout_action"),
     ("process_output", "block"),
     ("process_output", "timeout"),
