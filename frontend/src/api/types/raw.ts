@@ -98,6 +98,9 @@ export type RawAgentTask = Partial<AgentTask> & {
   /** 列表接口补的只读派生字段（阶段总数 / 已 APPROVED 数，均含创建节点）。 */
   stage_total?: unknown;
   stage_done?: unknown;
+  /** #788：附件引用 ID 列表与后端组装好的附件元信息（`missing: true` 表示资源已删除）。 */
+  resource_ids?: unknown;
+  attachments?: unknown;
 };
 
 export type RawTaskFolder = {
@@ -121,6 +124,9 @@ export type RawAgentTaskEvent = {
   to_stage?: unknown;
   created_at?: unknown;
   updated_at?: unknown;
+  /** #788：同 RawAgentTask —— 事件附件。 */
+  resource_ids?: unknown;
+  attachments?: unknown;
 };
 
 export type RawDeptTreeResponse = {

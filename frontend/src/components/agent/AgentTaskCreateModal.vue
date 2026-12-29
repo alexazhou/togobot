@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { createTask, type CreateTaskStageInput } from '../../api';
 import { getAgentAvatarUrl } from '../../avatar';
@@ -8,6 +8,8 @@ import { getRoleTemplatesState } from '../../realtime/runtimeStore';
 import type { AgentInfo, AgentTask, AgentTaskPriority, AgentTaskStageNodeType, TaskFolder } from '../../types';
 import { displayName } from '../../utils';
 import TaskFolderPickerModal from '../console/tasks/TaskFolderPickerModal.vue';
+import TaskAttachmentPicker from './TaskAttachmentPicker.vue';
+import { useTaskAttachments } from '../../composables/useTaskAttachments';
 import CustomSelect from '../ui/CustomSelect.vue';
 import ModalDialog from '../ui/ModalDialog.vue';
 import SearchMultiSelect from '../ui/SearchMultiSelect.vue';
@@ -60,6 +62,8 @@ const holdOnCreate = ref(false);
 const holdNote = ref('');
 const submitting = ref(false);
 const errorMessage = ref('');
+/** #788：任务附件（选团队已有资源 / 直接上传新文件）。 */
+const attachments = reactive(useTaskAttachments());
 
 const activeAgents = computed(() =>
   props.agents.filter(
@@ -147,6 +151,7 @@ watch(
     holdNote.value = '';
     submitting.value = false;
     errorMessage.value = '';
+    attachments.clear();
   },
   { immediate: true },
 );
@@ -199,6 +204,8 @@ async function handleSubmit(): Promise<void> {
       folder_id: folderId.value,
       ...(dependsOn.value.length > 0 ? { depends_on: dependsOn.value } : {}),
       ...(holdOnCreate.value ? { hold_on_create: true, note: holdNote.value.trim() } : {}),
+      // #788：有附件才带 resource_ids（无附件时请求体与改前完全一致）。
+      ...(attachments.items.length > 0 ? { resource_ids: attachments.items.map((item) => item.resource_id) } : {}),
     });
     emit('created', created);
   } catch (error) {
@@ -369,6 +376,15 @@ async function handleSubmit(): Promise<void> {
               data-testid="task-create-description"
             ></textarea>
           </label>
+
+          <div class="task-create-modal__field">
+            <TaskAttachmentPicker
+              :model="attachments"
+              :team-id="teamId"
+              :disabled="submitting"
+              test-id="task-create-attachment"
+            />
+          </div>
 
           <div class="task-create-modal__advanced">
             <button

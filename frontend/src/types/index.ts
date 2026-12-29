@@ -203,6 +203,23 @@ export type AgentTaskEventKind = 'create' | 'snapshot' | 'transition' | 'comment
 /** 存量迁移快照事件的固定内容前缀（0015 结转段写入，后端暂不剥离）。 */
 export const MIGRATION_CONTENT_PREFIX = '【系统迁移自动生成】';
 
+/**
+ * 任务 / 任务事件附件（#788，后端 `attachments` 项）。
+ *
+ * 后端**纯引用、不做快照**：只存 `resource_ids`，展示时按当前 `resources` 表的最新元数据
+ * 组装成这个结构。资源记录被删除后，该项 `missing: true` 且字符串字段为空 —— 界面按
+ * 「资源已删除」降级展示，不当作脏数据丢弃（`resource_id` 仍在，便于说明挂过什么）。
+ */
+export interface TaskAttachment {
+  resource_id: number;
+  filename: string;
+  resource_path: string;
+  mime_type: string;
+  size_bytes: number;
+  /** 资源记录不存在 / 已删除（后端不给这个键就表示资源可用）。 */
+  missing?: boolean;
+}
+
 export interface AgentTaskEvent {
   id: number;
   task_id: number;
@@ -216,6 +233,9 @@ export interface AgentTaskEvent {
   to_stage?: number | null;
   created_at: string | null;
   updated_at: string | null;
+  /** 事件附件（归一化后恒为数组；空数组 = 没有附件）。 */
+  resource_ids?: number[];
+  attachments?: TaskAttachment[];
 }
 
 /** 任务详情中的依赖摘要（`get_task_detail` 返回；任务已删除时 status 为 'UNKNOWN'）。 */
@@ -276,6 +296,12 @@ export interface AgentTask {
    */
   stage_total?: number;
   stage_done?: number;
+  /**
+   * 任务附件（#788）：创建时挂上的初始材料。
+   * 归一化后恒为数组（空数组 = 无附件）；后端 `resource_ids` 与 `attachments` 同序。
+   */
+  resource_ids?: number[];
+  attachments?: TaskAttachment[];
 }
 
 /**

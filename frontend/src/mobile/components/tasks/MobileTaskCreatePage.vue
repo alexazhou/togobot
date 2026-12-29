@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef, watch } from 'vue';
+import { computed, onMounted, reactive, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { createTask, type CreateTaskStageInput } from '../../../api';
 import { getTeamTaskFolders as fetchTeamTaskFolders } from '../../../api/taskFolders';
@@ -20,6 +20,8 @@ import SettingsCheckPicker, { type CheckPickerOption } from '../settings/Setting
 import SettingsMultiCheckPicker, { type MultiCheckPickerOption } from '../settings/SettingsMultiCheckPicker.vue';
 import SettingsSection from '../settings/SettingsSection.vue';
 import SettingsToggle from '../settings/SettingsToggle.vue';
+import MobileTaskAttachmentPicker from './MobileTaskAttachmentPicker.vue';
+import { useTaskAttachments } from '../../../composables/useTaskAttachments';
 
 /**
  * 手机端「新建协作任务」独立页（#764，对齐 PC `AgentTaskCreateModal`）。
@@ -95,6 +97,8 @@ const holdNote = ref('');
 const submitting = ref(false);
 const errorMessage = ref('');
 const subview = ref<CreateSubview>(null);
+/** #788：任务附件（选团队已有资源 / 直接上传新文件，落 `/.auto/task`）。 */
+const attachments = reactive(useTaskAttachments());
 /** 打开 `stageType` / `stageOwner` 选择器时正在编辑的那一步。 */
 const stageIndex = ref(-1);
 
@@ -390,6 +394,8 @@ async function handleSubmit(): Promise<void> {
       folder_id: folderId.value,
       ...(dependsOn.value.length > 0 ? { depends_on: dependsOn.value } : {}),
       ...(holdOnCreate.value ? { hold_on_create: true, note: holdNote.value.trim() } : {}),
+      // #788：有附件才带 resource_ids（无附件时请求体与改前一致）。
+      ...(attachments.items.length > 0 ? { resource_ids: attachments.items.map((item) => item.resource_id) } : {}),
     });
     emit('created', created);
   } catch (error) {
@@ -611,6 +617,17 @@ async function handleSubmit(): Promise<void> {
                 :disabled="submitting"
               ></textarea>
             </div>
+          </div>
+        </SettingsSection>
+
+        <SettingsSection :title="t('agent.taskAttachmentsLabel')">
+          <div class="mx-panel-block">
+            <MobileTaskAttachmentPicker
+              :model="attachments"
+              :team-id="teamId"
+              :disabled="submitting"
+              test-id="mx-task-create-attachment"
+            />
           </div>
         </SettingsSection>
 

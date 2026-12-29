@@ -692,7 +692,7 @@ describe('AgentTaskDetailModal 所属目录（#558 / #570）', () => {
     await wrapper.find('[data-testid="task-comment-form"]').trigger('submit');
     await flushPromises();
 
-    expect(commentTaskMock).toHaveBeenCalledWith(155, '人工补充一条验收意见');
+    expect(commentTaskMock).toHaveBeenCalledWith(155, '人工补充一条验收意见', []);
     await flushPromises();
     expect((wrapper.find('[data-testid="task-comment-input"]').element as HTMLTextAreaElement).value).toBe('');
     expect(wrapper.find('.task-detail-modal__right').text()).toContain('人工补充一条验收意见');
@@ -732,7 +732,7 @@ describe('AgentTaskDetailModal 所属目录（#558 / #570）', () => {
     await wrapper.find('[data-testid="task-action-modal"] form').trigger('submit');
     await flushPromises();
 
-    expect(performTaskActionMock).toHaveBeenCalledWith(155, 'resume', '人工放行开始推进');
+    expect(performTaskActionMock).toHaveBeenCalledWith(155, 'resume', '人工放行开始推进', []);
     expect(wrapper.find('.task-detail-modal__badge[data-status]').attributes('data-status')).toBe('TODO');
     expect(getTeamTasks(1)[0].status).toBe('TODO');
   });

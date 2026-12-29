@@ -73,6 +73,8 @@ export interface CreateTaskPayload {
   depends_on?: number[];
   hold_on_create?: boolean;
   note?: string;
+  /** #788：任务附件（团队已有 Resource 的 id 列表）；不传 = 无附件。 */
+  resource_ids?: number[];
 }
 
 /** 人工（Operator）创建协作任务，返回完整任务详情。 */
@@ -86,24 +88,45 @@ export async function createTask(teamId: number, payload: CreateTaskPayload): Pr
 
 export type OperatorTaskAction = 'resume' | 'hold' | 'cancel';
 
-/** 人工（Operator）对任务执行状态流转（恢复 / 暂停 / 取消），返回最新任务详情。 */
+/**
+ * 人工（Operator）对任务执行状态流转（恢复 / 暂停 / 取消），返回最新任务详情。
+ *
+ * #788：`resourceIds` 非空时随动作一起挂到对应事件上（`resource_ids` 只在有值时出现，
+ * 保持无附件请求体与改前逐字节一致）。
+ */
 export async function performTaskAction(
   taskId: number,
   action: OperatorTaskAction,
   note = '',
+  resourceIds: number[] = [],
 ): Promise<AgentTask> {
   const data = await requestJson<{ task: RawAgentTask }>(`/tasks/${taskId}/action.json`, {
     method: 'POST',
-    body: JSON.stringify({ action, note }),
+    body: JSON.stringify({
+      action,
+      note,
+      ...(resourceIds.length > 0 ? { resource_ids: resourceIds } : {}),
+    }),
   });
   return normalizeAgentTask(data.task ?? {});
 }
 
-/** 人工（Operator）对任务追加评论，返回归一化后的事件记录。 */
-export async function commentTask(taskId: number, content: string): Promise<AgentTaskEvent> {
+/**
+ * 人工（Operator）对任务追加评论，返回归一化后的事件记录。
+ *
+ * #788：支持**纯附件评论**——`content` 可为空串，只要 `resourceIds` 非空（后端同口径校验）。
+ */
+export async function commentTask(
+  taskId: number,
+  content: string,
+  resourceIds: number[] = [],
+): Promise<AgentTaskEvent> {
   const data = await requestJson<RawAgentTaskEvent>(`/tasks/${taskId}/comment.json`, {
     method: 'POST',
-    body: JSON.stringify({ content }),
+    body: JSON.stringify({
+      content,
+      ...(resourceIds.length > 0 ? { resource_ids: resourceIds } : {}),
+    }),
   });
   const event = normalizeAgentTaskEvent(data);
   if (!event) {

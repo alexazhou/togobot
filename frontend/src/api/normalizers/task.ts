@@ -8,6 +8,7 @@ import type {
   AgentTaskStageNodeType,
   AgentTaskStageStatus,
   AgentTaskStatus,
+  TaskAttachment,
 } from '../../types';
 
 function normalizeAgentTaskStatus(value?: unknown): AgentTaskStatus {
@@ -53,6 +54,79 @@ function normalizeEventStatus(value: unknown): AgentTaskStatus | null {
   return null;
 }
 
+/**
+ * 附件 ID 列表归一化（#788）：只留正整数，**去重保序**（与后端同口径）。
+ *
+ * 非数组 / `null` 一律成 `[]`：后端对外恒定给数组，但旧后端或不带附件的接口会缺这个键，
+ * 归一化成数组后，渲染侧不必到处判 `undefined`。
+ */
+export function normalizeResourceIds(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const result: number[] = [];
+  for (const entry of value) {
+    const id = Number(entry);
+    if (!Number.isFinite(id) || !Number.isInteger(id) || id <= 0) {
+      continue;
+    }
+    if (!result.includes(id)) {
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+/**
+ * 附件元信息归一化（#788）。后端契约：`attachments` 是
+ * `[{ resource_id, filename, resource_path, mime_type, size_bytes, missing? }]`。
+ *
+ * 与 `normalizeMessageAttachments` 同样「缺 `resource_id` 就丢项、其余字段缺省成空」：
+ * 资源被删除时后端给的是 `missing: true` + 空字符串，这种情况**必须保留**（`resource_id`
+ * 仍在），渲染侧据此降级成「资源已删除」，不能当脏数据丢掉。
+ */
+export function normalizeTaskAttachments(value: unknown): TaskAttachment[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const result: TaskAttachment[] = [];
+  for (const entry of value) {
+    const record = (entry ?? null) as Record<string, unknown> | null;
+    if (!record || typeof record !== 'object') {
+      continue;
+    }
+    const resourceId = Number(record.resource_id);
+    if (!Number.isFinite(resourceId) || !Number.isInteger(resourceId) || resourceId <= 0) {
+      continue;
+    }
+    const sizeBytes = Number(record.size_bytes);
+    const attachment: TaskAttachment = {
+      resource_id: resourceId,
+      filename: typeof record.filename === 'string' ? record.filename : '',
+      resource_path: typeof record.resource_path === 'string' ? record.resource_path : '',
+      mime_type: typeof record.mime_type === 'string' ? record.mime_type : '',
+      size_bytes: Number.isFinite(sizeBytes) && sizeBytes > 0 ? sizeBytes : 0,
+    };
+    if (record.missing === true) {
+      attachment.missing = true;
+    }
+    result.push(attachment);
+  }
+  return result;
+}
+
+/** 任务与事件共用的一段：`resource_ids` 与 `attachments` 恒为数组且同序。 */
+function normalizeAttachmentFields(raw: { resource_ids?: unknown; attachments?: unknown }): {
+  resource_ids: number[];
+  attachments: TaskAttachment[];
+} {
+  const attachments = normalizeTaskAttachments(raw.attachments);
+  const declared = normalizeResourceIds(raw.resource_ids);
+  // `resource_ids` 以接口原值为准；接口只给了 attachments（兼容旧形状）时用附件里的 id 兜底。
+  const resourceIds = declared.length > 0 ? declared : attachments.map((item) => item.resource_id);
+  return { resource_ids: resourceIds, attachments };
+}
+
 export function normalizeAgentTaskEvent(raw: RawAgentTaskEvent): AgentTaskEvent | null {
   const id = Number(raw.id ?? 0);
   if (!Number.isFinite(id) || id <= 0) {
@@ -76,6 +150,7 @@ export function normalizeAgentTaskEvent(raw: RawAgentTaskEvent): AgentTaskEvent 
       : null,
     created_at: typeof raw.created_at === 'string' ? raw.created_at : null,
     updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : null,
+    ...normalizeAttachmentFields(raw),
   };
 }
 
@@ -169,6 +244,8 @@ export function normalizeAgentTask(task: RawAgentTask): AgentTask {
     room_id: typeof task.room_id === 'number' ? task.room_id : null,
     created_at: typeof task.created_at === 'string' ? task.created_at : null,
     updated_at: typeof task.updated_at === 'string' ? task.updated_at : null,
+    // #788：任务附件恒为数组（空数组 = 无附件；后端给 null 时归一成 []）。
+    ...normalizeAttachmentFields(task as { resource_ids?: unknown; attachments?: unknown }),
   };
 
   // 列表接口不带这些字段，详情接口才带——缺省时保持 undefined，不要塞空数组冒充「没有事件」。
