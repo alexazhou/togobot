@@ -22,6 +22,7 @@ from constants import (
 from dal.db import gtAgentTaskManager
 from exception import TogoException
 from model.dbModel.gtAgentTask import GtAgentTask
+from model.dbModel.gtAgentTaskEvent import GtAgentTaskEvent
 from service import taskService
 
 
@@ -70,6 +71,7 @@ def event_manager_mock():
         mock_events.get_latest_event_with_content_by_to_status = AsyncMock(return_value=None)
         mock_events.append_event = AsyncMock(return_value=SimpleNamespace(
             id=1, task_id=1, actor_id=0, from_status=None, to_status=None, content='',
+            resource_ids=[],
         ))
         # #444：`_is_claimed` 不再查事件表（改由节点状态 READY/ACTIVE 直接判定），
         # 因此这里不再提供 `has_claimed_event` 替身。
@@ -2078,7 +2080,7 @@ async def test_update_task_omit_action_creates_comment(task_manager_mock, event_
     assert result["task"]["status"] == "IN_PROGRESS"
     task_manager_mock.save_task.assert_not_called()
     event_manager_mock.append_event.assert_awaited_once_with(
-        1, 99, from_status=None, to_status=None, content="外部补充",
+        1, 99, from_status=None, to_status=None, content="外部补充", resource_ids=None,
     )
 
 
@@ -3256,3 +3258,384 @@ async def test_operator_can_resume_and_hold_claimed_task():
 
     assert res["success"] is True
     mock_trans.assert_awaited_once()
+
+# ---------------------------------------------------------------------------
+# #786 任务 / 事件附件（resource_ids 持久化 / 纯附件评论 / 批量 attachments 解析）
+# ---------------------------------------------------------------------------
+
+
+def _resource_row(resource_id: int, *, path: str = "/.system/task/20261230/a.md",
+                  mime: str = "text/markdown", size: int = 12):
+    return SimpleNamespace(
+        id=resource_id, resource_path=path, mime_type=mime, size_bytes=size,
+    )
+
+
+@pytest.fixture
+def resource_manager_mock():
+    """任务附件解析用到的资源 DAL 替身（默认查不到任何资源 ⇒ 全部走 missing 降级）。"""
+    with patch("service.taskService.gtResourceManager") as mock_resources:
+        mock_resources.get_resources_by_ids = AsyncMock(return_value={})
+        yield mock_resources
+
+
+@pytest.fixture
+def validate_task_resources_mock():
+    """`resourceService.validate_task_resource_ids` 替身：单测不查真实资源库。
+
+    默认放行（去重保序），需要「校验失败」的用例自己覆写 `side_effect`。
+    """
+    async def _validate(team_id, resource_ids):
+        return list(dict.fromkeys(int(rid) for rid in (resource_ids or [])))
+
+    with patch(
+        "service.resourceService.validate_task_resource_ids", side_effect=_validate
+    ) as mock_validate:
+        yield mock_validate
+
+
+def _created_event_kwargs(publish_mock):
+    """取 `TASK_CREATED` 那条推送的 kwargs。"""
+    for call in publish_mock.call_args_list:
+        if call.args[0].name == "TASK_CREATED":
+            return call.kwargs
+    raise AssertionError(f"没有 TASK_CREATED 推送：{publish_mock.call_args_list}")
+
+
+def _event_appended_kwargs(publish_mock):
+    """取 `TASK_EVENT_APPENDED` 那条推送的 kwargs。"""
+    for call in publish_mock.call_args_list:
+        if call.args[0].name == "TASK_EVENT_APPENDED":
+            return call.kwargs
+    raise AssertionError(f"没有 TASK_EVENT_APPENDED 推送：{publish_mock.call_args_list}")
+
+
+@pytest.mark.asyncio
+async def test_create_task_persists_resource_ids_and_announces_attachments(
+    task_manager_mock, resource_manager_mock, validate_task_resources_mock, publish_mock,
+):
+    """`create_task(resource_ids=[...])`：校验 → 写进任务行 → `TASK_CREATED` 带 attachments。"""
+    resource_manager_mock.get_resources_by_ids = AsyncMock(return_value={5: _resource_row(5)})
+
+    result = await taskService.create_task(
+        team_id=1, creator_id=11, title="带附件任务", stages=[11], resource_ids=[5, 7],
+    )
+
+    assert result["success"] is True
+    created_task = task_manager_mock.save_task.await_args.args[0]
+    assert created_task.resource_ids == [5, 7], "resource_ids 必须写进任务行"
+
+    created = _created_event_kwargs(publish_mock)
+    assert created["attachments"] == [
+        {
+            "resource_id": 5,
+            "filename": "a.md",
+            "resource_path": "/.system/task/20261230/a.md",
+            "mime_type": "text/markdown",
+            "size_bytes": 12,
+        },
+        {
+            "resource_id": 7,
+            "filename": "",
+            "resource_path": "",
+            "mime_type": "",
+            "size_bytes": 0,
+            "missing": True,
+        },
+    ], "命中项复用 GtResource 字段；查不到（已删/跨团队）的 id 降级成 missing 占位项"
+
+
+@pytest.mark.asyncio
+async def test_create_task_without_resource_ids_skips_validation_and_stores_empty(
+    task_manager_mock, resource_manager_mock, validate_task_resources_mock, publish_mock,
+):
+    """不传 `resource_ids`：不查资源库、任务行是空列表、`TASK_CREATED` 的 attachments 是 `[]`。"""
+    result = await taskService.create_task(
+        team_id=1, creator_id=11, title="无附件任务", stages=[11],
+    )
+
+    assert result["success"] is True
+    validate_task_resources_mock.assert_not_called()
+    resource_manager_mock.get_resources_by_ids.assert_not_called()
+    created_task = task_manager_mock.save_task.await_args.args[0]
+    assert created_task.resource_ids == []
+    assert _created_event_kwargs(publish_mock)["attachments"] == []
+
+
+@pytest.mark.asyncio
+async def test_create_task_rejects_invalid_resource_ids_without_writing(
+    task_manager_mock, resource_manager_mock, validate_task_resources_mock, publish_mock,
+):
+    """校验失败（跨团队 / 不存在 / 超上限）⇒ 明确错误码，且**不写脏数据**、不推送。"""
+    validate_task_resources_mock.side_effect = TogoException(
+        error_message="资源不存在或不属于当前团队: [999]", error_code="resource_not_found",
+    )
+
+    result = await taskService.create_task(
+        team_id=1, creator_id=11, title="坏附件", stages=[11], resource_ids=[999],
+    )
+
+    assert result["success"] is False
+    assert result["error_code"] == "resource_not_found"
+    task_manager_mock.save_task.assert_not_called()
+    publish_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_create_task_event_itself_carries_no_resource_ids(
+    task_manager_mock, event_manager_mock, resource_manager_mock,
+    validate_task_resources_mock, publish_mock,
+):
+    """建单的 `CREATED` 事件的 `resource_ids` 恒为空（附件挂在任务上，不重复记一遍）。"""
+    await taskService.create_task(
+        team_id=1, creator_id=11, title="带附件任务", stages=[11], resource_ids=[5],
+    )
+
+    assert event_manager_mock.append_event.await_args.kwargs["resource_ids"] is None
+
+
+@pytest.mark.asyncio
+async def test_update_task_advance_attaches_resource_ids_to_the_event(
+    task_manager_mock, event_manager_mock, resource_manager_mock,
+    validate_task_resources_mock, publish_mock,
+):
+    """`update_task(action="advance", resource_ids=[5])` ⇒ 附件挂在这条流转事件上。"""
+    task = _build_task(status=TaskStatus.IN_PROGRESS, assignee_id=11, creator_id=11)
+    task_manager_mock.get_task = AsyncMock(return_value=task)
+    event_manager_mock.append_event = AsyncMock(return_value=SimpleNamespace(
+        id=2, task_id=1, actor_id=11, from_status=TaskStatus.IN_PROGRESS,
+        to_status=TaskStatus.DONE, content="交付", resource_ids=[5],
+    ))
+
+    result = await taskService.update_task(
+        team_id=1, caller_id=11, task_id=1, action="advance", note="交付", resource_ids=[5],
+    )
+
+    assert result["success"] is True
+    assert event_manager_mock.append_event.await_args.kwargs["resource_ids"] == [5]
+    assert _event_appended_kwargs(publish_mock)["attachments"] == [
+        {
+            "resource_id": 5,
+            "filename": "",
+            "resource_path": "",
+            "mime_type": "",
+            "size_bytes": 0,
+            "missing": True,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_update_task_pure_attachment_comment_is_allowed(
+    task_manager_mock, event_manager_mock, resource_manager_mock,
+    validate_task_resources_mock, publish_mock,
+):
+    """纯附件评论：`action`/`note` 都空、只有 `resource_ids` ⇒ 归一成评论事件，正文可为空。"""
+    task = _build_task(status=TaskStatus.IN_PROGRESS, assignee_id=11, creator_id=11)
+    task_manager_mock.get_task = AsyncMock(return_value=task)
+    event_manager_mock.append_event = AsyncMock(return_value=SimpleNamespace(
+        id=3, task_id=1, actor_id=11, from_status=None, to_status=None,
+        content="", resource_ids=[5],
+    ))
+    resource_manager_mock.get_resources_by_ids = AsyncMock(return_value={5: _resource_row(5)})
+
+    result = await taskService.update_task(
+        team_id=1, caller_id=11, task_id=1, resource_ids=[5],
+    )
+
+    assert result["success"] is True
+    assert result["action"] == "commented"
+    kwargs = event_manager_mock.append_event.await_args.kwargs
+    assert kwargs["content"] == ""
+    assert kwargs["resource_ids"] == [5]
+    task_manager_mock.save_task.assert_not_called()
+    assert result["comment"]["attachments"][0]["filename"] == "a.md"
+
+
+@pytest.mark.asyncio
+async def test_update_task_comment_still_requires_note_or_attachments(
+    task_manager_mock, event_manager_mock, validate_task_resources_mock,
+):
+    """评论的正文与附件**至少其一**：两者都空仍报 `empty_note`，不写事件。"""
+    task = _build_task(status=TaskStatus.IN_PROGRESS, assignee_id=11, creator_id=11)
+    task_manager_mock.get_task = AsyncMock(return_value=task)
+
+    result = await taskService.update_task(
+        team_id=1, caller_id=11, task_id=1, action="comment", note="   ",
+    )
+
+    assert result["success"] is False
+    assert result["error_code"] == "empty_note"
+    event_manager_mock.append_event.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [
+    {"append_stages": [{"owner_id": 12, "node_type": "REVIEW"}]},
+    {"remove_stage_index": 1},
+    {"reassign_stage": {"stage_index": 0, "owner_id": 12}},
+    {"depends_on": [99]},
+])
+async def test_update_task_resource_ids_conflicts_with_other_change_kinds(
+    task_manager_mock, event_manager_mock, validate_task_resources_mock, payload,
+):
+    """附件不能与节点链编排 / 依赖变更挤在同一次调用里（`ambiguous_task_update`）。"""
+    task = _build_task(status=TaskStatus.IN_PROGRESS, assignee_id=11, creator_id=11)
+    task_manager_mock.get_task = AsyncMock(return_value=task)
+
+    result = await taskService.update_task(
+        team_id=1, caller_id=11, task_id=1, resource_ids=[5], **payload,
+    )
+
+    assert result["success"] is False
+    assert result["error_code"] == "ambiguous_task_update"
+    event_manager_mock.append_event.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_update_task_rejects_invalid_resource_ids_without_writing_event(
+    task_manager_mock, event_manager_mock, resource_manager_mock, validate_task_resources_mock,
+):
+    """`update_task` 的附件校验同样拦在写事件之前。"""
+    task = _build_task(status=TaskStatus.IN_PROGRESS, assignee_id=11, creator_id=11)
+    task_manager_mock.get_task = AsyncMock(return_value=task)
+    validate_task_resources_mock.side_effect = TogoException(
+        error_message="单个任务或单条事件最多挂载 10 个附件，本次提交了 11 个资源",
+        error_code="task_attachment_too_many",
+    )
+
+    result = await taskService.update_task(
+        team_id=1, caller_id=11, task_id=1, action="comment", note="x", resource_ids=list(range(1, 12)),
+    )
+
+    assert result["success"] is False
+    assert result["error_code"] == "task_attachment_too_many"
+    event_manager_mock.append_event.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_resolve_attachments_map_queries_once_and_degrades_missing(resource_manager_mock):
+    """批量解析：多个列表里的 id 去重后**只查一次**库；查不到的是 `missing: True` 降级项。"""
+    resource_manager_mock.get_resources_by_ids = AsyncMock(
+        return_value={5: _resource_row(5)}
+    )
+
+    resolved = await taskService._resolve_attachments_map(1, [[5, 7], [7, 5], None, []])
+
+    resource_manager_mock.get_resources_by_ids.assert_awaited_once_with(1, [5, 7])
+    assert resolved[5] == {
+        "resource_id": 5,
+        "filename": "a.md",
+        "resource_path": "/.system/task/20261230/a.md",
+        "mime_type": "text/markdown",
+        "size_bytes": 12,
+    }
+    assert resolved[7] == {
+        "resource_id": 7,
+        "filename": "",
+        "resource_path": "",
+        "mime_type": "",
+        "size_bytes": 0,
+        "missing": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_resolve_attachments_map_skips_query_when_no_ids(resource_manager_mock):
+    """没有任何 id 时不查库（无附件的任务不该多出一次 IN 查询）。"""
+    assert await taskService._resolve_attachments_map(1, [None, [], None]) == {}
+    resource_manager_mock.get_resources_by_ids.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_task_injects_attachments_with_single_batch_query(
+    task_manager_mock, event_manager_mock, resource_manager_mock, validate_task_resources_mock,
+):
+    """`get_task`：任务与事件的附件**合并成一次批量查询**，两条路径都拿到 `attachments`。"""
+    task = _build_task(status=TaskStatus.IN_PROGRESS, assignee_id=11, creator_id=11)
+    task.resource_ids = [5]
+    task_manager_mock.get_task = AsyncMock(return_value=task)
+    event = GtAgentTaskEvent(
+        task_id=1, actor_id=11, from_status=None, to_status=None, content="补充材料",
+        resource_ids=[7],
+    )
+    event_manager_mock.list_events = AsyncMock(return_value=[event])
+    resource_manager_mock.get_resources_by_ids = AsyncMock(
+        return_value={5: _resource_row(5), 7: _resource_row(7, path="/.system/task/20261230/b.pdf", mime="application/pdf")}
+    )
+
+    result = await taskService.get_task(team_id=1, task_id=1)
+
+    assert result["success"] is True
+    resource_manager_mock.get_resources_by_ids.assert_awaited_once_with(1, [5, 7])
+    assert result["task"]["resource_ids"] == [5]
+    assert [item["resource_id"] for item in result["task"]["attachments"]] == [5]
+    assert result["task"]["events"][0]["resource_ids"] == [7]
+    assert result["task"]["events"][0]["attachments"][0]["filename"] == "b.pdf"
+
+
+@pytest.mark.asyncio
+async def test_list_task_events_injects_attachments_for_the_page(
+    task_manager_mock, event_manager_mock, resource_manager_mock,
+):
+    """`list_task_events`：整页事件只要有 id 就只查一次库，逐条注入 attachments。"""
+    task = _build_task(status=TaskStatus.IN_PROGRESS, assignee_id=11, creator_id=11)
+    task_manager_mock.get_task = AsyncMock(return_value=task)
+    first = GtAgentTaskEvent(task_id=1, actor_id=11, content="A", resource_ids=[5])
+    second = GtAgentTaskEvent(task_id=1, actor_id=11, content="B", resource_ids=[5, 9])
+    event_manager_mock.list_events = AsyncMock(return_value=[first, second])
+    resource_manager_mock.get_resources_by_ids = AsyncMock(return_value={5: _resource_row(5)})
+
+    result = await taskService.list_task_events(team_id=1, task_id=1)
+
+    resource_manager_mock.get_resources_by_ids.assert_awaited_once_with(1, [5, 9])
+    assert [len(item["attachments"]) for item in result["events"]] == [1, 2]
+    assert result["events"][1]["attachments"][1]["missing"] is True
+
+
+@pytest.mark.asyncio
+async def test_list_tasks_injects_attachments_for_the_page(
+    task_manager_mock, resource_manager_mock, event_manager_mock,
+):
+    """`list_tasks`：整页任务的附件合并成一次批量查询（不是逐条详情）。"""
+    first = _build_task(id=1, status=TaskStatus.TODO, assignee_id=11, creator_id=11)
+    second = _build_task(id=2, status=TaskStatus.TODO, assignee_id=11, creator_id=11)
+    first.resource_ids = [5]
+    second.resource_ids = [5, 7]
+    task_manager_mock.list_tasks = AsyncMock(return_value=[first, second])
+    task_manager_mock.count_tasks = AsyncMock(return_value=2)
+    resource_manager_mock.get_resources_by_ids = AsyncMock(return_value={5: _resource_row(5)})
+
+    result = await taskService.list_tasks(team_id=1, view="holding", caller_id=11)
+
+    resource_manager_mock.get_resources_by_ids.assert_awaited_once_with(1, [5, 7])
+    assert [len(item["attachments"]) for item in result["tasks"]] == [1, 2]
+    assert result["tasks"][0]["resource_ids"] == [5]
+
+
+@pytest.mark.asyncio
+async def test_get_latest_non_claim_task_event_resolves_attachments_when_team_given(
+    event_manager_mock, resource_manager_mock, agent_manager_mock,
+):
+    """唤醒通知要的：最近一条非认领事件带出它自己的附件（`team_id` 给了才解析）。"""
+    event = GtAgentTaskEvent(
+        task_id=1, actor_id=11, from_status=None, to_status=None, content="补充材料",
+        resource_ids=[5, 9],
+    )
+    event_manager_mock.get_latest_event = AsyncMock(return_value=event)
+    agent_manager_mock.get_agent_by_id = AsyncMock(
+        return_value=SimpleNamespace(id=11, display_name="阿张")
+    )
+    resource_manager_mock.get_resources_by_ids = AsyncMock(return_value={5: _resource_row(5)})
+
+    snapshot = await taskService.get_latest_non_claim_task_event(1, team_id=1)
+
+    assert snapshot is not None
+    assert [item["resource_id"] for item in snapshot.attachments] == [5, 9]
+    assert snapshot.attachments[1]["missing"] is True
+
+    # 不传 team_id：不查库，attachments 留空（老调用方行为不变）
+    resource_manager_mock.get_resources_by_ids.reset_mock()
+    plain = await taskService.get_latest_non_claim_task_event(1)
+    assert plain is not None and plain.attachments == []
+    resource_manager_mock.get_resources_by_ids.assert_not_called()

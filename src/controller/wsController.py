@@ -248,12 +248,18 @@ class EventsWsHandler(tornado.websocket.WebSocketHandler):
         if msg.topic in (MessageBusTopic.TASK_CREATED, MessageBusTopic.TASK_CHANGED):
             stage_total = payload.pop("stage_total", None)
             stage_done = payload.pop("stage_done", None)
+            # 附件由 `taskService` 在推送前批量解析好随载荷送来（本回调是同步的，不能查库）：
+            # 统一注进 `task` dict，保证实时推送与 `GET /tasks/<id>.json` 的附件结构一致。
+            attachments = payload.pop("attachments", None)
             raw_task = payload.get("task")
             if hasattr(raw_task, "to_json") and isinstance(stage_total, int) and stage_total > 0:
                 task_dict = raw_task.to_json()
                 task_dict["stage_total"] = stage_total
                 task_dict["stage_done"] = stage_done if isinstance(stage_done, int) else 0
                 payload["task"] = task_dict
+            task_dict = payload.get("task")
+            if isinstance(task_dict, dict) and isinstance(attachments, list):
+                task_dict["attachments"] = attachments
         if msg.topic == MessageBusTopic.TASK_FOLDER_CHANGED:
             # 目录树变动（#557）：payload 已带 team_id / action / folder / deleted_*，
             # 前端据此增量更新本地树，不必整棵重拉。
@@ -262,9 +268,13 @@ class EventsWsHandler(tornado.websocket.WebSocketHandler):
             # 业务事件在 payload 里叫 `task_event`，在 WS 边界序列化为完整原文 dict，
             # 与这里的「消息类型」`event` 错开，避免互相覆盖。
             raw_event = payload.get("task_event")
+            attachments = payload.pop("attachments", None)
             if raw_event is not None and not isinstance(raw_event, dict):
                 from service import taskService
                 payload["task_event"] = taskService._serialize_event(raw_event, truncate_content=False)
+            event_dict = payload.get("task_event")
+            if isinstance(event_dict, dict) and isinstance(attachments, list):
+                event_dict["attachments"] = attachments
             payload["event"] = "task_event_appended"
         logger.info(f"[ws] event: topic={msg.topic.name}, payload={payload}")
         asyncio.get_event_loop().create_task(self._send(jsonUtil.json_dump(payload)))

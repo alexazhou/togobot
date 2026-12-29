@@ -151,6 +151,9 @@ OPTIONAL_WITH_DEFAULT: list[tuple[str, str]] = [
     ("create_task", "folder_id"),
     ("create_task", "parent_id"),
     ("create_task", "room_id"),
+    # #786：任务 / 事件附件（`Optional[list[int]] = None`）—— 省略 / null 都表示「不带附件」。
+    ("create_task", "resource_ids"),
+    ("update_task", "resource_ids"),
     ("delete_container", "container_id"),
     ("delete_container", "record_id"),
     ("delete_dept", "dept_id"),
@@ -621,7 +624,7 @@ def test_field_lists_match_signatures() -> None:
     # 下线 `claim_job`：−1（`claim_job.job_id`）⇒ 109 → 108。
     # `finish_job.job_id` 改为 Optional[int] = None：+1 ⇒ 108 → 109。
     # 带图发送：+1（`send_chat_msg.resource_ids: Optional[list[int]] = None`）⇒ 109 → 110。
-    assert len(OPTIONAL_WITH_DEFAULT) == 110
+    assert len(OPTIONAL_WITH_DEFAULT) == 112
 
 
 def test_field_lists_cover_every_optional_param() -> None:
@@ -1172,7 +1175,20 @@ async def test_optional_enum_param_keeps_null_accepted() -> None:
 # `3709c9b3…`（与改前常量逐字相同），交付树 `3134882a…`；两侧结构化快照 flatten 后逐键比对 =
 # 内容变更恰好 1 项（即该 description）/ 新增 0 键 / 删除 0 键。`send_chat_msg` 的「带图流程」段
 # 在 docstring 第二段，不进 schema description，故不改摘要。
-BASELINE_TEXT_DIGEST = "3134882aaa4ed92914eb86342123a421d7279cc657ea454d75cc6f859422eb6c"
+# #786（任务与事件附件）：在 `3134882a…` 之上叠加**恰好 3 项** ——
+#   1. `upload_resource.parameters.resource_path.description` 追加「，传 `/.auto/task` = 自动落到
+#      任务附件目录（`/.system/task/<yyyyMMdd>/<文件名>`）」；
+#   2. 新增参数 `create_task.parameters.resource_ids`（`Optional[list[int]] = None`）；
+#   3. 新增参数 `update_task.parameters.resource_ids`（`Optional[list[int]] = None`）。
+#   `create_task.description` / `update_task.description` 首段未改（新参数的用法写进各自参数说明），
+#   工具数 62 / 参数数 188 → 190 / 全部 `required` 逐项不变。
+# 实测（同口径）：基点 `59166b92`（= 本单分支起点，整树复算）得 `3134882a…`（与改前常量**逐字相同**
+# ⇒ 基点可复现、未夹带历史漂移），交付树得 `ff0fc177…`；两侧 flatten 后逐键比对 =
+# 内容变更恰好 1 项 `upload_resource.parameters.resource_path` / 新增 2 项
+# `create_task.parameters.resource_ids`、`update_task.parameters.resource_ids` / 删除 0 项。
+# 结构化快照同步（`tests/fixtures/tool_schema_snapshot.json` 已用
+# `scripts/tool_schema_snapshot.py --update` 更新）。
+BASELINE_TEXT_DIGEST = "ff0fc1776426aabfc783030f45d92b560e14aba2a9e5eba1ce562e700b95d9e5"
 
 
 def _text_digest() -> tuple[str, int, int]:
@@ -1244,7 +1260,8 @@ def test_descriptions_and_required_do_not_drift() -> None:
     # #658：186 → 189（`claim_job.job_id` + `confirm_job.job_id` + `confirm_job.confirm_no_need_talk`）。
     # #661（T6）：189 → 188（`finish_action.confirm_no_need_talk` 随壳删除）。
     # 带图发送：187 → 188（`send_chat_msg.resource_ids` 新增一个参数；工具数仍 62）。
-    assert params == 188, params
+    # #786：188 → 190（`create_task.resource_ids` + `update_task.resource_ids`；工具数仍 62）。
+    assert params == 190, params
     assert digest == BASELINE_TEXT_DIGEST, (
         "description 或 required 与基线不一致（摘要变化）。\n"
         "若确为有意变更，请先确认「模型看到的接口说明确实该变」，再更新本文件的 "

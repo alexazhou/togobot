@@ -486,7 +486,7 @@ async def test_upload_from_container_private_path_maps_auto_chat_alias(container
         return payload
 
     monkeypatch.setattr(resourceService, "_read_container_tar", _fake_read)
-    monkeypatch.setattr(resourceService, "_chat_attachment_day", lambda: "20261227")
+    monkeypatch.setattr(resourceService, "_attachment_day", lambda: "20261227")
 
     row = await resourceService.upload_from_agent(
         team_id=TEAM_ID,

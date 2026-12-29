@@ -4,10 +4,10 @@ import peewee
 
 from constants import StageStatus, TaskEventAction, TaskStatus
 
-from .base import DbModelBase, EnumField
+from .base import DbModelBase, EnumField, ResourceIdListField, ResourceIdListMixin
 
 
-class GtAgentTaskEvent(DbModelBase):
+class GtAgentTaskEvent(ResourceIdListMixin, DbModelBase):
     """协作任务事件（append-only）。
 
     每次状态流转 / 评论 / 存量基线快照各记一条；仅追加，不更新、不删除。
@@ -26,6 +26,9 @@ class GtAgentTaskEvent(DbModelBase):
     action_type: TaskEventAction | None       = EnumField(TaskEventAction, null=True)
     from_stage:  int | None                   = peewee.IntegerField(null=True)
     to_stage:    int | None                   = peewee.IntegerField(null=True)
+    # 本条事件携带的附件：`resources.id` 的 JSON 整数数组（纯引用、不做快照）；
+    # NULL = 无附件（读侧统一成 []）。建单的 `CREATED` 事件恒为 NULL（附件挂在 task 上）。
+    resource_ids: list[int] | None            = ResourceIdListField(null=True)
 
     class Meta:
         table_name = "agent_task_events"

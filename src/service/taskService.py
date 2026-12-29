@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from typing import NamedTuple, Optional, Sequence, Union
 
 from constants import (
@@ -26,6 +27,7 @@ from dal.db import (
     gtAgentTaskManager,
     gtAgentTaskEventManager,
     gtAgentTaskStageManager,
+    gtResourceManager,
     gtTaskFolderManager,
 )
 from model.coreModel.jobModel import TaskEventSnapshot
@@ -34,7 +36,7 @@ from model.dbModel.gtAgentTask import GtAgentTask
 from model.dbModel.gtAgentTaskStage import GtAgentTaskStage
 import toolResult
 from exception import TogoException
-from service import deptService
+from service import deptService, resourceService
 
 logger = logging.getLogger(__name__)
 
@@ -583,6 +585,86 @@ async def current_block_reason(
     return _truncate_event_content(content) if truncate_content else content
 
 
+def _resource_ids_list(resource_ids) -> list[int]:
+    """`resource_ids` 的展示形态：恒为正整数数组（`None` / 脏值一律成 `[]`）。"""
+    if not isinstance(resource_ids, list):
+        return []
+    result: list[int] = []
+    for item in resource_ids:
+        if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
+            continue
+        if item not in result:
+            result.append(item)
+    return result
+
+
+async def _resolve_attachments_map(
+    team_id: int, id_lists: Sequence[Optional[Sequence[int]]]
+) -> dict[int, dict]:
+    """把一批 `resource_ids` 列表里的 id 去重后**一次**批量查询，组装 `{resource_id: 附件元信息}`。
+
+    「一次」是硬约束（review R4）：出口侧无论涉及多少条任务 / 事件，都只发**一条**
+    `IN (...)` 查询（`gtResourceManager.get_resources_by_ids` 自带 `team_id` 条件），
+    不得逐条查库。
+
+    命中 `GtResource` 的直接复用其字段（纯引用、不做快照）；**未命中**（记录不存在 /
+    已删除 / 跨团队）的 id 降级成 `missing: True` 的占位项，不抛错 —— 不做磁盘 blob 预检
+    （读内容时由 `open_content` 既有的 `resource_blob_missing` 兜底）。
+    """
+    unique_ids: list[int] = []
+    for ids in id_lists or []:
+        for resource_id in _resource_ids_list(ids):
+            if resource_id not in unique_ids:
+                unique_ids.append(resource_id)
+    if not unique_ids:
+        return {}
+
+    rows = await gtResourceManager.get_resources_by_ids(team_id, unique_ids)
+    resolved: dict[int, dict] = {}
+    for resource_id in unique_ids:
+        row = rows.get(resource_id)
+        if row is None:
+            resolved[resource_id] = {
+                "resource_id": resource_id,
+                "filename": "",
+                "resource_path": "",
+                "mime_type": "",
+                "size_bytes": 0,
+                "missing": True,
+            }
+        else:
+            resolved[resource_id] = {
+                "resource_id": row.id,
+                "filename": os.path.basename(row.resource_path or ""),
+                "resource_path": row.resource_path,
+                "mime_type": row.mime_type,
+                "size_bytes": row.size_bytes,
+            }
+    return resolved
+
+
+def _attachments_for(attachments_map: dict[int, dict], resource_ids) -> list[dict]:
+    """按 `resource_ids` 的顺序挑出附件项（顺序与 `resource_ids` 一致，缺项不会出现）。"""
+    return [
+        attachments_map[resource_id]
+        for resource_id in _resource_ids_list(resource_ids)
+        if resource_id in attachments_map
+    ]
+
+
+async def resolve_attachments(team_id: int, resource_ids) -> list[dict]:
+    """单个 `resource_ids` 列表 → 附件元信息列表（对外辅助：唤醒通知装载用）。"""
+    attachments_map = await _resolve_attachments_map(team_id, [resource_ids])
+    return _attachments_for(attachments_map, resource_ids)
+
+
+def _inject_task_attachments(data: dict, task, attachments_map: dict[int, dict]) -> None:
+    """给任务 dict 注入 `resource_ids`（恒数组）与 `attachments`（同序）。"""
+    resource_ids = _resource_ids_list(getattr(task, "resource_ids", None))
+    data["resource_ids"] = resource_ids
+    data["attachments"] = _attachments_for(attachments_map, resource_ids)
+
+
 def _serialize_event(event, *, truncate_content: bool = True) -> dict:
     """把事件对象转为 JSON 友好的 dict（状态枚举 → 字符串）。
 
@@ -605,39 +687,73 @@ def _serialize_event(event, *, truncate_content: bool = True) -> dict:
     for stage_key in ("from_stage", "to_stage"):
         if stage_key not in data:
             data[stage_key] = getattr(event, stage_key, None)
+    # 附件引用：对外恒为数组（DB 的 NULL 已在 `ResourceIdListField` 读边界归一，
+    # 这里再兜一层「事件对象本身没有该属性」的旧形态）
+    data["resource_ids"] = _resource_ids_list(getattr(event, "resource_ids", None))
     return data
 
 
-async def _serialize_events_with_actor(events, *, truncate_content: bool = True) -> list[dict]:
-    """事件列表序列化：`_serialize_event` 的每个字段 + `actor_name`（新增字段，不动既有字段）。
+async def _serialize_events_with_actor(
+    events,
+    *,
+    truncate_content: bool = True,
+    team_id: Optional[int] = None,
+    attachments_map: Optional[dict[int, dict]] = None,
+) -> list[dict]:
+    """事件列表序列化：`_serialize_event` 的每个字段 + `actor_name` + `attachments`。
 
     `actor_name` 的取值口径与 `get_task_event` 的 `_resolve_actor_name` **完全一致**
     （系统 / Operator / agent `display_name` / 查不到时的 `Agent#<id>`）。
     列表场景一次批量解析（`_resolve_actor_names`，按去重后的 actor 集合解析），
     避免逐条查库；为新增字段，不改任何既有字段语义。
+
+    附件（`attachments`）同理只在**一次**批量查询里解析（`_resolve_attachments_map`）：
+    - 传了 `attachments_map` 就复用它（`get_task` 把任务自身的附件与事件附件合并成一次查询，
+      见 review R4「每个出口最多一次批量查询」）；
+    - 否则用 `team_id` 现查一次；
+    - 两者都没有（调用方不需要附件）时不加该字段。
     """
     serialized = [_serialize_event(e, truncate_content=truncate_content) for e in events]
     names = await _resolve_actor_names([getattr(e, "actor_id", None) for e in events])
     for data, event in zip(serialized, events):
         actor_id = getattr(event, "actor_id", None)
         data["actor_name"] = names.get(actor_id, f"Agent#{actor_id}")
+    if attachments_map is None and team_id is not None:
+        attachments_map = await _resolve_attachments_map(
+            team_id, [getattr(e, "resource_ids", None) for e in events]
+        )
+    if attachments_map is not None:
+        for data, event in zip(serialized, events):
+            data["attachments"] = _attachments_for(
+                attachments_map, getattr(event, "resource_ids", None)
+            )
     return serialized
 
 
-def _publish_event_appended(team_id: int, task: GtAgentTask, event) -> None:
+async def _publish_event_appended(
+    team_id: int, task: GtAgentTask, event, *, attachments_map: Optional[dict[int, dict]] = None
+) -> None:
     """任务事件写入后统一推送（**service 层唯一出口**；dal 不碰 messageBus）。
 
     必须在 `atomic()` 事务块**之外**调用：回滚时任务与事件一起消失，
     不能出现「回滚了还推了一条」。
+
+    **async**：附件元信息要在推送前批量解析（`wsController._on_event` 是同步回调、不能
+    查库），所以解析前移到本函数，由 `attachments` 随载荷一起交给 WS 层注入到事件 dict
+    （`wsController._on_event` 的 `payload["attachments"]` 分支）。
     """
     from service import messageBus as _mb
     from constants import MessageBusTopic as _MBT
 
+    resource_ids = getattr(event, "resource_ids", None)
+    if attachments_map is None:
+        attachments_map = await _resolve_attachments_map(team_id, [resource_ids])
     _mb.publish(
         _MBT.TASK_EVENT_APPENDED,
         team_id=team_id,
         task=task,
         task_event=event,
+        attachments=_attachments_for(attachments_map, resource_ids),
     )
 
 
@@ -645,18 +761,24 @@ async def _publish_task_changed(task: GtAgentTask, old_status_value: str) -> Non
     """任务主表/节点链变化后广播 `TASK_CHANGED`（Web 列表实时刷新）。
 
     必须在 `atomic()` 事务块**之外**调用（回滚时不该有推送）。
+    `attachments` 与 `TASK_CREATED` 同口径：`wsController` 把它注进 `task` dict，
+    保证实时推送与 `GET /tasks/<id>.json` 的附件结构一致。
     """
     from service import messageBus as _mb
     from constants import MessageBusTopic as _MBT
 
     stage_progress = await _resolve_stage_progress([task])
     stage_total, stage_done = stage_progress.get(task.id, (0, 0))
+    attachments_map = await _resolve_attachments_map(
+        task.team_id, [getattr(task, "resource_ids", None)]
+    )
     _mb.publish(
         _MBT.TASK_CHANGED,
         task=task,
         old_status=old_status_value,
         stage_total=stage_total,
         stage_done=stage_done,
+        attachments=_attachments_for(attachments_map, getattr(task, "resource_ids", None)),
     )
 
 
@@ -861,7 +983,7 @@ async def _handle_depends_on_change(
             content=content,
         )
     # 推送放在事务块外：回滚时不会出现「推了但没落库」
-    _publish_event_appended(team_id, task, event)
+    await _publish_event_appended(team_id, task, event)
     logger.info(
         f"任务依赖变更：task_id={task.id}, {old_deps} → {normalized}, "
         f"status {old_status.value} → {task.status.value}, caller={caller_id}"
@@ -910,6 +1032,7 @@ async def _transition_with_event(
     sync_reviewer: bool = False,
     hold: bool = False,
     cancelled: bool = False,
+    resource_ids: Optional[list[int]] = None,
 ) -> GtAgentTask:
     """流转任务的唯一写入口：**同一事务**内更新主表状态（+ v3 游标/节点局部状态）
     + 追加一条流转事件，事务后再推送。
@@ -928,7 +1051,8 @@ async def _transition_with_event(
     - `current_stage` / `current_owner_id`：同事务内推进主表接力游标；
     - `reviewer_id` + `sync_reviewer`：同事务内同步 v2 兼容列 `reviewer_id`
       （撤销验收人时传 `reviewer_id=None, sync_reviewer=True`）；
-    - `hold` / `cancelled`：推不出来的外部闸门，只有 `hold` / `cancel` 动作传 True。
+    - `hold` / `cancelled`：推不出来的外部闸门，只有 `hold` / `cancel` 动作传 True；
+    - `resource_ids`：本次流转事件携带的附件（缺省 `None` = 不带附件）。
     """
     # 列对象集合（peewee 字段在类型上被当成标量，`save_task(only=...)` 运行时按字段用）
     save_fields: list = [GtAgentTask.status]
@@ -958,8 +1082,9 @@ async def _transition_with_event(
             action_type=action_type,
             from_stage=from_stage,
             to_stage=to_stage,
+            resource_ids=resource_ids or None,
         )
-    _publish_event_appended(team_id, task, event)
+    await _publish_event_appended(team_id, task, event)
     return task
 
 
@@ -1103,6 +1228,7 @@ async def create_task(
     hold_on_create: bool = False,
     note: str = '',
     folder_id: Optional[int] = None,
+    resource_ids: Optional[Sequence[int]] = None,
 ) -> dict:
     """创建协作任务（形态 A：**一条 `stages` 数组表达全链**，无 `assignee_id`/`reviewer_id`）。
 
@@ -1128,6 +1254,10 @@ async def create_task(
     `folder_id` 是任务目录；不传时按规则继承父任务的目录（父任务存在且已归类），
     否则留在「未归类」（`NULL`）。目录必须属于同一 Team —— 否则前端会把任务归到一个
     本团队根本看不到的目录里。
+
+    `resource_ids` 是任务附件（最多 10 个、不限 MIME 类型；校验见
+    `resourceService.validate_task_resource_ids`）。空 / 缺省一律写 `NULL`（= 无附件）；
+    建单 `CREATED` 事件的附件恒为空（附件挂在任务上，不重复记一遍）。
     """
     priority_enum = TaskPriority.value_of(str(priority).upper())
     if priority_enum is None:
@@ -1217,6 +1347,16 @@ async def create_task(
     if gate_open:
         chain[0]["stage_status"] = StageStatus.READY
 
+    # 任务附件：校验（存在性 / 同团队 / 去重保序 / 上限 10）通过才写库；空 ⇒ NULL
+    validated_resource_ids: list[int] = []
+    if resource_ids:
+        try:
+            validated_resource_ids = await resourceService.validate_task_resource_ids(
+                team_id, resource_ids
+            )
+        except TogoException as exc:
+            return toolResult.error_result(exc)
+
     task = GtAgentTask(
         team_id=team_id,
         title=title,
@@ -1232,6 +1372,9 @@ async def create_task(
         current_stage=0,
         current_owner_id=first_owner,
         folder_id=resolved_folder_id,
+        # 传**列表**（可能为空）：落库时 `ResourceIdListField.db_value([])` 写 NULL，
+        # 而内存对象上的值仍是 `[]` —— 同一份数据两条读路径（DB 回读 / 内存直读）答案一致
+        resource_ids=validated_resource_ids,
     )
     async with atomic():
         initial_status = await _sync_task_status(task, chain, hold=hold_on_create)
@@ -1246,6 +1389,7 @@ async def create_task(
             action_type=TaskEventAction.CREATED,
             from_stage=None,
             to_stage=0,
+            resource_ids=None,
         )
     logger.info(
         f"任务创建：task_id={task.id}, title={title!r}, first_owner={first_owner}, "
@@ -1254,8 +1398,14 @@ async def create_task(
 
     from service import messageBus as _mb
     from constants import MessageBusTopic as _MBT
-    _mb.publish(_MBT.TASK_CREATED, task=task, stage_total=len(chain) + 1, stage_done=1)
-    _publish_event_appended(team_id, task, event)
+    _mb.publish(
+        _MBT.TASK_CREATED,
+        task=task,
+        stage_total=len(chain) + 1,
+        stage_done=1,
+        attachments=await resolve_attachments(team_id, getattr(task, "resource_ids", None)),
+    )
+    await _publish_event_appended(team_id, task, event)
 
     stage_hint = f"，节点链共 {len(chain)} 个节点" if len(chain) > 1 else ""
     # 提示必须与「这次到底派没派」一致——只有 `TODO` 建单时调度器真的给当前持棒人入队
@@ -1362,6 +1512,7 @@ async def _apply_task_action(
     action: str,
     target_stage: Optional[int],
     note: str,
+    resource_ids: Optional[list[int]] = None,
 ) -> dict:
     """动作驱动状态机（设计 §2.2）：`claim / advance / reject / hold / resume / cancel / comment`。
 
@@ -1397,28 +1548,34 @@ async def _apply_task_action(
         }
 
     if action == "comment":
-        if not reason:
+        # 纯附件评论（只有 resource_ids、没有正文）是合法用法：正文与附件至少其一非空
+        if not reason and not resource_ids:
             return {
                 "success": False,
-                "message": "追加评论时必须填写 note（评论内容不能为空）",
+                "message": "追加评论时必须填写 note（评论内容不能为空；如只发附件，请同时传 resource_ids）",
                 "error_code": "empty_note",
             }
         event = await gtAgentTaskEventManager.append_event(
             task.id, caller_id, from_status=None, to_status=None, content=note,
+            resource_ids=resource_ids or None,
         )
         logger.info(f"任务评论：task_id={task.id}, caller={caller_id}")
-        _publish_event_appended(team_id, task, event)
+        event_resource_ids = getattr(event, "resource_ids", None)
+        attachments_map = await _resolve_attachments_map(team_id, [event_resource_ids])
+        await _publish_event_appended(team_id, task, event, attachments_map=attachments_map)
         message = "已追加评论（任务状态未变更）"
         if old_status in (TaskStatus.DONE, TaskStatus.CANCELLED):
             message += (
                 f"；提醒：该任务已是终态（{old_status.value}），评论已记录，但不要在这张单上继续投入。"
                 "确实还有要处理的事项，请新建任务单（create_task）或汇报主管，由主管判断是否开新单。"
             )
+        comment_dict = _serialize_event(event)
+        comment_dict["attachments"] = _attachments_for(attachments_map, event_resource_ids)
         return {
             "success": True,
             "action": "commented",
             "task": model_to_dict(task, recurse=False),
-            "comment": _serialize_event(event),
+            "comment": comment_dict,
             "message": message,
         }
 
@@ -1675,6 +1832,7 @@ async def _apply_task_action(
         content=note,
         hold=hold_gate,
         cancelled=cancel_gate,
+        resource_ids=resource_ids,
         **plan,
     )
     new_status = updated.status
@@ -1871,7 +2029,7 @@ async def _apply_stage_update(
                 content=note or f"追加 {len(specs)} 个节点",
                 action_type=TaskEventAction.STAGE_ADD, from_stage=cursor, to_stage=last_index + 1,
             )
-        _publish_event_appended(team_id, task, event)
+        await _publish_event_appended(team_id, task, event)
         await _publish_task_changed(task, task.status.value)
         names = await _resolve_display_names([_stage_field(s, "owner_id") for s in new_stages])
         return {
@@ -1944,7 +2102,7 @@ async def _apply_stage_update(
                 action_type=TaskEventAction.STAGE_REMOVE,
                 from_stage=remove_stage_index, to_stage=remove_stage_index,
             )
-        _publish_event_appended(team_id, task, event)
+        await _publish_event_appended(team_id, task, event)
         await _publish_task_changed(task, task.status.value)
         names = await _resolve_display_names([_stage_field(s, "owner_id") for s in remaining])
         return {
@@ -2056,7 +2214,7 @@ async def _apply_stage_update(
             action_type=TaskEventAction.STAGE_REASSIGN,
             from_stage=raw_index, to_stage=raw_index,
         )
-    _publish_event_appended(team_id, task, event)
+    await _publish_event_appended(team_id, task, event)
     await _publish_task_changed(task, task.status.value)
     names = await _resolve_display_names([_stage_field(s, "owner_id") for s in stages_after] + [old_owner])
     message = f"节点 {raw_index} 负责人已更换：{old_owner} → {raw_owner}"
@@ -2082,12 +2240,18 @@ async def update_task(
     remove_stage_index: Optional[int] = None,
     reassign_stage: Optional[dict] = None,
     depends_on: Optional[Sequence[int]] = None,
+    resource_ids: Optional[Sequence[int]] = None,
 ) -> dict:
     """更新协作任务：动作流转 / 节点链编排 / 依赖变更 / 评论（**一次只做一件事**）。
 
     Agent 只传意图（`action` 动词或某个编排参数），目标状态由引擎算（设计 §2.2）。
     五类主操作严格互斥——同一次调用里既交棒又换人，时间线上无法审计是哪一步生效，
     一律 `ambiguous_task_update`。`depends_on` 三态是 `None` 不改、`[]` 清空、`[1,2]` 整体替换。
+
+    `resource_ids` 是**本次事件的附件**（最多 10 个、不限 MIME 类型）：可与任一 `action`
+    同传（挂在这次流转 / 评论事件上），但不能与节点链编排、`depends_on` 同时传。
+    `action` 省略且 `note` 为空、但 `resource_ids` 非空时，归一成 `action="comment"`
+    （纯附件评论）。任务自身的附件只在 `create_task` 时定基线，之后新增材料挂在事件上。
     """
     lock = _task_lock(task_id)
     async with lock:
@@ -2102,6 +2266,7 @@ async def update_task(
             remove_stage_index=remove_stage_index,
             reassign_stage=reassign_stage,
             depends_on=depends_on,
+            resource_ids=resource_ids,
         )
 
 
@@ -2117,6 +2282,7 @@ async def _update_task_impl(
     remove_stage_index: Optional[int] = None,
     reassign_stage: Optional[dict] = None,
     depends_on: Optional[Sequence[int]] = None,
+    resource_ids: Optional[Sequence[int]] = None,
 ) -> dict:
     """`update_task` 的实现体（已持有任务锁）：意图归一 → 终态门 → 分发。"""
     action_value = (action or '').strip().lower() or None
@@ -2136,14 +2302,22 @@ async def _update_task_impl(
     # `depends_on is not None` 才算意图：`if depends_on` 会把「显式传 [] 清空」当成未提供
     has_depends_change = depends_on is not None
     has_note = bool((note or '').strip())
+    # 附件只在「非空」时算一次变更：`[]` 与「没传」同义（空值约定，不表达「清空附件」）
+    has_resource_ids = bool(resource_ids)
 
-    if action_value is None and not has_node_op and not has_depends_change and not has_note:
+    if (
+        action_value is None
+        and not has_node_op
+        and not has_depends_change
+        and not has_note
+        and not has_resource_ids
+    ):
         return {
             "success": False,
             "message": (
                 "没有可执行的更新：请给出 action（claim/advance/reject/hold/resume/cancel/comment）、"
                 "节点编排参数（append_stages / remove_stage_index / reassign_stage）、"
-                "依赖变更（depends_on）或评论内容（note）"
+                "依赖变更（depends_on）、附件（resource_ids）或评论内容（note）"
             ),
             "error_code": "no_update_action",
         }
@@ -2160,6 +2334,10 @@ async def _update_task_impl(
         given.insert(0, f"action={action_value}")
     if has_depends_change:
         given.append("依赖变更 depends_on")
+    # 附件挂在「本次事件」上，所以能与任一 action 同传（advance 交交付物、纯附件 comment…）；
+    # 但它不能和节点链编排 / 依赖变更挤在同一次调用里（同样属「一次只做一件事」）。
+    if has_resource_ids and (has_node_op or has_depends_change):
+        given.append("附件 resource_ids")
     if len(given) > 1:
         return {
             "success": False,
@@ -2175,6 +2353,15 @@ async def _update_task_impl(
         return toolResult.failure(f"任务不存在：task_id={task_id}", toolResult.NOT_FOUND)
     if task.team_id != team_id:
         return toolResult.failure("任务不属于当前团队", toolResult.PERMISSION_DENIED)
+
+    validated_resource_ids: list[int] = []
+    if has_resource_ids:
+        try:
+            validated_resource_ids = await resourceService.validate_task_resource_ids(
+                team_id, resource_ids
+            )
+        except TogoException as exc:
+            return toolResult.error_result(exc)
 
     old_status = task.status
     if old_status in (TaskStatus.DONE, TaskStatus.CANCELLED):
@@ -2223,6 +2410,7 @@ async def _update_task_impl(
         action=action_value or "comment",
         target_stage=target_stage,
         note=note,
+        resource_ids=validated_resource_ids,
     )
 
 
@@ -2267,8 +2455,14 @@ async def get_task(
 
     # 挂载事件时间线摘要（按 id 降序）、事件总数与两个派生属性。
     events = await gtAgentTaskEventManager.list_events(task_id, limit=event_limit)
+    # 附件：**一次**批量解析（任务自身的 + 本页所有事件的 id 合并成一条 IN 查询，review R4）
+    attachments_map = await _resolve_attachments_map(
+        team_id,
+        [getattr(task, "resource_ids", None), *(getattr(e, "resource_ids", None) for e in events)],
+    )
+    _inject_task_attachments(task_dict, task, attachments_map)
     task_dict["events"] = await _serialize_events_with_actor(
-        events, truncate_content=truncate_content,
+        events, truncate_content=truncate_content, attachments_map=attachments_map,
     )
     task_dict["events_total"] = await gtAgentTaskEventManager.count_events(task_id)
     task_dict["last_note"] = last_note(events, truncate_content=truncate_content)
@@ -2371,6 +2565,12 @@ async def get_task_event(team_id: int, event_id: int) -> dict:
     event_dict = _serialize_event(event, truncate_content=False)
     event_dict["actor_name"] = await _resolve_actor_name(event.actor_id)
     event_dict["task_title"] = task.title
+    attachments_map = await _resolve_attachments_map(
+        team_id, [getattr(event, "resource_ids", None)]
+    )
+    event_dict["attachments"] = _attachments_for(
+        attachments_map, getattr(event, "resource_ids", None)
+    )
     return {"success": True, "event": event_dict}
 
 
@@ -2401,7 +2601,10 @@ async def list_task_events(
     total = await gtAgentTaskEventManager.count_events(task_id)
     return {
         "success": True,
-        "events": await _serialize_events_with_actor(events, truncate_content=truncate_content),
+        # 本页所有事件的附件由 `_serialize_events_with_actor` 合并成**一次**批量查询
+        "events": await _serialize_events_with_actor(
+            events, truncate_content=truncate_content, team_id=team_id,
+        ),
         "count": len(events),
         "total": total,
     }
@@ -2680,9 +2883,14 @@ async def list_tasks(
     # 两者都**含「创建」节点**），供任务列表的指示器圆环画「分段数 = 节点总数」「百分比 = 已完成占比」。
     # 只追加字段，不动任何既有字段的语义，也不改状态机；一次批量查询，不是逐条详情。
     stage_progress = await _resolve_stage_progress(tasks)
+    # 附件：整页任务的 `resource_ids` 合并成**一次**批量查询（不是逐条详情）
+    attachments_map = await _resolve_attachments_map(
+        team_id, [getattr(task, "resource_ids", None) for task in tasks]
+    )
     task_items: list[dict] = []
     for task in tasks:
         item = _task_to_dict_with_actor_names(task, agent_names)
+        _inject_task_attachments(item, task, attachments_map)
         stage_total, stage_done = stage_progress.get(task.id, (0, 0))
         item["stage_total"] = stage_total
         item["stage_done"] = stage_done
@@ -2795,11 +3003,22 @@ async def resolve_event_actor_name(actor_id: int) -> str:
     return agent.display_name if agent is not None else f"Agent#{actor_id}"
 
 
-async def get_latest_non_claim_task_event(agent_task_id: int) -> TaskEventSnapshot | None:
-    """取该任务最后一条**非认领**事件的结构化快照（无则返回 None）。"""
+async def get_latest_non_claim_task_event(
+    agent_task_id: int, *, team_id: Optional[int] = None
+) -> TaskEventSnapshot | None:
+    """取该任务最后一条**非认领**事件的结构化快照（无则返回 None）。
+
+    传 `team_id` 时顺带把该事件的附件解析出来（唤醒通知要渲染它）；不传则
+    `attachments` 保持空列表（附件要按团队查库，缺 team 就无法解析）。
+    """
     event = await gtAgentTaskEventManager.get_latest_event(agent_task_id, exclude_claim=True)
     if event is None:
         return None
+    attachments = (
+        await resolve_attachments(team_id, getattr(event, "resource_ids", None))
+        if team_id is not None
+        else []
+    )
     return TaskEventSnapshot(
         actor_name=await resolve_event_actor_name(event.actor_id),
         from_status=event.from_status,
@@ -2809,6 +3028,7 @@ async def get_latest_non_claim_task_event(agent_task_id: int) -> TaskEventSnapsh
         created_at=event.created_at,
         # 带上 action_type，否则注入通知的同态流转只剩 `A→A` 看不出动作。
         action_type=event.action_type,
+        attachments=attachments,
     )
 
 

@@ -48,7 +48,7 @@ import tarfile
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 import appPaths
 from constants import CONTAINER_SELF_MOUNT_PATH, CONTAINER_SHARED_MOUNT_PATH, ExecEnv, SpecialAgent
@@ -100,6 +100,9 @@ ERR_RESOURCE_PATH_RESERVED = "resource_path_reserved"
 #: 聊天消息附件校验失败：数量超限 / 不是图片 / 不属于本团队。
 ERR_CHAT_ATTACHMENT_TOO_MANY = "chat_attachment_too_many"
 ERR_CHAT_ATTACHMENT_NOT_IMAGE = "chat_attachment_not_image"
+#: 任务 / 事件附件校验失败：数量超限（`ERR_RESOURCE_NOT_FOUND` 与聊天同口径，
+#: 跨团队与不存在统一报它，不泄露 id 在别处存在）。
+ERR_TASK_ATTACHMENT_TOO_MANY = "task_attachment_too_many"
 
 #: 系统功能资源保留前缀：不进入「设置 → 资源管理」列表与总数。
 #: 常量本体在 `util.resourceUtil`（dal 层拼过滤条件也要用，见那里的说明），此处只是
@@ -111,13 +114,21 @@ SYSTEM_RESERVED_PREFIX = resourceUtil.SYSTEM_RESERVED_PREFIX
 #: 直接写入这里，因此不能整段禁掉 `/.system/`；而其余 `/.system/**` 一律拒绝。
 CHAT_ATTACHMENT_PREFIX = resourceUtil.CHAT_ATTACHMENT_PREFIX
 
-#: 自动映射保留前缀（`/.auto/`）与唯一放行的别名（`/.auto/chat`）：别名在上传时展开成
-#: 聊天图片目录；其余 `/.auto/**` 一律拒绝直接上传。
+#: 任务 / 事件附件目录（`/.system/task/<yyyyMMdd>/<短随机前缀>_<filename>`）。
+#: 与聊天图片同理：保留前缀下放行的子前缀，其余 `/.system/**` 仍拒绝。
+TASK_ATTACHMENT_PREFIX = resourceUtil.TASK_ATTACHMENT_PREFIX
+
+#: 自动映射保留前缀（`/.auto/`）与两个放行的别名（`/.auto/chat` / `/.auto/task`）：
+#: 别名在上传时各自展开成聊天图片目录 / 任务附件目录；其余 `/.auto/**` 一律拒绝直接上传。
 AUTO_RESERVED_PREFIX = resourceUtil.AUTO_RESERVED_PREFIX
 AUTO_CHAT_ALIAS = resourceUtil.AUTO_CHAT_ALIAS
+AUTO_TASK_ALIAS = resourceUtil.AUTO_TASK_ALIAS
 
 #: 单条消息允许携带的图片数量上限（前端同口径做预校验）。
 MAX_CHAT_ATTACHMENT_COUNT = 4
+
+#: 单个任务 / 单条事件允许挂载的附件数量上限（不限 MIME 类型）。
+MAX_TASK_ATTACHMENT_COUNT = 10
 
 #: 允许作为聊天附件发送的 MIME（与前端 `useChatImageAttachments` 的 accept 列表一致）。
 #: 只放浏览器可直接渲染的四种：HEIC 等未转换格式前端已拦，服务端不认。
@@ -280,17 +291,20 @@ def is_system_reserved_path(resource_path: str) -> bool:
 def is_user_writable_path(resource_path: str) -> bool:
     """普通上传能否写入该路径。
 
-    保留前缀下**只**放行聊天附件子目录；其余 `/.system/**` 一律不可写。
+    保留前缀下**只**放行两个附件子目录（聊天图片 `/.system/chat/`、任务附件
+    `/.system/task/`）；其余 `/.system/**` 一律不可写。
     注意这里判的是 `normalize_resource_path` 之后的规范形（恒以 `/` 开头、无 `.`/`..`
     段、无 `//`），所以 `/.system/../x.png` 这类逃逸在规范化阶段就已被拒。
     """
     if not is_system_reserved_path(resource_path):
         return True
-    return resource_path.startswith(CHAT_ATTACHMENT_PREFIX)
+    return resource_path.startswith(CHAT_ATTACHMENT_PREFIX) or resource_path.startswith(
+        TASK_ATTACHMENT_PREFIX
+    )
 
 
-def _chat_attachment_day() -> str:
-    """聊天图片目录的日期段：UTC `yyyyMMdd`。
+def _attachment_day() -> str:
+    """附件目录（聊天图片 / 任务附件共用）的日期段：UTC `yyyyMMdd`。
 
     口径与 Operator 前端发图一致（`new Date().toISOString().slice(0, 10).replace(/-/g, '')`，UTC 日期），
     否则同一张图由 Agent 上传与由前端上传可能落进相邻两天的目录。
@@ -303,19 +317,24 @@ def resolve_auto_resource_path(resource_path: Optional[str]) -> Optional[str]:
 
     - `/.auto/chat`（带不带结尾 `/` 均可）⇒ `/.system/chat/<yyyyMMdd>/`，文件名仍由
       `normalize_resource_path` 用源文件名补全（清洗与重名规则与普通上传完全一致）；
+    - `/.auto/task`（带不带结尾 `/` 均可）⇒ `/.system/task/<yyyyMMdd>/`，同上；
     - `/.auto/` 下其余一切（`/.auto/`、`/.auto`、`/.auto/chat/xxx.png`、`/.auto/other` 等）
-      ⇒ `resource_path_reserved`（说明这是保留的自动映射前缀，只支持 `/.auto/chat`）；
+      ⇒ `resource_path_reserved`（说明这是保留的自动映射前缀，仅支持 `/.auto/chat`
+      与 `/.auto/task` 两个别名）；
     - 不在 `/.auto/` 下的路径原样返回（后续规范化与保留前缀校验不变）。
     """
     if not resourceUtil.is_auto_reserved_path(resource_path):
         return resource_path
     text = (resource_path or "").strip()
     if resourceUtil.is_auto_chat_alias(text):
-        return f"{CHAT_ATTACHMENT_PREFIX}{_chat_attachment_day()}/"
+        return f"{CHAT_ATTACHMENT_PREFIX}{_attachment_day()}/"
+    if resourceUtil.is_auto_task_alias(text):
+        return f"{TASK_ATTACHMENT_PREFIX}{_attachment_day()}/"
     raise TogoException(
         error_message=(
             f"资源路径 '{text}' 落在自动映射保留前缀 '{AUTO_RESERVED_PREFIX}' 下，不允许直接上传"
-            f"（该前缀保留给系统自动映射，仅支持别名 '{AUTO_CHAT_ALIAS}'：自动落到聊天图片目录）"
+            f"（该前缀保留给系统自动映射，仅支持别名 '{AUTO_CHAT_ALIAS}'：自动落到聊天图片目录；"
+            f"或 '{AUTO_TASK_ALIAS}'：自动落到任务附件目录）"
         ),
         error_code=ERR_RESOURCE_PATH_RESERVED,
     )
@@ -465,7 +484,8 @@ async def _ingest(
         raise TogoException(
             error_message=(
                 f"资源路径 '{normalized}' 落在系统保留前缀 '{SYSTEM_RESERVED_PREFIX}' 下，"
-                f"不允许普通上传写入（仅 '{CHAT_ATTACHMENT_PREFIX}' 子目录为聊天图片开放）"
+                f"不允许普通上传写入（仅 '{CHAT_ATTACHMENT_PREFIX}' 与 '{TASK_ATTACHMENT_PREFIX}' "
+                f"两个子目录为附件开放）"
             ),
             error_code=ERR_RESOURCE_PATH_RESERVED,
         )
@@ -669,19 +689,95 @@ async def list_resources(
     }
 
 
-async def build_chat_attachments(team_id: int, resource_ids: list[int]) -> list[dict]:
-    """把前端传来的 `resource_ids` 校验并构造成可信的附件元信息列表。
+async def _validate_resource_ids_with_rows(
+    team_id: int,
+    resource_ids: Sequence[int | str] | None,
+    *,
+    max_count: int,
+    mime_allowlist: set[str] | frozenset[str] | None = None,
+    too_many_error_code: str = ERR_CHAT_ATTACHMENT_TOO_MANY,
+    too_many_message: Optional[Callable[[int, int], str]] = None,
+) -> tuple[list[int], dict]:
+    """解析、去重并校验 `resource_ids`（存在性 / 团队归属 / 可选 MIME 白名单）。
 
-    校验四件事（全部以服务端 `resources` 表为准，不信前端传的 path/mime）：
+    所有校验都以服务端 `resources` 表为准，不信调用方传的 path/mime：
 
-    1. 数量：去重后不超过 `MAX_CHAT_ATTACHMENT_COUNT`；
-    2. 归属：每个 id 都必须属于当前团队 —— 跨团队与不存在统一报 `resource_not_found`，
+    1. 形态：每个 id 必须是正整数（非整数 / 非正数报 `resource_path_invalid`）；
+    2. 数量：去重后不超过 `max_count`（先去重再比，重复提交同一 id 不算超限）；
+    3. 归属：每个 id 都必须属于当前团队 —— 跨团队与不存在统一报 `resource_not_found`，
        避免用报错文案当「这个 id 在别处存在」的探查信号（与 `_require_resource` 同口径）；
-    3. 类型：`mime_type` 命中图片白名单；
-    4. 元信息：`filename` 取 `resource_path` 末段、`mime_type` 取库里记录（去参数、小写）。
+    4. 类型（`mime_allowlist` 非 None 时）：`mime_type` 必须命中白名单。
 
-    返回顺序与入参一致（同一张图重复出现只保留一次，按首次出现的位置）。
+    返回值 `(去重保序后的 id 列表, {id: GtResource})`：把校验时查到的那批行交回调用方，
+    调用方若还要用 `GtResource` 组附件元信息（`build_chat_attachments`）就复用这次查询结果，
+    不再发第二条 `IN (...)`。空输入返回 `([], {})`（不查库）。
+
+    聊天图片附件与任务 / 事件附件共用本函数：前者传 `max_count=MAX_CHAT_ATTACHMENT_COUNT`
+    + 图片白名单，后者传 `max_count=MAX_TASK_ATTACHMENT_COUNT` + `mime_allowlist=None`
+    （不限 MIME 类型）。
     """
+    unique_ids = _normalize_resource_ids(resource_ids)
+    if not unique_ids:
+        return [], {}
+    if len(unique_ids) > max_count:
+        message = (
+            too_many_message(max_count, len(unique_ids))
+            if too_many_message is not None
+            else f"最多携带 {max_count} 个附件，本次提交了 {len(unique_ids)} 个资源"
+        )
+        raise TogoException(error_message=message, error_code=too_many_error_code)
+
+    rows = await gtResourceManager.get_resources_by_ids(team_id, unique_ids)
+    missing = [resource_id for resource_id in unique_ids if resource_id not in rows]
+    if missing:
+        raise TogoException(
+            error_message=f"资源不存在或不属于当前团队: {missing}",
+            error_code=ERR_RESOURCE_NOT_FOUND,
+        )
+
+    if mime_allowlist is not None:
+        allowed = "/".join(sorted(mime_allowlist))
+        for resource_id in unique_ids:
+            base_mime = _base_mime_type(rows[resource_id].mime_type)
+            if base_mime not in mime_allowlist:
+                raise TogoException(
+                    error_message=(
+                        f"资源 {resource_id} 的类型 '{rows[resource_id].mime_type}' 不是可发送的图片类型"
+                        f"（仅支持 {allowed}）"
+                    ),
+                    error_code=ERR_CHAT_ATTACHMENT_NOT_IMAGE,
+                )
+    return unique_ids, rows
+
+
+async def validate_resource_ids(
+    team_id: int,
+    resource_ids: Sequence[int | str] | None,
+    *,
+    max_count: int,
+    mime_allowlist: set[str] | frozenset[str] | None = None,
+    too_many_error_code: str = ERR_CHAT_ATTACHMENT_TOO_MANY,
+    too_many_message: Optional[Callable[[int, int], str]] = None,
+) -> list[int]:
+    """见 `_validate_resource_ids_with_rows`（本函数只返回去重保序后的 id 列表）。"""
+    unique_ids, _rows = await _validate_resource_ids_with_rows(
+        team_id,
+        resource_ids,
+        max_count=max_count,
+        mime_allowlist=mime_allowlist,
+        too_many_error_code=too_many_error_code,
+        too_many_message=too_many_message,
+    )
+    return unique_ids
+
+
+def _base_mime_type(raw: Optional[str]) -> str:
+    """MIME 基础类型：去参数、小写（`text/markdown; charset=utf-8` → `text/markdown`）。"""
+    return (raw or "").split(";", 1)[0].strip().lower()
+
+
+def _normalize_resource_ids(resource_ids: Sequence[int | str] | None) -> list[int]:
+    """把 `resource_ids` 收成去重保序的正整数列表；形态不合法即抛 `resource_path_invalid`。"""
     unique_ids: list[int] = []
     for raw_id in resource_ids or []:
         try:
@@ -698,42 +794,62 @@ async def build_chat_attachments(team_id: int, resource_ids: list[int]) -> list[
             )
         if resource_id not in unique_ids:
             unique_ids.append(resource_id)
+    return unique_ids
 
+
+async def validate_task_resource_ids(
+    team_id: int, resource_ids: Sequence[int | str] | None
+) -> list[int]:
+    """校验任务 / 事件附件 `resource_ids`（**不限 MIME 类型**，最多 10 个）。
+
+    与聊天图片附件的唯一差别就是没有图片白名单：任意合法团队 Resource（`.md` / `.pdf` /
+    `.zip`……）都能当任务附件。`delete_resource` 不因「被任务引用」而拦截（设计 D3）。
+    """
+    return await validate_resource_ids(
+        team_id,
+        resource_ids,
+        max_count=MAX_TASK_ATTACHMENT_COUNT,
+        mime_allowlist=None,
+        too_many_error_code=ERR_TASK_ATTACHMENT_TOO_MANY,
+        too_many_message=lambda limit, count: (
+            f"单个任务或单条事件最多挂载 {limit} 个附件，本次提交了 {count} 个资源"
+        ),
+    )
+
+
+async def build_chat_attachments(team_id: int, resource_ids: list[int]) -> list[dict]:
+    """把前端传来的 `resource_ids` 校验并构造成可信的附件元信息列表。
+
+    校验四件事（全部以服务端 `resources` 表为准，不信前端传的 path/mime）：
+
+    1. 数量：去重后不超过 `MAX_CHAT_ATTACHMENT_COUNT`；
+    2. 归属：每个 id 都必须属于当前团队 —— 跨团队与不存在统一报 `resource_not_found`，
+       避免用报错文案当「这个 id 在别处存在」的探查信号（与 `_require_resource` 同口径）；
+    3. 类型：`mime_type` 命中图片白名单；
+    4. 元信息：`filename` 取 `resource_path` 末段、`mime_type` 取库里记录（去参数、小写）。
+
+    返回顺序与入参一致（同一张图重复出现只保留一次，按首次出现的位置）。
+    校验本身抽在 `validate_resource_ids` 里，与任务 / 事件附件共用同一份实现。
+    """
+    unique_ids, rows = await _validate_resource_ids_with_rows(
+        team_id,
+        resource_ids,
+        max_count=MAX_CHAT_ATTACHMENT_COUNT,
+        mime_allowlist=CHAT_ATTACHMENT_MIME_ALLOWLIST,
+        too_many_message=lambda limit, count: (
+            f"单条消息最多携带 {limit} 张图片，本次提交了 {count} 个资源"
+        ),
+    )
     if not unique_ids:
         return []
-    if len(unique_ids) > MAX_CHAT_ATTACHMENT_COUNT:
-        raise TogoException(
-            error_message=(
-                f"单条消息最多携带 {MAX_CHAT_ATTACHMENT_COUNT} 张图片，"
-                f"本次提交了 {len(unique_ids)} 个资源"
-            ),
-            error_code=ERR_CHAT_ATTACHMENT_TOO_MANY,
-        )
-
-    rows = await gtResourceManager.get_resources_by_ids(team_id, unique_ids)
-    missing = [resource_id for resource_id in unique_ids if resource_id not in rows]
-    if missing:
-        raise TogoException(
-            error_message=f"资源不存在或不属于当前团队: {missing}",
-            error_code=ERR_RESOURCE_NOT_FOUND,
-        )
 
     attachments: list[dict] = []
     for resource_id in unique_ids:
         row = rows[resource_id]
-        base_mime = (row.mime_type or "").split(";", 1)[0].strip().lower()
-        if base_mime not in CHAT_ATTACHMENT_MIME_ALLOWLIST:
-            raise TogoException(
-                error_message=(
-                    f"资源 {resource_id} 的类型 '{row.mime_type}' 不是可发送的图片类型"
-                    f"（仅支持 {'/'.join(sorted(CHAT_ATTACHMENT_MIME_ALLOWLIST))}）"
-                ),
-                error_code=ERR_CHAT_ATTACHMENT_NOT_IMAGE,
-            )
         attachments.append({
             "resource_id": row.id,
             "filename": os.path.basename(row.resource_path or ""),
-            "mime_type": base_mime,
+            "mime_type": _base_mime_type(row.mime_type),
         })
     return attachments
 

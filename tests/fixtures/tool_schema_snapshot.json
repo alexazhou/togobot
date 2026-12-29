@@ -371,6 +371,18 @@
           "type": "string"
         }
       },
+      "resource_ids": {
+        "description": "任务附件（可选，团队 Resource 的 id 列表，先 `upload_resource` 上传；最多 10 个，不限文件类型）。校验通过后挂在任务上，唤醒通知与详情都能看到，可用 `download_resource(resource_id=...)` 读取。任务建好后新增的材料请挂到事件上（`update_task` 的 `resource_ids`）",
+        "schema": {
+          "items": {
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
       "room_id": {
         "description": "关联房间 ID，便于溯源",
         "schema": {
@@ -1948,6 +1960,18 @@
           ]
         }
       },
+      "resource_ids": {
+        "description": "本次事件的附件（团队 Resource 的 id 列表，先 `upload_resource` 上传；最多 10 个，不限文件类型）。可与任一 `action` 同传（挂在这条流转/评论事件上，例如 `advance` 交交付物、或只挂附件不写正文的 `comment`：`action` 省略时自动归一成评论）；不能与节点编排、`depends_on`、`folder_id` 同传。任务自身的附件只在创建时定，之后新增材料都挂事件",
+        "schema": {
+          "items": {
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
       "target_stage": {
         "description": "仅配合 action=\"reject\"：打回目标节点序号，合法范围 0 .. current_stage-1，省略默认 0。",
         "schema": {
@@ -1987,7 +2011,7 @@
         }
       },
       "resource_path": {
-        "description": "资源的逻辑路径，省略或以 `/` 结尾时自动用源文件名补全， 例如 `/reports/q4/` 会变成 `/reports/q4/<文件名>`。传 `/.auto/chat` = 自动落到聊天图片目录 （`/.system/chat/<yyyyMMdd>/<文件名>`）；`/.auto/` 下其它路径不允许上传。",
+        "description": "资源的逻辑路径，省略或以 `/` 结尾时自动用源文件名补全， 例如 `/reports/q4/` 会变成 `/reports/q4/<文件名>`。传 `/.auto/chat` = 自动落到聊天图片目录 （`/.system/chat/<yyyyMMdd>/<文件名>`），传 `/.auto/task` = 自动落到任务附件目录 （`/.system/task/<yyyyMMdd>/<文件名>`）；`/.auto/` 下其它路径不允许上传。",
         "schema": {
           "type": [
             "string",

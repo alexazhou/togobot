@@ -3342,6 +3342,7 @@ async def create_task(
     hold_on_create: bool = False,
     note: str = '',
     folder_id: Optional[int] = None,
+    resource_ids: Optional[list[int]] = None,
     _context: Optional[ToolCallContext] = None,
 ) -> dict:
     """创建协作任务（建单后系统会自动通知当前处理人，不必另发 send_chat_msg；返回体 `hint` 一句话说明）。
@@ -3363,6 +3364,7 @@ async def create_task(
         hold_on_create: 创建即搁置：true 时任务初始状态为 ON_HOLD（note 即搁置原因），优先于依赖推导；恢复（action="resume"）时按依赖与认领情况回到 PENDING / TODO
         note: 创建说明，写入创建事件（使用 Markdown 格式）；hold_on_create=true 时作为「当前搁置原因」
         folder_id: 任务所属目录 ID（可选，用 list_task_folders 查）。不传时若 parent_id 指向的父任务已归属某个目录，则**继承父任务目录**；否则进「未归类」
+        resource_ids: 任务附件（可选，团队 Resource 的 id 列表，先 `upload_resource` 上传；最多 10 个，不限文件类型）。校验通过后挂在任务上，唤醒通知与详情都能看到，可用 `download_resource(resource_id=...)` 读取。任务建好后新增的材料请挂到事件上（`update_task` 的 `resource_ids`）
     """
     import service.taskService as taskService
 
@@ -3383,6 +3385,7 @@ async def create_task(
         hold_on_create=hold_on_create,
         note=note,
         folder_id=folder_id,
+        resource_ids=resource_ids,
     )
     # #745：建单提示（一行短句、按初始状态区分）由 taskService 生成——`message` 与 `hint` 是同一句。
     # 这里只兜底「`hint` 必须能在 `message` 里看到」这条约束，不另拼文案（直调工具与 console 两条入口同句）。
@@ -3417,6 +3420,7 @@ async def update_task(
     depends_on: Optional[list[int]] = None,
     folder_id: Optional[int] = None,
     clear_folder: bool = False,
+    resource_ids: Optional[list[int]] = None,
     _context: Optional[ToolCallContext] = None,
 ) -> dict:
     """更新协作任务：按动作动词流转（交棒/打回/搁置/恢复/取消/评论），或编排节点链与依赖（任何团队成员都可以评论）。
@@ -3435,6 +3439,7 @@ async def update_task(
         depends_on: 修改任务依赖（**三态，务必区分**）：①**省略本参数 = 不改依赖**；②**显式传 [] = 清空依赖**；③传 [1, 2] = 整体替换为新依赖列表（不是增量追加）。只有**任务创建人**能改。拒绝条件（错误码全部 `task_depends_on_*` 前缀）：目标任务不存在/不属于本团队（task_depends_on_invalid_target）、成环（task_depends_on_cycle）、任务已 DONE/CANCELLED（task_depends_on_terminal）、非创建人（task_depends_on_not_creator）、形态非法（task_depends_on_invalid_input）。状态联动：依赖全部完成或已清空且任务为 PENDING ⇒ 自动转 TODO；给 TODO 任务加未完成依赖 ⇒ 回到 PENDING；已 IN_PROGRESS/WAIT_REVIEW/REVIEWING 的任务状态不变。
         folder_id: 把任务归到某个目录（用 list_task_folders 查 ID）。**只改目录，不碰状态机**；目录必须属于本团队。
         clear_folder: 移回「未归类」（与 folder_id 二选一）。`folder_id`/`clear_folder` 不能与 action / 节点编排 / depends_on 同时给。
+        resource_ids: 本次事件的附件（团队 Resource 的 id 列表，先 `upload_resource` 上传；最多 10 个，不限文件类型）。可与任一 `action` 同传（挂在这条流转/评论事件上，例如 `advance` 交交付物、或只挂附件不写正文的 `comment`：`action` 省略时自动归一成评论）；不能与节点编排、`depends_on`、`folder_id` 同传。任务自身的附件只在创建时定，之后新增材料都挂事件
     """
     import service.taskService as taskService
 
@@ -3446,7 +3451,7 @@ async def update_task(
     # 所以不塞进 taskService.update_task 的互斥判定里。
     # 「移到未归类」无法用 `folder_id=None` 表达（None 与「没传」同形），故用 clear_folder 区分。
     if folder_id is not None or clear_folder:
-        others = (action, note, target_stage, append_stages, remove_stage_index, reassign_stage)
+        others = (action, note, target_stage, append_stages, remove_stage_index, reassign_stage, resource_ids)
         if any(not _is_blank_update_value(value) for value in others) or depends_on is not None:
             return toolResult.failure(
                 "目录变更不能与其它变更同时进行：一次调用只做一件事"
@@ -3466,7 +3471,7 @@ async def update_task(
 
     # 「什么都没给」显式拒绝（不许静默成功）：判定看**是否构成变更**，不看参数个数。
     # `depends_on` 例外：显式 `[]` 是「清空依赖」，属于真实变更，所以只判 `is None`。
-    given = (action, note, target_stage, append_stages, remove_stage_index, reassign_stage)
+    given = (action, note, target_stage, append_stages, remove_stage_index, reassign_stage, resource_ids)
     if all(_is_blank_update_value(value) for value in given) and depends_on is None:
         return {
             "success": False,
@@ -3474,7 +3479,7 @@ async def update_task(
             "message": (
                 "update_task 没有可执行的动作：请给出 action（claim/advance/reject/hold/resume/cancel/comment）、"
                 "节点编排参数（append_stages / remove_stage_index / reassign_stage）、"
-                "依赖变更（depends_on），或评论内容（note）。"
+                "依赖变更（depends_on）、附件（resource_ids），或评论内容（note）。"
             ),
         }
 
@@ -3489,6 +3494,7 @@ async def update_task(
         remove_stage_index=remove_stage_index,
         reassign_stage=reassign_stage,
         depends_on=depends_on,
+        resource_ids=resource_ids,
     )
 
 
@@ -4377,7 +4383,8 @@ async def upload_resource(
             文件必须存在且是普通文件。
         resource_path: 资源的逻辑路径，省略或以 `/` 结尾时自动用源文件名补全，
             例如 `/reports/q4/` 会变成 `/reports/q4/<文件名>`。传 `/.auto/chat` = 自动落到聊天图片目录
-            （`/.system/chat/<yyyyMMdd>/<文件名>`）；`/.auto/` 下其它路径不允许上传。
+            （`/.system/chat/<yyyyMMdd>/<文件名>`），传 `/.auto/task` = 自动落到任务附件目录
+            （`/.system/task/<yyyyMMdd>/<文件名>`）；`/.auto/` 下其它路径不允许上传。
         description: 可选说明，便于其他人理解这个资源的用途。
     """
     from service import resourceService

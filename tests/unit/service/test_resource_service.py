@@ -684,7 +684,7 @@ async def test_build_chat_attachments_empty_input_returns_empty(env):
 
 async def test_auto_chat_alias_uploads_into_chat_image_dir(env, monkeypatch):
     """`/.auto/chat`（带不带结尾 `/`）⇒ `/.system/chat/<yyyyMMdd>/<清洗后文件名>`。"""
-    monkeypatch.setattr(resourceService, "_chat_attachment_day", lambda: "20261227")
+    monkeypatch.setattr(resourceService, "_attachment_day", lambda: "20261227")
 
     for alias in ("/.auto/chat", "/.auto/chat/"):
         row = await _upload(
@@ -704,7 +704,7 @@ async def test_auto_chat_alias_uploads_into_chat_image_dir(env, monkeypatch):
 
 async def test_auto_chat_alias_keeps_existing_dedup_behaviour(env, monkeypatch):
     """同名重复上传沿用现有规则：各落一份 blob、各写一行记录（不覆盖、不额外改名）。"""
-    monkeypatch.setattr(resourceService, "_chat_attachment_day", lambda: "20261227")
+    monkeypatch.setattr(resourceService, "_attachment_day", lambda: "20261227")
 
     first = await _upload(env, resource_path="/.auto/chat", source_name="shot.png", data=_PNG_BYTES, description="")
     second = await _upload(env, resource_path="/.auto/chat", source_name="shot.png", data=_PNG_BYTES, description="")
@@ -727,14 +727,14 @@ async def test_auto_chat_alias_day_segment_is_utc_today(env):
     }
 
 
-def test_chat_attachment_day_ignores_process_timezone(monkeypatch):
+def test_attachment_day_ignores_process_timezone(monkeypatch):
     """口径必须是 UTC：进程时区取 UTC+14 / UTC−12（两者必有一个与 UTC 不同日）结果也不变。"""
     expected = datetime.now(timezone.utc).strftime("%Y%m%d")
     try:
         for tz_name in ("Pacific/Kiritimati", "Etc/GMT+12"):
             monkeypatch.setenv("TZ", tz_name)
             time.tzset()
-            assert resourceService._chat_attachment_day() == expected, tz_name
+            assert resourceService._attachment_day() == expected, tz_name
     finally:
         monkeypatch.delenv("TZ", raising=False)
         time.tzset()
@@ -766,7 +766,7 @@ async def test_auto_reserved_prefix_rejects_direct_upload_without_residue(env):
 
 async def test_auto_chat_alias_works_for_host_path_upload(env, monkeypatch):
     """同一映射对宿主路径上传入口同样生效（映射在 `_ingest` 里，不是某一个入口的补丁）。"""
-    monkeypatch.setattr(resourceService, "_chat_attachment_day", lambda: "20261227")
+    monkeypatch.setattr(resourceService, "_attachment_day", lambda: "20261227")
     source = env.workspace / "shot.png"
     source.write_bytes(_PNG_BYTES)
 
@@ -792,7 +792,7 @@ async def test_auto_chat_alias_works_for_host_path_upload(env, monkeypatch):
 
 async def test_auto_chat_alias_resource_can_be_sent_as_chat_attachment(env, monkeypatch):
     """别名上传得到的 resource_id 能直接进 `send_chat_msg` 的附件校验（端到端闭环）。"""
-    monkeypatch.setattr(resourceService, "_chat_attachment_day", lambda: "20261227")
+    monkeypatch.setattr(resourceService, "_attachment_day", lambda: "20261227")
     row = await _upload(env, resource_path="/.auto/chat", source_name="shot.png", data=_PNG_BYTES, description="")
 
     attachments = await resourceService.build_chat_attachments(TEAM_ID, [row.id])
@@ -800,3 +800,129 @@ async def test_auto_chat_alias_resource_can_be_sent_as_chat_attachment(env, monk
     assert attachments == [
         {"resource_id": row.id, "filename": "shot.png", "mime_type": "image/png"}
     ]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# #786 任务 / 事件附件：`/.auto/task` 自动路径与 `validate_task_resource_ids`
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+async def test_auto_task_alias_uploads_into_task_attachment_dir(env, monkeypatch):
+    """`/.auto/task`（带不带结尾 `/`）⇒ `/.system/task/<yyyyMMdd>/<清洗后文件名>`。"""
+    monkeypatch.setattr(resourceService, "_attachment_day", lambda: "20261230")
+
+    for alias in ("/.auto/task", "/.auto/task/"):
+        row = await _upload(
+            env,
+            resource_path=alias,
+            source_name="  报告 v2.md  ",
+            data=b"# report",
+            description="",
+        )
+        assert row.resource_path == "/.system/task/20261230/报告 v2.md", alias
+        assert row.mime_type == "text/markdown", "任务附件不限类型，.md 保持 text/markdown"
+        assert row.team_id == TEAM_ID
+
+    assert len(_team_files(env)) == 2, "两次上传都要真的落盘"
+
+
+async def test_auto_task_alias_day_segment_is_utc_today(env):
+    """日期段与聊天图片同一口径（UTC `yyyyMMdd`），不是本地日期。"""
+    before = datetime.now(timezone.utc).strftime("%Y%m%d")
+    row = await _upload(env, resource_path="/.auto/task", source_name="spec.pdf", data=b"%PDF-1.4")
+    after = datetime.now(timezone.utc).strftime("%Y%m%d")
+
+    assert row.resource_path in {
+        f"/.system/task/{before}/spec.pdf",
+        f"/.system/task/{after}/spec.pdf",
+    }
+
+
+async def test_auto_reserved_prefix_message_names_both_aliases(env):
+    """`/.auto/` 下其余路径仍拒，且提示同时列出两个受支持别名（文案与实现同口径）。"""
+    for bad in ("/.auto", "/.auto/", "/.auto/other", "/.auto/task/x.md", "/.auto/task/20261230/"):
+        with pytest.raises(TogoException) as err:
+            await _upload(env, resource_path=bad, source_name="spec.pdf", data=b"%PDF-1.4")
+        assert err.value.error_code == resourceService.ERR_RESOURCE_PATH_RESERVED, bad
+        assert resourceService.AUTO_CHAT_ALIAS in err.value.error_message, bad
+        assert resourceService.AUTO_TASK_ALIAS in err.value.error_message, bad
+
+    assert _staging_entries(env) == []
+    assert await gtResourceManager.count_resources(TEAM_ID, include_system=True) == 0
+
+
+async def test_task_attachment_prefix_is_uploadable_but_other_system_paths_are_not(env):
+    """`/.system/task/` 放行普通上传；`/.system/` 下其它子目录仍然拒绝。"""
+    ok = await _upload(
+        env, resource_path="/.system/task/20261230/x.md", source_name="x.md", data=b"# x"
+    )
+    assert ok.resource_path == "/.system/task/20261230/x.md"
+
+    with pytest.raises(TogoException) as err:
+        await _upload(env, resource_path="/.system/other/x.md", source_name="x.md", data=b"# x")
+    assert err.value.error_code == resourceService.ERR_RESOURCE_PATH_RESERVED
+
+
+async def test_task_attachments_stay_out_of_resource_list_by_default(env, monkeypatch):
+    """`/.system/task/` 与聊天图片一样默认不进「设置 → 资源管理」列表与总数。"""
+    monkeypatch.setattr(resourceService, "_attachment_day", lambda: "20261230")
+    normal = await _upload(env)
+    task_file = await _upload(env, resource_path="/.auto/task", source_name="spec.pdf", data=b"%PDF-1.4")
+
+    default = await resourceService.list_resources(TEAM_ID)
+    assert [item["id"] for item in default["items"]] == [normal.id]
+    assert default["total"] == 1
+
+    included = await resourceService.list_resources(TEAM_ID, include_system=True)
+    assert {item["id"] for item in included["items"]} == {normal.id, task_file.id}
+    assert included["total"] == 2
+
+
+async def test_validate_task_resource_ids_allows_any_mime(env):
+    """**不限 MIME 类型**：`.md` / `.json` / `.pdf` / `.zip` 都能当任务附件，去重保序。"""
+    md = await _upload(env, resource_path="/a.md", source_name="a.md", data=b"# a")
+    pdf = await _upload(env, resource_path="/b.pdf", source_name="b.pdf", data=b"%PDF-1.4")
+    zip_file = await _upload(env, resource_path="/c.zip", source_name="c.zip", data=b"PK\x03\x04")
+
+    got = await resourceService.validate_task_resource_ids(
+        TEAM_ID, [pdf.id, md.id, pdf.id, zip_file.id]
+    )
+
+    assert got == [pdf.id, md.id, zip_file.id], "去重且保持首次出现顺序"
+
+
+async def test_validate_task_resource_ids_rejects_missing_and_cross_team(env):
+    """不存在与跨团队同口径 `resource_not_found`（不泄露 id 在别处存在）。"""
+    other_team_row = await _upload(env, team_id=OTHER_TEAM_ID)
+
+    for bad_id in (other_team_row.id, 999999):
+        with pytest.raises(TogoException) as err:
+            await resourceService.validate_task_resource_ids(TEAM_ID, [bad_id])
+        assert err.value.error_code == resourceService.ERR_RESOURCE_NOT_FOUND
+
+
+async def test_validate_task_resource_ids_enforces_count_limit_before_db(env):
+    """上限 10：超限在**查库之前**被拦（报的是数量错，不是「资源不存在」）。"""
+    with pytest.raises(TogoException) as err:
+        await resourceService.validate_task_resource_ids(TEAM_ID, list(range(1, 12)))
+    assert err.value.error_code == resourceService.ERR_TASK_ATTACHMENT_TOO_MANY
+    assert "10" in err.value.error_message
+
+
+async def test_validate_task_resource_ids_dedups_before_counting(env):
+    """先去重再比上限：同一个 id 重复 12 次只算 1 个（不会因重复提交被判超限）。"""
+    row = await _upload(env, resource_path="/a.md", source_name="a.md", data=b"# a")
+
+    assert await resourceService.validate_task_resource_ids(TEAM_ID, [row.id] * 12) == [row.id]
+
+
+async def test_validate_task_resource_ids_rejects_non_positive_or_non_int(env):
+    for bad in ([0], [-3], ["abc"]):
+        with pytest.raises(TogoException) as err:
+            await resourceService.validate_task_resource_ids(TEAM_ID, bad)
+        assert err.value.error_code == resourceService.ERR_RESOURCE_PATH_INVALID
+
+
+async def test_validate_task_resource_ids_empty_input_returns_empty(env):
+    assert await resourceService.validate_task_resource_ids(TEAM_ID, []) == []
+    assert await resourceService.validate_task_resource_ids(TEAM_ID, None) == []

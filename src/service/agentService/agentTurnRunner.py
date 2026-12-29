@@ -293,7 +293,13 @@ class AgentTurnRunner:
             task_status_value=refreshed.status.value,
             stage_context=await taskService.build_task_stage_context(refreshed),
             can_cancel=await taskService.can_cancel(refreshed, agent_id),
-            latest_event=await taskService.get_latest_non_claim_task_event(refreshed.id),
+            latest_event=await taskService.get_latest_non_claim_task_event(
+                refreshed.id, team_id=refreshed.team_id
+            ),
+            # 任务自身附件（`agent_tasks.resource_ids`）：唤醒通知里让 Agent 直接看到材料清单
+            task_attachments=await taskService.resolve_attachments(
+                refreshed.team_id, getattr(refreshed, "resource_ids", None)
+            ),
         )
 
     async def _inject_claimed_job(self, job: GtScheduleJob) -> str:

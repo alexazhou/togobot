@@ -30,9 +30,14 @@ _CONTROL_CHARS = set(chr(code) for code in range(0x20)) | {chr(0x7F)}
 #: 而 dal 不能反向 import service。
 SYSTEM_RESERVED_PREFIX = "/.system/"
 
-#: 聊天图片目录：保留前缀下唯一允许普通上传写入的子前缀，
+#: 聊天图片目录：保留前缀下允许普通上传写入的子前缀之一，
 #: 形如 `/.system/chat/<yyyyMMdd>/<短随机前缀>_<filename>`。
 CHAT_ATTACHMENT_PREFIX = "/.system/chat/"
+
+#: 任务附件目录：保留前缀下另一个允许普通上传写入的子前缀，
+#: 形如 `/.system/task/<yyyyMMdd>/<短随机前缀>_<filename>`。与聊天图片目录对称：
+#: 同样默认不进「设置 → 资源管理」列表（`/.system/` 默认被排除）。
+TASK_ATTACHMENT_PREFIX = "/.system/task/"
 
 #: 自动映射保留前缀：`/.auto/` 下的路径**本身不落成资源**，只作上传时的「自动映射」别名；
 #: 除下面唯一放行的精确别名外，`/.auto/**` 一律禁止直接上传（`resourceService` 判）。
@@ -41,6 +46,10 @@ AUTO_RESERVED_PREFIX = "/.auto/"
 #: 「自动落到聊天图片目录」别名（带不带结尾 `/` 均可）：上传时由服务端展开成
 #: `/.system/chat/<yyyyMMdd>/<filename>`（日期按 UTC，与 Operator 前端发图口径一致）。
 AUTO_CHAT_ALIAS = "/.auto/chat"
+
+#: 「自动落到任务附件目录」别名（带不带结尾 `/` 均可）：上传时由服务端展开成
+#: `/.system/task/<yyyyMMdd>/<filename>`（日期口径与聊天图片一致，UTC）。
+AUTO_TASK_ALIAS = "/.auto/task"
 
 #: 少量常见类型的扩展名修正表：`mimetypes` 在不同平台/版本上对下列扩展名的结论不一致
 #: （典型：`.md` 在部分系统上没有映射、`.csv` 会退化成 `text/plain`），而它们恰好是
@@ -163,6 +172,11 @@ def is_auto_reserved_path(resource_path: Optional[str]) -> bool:
 def is_auto_chat_alias(resource_path: Optional[str]) -> bool:
     """是否为 `/.auto/chat` 别名（只认这一个精确形态，带不带结尾 `/` 均可）。"""
     return (resource_path or "").strip() in (AUTO_CHAT_ALIAS, AUTO_CHAT_ALIAS + "/")
+
+
+def is_auto_task_alias(resource_path: Optional[str]) -> bool:
+    """是否为 `/.auto/task` 别名（只认这一个精确形态，带不带结尾 `/` 均可）。"""
+    return (resource_path or "").strip() in (AUTO_TASK_ALIAS, AUTO_TASK_ALIAS + "/")
 
 
 def detect_mime_type(file_name: str, declared_mime: Optional[str] = None) -> str:

@@ -26,6 +26,8 @@ def test_update_task_signature_uses_action_and_node_ops():
         "depends_on",
         # #557：任务目录（归类到目录 / 移回未归类），同样是「追加在末尾、不破坏既有调用」
         "folder_id", "clear_folder",
+        # #786：本次事件的附件（可与任一 action 同传），同样追加在末尾
+        "resource_ids",
         "_context",
     ]
     for gone in (

@@ -22,6 +22,10 @@
 - 任务 ID: {{ task_id }}
 - 标题: {{ title }}
 - 描述: {{ description }}
+{% if task_attachment_lines %}
+- 任务附件（可用 `download_resource(resource_id=...)` 读取）:
+{{ task_attachment_lines | join('\n') }}
+{% endif %}
 - 状态: {{ status_value }}
 {% if stage_label %}
 - 当前节点: 第 {{ current_stage + 1 }} / {{ total_stages }} 棒 — {{ stage_label }}（{{ node_label }}）

@@ -26,7 +26,14 @@ def _indexes(db_path: Path) -> set[str]:
 
 
 def test_migration_0033_backfills_ref_id_and_renames_job_data(tmp_path: Path) -> None:
-    """存量库升级：新增 ref_id 并按 job_type 回填，同时将 task_data 更名为 job_data。"""
+    """存量库升级：新增 ref_id 并按 job_type 回填，同时将 task_data 更名为 job_data。
+
+    **断言口径（#469）**：不能写死 `applied == [MIGRATION_0033]` —— 迁移目录一旦新增更晚编号的
+    迁移（#786 起有 `0034_add_task_and_event_resource_ids.sql`），「老库跑到最新」必然把 0033
+    与更晚的一起应用，写死就必红。也不能退化成 `MIGRATION_0033 in applied`：那会丢掉
+    「0033 及以前的迁移一条都不重放」这条保护。这里按**当前迁移目录里的真实文件名**推导期望：
+    「0033 及其之后编号的迁移，按文件名顺序各应用一次」。
+    """
     db_path = tmp_path / "upgrade.db"
     _migrate_before_0033(db_path)
 
@@ -48,7 +55,16 @@ def test_migration_0033_backfills_ref_id_and_renames_job_data(tmp_path: Path) ->
         )
 
     applied = db.migrate_database(db_path, migrations_dir=MIGRATIONS_DIR)
-    assert applied == [MIGRATION_0033]
+    expected = [
+        path.name
+        for path in db.list_migration_files(MIGRATIONS_DIR)
+        if path.name >= MIGRATION_0033
+    ]
+    # 自检：期望里必须有 0033 本身，否则这条判据会退化成「什么都不检查」
+    assert MIGRATION_0033 in expected, f"迁移目录里找不到 0033：{expected}"
+    assert applied == expected, (
+        f"老库跑到最新应当恰好应用「0033 及其之后的迁移」，实际 {applied}，期望 {expected}"
+    )
 
     cols_after = _columns(db_path)
     assert "task_data" not in cols_after

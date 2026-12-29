@@ -32,6 +32,9 @@ class TaskEventSnapshot:
     # `REVIEWING→REVIEWING` 的打回 vs 交棒）只有它能把四个状态字段区分开；
     # 历史事件该列为 NULL ⇒ None，由渲染层回退到状态推导。
     action_type: Any = None
+    # 本条事件携带的附件元信息（由 `taskService` 批量解析好，含资源被删后的
+    # `missing: True` 降级项）。渲染层用它补出附件提示行。
+    attachments: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -52,6 +55,9 @@ class ClaimedJob:
     stage_context: dict = field(default_factory=dict)
     can_cancel: bool = False
     latest_event: TaskEventSnapshot | None = None
+    # 任务自身挂的附件（`agent_tasks.resource_ids` 解析后的元信息列表）：
+    # 唤醒通知里让 Agent 直接看到「这张单带着哪些材料、可用 download_resource 读取」。
+    task_attachments: list[dict] = field(default_factory=list)
 
 
 class FinishJobReason(str, Enum):

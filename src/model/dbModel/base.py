@@ -81,6 +81,76 @@ class JsonField(peewee.TextField, Generic[TJson]):
             return None
 
 
+class ResourceIdListField(JsonField):
+    """`resource_ids` 列的读写边界：只保留正整数、去重保序；`NULL` 归一成 `[]`。
+
+    `NULL ≡ []`（任务与事件附件设计 D1）：**DB 里「无附件」仍落 `NULL`**
+    （`db_value(None)` / `db_value([])` 都写 NULL），但**读出来的值恒是 `[]`**。
+
+    为什么读侧不返回 `None`：任务的对外回复有 7 处直接走
+    `model_to_dict(task, recurse=False)`（`get_task` / `list_tasks` /
+    `update_task` 各动作回执），不经过 `to_json()`。若这里把 NULL 原样返回，
+    这些出口会出 `resource_ids: null`，与 WS 推送的 `[]` 不一致。
+    在读边界统一归一，一处改动覆盖全部出口。
+
+    属性访问（`task.resource_ids`，`model_to_dict` 走的就是它）也归一 ——
+    只在 `python_value` 里归一的话，「内存里刚 new 出来、字段还没落库」的对象
+    （属性是 `None`）仍会漏出 `null`，同一份数据两条路径两种答案。
+    """
+
+    def db_value(self, value):
+        if value is None or value == []:
+            return None
+        return super().db_value(value)
+
+    def python_value(self, value):
+        data = super().python_value(value)
+        if data is None:
+            return []
+        if not isinstance(data, list):
+            return []
+        result: list[int] = []
+        for item in data:
+            # `bool` 是 `int` 的子类：`True` 不能当资源 id 混进来
+            if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
+                continue
+            if item not in result:
+                result.append(item)
+        return result
+
+
+class _ResourceIdListAccessor(peewee.FieldAccessor):
+    """`resource_ids` 的属性访问边界：非列表（含内存对象上的 `None`）一律读成 `[]`。
+
+    peewee 的写路径读 `instance.__data__`（不经 accessor），所以这层只影响读 ——
+    落库仍由 `db_value` 决定（`None` / `[]` 都写 NULL）。
+    """
+
+    def __get__(self, instance, instance_type=None):
+        if instance is None:
+            return self.field
+        value = instance.__data__.get(self.name)
+        return value if isinstance(value, list) else []
+
+
+ResourceIdListField.accessor_class = _ResourceIdListAccessor
+
+
+class ResourceIdListMixin:
+    """带 `resource_ids` 列的模型共用的构造期归一。
+
+    为什么还要这一层：`model_to_dict`（`get_task` / `list_tasks` / `update_task` 回执
+    等 7 处出口）读的是 `__data__`，**绕过字段的 accessor**。内存里刚 new 出来、
+    字段尚未落库的对象若属性是 `None`，这些出口就会漏出 `null`。
+    构造后立刻把非列表收成 `[]`，内存态与 DB 回读态（`python_value` 归一）保持一致。
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not isinstance(self.__data__.get("resource_ids"), list):
+            self.__data__["resource_ids"] = []
+
+
 class JsonFieldWithClass(peewee.TextField, Generic[TClassJson]):
     """将自定义类对象与 TEXT(JSON) 自动互转。"""
 

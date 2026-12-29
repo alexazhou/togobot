@@ -28,6 +28,7 @@ async def append_event(
     action_type: TaskEventAction | None = None,
     from_stage: int | None = None,
     to_stage: int | None = None,
+    resource_ids: list[int] | None = None,
 ) -> GtAgentTaskEvent:
     """追加一条任务事件（append-only，无 UPDATE / DELETE）。
 
@@ -42,6 +43,10 @@ async def append_event(
       「交棒下一个审核节点」四个状态字段完全一样）；
     - `from_stage` / `to_stage` 记录本次操作前后的节点游标。
     三者缺省为 None（不写 NULL 以外的值，历史读取路径不受影响）。
+
+    `resource_ids` 是**本条事件**携带的附件（`resources.id` 列表）：缺省 `None` = 无附件
+    （落 `NULL`）。它由 service 层校验（存在性 / 同团队 / 上限 / 去重保序）后传入，
+    DAL 只负责落库，不做校验。
 
     **不自带事务**：需要与任务主表同生共死时，由调用方用
     `model.dbModel.base.atomic()` 包住，本函数只做裸插入（会跟随外层事务）。
@@ -61,6 +66,8 @@ async def append_event(
         action_type=action_type,
         from_stage=from_stage,
         to_stage=to_stage,
+        # 空也传列表：`db_value([])` → NULL（库里无附件就是 NULL），而内存对象上是 `[]`
+        resource_ids=resource_ids or [],
     )
     await event.aio_save(force_insert=True)
     return event

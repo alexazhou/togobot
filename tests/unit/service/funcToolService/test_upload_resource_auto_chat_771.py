@@ -55,7 +55,7 @@ def image(env, tmp_path):
 
 async def test_upload_resource_auto_chat_alias_succeeds(env, image, monkeypatch):
     """工具入口：`/.auto/chat`（两种写法）都落到当天聊天图片目录。"""
-    monkeypatch.setattr(resourceService, "_chat_attachment_day", lambda: "20261227")
+    monkeypatch.setattr(resourceService, "_attachment_day", lambda: "20261227")
 
     for alias in ("/.auto/chat", "/.auto/chat/"):
         result = await _upload(env, file_path=image, resource_path=alias)

@@ -87,7 +87,8 @@ _DECLARED_PARAMETER_ORDER: dict[str, list[str]] = {
     # 有意放在末尾（开关与备注不参与前半段语义决策）。
     # #557：`folder_id` 追加在末尾 —— 它是「可选归属」，模型先想清任务内容再想放哪个目录，
     # 老参数位置不动（历史顺序锚点仍有效）。
-    "create_task": ["title", "stages", "description", "priority", "parent_id", "depends_on", "room_id", "hold_on_create", "note", "folder_id"],
+    # #786：`resource_ids` 追加在末尾 —— 「这次建单带哪些材料」是主体内容的补充，排在归属/说明之后。
+    "create_task": ["title", "stages", "description", "priority", "parent_id", "depends_on", "room_id", "hold_on_create", "note", "folder_id", "resource_ids"],
     # #196：`dry_run` 追加在末尾（只预演不落库），老参数位置不动。
     "delete_dept": ["name", "dept_id", "recursive", "dry_run"],
     # #224：MCP 注册表。`delete_mcp_server` 只有定位参数；`list_mcp_servers` 首参
@@ -178,7 +179,8 @@ _DECLARED_PARAMETER_ORDER: dict[str, list[str]] = {
     # 排在动作参数之后，模型先想「要改什么」再想「是不是搬目录」）。
     "update_task": [
         "task_id", "action", "note", "target_stage", "append_stages", "remove_stage_index",
-        "reassign_stage", "depends_on", "folder_id", "clear_folder",
+        # #786：`resource_ids` 同样追加在末尾（本次事件的附件；与 action 同传，与编排/依赖/目录互斥）。
+        "reassign_stage", "depends_on", "folder_id", "clear_folder", "resource_ids",
     ],
     "wake_up_agent": ["agent_name"],
     "web_search": ["query"],

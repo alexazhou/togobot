@@ -107,6 +107,7 @@ class CreateTaskRequest(BaseModel):
     hold_on_create: bool = False
     note: str = ""
     folder_id: int | None = None
+    resource_ids: list[int] = Field(default_factory=list)
 
 
 class TaskCreateHandler(BaseHandler):
@@ -144,6 +145,7 @@ class TaskCreateHandler(BaseHandler):
             hold_on_create=request.hold_on_create,
             note=request.note,
             folder_id=request.folder_id,
+            resource_ids=request.resource_ids,
         )
         if not result.get("success"):
             raise TogoException(
@@ -161,9 +163,14 @@ class TaskCreateHandler(BaseHandler):
 
 
 class CommentTaskRequest(BaseModel):
-    """Web 前端人工（Operator）评论协作任务请求。"""
+    """Web 前端人工（Operator）评论协作任务请求。
 
-    content: str = Field(..., min_length=1)
+    `content` 允许空串：**纯附件评论**（只挂 `resource_ids`）是合法用法，
+    「正文与附件至少其一非空」的校验在 handler 里做（与 `taskService` 同口径）。
+    """
+
+    content: str = ""
+    resource_ids: list[int] = Field(default_factory=list)
 
 
 class TaskCommentHandler(BaseHandler):
@@ -181,8 +188,8 @@ class TaskCommentHandler(BaseHandler):
         request = self.parse_request(CommentTaskRequest)
         content = request.content.strip()
         assertUtil.assertTrue(
-            bool(content),
-            error_message="评论内容不能为空",
+            bool(content) or bool(request.resource_ids),
+            error_message="评论内容不能为空（如只发附件，请同时传 resource_ids）",
             error_code="empty_note",
         )
 
@@ -192,6 +199,7 @@ class TaskCommentHandler(BaseHandler):
             task_id=task_id,
             action="comment",
             note=content,
+            resource_ids=request.resource_ids,
         )
         if not result.get("success"):
             raise TogoException(
@@ -212,6 +220,7 @@ class TaskActionRequest(BaseModel):
 
     action: Literal["resume", "hold", "cancel"]
     note: str = ""
+    resource_ids: list[int] = Field(default_factory=list)
 
 
 class TaskActionHandler(BaseHandler):
@@ -233,6 +242,7 @@ class TaskActionHandler(BaseHandler):
             task_id=task_id,
             action=request.action,
             note=request.note.strip(),
+            resource_ids=request.resource_ids,
         )
         if not result.get("success"):
             raise TogoException(

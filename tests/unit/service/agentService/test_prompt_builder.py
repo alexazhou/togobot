@@ -1259,3 +1259,149 @@ async def test_build_job_row_renders_action_label_for_todo_task():
     assert row["display_line"].startswith("job #31：处理节点换人事件：")
     assert "TaskEventAction." not in row["display_line"]
     assert row["summary"] == "STAGE_REASSIGN IN_PROGRESS→IN_PROGRESS: 节点 1 换人：38 → 34"
+
+
+# ─── #786 任务 / 事件附件在唤醒通知里的渲染 ──────────────────────────────
+
+_TASK_ATTACHMENT = {
+    "resource_id": 23,
+    "filename": "report.md",
+    "resource_path": "/.system/task/20261230/report.md",
+    "mime_type": "text/markdown",
+    "size_bytes": 128,
+}
+_MISSING_ATTACHMENT = {
+    "resource_id": 24,
+    "filename": "",
+    "resource_path": "",
+    "mime_type": "",
+    "size_bytes": 0,
+    "missing": True,
+}
+
+
+def test_build_task_event_line_appends_attachment_lines():
+    """事件带附件时，附件行跟在事件行下面（格式复用 `_format_attachment_line`）。"""
+    line = promptBuilder.build_task_event_line(
+        event_id=7001,
+        actor_name="李哥",
+        from_status=TaskStatus.REVIEWING,
+        to_status=TaskStatus.IN_PROGRESS,
+        content="打回：缺性能数据",
+        created_at=datetime(2026, 12, 30, 2, 41, 35),
+        attachments=[_TASK_ATTACHMENT],
+    )
+
+    assert line == (
+        "- 2026-12-30 02:41:35 #7001 REVIEWING→IN_PROGRESS（李哥）：打回：缺性能数据\n"
+        '[附件: resource_id=23, filename="report.md", mime_type="text/markdown"]'
+    )
+
+
+def test_build_task_event_line_pure_attachment_comment_renders_attachments():
+    """纯附件评论（正文为空）：事件行不追加冒号正文，但附件行必须出现。"""
+    line = promptBuilder.build_task_event_line(
+        event_id=7002,
+        actor_name="阿张",
+        from_status=None,
+        to_status=None,
+        content="",
+        created_at=datetime(2026, 12, 30, 2, 41, 35),
+        attachments=[_TASK_ATTACHMENT, _MISSING_ATTACHMENT],
+    )
+
+    assert line == (
+        "- 2026-12-30 02:41:35 #7002 评论（阿张）\n"
+        '[附件: resource_id=23, filename="report.md", mime_type="text/markdown"]\n'
+        '[附件: resource_id=24, filename="", mime_type=""]'
+    )
+
+
+def test_build_task_event_line_does_not_truncate_attachment_lines():
+    """500 字截断只作用 `content`，附件行不受影响（超长正文也要把材料说清）。"""
+    line = promptBuilder.build_task_event_line(
+        event_id=7003,
+        actor_name="李哥",
+        from_status=TaskStatus.REVIEWING,
+        to_status=TaskStatus.DONE,
+        content="很长的验收说明" * 200,
+        created_at=datetime(2026, 12, 30, 2, 41, 35),
+        attachments=[_TASK_ATTACHMENT],
+    )
+
+    assert EVENT_TRUNCATED_SUFFIX in line
+    assert '[附件: resource_id=23, filename="report.md", mime_type="text/markdown"]' in line
+
+
+def test_task_turn_prompt_renders_task_attachments_for_in_progress():
+    """在途通知：任务附件渲染在描述之后，并给出 `download_resource` 读取提示。"""
+    result = promptBuilder.build_task_turn_prompt(
+        _TASK_ID, "写周报", "整理进展", "IN_PROGRESS",
+        task_attachments=[_TASK_ATTACHMENT, _MISSING_ATTACHMENT],
+    )
+
+    assert "任务附件（可用 `download_resource(resource_id=...)` 读取）" in result
+    assert '[附件: resource_id=23, filename="report.md", mime_type="text/markdown"]' in result
+    assert '[附件: resource_id=24, filename="", mime_type=""]' in result
+    # 附件块必须排在描述之后、状态之前
+    assert result.index("- 描述: 整理进展") < result.index("任务附件") < result.index("- 状态: IN_PROGRESS")
+
+
+def test_task_turn_prompt_without_task_attachments_renders_no_attachment_block():
+    result = promptBuilder.build_task_turn_prompt(_TASK_ID, "写周报", "整理进展", "IN_PROGRESS")
+
+    assert "任务附件" not in result
+    assert "download_resource" not in result
+
+
+def test_task_turn_prompt_terminal_branch_ignores_task_attachments():
+    """终态通知只关心最近事件带了什么，不渲染任务自身的附件清单。"""
+    event_line = promptBuilder.build_task_event_line(
+        event_id=4361,
+        actor_name="小马哥",
+        from_status=TaskStatus.REVIEWING,
+        to_status=TaskStatus.DONE,
+        content="验收通过",
+        created_at=datetime(2026, 10, 26, 2, 41, 35),
+        attachments=[_TASK_ATTACHMENT],
+    )
+    result = promptBuilder.build_task_turn_prompt(
+        _TASK_ID, "写周报", "整理进展", "DONE",
+        latest_event=event_line, job_id=99, task_attachments=[_TASK_ATTACHMENT],
+    )
+
+    assert "你创建的协作任务已完成，特此通知：" in result
+    assert "任务附件" not in result
+    assert '[附件: resource_id=23, filename="report.md", mime_type="text/markdown"]' in result
+
+
+def test_build_claimed_job_payload_renders_task_and_event_attachments():
+    """端到端：`ClaimedJob` 的任务附件与最近事件附件都进到注入通知正文里。"""
+    claimed = ClaimedJob(
+        job_id=31,
+        job_type="TODO_TASK",
+        kind=ClaimedJobKind.TASK_DETAIL,
+        agent_task_id=_TASK_ID,
+        task_title="验收功能",
+        task_description="检查交付结果",
+        task_status_value="IN_PROGRESS",
+        stage_context={},
+        can_cancel=False,
+        task_attachments=[_TASK_ATTACHMENT],
+        latest_event=TaskEventSnapshot(
+            actor_name="李哥",
+            from_status=TaskStatus.REVIEWING,
+            to_status=TaskStatus.IN_PROGRESS,
+            content="打回：缺性能数据",
+            event_id=4321,
+            created_at=datetime(2026, 12, 30, 2, 41, 35),
+            action_type=TaskEventAction.REJECT,
+            attachments=[_MISSING_ATTACHMENT],
+        ),
+    )
+
+    body = promptBuilder.build_claimed_job_payload(claimed)["body"]
+
+    assert "任务附件" in body
+    assert '[附件: resource_id=23, filename="report.md", mime_type="text/markdown"]' in body
+    assert '[附件: resource_id=24, filename="", mime_type=""]' in body

@@ -433,6 +433,7 @@ def build_claimed_job_payload(claimed: ClaimedJob) -> dict:
             content=claimed.latest_event.content,
             created_at=claimed.latest_event.created_at,
             action_type=claimed.latest_event.action_type,
+            attachments=claimed.latest_event.attachments,
         )
         if claimed.latest_event is not None
         else None
@@ -451,6 +452,7 @@ def build_claimed_job_payload(claimed: ClaimedJob) -> dict:
         can_cancel=claimed.can_cancel,
         latest_event=latest_event_line,
         job_id=claimed.job_id,
+        task_attachments=claimed.task_attachments,
     )
     return {
         "job_id": claimed.job_id,
@@ -592,6 +594,7 @@ def build_task_event_line(
     content: str,
     created_at: datetime | None = None,
     action_type: TaskEventAction | str | None = None,
+    attachments: list[dict] | None = None,
 ) -> str:
     """把一条任务事件渲染成注入通知的单行文本。
 
@@ -613,6 +616,10 @@ def build_task_event_line(
     同一种事件只有一种行文，不按「这次是同态还是异态」切换格式。
     内容先压成单行（换行 / 连续空白折叠为一个空格），再按 ``EVENT_CONTENT_MAX_CHARS``
     截断；内容为空时不追加冒号与正文。
+
+    `attachments` 非空时在事件行**下面**逐条追加附件提示行（格式复用
+    `_format_attachment_line`，与聊天附件同款）。附件行不受 500 字截断影响 ——
+    截断只作用 `content`，纯附件评论（正文为空）也必须让 Agent 看到带了什么材料。
     """
     from_text = _status_text(from_status)
     to_text = _status_text(to_status)
@@ -633,6 +640,11 @@ def build_task_event_line(
         action=action,
         actor_name=actor_name,
         body=format_task_event_content(content),
+        # 附件行整块在这里拼好（模板 `trim_blocks=True` 会吃掉块标签后的换行，
+        # 在模板里排换行排不准）；无附件时是空串，事件行与改动前逐字一致。
+        attachment_block="".join(
+            "\n" + _format_attachment_line(item) for item in (attachments or [])
+        ),
     )
 
 
@@ -650,6 +662,7 @@ def build_task_turn_prompt(
     can_cancel: bool = False,
     latest_event: str | list[str] | None = None,
     job_id: int | None = None,
+    task_attachments: list[dict] | None = None,
 ) -> str:
     """构建协作任务（TODO_TASK）turn 的用户提示文本（单棒接力口径，单一模板）。
 
@@ -675,6 +688,9 @@ def build_task_turn_prompt(
         can_cancel: 收件人是否有权取消。判据在 `taskService.can_cancel`（认领后仅当前
             持棒人、认领前仅创建人），调用方 await 后传入——不给必然被拒的指令。
         latest_event: 最近事件文本（单条或列表）。传 None 或空时整段不出现「最近事件」。
+        task_attachments: 任务自身挂的附件元信息列表；非空时在描述后渲染附件清单
+            （格式复用 `_format_attachment_line`）并提示可用 `download_resource` 读取。
+            终态分支（`DONE`/`CANCELLED`）不渲染它 —— 那时只关心最近事件带了什么。
     """
     if isinstance(latest_event, str):
         events = [latest_event.strip()] if latest_event.strip() else []
@@ -705,6 +721,9 @@ def build_task_turn_prompt(
         events=events,
         max_chars=EVENT_CONTENT_MAX_CHARS,
         job_id=job_id,
+        task_attachment_lines=[
+            _format_attachment_line(item) for item in (task_attachments or [])
+        ],
     )
 
 
