@@ -204,12 +204,12 @@ class TestContextWindowResolution:
         assert self._hard_limit(cfg) == 183616
 
     def test_code_default_used_when_nothing_configured(self):
-        """模型和全局都未显式配置时使用代码默认值 262144。"""
+        """模型和全局都未显式配置时使用代码默认值 409600。"""
         cfg = _make_app_config(
             global_ctx=LlmContextConfig(reserve_output_tokens=16384),
             model_ctx=None,
         )
-        assert self._hard_limit(cfg) == 245760  # 262144 - 16384
+        assert self._hard_limit(cfg) == 393216  # 409600 - 16384
 
 
 # ===== extra_params / extra_headers 保留 =====

@@ -58,7 +58,7 @@
   },
 
   "context_config": {
-    "context_window_tokens": 262144
+    "context_window_tokens": 409600
   },
 
   "third_party_services": {

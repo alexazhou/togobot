@@ -45,7 +45,7 @@ def _make_llm_config(**overrides) -> LlmModelConfig:
 
 @patch("service.agentService.compact.configUtil.get_app_config")
 def test_calc_hard_limit_tokens_uses_default_when_unconfigured(mock_get_app_config):
-    """未显式配置 context_window 时使用代码默认值 262144。"""
+    """未显式配置 context_window 时使用代码默认值 409600。"""
     mock_app_config = MagicMock()
     mock_app_config.setting.context_config = LlmContextConfig()
     mock_get_app_config.return_value = mock_app_config
@@ -54,7 +54,7 @@ def test_calc_hard_limit_tokens_uses_default_when_unconfigured(mock_get_app_conf
         context_window_tokens=LlmContextConfig().context_window_tokens,
         reserve_output_tokens=4096,
     )
-    assert calc_hard_limit_tokens(cfg) == 258048  # 262144 - 4096
+    assert calc_hard_limit_tokens(cfg) == 405504  # 409600 - 4096
 
 
 @patch("service.agentService.compact.configUtil.get_app_config")
@@ -100,7 +100,7 @@ def test_calc_hard_limit_tokens_partial_model_config_falls_back_to_global(mock_g
 
 @patch("service.agentService.compact.configUtil.get_app_config")
 def test_calc_compact_trigger_tokens_uses_default_when_unconfigured(mock_get_app_config):
-    """未配置时按代码默认值 262144 计算。"""
+    """未配置时按代码默认值 409600 计算。"""
     mock_app_config = MagicMock()
     mock_app_config.setting.context_config = LlmContextConfig()
     mock_get_app_config.return_value = mock_app_config
@@ -110,9 +110,9 @@ def test_calc_compact_trigger_tokens_uses_default_when_unconfigured(mock_get_app
         reserve_output_tokens=4096,
         compact_trigger_ratio=0.85,
     )
-    # (262144 - 4096) * 0.85 = 219340.8 → floor = 219340
+    # (409600 - 4096) * 0.85 = 344678.4 → floor = 344678
     result = calc_compact_trigger_tokens(cfg)
-    assert result == 219340
+    assert result == 344678
 
 
 @patch("service.agentService.compact.configUtil.get_app_config")

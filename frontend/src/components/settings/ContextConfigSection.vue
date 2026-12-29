@@ -11,7 +11,7 @@ const props = withDefaults(defineProps<{
   defaults?: LlmContextConfig;
 }>(), {
   defaults: () => ({
-    context_window_tokens: 262144,
+    context_window_tokens: 409600,
     reserve_output_tokens: 24576,
     compact_trigger_ratio: 0.85,
     compact_summary_max_tokens: 6144,
@@ -98,7 +98,7 @@ function formatRatio(n: number | null | undefined): string {
     <div class="context-config-tags">
       <span class="context-tag">
         <span class="context-tag-label">{{ t('settings.models.contextWindowTokens', 'Context Window Tokens') }}</span>
-        <span class="context-tag-value">{{ formatNumber(config.context_window_tokens, defaults.context_window_tokens ?? 262144) }}</span>
+        <span class="context-tag-value">{{ formatNumber(config.context_window_tokens, defaults.context_window_tokens ?? 409600) }}</span>
       </span>
       <span class="context-tag">
         <span class="context-tag-label">{{ t('settings.models.reserveOutputTokens', 'Reserve Output Tokens') }}</span>
@@ -129,7 +129,7 @@ function formatRatio(n: number | null | undefined): string {
                 <InfoTooltip position="right" :text="t('settings.models.contextWindowTokensDesc', 'Maximum context window size in tokens')" />
               </template>
               <div class="input-with-clear">
-                <input v-model.number="form.context_window_tokens" type="number" class="gu-input number-input" min="0" step="1024" :placeholder="formatNumber(null, defaults.context_window_tokens ?? 262144)" />
+                <input v-model.number="form.context_window_tokens" type="number" class="gu-input number-input" min="0" step="1024" :placeholder="formatNumber(null, defaults.context_window_tokens ?? 409600)" />
                 <button v-if="form.context_window_tokens != null" type="button" class="clear-btn" @click="clearField('context_window_tokens')">⟳</button>
               </div>
             </FormField>

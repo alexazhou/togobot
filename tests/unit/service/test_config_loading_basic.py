@@ -173,7 +173,7 @@ def test_ensure_config_dir_creates_setting_json_and_readme(tmp_path):
         == 524288
     )
     # 顶层全局兜底不动（Operator 只要求改模型示例）
-    assert setting_data["context_config"]["context_window_tokens"] == 262144
+    assert setting_data["context_config"]["context_window_tokens"] == 409600
 
 
 

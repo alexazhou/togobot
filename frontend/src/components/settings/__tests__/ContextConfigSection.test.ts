@@ -34,7 +34,7 @@ function createTestI18n() {
 }
 
 describe('ContextConfigSection', () => {
-  it('默认回退为 262144 并按二进制 1024 格式化胶囊与弹窗 placeholder', async () => {
+  it('默认回退为 409600 并按二进制 1024 格式化胶囊与弹窗 placeholder', async () => {
     const wrapper = mount(ContextConfigSection, {
       props: {
         config: {
@@ -51,11 +51,11 @@ describe('ContextConfigSection', () => {
     });
 
     const values = wrapper.findAll('.context-tag-value').map((el) => el.text());
-    expect(values).toEqual(['自动 (256K)', '自动 (24K)', '自动 (85%)', '自动 (6K)']);
+    expect(values).toEqual(['自动 (400K)', '自动 (24K)', '自动 (85%)', '自动 (6K)']);
 
     await wrapper.find('.context-config-header button').trigger('click');
     const placeholders = wrapper.findAll('input.number-input').map((el) => el.attributes('placeholder'));
-    expect(placeholders).toEqual(['自动 (256K)', '自动 (24K)', '自动 (0.85)', '自动 (6K)']);
+    expect(placeholders).toEqual(['自动 (400K)', '自动 (24K)', '自动 (0.85)', '自动 (6K)']);
   });
 
   it('ModelEditorDialog 透传 contextConfigDefaults 到高级设置中的 ContextConfigSection', async () => {
@@ -104,7 +104,7 @@ describe('ContextConfigSection', () => {
       model_slots: [],
       available_models: [],
       context_config_defaults: {
-        context_window_tokens: 262144,
+        context_window_tokens: 409600,
         reserve_output_tokens: 24576,
         compact_trigger_ratio: 0.85,
         compact_summary_max_tokens: 6144,
