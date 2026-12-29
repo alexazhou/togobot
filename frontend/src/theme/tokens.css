@@ -194,7 +194,7 @@
   --surface-elevated: #f1f1f1;
   /* 浮层底色：浅色主题直接用白，配合下面的淡阴影就有层次。 */
   --surface-popup: #ffffff;
-  --surface-chat: rgba(255, 255, 255, 0.72);
+  --surface-chat: #ffffff;
   --surface-input: #fbfbfb;
   --surface-pill: var(--surface-elevated);
 
