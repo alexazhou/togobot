@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import MarkdownContent from '../../../components/ui/MarkdownContent.vue';
 import AgentTaskWorkflowGraph from '../../../components/agent/AgentTaskWorkflowGraph.vue';
@@ -7,6 +7,9 @@ import SettingsSection from '../settings/SettingsSection.vue';
 import MobileBackButton from '../MobileBackButton.vue';
 import { getTeamTaskFolders as fetchTeamTaskFolders, moveTaskToFolder } from '../../../api/taskFolders';
 import { commentTask, getTaskEventsPage, performTaskAction, type OperatorTaskAction } from '../../../api';
+import MobileTaskAttachmentList from './MobileTaskAttachmentList.vue';
+import MobileTaskAttachmentPicker from './MobileTaskAttachmentPicker.vue';
+import { useTaskAttachments } from '../../../composables/useTaskAttachments';
 import {
   appendTaskEvent,
   getTaskEvents,
@@ -427,6 +430,11 @@ watch(
 const commentDraft = ref('');
 const commentSubmitting = ref(false);
 const commentError = ref('');
+/** #788：评论可挂附件（支持纯附件评论：正文为空 + 有附件）。 */
+const commentAttachments = reactive(useTaskAttachments());
+
+/** 任务自带附件（创建时挂的那批；归一化后恒为数组）。 */
+const taskAttachments = computed(() => props.task?.attachments ?? []);
 
 const isTerminalTask = computed(() => {
   const status = props.task?.status;
@@ -434,13 +442,17 @@ const isTerminalTask = computed(() => {
 });
 
 const canSubmitComment = computed(() => (
-  taskId.value !== null && commentDraft.value.trim().length > 0 && !commentSubmitting.value
+  taskId.value !== null
+  && !commentSubmitting.value
+  && commentAttachments.canSubmit(commentDraft.value)
 ));
 
 const pendingAction = ref<OperatorTaskAction | null>(null);
 const actionNote = ref('');
 const actionSubmitting = ref(false);
 const actionError = ref('');
+/** #788：状态操作（恢复 / 暂缓 / 取消）也可附带附件。 */
+const actionAttachments = reactive(useTaskAttachments());
 
 /** 操作确认弹窗标题：与 PC 同一批 key（`agent.taskAction*Title`），带任务 id。 */
 const actionDialogTitle = computed(() => {
@@ -473,12 +485,15 @@ function resetTaskActionAndCommentState(): void {
   actionNote.value = '';
   actionError.value = '';
   actionSubmitting.value = false;
+  commentAttachments.clear();
+  actionAttachments.clear();
 }
 
 function openActionDialog(action: OperatorTaskAction): void {
   pendingAction.value = action;
   actionNote.value = '';
   actionError.value = '';
+  actionAttachments.clear();
 }
 
 function closeActionDialog(): void {
@@ -517,9 +532,10 @@ async function confirmTaskAction(): Promise<void> {
   actionSubmitting.value = true;
   actionError.value = '';
   try {
-    const updated = await performTaskAction(id, action, actionNote.value.trim());
+    const updated = await performTaskAction(id, action, actionNote.value.trim(), actionAttachments.resourceIds);
     pendingAction.value = null;
     actionNote.value = '';
+    actionAttachments.clear();
     // 页面据这份快照同时更新「详情」与「列表」（状态徽标、列表行一起刷新）。
     emit('task-updated', updated);
     await refreshEventsAfterAction(id, updated);
@@ -541,15 +557,18 @@ function handleActionNoteKeydown(event: KeyboardEvent): void {
 async function submitComment(): Promise<void> {
   const id = taskId.value;
   const content = commentDraft.value.trim();
-  if (id === null || !content || commentSubmitting.value) {
+  const resourceIds = commentAttachments.resourceIds;
+  // #788：纯附件评论合法（正文空但有附件）——两边都空才拦。
+  if (id === null || (!content && resourceIds.length === 0) || commentSubmitting.value) {
     return;
   }
   commentSubmitting.value = true;
   commentError.value = '';
   try {
-    const event = await commentTask(id, content);
+    const event = await commentTask(id, content, resourceIds);
     appendTaskEvent(id, event);
     commentDraft.value = '';
+    commentAttachments.clear();
   } catch (error) {
     commentError.value = requestFailureText(error, 'agent.taskCommentFailed');
     console.error(error);
@@ -676,6 +695,18 @@ watch(
               <MarkdownContent :content="eventContent(selectedEvent)" class="mx-task-detail__markdown" />
             </div>
           </SettingsSection>
+
+          <!-- #788：事件附件（纯附件评论时上面那段没有正文，这里仍要能看见挂的东西） -->
+          <SettingsSection
+            v-if="(selectedEvent.attachments ?? []).length > 0"
+            :title="t('agent.taskAttachmentsLabel')"
+          >
+            <MobileTaskAttachmentList
+              :attachments="selectedEvent.attachments ?? []"
+              :team-id="task.team_id ?? null"
+              compact
+            />
+          </SettingsSection>
         </div>
       </template>
 
@@ -785,6 +816,10 @@ watch(
           <p v-else class="mx-empty">{{ t('agent.noTaskDescription') }}</p>
         </SettingsSection>
 
+        <SettingsSection v-if="taskAttachments.length > 0" :title="t('agent.taskAttachmentsLabel')">
+          <MobileTaskAttachmentList :attachments="taskAttachments" :team-id="task.team_id ?? null" />
+        </SettingsSection>
+
         <SettingsSection v-if="blockReason" :title="t('agent.taskBlockReasonLabel')">
           <div class="mx-task-detail__markdown-wrap">
             <MarkdownContent :content="blockReason" class="mx-task-detail__markdown mx-task-detail__markdown--warn" />
@@ -859,6 +894,13 @@ watch(
                       <span v-if="eventExcerpt(event)" class="mx-event-row__excerpt">
                         {{ eventExcerpt(event) }}
                       </span>
+                      <span
+                        v-if="(event.attachments ?? []).length > 0"
+                        class="mx-event-row__attachments"
+                        data-testid="mx-task-event-attachment-count"
+                      >
+                        {{ t('agent.taskAttachmentsLabel') }} · {{ (event.attachments ?? []).length }}
+                      </span>
                     </span>
                     <span class="mx-kv-row__chevron" aria-hidden="true">›</span>
                   </button>
@@ -890,6 +932,12 @@ watch(
             >
               {{ t('agent.taskCommentTerminalHint') }}
             </p>
+            <MobileTaskAttachmentPicker
+              :model="commentAttachments"
+              :team-id="task.team_id ?? null"
+              :disabled="commentSubmitting"
+              test-id="mx-task-comment-attachment"
+            />
             <p
               v-if="commentError"
               class="mx-task-detail__comment-error"
@@ -967,6 +1015,12 @@ watch(
             @keydown="handleActionNoteKeydown"
           ></textarea>
         </label>
+        <MobileTaskAttachmentPicker
+          :model="actionAttachments"
+          :team-id="task?.team_id ?? null"
+          :disabled="actionSubmitting"
+          test-id="mx-task-action-attachment"
+        />
         <p v-if="actionError" class="mx-task-action__error" data-testid="mx-task-action-error">
           {{ actionError }}
         </p>
@@ -1089,6 +1143,13 @@ watch(
 /* #613：事件时间线按手机端标准表格展示，点击行进入事件详情子页。 */
 .mx-task-detail__events {
   padding: 0;
+}
+
+.mx-event-row__attachments {
+  display: block;
+  margin-top: 2px;
+  color: var(--state-info);
+  font-size: 0.72rem;
 }
 
 .task-timeline__error {

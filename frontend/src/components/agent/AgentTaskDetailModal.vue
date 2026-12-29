@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { commentTask, getAgentsByTeamId, getTaskDetail, getTaskEventsPage, performTaskAction, type OperatorTaskAction } from '../../api';
 import { getAgentAvatarUrl } from '../../avatar';
@@ -23,6 +23,9 @@ import { connectionState } from '../../appUiState';
 import type { AgentTask, AgentTaskDependencySummary, AgentTaskStatus, TaskFolder } from '../../types';
 import { displayName, formatBackendDateTime } from '../../utils';
 import AgentTaskEventTimeline from './AgentTaskEventTimeline.vue';
+import TaskAttachmentList from './TaskAttachmentList.vue';
+import TaskAttachmentPicker from './TaskAttachmentPicker.vue';
+import { useTaskAttachments } from '../../composables/useTaskAttachments';
 import AgentTaskWorkflowGraph from './AgentTaskWorkflowGraph.vue';
 import TaskFolderPickerModal from '../console/tasks/TaskFolderPickerModal.vue';
 import ConfirmDialog from '../ui/ConfirmDialog.vue';
@@ -464,19 +467,28 @@ watch(
 const commentDraft = ref('');
 const commentSubmitting = ref(false);
 const commentError = ref('');
+/** #788：评论可挂附件（支持纯附件评论：正文为空 + 有附件）。 */
+const commentAttachments = reactive(useTaskAttachments());
+
+/** 任务自带附件（创建时挂的那批；后端 `attachments` 归一化后恒为数组）。 */
+const taskAttachments = computed(() => view.value?.attachments ?? []);
 
 const isTerminalTask = computed(() => (
   view.value?.status === 'DONE' || view.value?.status === 'CANCELLED'
 ));
 
 const canSubmitComment = computed(() => (
-  props.taskId !== null && commentDraft.value.trim().length > 0 && !commentSubmitting.value
+  props.taskId !== null
+  && !commentSubmitting.value
+  && commentAttachments.canSubmit(commentDraft.value)
 ));
 
 const pendingAction = ref<OperatorTaskAction | null>(null);
 const actionNote = ref('');
 const actionSubmitting = ref(false);
 const actionError = ref('');
+/** #788：状态操作（恢复 / 暂缓 / 取消）也可附带附件。 */
+const actionAttachments = reactive(useTaskAttachments());
 
 const pendingActionTitle = computed(() => {
   const id = view.value?.id;
@@ -496,6 +508,7 @@ function openActionModal(action: OperatorTaskAction): void {
   pendingAction.value = action;
   actionNote.value = '';
   actionError.value = '';
+  actionAttachments.clear();
 }
 
 function closeActionModal(): void {
@@ -516,7 +529,7 @@ async function confirmTaskAction(): Promise<void> {
   actionSubmitting.value = true;
   actionError.value = '';
   try {
-    const updated = await performTaskAction(id, action, actionNote.value.trim());
+    const updated = await performTaskAction(id, action, actionNote.value.trim(), actionAttachments.resourceIds);
     detail.value = updated;
     if (typeof updated.team_id === 'number') {
       const cached = getTeamTasks(updated.team_id);
@@ -535,6 +548,7 @@ async function confirmTaskAction(): Promise<void> {
     }
     pendingAction.value = null;
     actionNote.value = '';
+    actionAttachments.clear();
   } catch (error) {
     actionError.value = error instanceof Error && error.message.trim()
       ? error.message
@@ -562,21 +576,26 @@ watch(
     actionNote.value = '';
     actionError.value = '';
     actionSubmitting.value = false;
+    commentAttachments.clear();
+    actionAttachments.clear();
   },
 );
 
 async function submitComment(): Promise<void> {
   const id = props.taskId;
   const content = commentDraft.value.trim();
-  if (id === null || !content || commentSubmitting.value) {
+  const resourceIds = commentAttachments.resourceIds;
+  // #788：纯附件评论合法（正文空但有附件）——两边都空才拦。
+  if (id === null || (!content && resourceIds.length === 0) || commentSubmitting.value) {
     return;
   }
   commentSubmitting.value = true;
   commentError.value = '';
   try {
-    const event = await commentTask(id, content);
+    const event = await commentTask(id, content, resourceIds);
     appendTaskEvent(id, event);
     commentDraft.value = '';
+    commentAttachments.clear();
   } catch (error) {
     commentError.value = error instanceof Error && error.message.trim()
       ? error.message
@@ -764,6 +783,10 @@ function requestClose(): void {
             </div>
           </div>
 
+          <div v-if="taskAttachments.length > 0" class="task-detail-modal__section" data-testid="task-detail-attachments">
+            <TaskAttachmentList :attachments="taskAttachments" :team-id="teamId" />
+          </div>
+
           <div v-if="detailError" class="task-detail-modal__hint">{{ detailError }}</div>
         </div>
 
@@ -775,6 +798,7 @@ function requestClose(): void {
           >
             <AgentTaskEventTimeline
               :events="timelineEvents"
+              :team-id="teamId"
               :total="eventsTotal"
               :loading="eventsLoading || detailLoading"
               :loading-more="eventsLoadingMore"
@@ -799,6 +823,14 @@ function requestClose(): void {
                 data-testid="task-comment-input"
                 @keydown="handleCommentKeydown"
               ></textarea>
+              <div class="task-detail-modal__comment-attachments">
+                <TaskAttachmentPicker
+                  :model="commentAttachments"
+                  :team-id="teamId"
+                  :disabled="commentSubmitting"
+                  test-id="task-comment-attachment"
+                />
+              </div>
               <div class="task-detail-modal__comment-footer">
                 <span class="task-detail-modal__comment-hint">
                   {{ isTerminalTask ? t('agent.taskCommentTerminalHint') : 'Cmd/Ctrl + Enter' }}
@@ -876,6 +908,14 @@ function requestClose(): void {
               @keydown="handleActionNoteKeydown"
             ></textarea>
           </label>
+          <div class="task-action-modal__attachments">
+            <TaskAttachmentPicker
+              :model="actionAttachments"
+              :team-id="teamId"
+              :disabled="actionSubmitting"
+              test-id="task-action-attachment"
+            />
+          </div>
           <p v-if="actionError" class="task-detail-modal__hint task-detail-modal__hint--error" data-testid="task-action-error">
             {{ actionError }}
           </p>
@@ -1006,6 +1046,14 @@ function requestClose(): void {
   font-size: 0.8rem;
   line-height: 1.45;
   outline: none;
+}
+
+.task-detail-modal__comment-attachments {
+  padding: 0 2px 6px;
+}
+
+.task-action-modal__attachments {
+  margin-bottom: 8px;
 }
 
 .task-detail-modal__comment-footer {

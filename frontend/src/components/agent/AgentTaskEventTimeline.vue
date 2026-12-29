@@ -6,6 +6,7 @@ import type { AgentTaskEvent, AgentTaskEventKind, AgentTaskStatus } from '../../
 import { MIGRATION_CONTENT_PREFIX } from '../../types';
 import { formatBackendDateTime } from '../../utils';
 import MarkdownContent from '../ui/MarkdownContent.vue';
+import TaskAttachmentList from './TaskAttachmentList.vue';
 
 const props = defineProps<{
   events: AgentTaskEvent[];
@@ -18,6 +19,10 @@ const props = defineProps<{
   actorLabel: (id: number) => string;
   /** 帖子作者头像 URL（可选；返回空时回退到首字圆形徽标）。 */
   actorAvatar?: (id: number) => string | null;
+  /**
+   * 事件附件（#788）预览/下载所属团队；省略则附件只读展示（点不开预览）。
+   */
+  teamId?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -274,6 +279,11 @@ watch(
               </button>
             </div>
           </div>
+
+          <!-- #788：事件附件独立于正文渲染 —— 纯附件评论（content 为空）也能看见挂的东西。 -->
+          <div v-if="event.attachments && event.attachments.length > 0" class="task-timeline__attachments">
+            <TaskAttachmentList :attachments="event.attachments" :team-id="teamId ?? null" compact />
+          </div>
         </li>
       </ol>
     </template>
@@ -283,6 +293,11 @@ watch(
 <style scoped>
 .task-timeline {
   margin-top: 16px;
+}
+
+.task-timeline__attachments {
+  margin-top: 6px;
+  padding-left: 2px;
 }
 
 .task-timeline__head {

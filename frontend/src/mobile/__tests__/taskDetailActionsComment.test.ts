@@ -175,7 +175,7 @@ describe('手机端任务详情 · 人工评论 + Operator 操作（#762）', ()
       await wrapper.find('[data-testid="mx-task-comment-form"]').trigger('submit');
       await flushPromises();
 
-      expect(commentTaskMock).toHaveBeenCalledWith(155, '人工补充一条验收意见');
+      expect(commentTaskMock).toHaveBeenCalledWith(155, '人工补充一条验收意见', []);
       expect((input.element as HTMLTextAreaElement).value).toBe('');
       // 新评论直接落 store 的事件缓存 → 时间线渲染出来
       expect(getTaskEvents(155).map((item) => item.id)).toContain(900);
@@ -248,7 +248,7 @@ describe('手机端任务详情 · 人工评论 + Operator 操作（#762）', ()
       await input.trigger('keydown', { key: 'Enter', ctrlKey: true });
       await flushPromises();
 
-      expect(commentTaskMock).toHaveBeenCalledWith(155, '快捷键评论');
+      expect(commentTaskMock).toHaveBeenCalledWith(155, '快捷键评论', []);
     });
   });
 
@@ -282,7 +282,7 @@ describe('手机端任务详情 · 人工评论 + Operator 操作（#762）', ()
       await dialog.find('form').trigger('submit');
       await flushPromises();
 
-      expect(performTaskActionMock).toHaveBeenCalledWith(155, 'hold', '先暂停等确认');
+      expect(performTaskActionMock).toHaveBeenCalledWith(155, 'hold', '先暂停等确认', []);
       const emitted = wrapper.emitted('task-updated');
       expect(emitted).toBeTruthy();
       expect((emitted![0][0] as AgentTask).status).toBe('ON_HOLD');
@@ -310,7 +310,7 @@ describe('手机端任务详情 · 人工评论 + Operator 操作（#762）', ()
       await wrapper.find('[data-testid="mx-task-action-dialog"] form').trigger('submit');
       await flushPromises();
 
-      expect(performTaskActionMock).toHaveBeenCalledWith(155, 'resume', '');
+      expect(performTaskActionMock).toHaveBeenCalledWith(155, 'resume', '', []);
       expect((wrapper.emitted('task-updated')![0][0] as AgentTask).status).toBe('TODO');
     });
 
@@ -328,7 +328,7 @@ describe('手机端任务详情 · 人工评论 + Operator 操作（#762）', ()
       await wrapper.find('[data-testid="mx-task-action-dialog"] form').trigger('submit');
       await flushPromises();
 
-      expect(performTaskActionMock).toHaveBeenCalledWith(155, 'cancel', '需求作废');
+      expect(performTaskActionMock).toHaveBeenCalledWith(155, 'cancel', '需求作废', []);
       expect((wrapper.emitted('task-updated')![0][0] as AgentTask).status).toBe('CANCELLED');
     });
 
