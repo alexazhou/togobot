@@ -525,3 +525,4 @@
 - [2026-11-16 mcporter 风格 console CLI 与 Agent session（无名称、多 server keepalive，CLI 已确认，待实施）](./2026-11-16-mcp-native-session/step1_product.md) · [技术文档](./2026-11-16-mcp-native-session/step2_technical.md) · [开发任务表](./2026-11-16-mcp-native-session/step3_tasks.md)
 - [2026-11-20 Console CLI 重构：工具元数据收归 Tool（@tool 声明，console 只做派生；设计已确认，待实施）](./2026-11-20-console-tool-metadata/console_tool_metadata_design.md)
 - [2026-12-02 团队资源服务（Resource Service，规划中）- 产品文档](./2026-12-02-resource-storage/step1_product.md) · [技术文档](./2026-12-02-resource-storage/step2_technical.md) · [开发任务表](./2026-12-02-resource-storage/step3_tasks.md)
+- [2026-12-30 Task 与 Event 附件支持（规划中）- 产品文档](./2026-12-30-task-resource-attachments/step1_product.md) · [技术文档](./2026-12-30-task-resource-attachments/step2_technical.md) · [开发任务表](./2026-12-30-task-resource-attachments/step3_tasks.md)
